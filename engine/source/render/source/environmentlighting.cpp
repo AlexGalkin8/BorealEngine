@@ -93,4 +93,174 @@ asset::LoadedHdrImage buildDiffuseIrradiance(const asset::LoadedHdrImage& enviro
 	return result;
 }
 
+static constexpr uint32_t kSpecularSamples = 128;
+static constexpr float kMinPbrRoughness = 0.05f; // Match the lower bound in brdf.hlsli.
+
+
+static float radicalInverse(uint32_t bits)
+{
+	bits = (bits << 16) | (bits >> 16);
+	bits = ((bits & 0x55555555u) << 1) | ((bits & 0xaaaaaaaau) >> 1);
+	bits = ((bits & 0x33333333u) << 2) | ((bits & 0xccccccccu) >> 2);
+	bits = ((bits & 0x0f0f0f0fu) << 4) | ((bits & 0xf0f0f0f0u) >> 4);
+	bits = ((bits & 0x00ff00ffu) << 8) | ((bits & 0xff00ff00u) >> 8);
+	return static_cast<float>(bits) * (1.0f / 4294967296.0f);
+}
+
+
+static std::array<math::Vector3, kSpecularSamples> buildGgxHalfVectors(float roughness)
+{
+	const float clamped_roughness = std::max(roughness, kMinPbrRoughness);
+	const float alpha = clamped_roughness * clamped_roughness;
+	const float alpha_squared = alpha * alpha;
+	std::array<math::Vector3, kSpecularSamples> half_vectors;
+	for (uint32_t index = 0; index < kSpecularSamples; ++index)
+	{
+		const float phi = math::constants::kTwoPi * index / kSpecularSamples;
+		const float u = radicalInverse(index);
+		const float z = std::sqrt((1.0f - u) / ((1.0f - u) + alpha_squared * u));
+		const float radial = std::sqrt(std::max(1.0f - z * z, 0.0f));
+		half_vectors[index] = { radial * std::cos(phi), radial * std::sin(phi), z };
+	}
+	return half_vectors;
+}
+
+
+PrefilteredEnvironment buildSpecularEnvironment(const asset::LoadedHdrImage& environment)
+{
+	ASSERT_MSG_RETURN_EMPTY(environment.width > 0 && environment.height > 0 &&
+		environment.pixels.size() == static_cast<uint64_t>(environment.width) * environment.height * 4,
+		"Specular filtering requires a tightly packed HDR RGBA image");
+
+	constexpr uint32_t kFaceSize = 64;
+	constexpr uint32_t kMipCount = 7;
+	constexpr math::Vector3 kFaceNormal[] = {
+		{ 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f },
+		{ 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, -1.0f }
+	};
+	constexpr math::Vector3 kFaceRight[] = {
+		{ 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f },
+		{ 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }
+	};
+	constexpr math::Vector3 kFaceDown[] = {
+		{ 0.0f, -1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+		{ 0.0f, 0.0f, -1.0f }, { 0.0f, -1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }
+	};
+
+	std::array<std::array<math::Vector3, kSpecularSamples>, kMipCount> light_vectors;
+	uint32_t texels_per_face = 0;
+	for (uint32_t mip = 0; mip < kMipCount; ++mip)
+	{
+		const uint32_t extent = kFaceSize >> mip;
+		texels_per_face += extent * extent;
+		const float roughness = static_cast<float>(mip) / (kMipCount - 1);
+		const std::array<math::Vector3, kSpecularSamples> half_vectors = buildGgxHalfVectors(roughness);
+		for (uint32_t index = 0; index < kSpecularSamples; ++index)
+		{
+			const math::Vector3& half_vector = half_vectors[index];
+			light_vectors[mip][index] = half_vector * (2.0f * half_vector.z) - math::Vector3(0.0f, 0.0f, 1.0f);
+		}
+	}
+
+	PrefilteredEnvironment result = { kFaceSize, kMipCount, {} };
+	result.pixels.reserve(std::size(kFaceNormal) * texels_per_face * 4);
+	for (size_t face = 0; face < std::size(kFaceNormal); ++face)
+	{
+		for (uint32_t mip = 0; mip < kMipCount; ++mip)
+		{
+			const uint32_t extent = kFaceSize >> mip;
+			for (uint32_t row = 0; row < extent; ++row)
+			{
+				const float t = 2.0f * (row + 0.5f) / extent - 1.0f;
+				for (uint32_t column = 0; column < extent; ++column)
+				{
+					const float s = 2.0f * (column + 0.5f) / extent - 1.0f;
+					const math::Vector3 normal = (kFaceNormal[face] + kFaceRight[face] * s + kFaceDown[face] * t).normalize();
+					math::Vector3 value;
+					if (mip == 0)
+					{
+						value = sampleEnvironment(environment, normal);
+					}
+					else
+					{
+						// Split-sum filtering assumes N = V = R for the environment lookup.
+						const math::Vector3 axis = std::abs(normal.y) < 0.99f
+							? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(1.0f, 0.0f, 0.0f);
+						const math::Vector3 tangent = math::cross(axis, normal).normalize();
+						const math::Vector3 bitangent = math::cross(normal, tangent);
+						math::Vector3 weighted_sum(0.0f, 0.0f, 0.0f);
+						float weight = 0.0f;
+						for (const math::Vector3& light : light_vectors[mip])
+						{
+							if (light.z <= 0.0f)
+							{
+								continue;
+							}
+							const math::Vector3 direction = tangent * light.x + bitangent * light.y + normal * light.z;
+							weighted_sum += sampleEnvironment(environment, direction) * light.z;
+							weight += light.z;
+						}
+						value = weighted_sum / weight;
+					}
+
+					result.pixels.insert(result.pixels.end(), { value.x, value.y, value.z, 1.0f });
+				}
+			}
+		}
+	}
+	return result;
+}
+
+
+static float maskingSmithGgx(float cosine, float alpha_squared)
+{
+	const float cosine_squared = cosine * cosine;
+	return 2.0f * cosine / (cosine + std::sqrt(cosine_squared + alpha_squared * (1.0f - cosine_squared)));
+}
+
+
+asset::LoadedHdrImage buildSpecularBrdfLut()
+{
+	constexpr uint32_t kExtent = 128;
+	asset::LoadedHdrImage result = { kExtent, kExtent, std::vector<float>(kExtent * kExtent * 4) };
+	for (uint32_t row = 0; row < kExtent; ++row)
+	{
+		const float roughness = (row + 0.5f) / kExtent;
+		const float clamped_roughness = std::max(roughness, kMinPbrRoughness);
+		const float alpha = clamped_roughness * clamped_roughness;
+		const float alpha_squared = alpha * alpha;
+		const std::array<math::Vector3, kSpecularSamples> half_vectors = buildGgxHalfVectors(roughness);
+		for (uint32_t column = 0; column < kExtent; ++column)
+		{
+			const float n_dot_v = (column + 0.5f) / kExtent;
+			const math::Vector3 view(std::sqrt(1.0f - n_dot_v * n_dot_v), 0.0f, n_dot_v);
+			const float view_mask = maskingSmithGgx(n_dot_v, alpha_squared);
+			float scale = 0.0f;
+			float bias = 0.0f;
+			for (const math::Vector3& half_vector : half_vectors)
+			{
+				const float v_dot_h = std::clamp(math::dot(view, half_vector), 0.0f, 1.0f);
+				const float n_dot_l = std::clamp(2.0f * v_dot_h * half_vector.z - n_dot_v, 0.0f, 1.0f);
+				if (n_dot_l <= 0.0f)
+				{
+					continue;
+				}
+
+				const float visibility = view_mask * maskingSmithGgx(n_dot_l, alpha_squared) * v_dot_h /
+					(half_vector.z * n_dot_v);
+				const float grazing = 1.0f - v_dot_h;
+				const float grazing_squared = grazing * grazing;
+				const float fresnel = grazing_squared * grazing_squared * grazing;
+				scale += (1.0f - fresnel) * visibility;
+				bias += fresnel * visibility;
+			}
+			const size_t offset = (static_cast<size_t>(row) * kExtent + column) * 4;
+			result.pixels[offset] = scale / kSpecularSamples;
+			result.pixels[offset + 1] = bias / kSpecularSamples;
+			result.pixels[offset + 3] = 1.0f;
+		}
+	}
+	return result;
+}
+
 }  // namespace render

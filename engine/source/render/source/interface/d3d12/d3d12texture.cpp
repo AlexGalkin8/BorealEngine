@@ -2,6 +2,7 @@
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
 #include <cstring>
+#include <vector>
 
 #include <engine/core/utility/assert.h>
 
@@ -48,7 +49,7 @@ bool createDsvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 }
 
 
-bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, const D3D12_RESOURCE_DESC& resource_desc, DXGI_FORMAT format, D3D12OwnedDescriptor& out_descriptor)
+bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, const D3D12_RESOURCE_DESC& resource_desc, DXGI_FORMAT format, D3D12OwnedDescriptor& out_descriptor, bool cube = false)
 {
 	ASSERT_MSG_RETURN(resource != nullptr, false, "D3D12Texture: SRV resource is null");
 
@@ -57,9 +58,17 @@ bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
 	srv_desc.Format = format;
-	srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 	srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-	srv_desc.Texture2D.MipLevels = resource_desc.MipLevels;
+	if (cube)
+	{
+		srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+		srv_desc.TextureCube.MipLevels = resource_desc.MipLevels;
+	}
+	else
+	{
+		srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		srv_desc.Texture2D.MipLevels = resource_desc.MipLevels;
+	}
 	render_device.getD3D12Device()->CreateShaderResourceView(resource, &srv_desc, srv_allocation.cpu);
 
 	out_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), srv_allocation);
@@ -70,6 +79,9 @@ bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 
 std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_device, const ITexture::Desc& desc)
 {
+	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
+		!desc.render_target && !isDepthTextureFormat(desc.format)), "Invalid sampled cubemap descriptor");
+
 	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
 
 	D3D12_HEAP_PROPERTIES HeapProps;
@@ -83,7 +95,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	resource_desc.Alignment = 0;
 	resource_desc.Width = static_cast<UINT64>(desc.width);
 	resource_desc.Height = static_cast<UINT>(desc.height);
-	resource_desc.DepthOrArraySize = static_cast<UINT16>(desc.depth);
+	resource_desc.DepthOrArraySize = static_cast<UINT16>(desc.cube ? 6 : desc.depth);
 	resource_desc.MipLevels = static_cast<UINT16>(desc.mipCount);
 	resource_desc.Format = internal::translateTextureFormatToDxgiFormat(desc.format);
 	resource_desc.SampleDesc.Count = 1;
@@ -145,7 +157,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		{
 			ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.Get(), rtv_descriptor), "Failed to create RTV descriptor for texture");
 		}
-		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor), "Failed to create SRV descriptor for texture");
+		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube), "Failed to create SRV descriptor for texture");
 	}
 
 	auto texture = std::unique_ptr<D3D12Texture>(new D3D12Texture(
@@ -219,15 +231,23 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
 		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
 	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
-		!desc_.render_target && supported_format && desc_.depth == 1 && desc_.mipCount == 1,
-		"Upload requires a new single-mip RGBA8 or RGBA32_FLOAT texture");
+		!desc_.render_target && supported_format && desc_.depth == 1 && desc_.mipCount > 0,
+		"Upload requires a new RGBA8 or RGBA32_FLOAT texture");
 	ID3D12Device9* device = render_device_->getD3D12Device();
 	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();
-	D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
-	UINT64 row_size = 0;
+	const uint32_t subresource_count = static_cast<uint32_t>(texture_desc.DepthOrArraySize) * texture_desc.MipLevels;
+	std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresource_count);
+	std::vector<UINT> row_counts(subresource_count);
+	std::vector<UINT64> row_sizes(subresource_count);
 	UINT64 upload_size = 0;
-	device->GetCopyableFootprints(&texture_desc, 0, 1, 0, &footprint, nullptr, &row_size, &upload_size);
-	ASSERT_MSG_RETURN_VOID(row_size * desc_.height == size, "Invalid texture upload size");
+	device->GetCopyableFootprints(&texture_desc, 0, subresource_count, 0, footprints.data(),
+		row_counts.data(), row_sizes.data(), &upload_size);
+	UINT64 packed_size = 0;
+	for (uint32_t index = 0; index < subresource_count; ++index)
+	{
+		packed_size += row_sizes[index] * row_counts[index];
+	}
+	ASSERT_MSG_RETURN_VOID(packed_size == size, "Invalid texture upload size");
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_UPLOAD;
 	D3D12_RESOURCE_DESC buffer = {};
@@ -244,11 +264,16 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	void* mapped = nullptr;
 	D3D12_RANGE read_range{0, 0};
 	D3D12_ASSERT_RETURN_VOID(upload->Map(0, &read_range, &mapped));
-	for (uint32_t row = 0; row < desc_.height; ++row)
+	const uint8_t* source_pixels = static_cast<const uint8_t*>(data);
+	for (uint32_t index = 0; index < subresource_count; ++index)
 	{
-		std::memcpy(static_cast<uint8_t*>(mapped) + footprint.Offset +
-			static_cast<size_t>(row) * footprint.Footprint.RowPitch,
-			static_cast<const uint8_t*>(data) + row * row_size, static_cast<size_t>(row_size));
+		const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[index];
+		for (uint32_t row = 0; row < row_counts[index]; ++row)
+		{
+			std::memcpy(static_cast<uint8_t*>(mapped) + footprint.Offset +
+				static_cast<size_t>(row) * footprint.Footprint.RowPitch, source_pixels, static_cast<size_t>(row_sizes[index]));
+			source_pixels += row_sizes[index];
+		}
 	}
 	upload->Unmap(0, nullptr);
 	Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
@@ -259,17 +284,21 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	D3D12_TEXTURE_COPY_LOCATION source = {};
 	source.pResource = upload.Get();
 	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	source.PlacedFootprint = footprint;
 	D3D12_TEXTURE_COPY_LOCATION destination = {};
 	destination.pResource = resource_;
 	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+	for (uint32_t index = 0; index < subresource_count; ++index)
+	{
+		source.PlacedFootprint = footprints[index];
+		destination.SubresourceIndex = index;
+		commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+	}
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	barrier.Transition.pResource = resource_;
 	barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	commands->ResourceBarrier(1, &barrier);
 	D3D12_ASSERT_RETURN_VOID(commands->Close());
 	ID3D12CommandList* lists[] = {commands.Get()};

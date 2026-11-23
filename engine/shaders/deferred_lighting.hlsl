@@ -12,6 +12,8 @@ Texture2D<float4> gWorldNormal : register(t1);
 Texture2D<float> gDepth : register(t2);
 Texture2D<float2> gMaterial : register(t3);
 Texture2D<float4> gDiffuseIrradiance : register(t4);
+TextureCube<float4> gPrefilteredSpecular : register(t5);
+Texture2D<float4> gSpecularBrdfLut : register(t6);
 
 struct PointLight
 {
@@ -32,6 +34,7 @@ cbuffer Lighting : register(b0)
     float3 gCameraPosition;
     PointLight gPointLights[4];
     uint gHasDiffuseIrradiance;
+    uint gSpecularMipCount;
 }
 
 // Match render::ELightingModel.
@@ -86,6 +89,16 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         lighting = calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
+    }
+
+    const float n_dot_v = saturate(dot(unit_normal, view_dir));
+    if (lighting_model == kLightingPBR && gSpecularMipCount > 0 && n_dot_v > 0.0)
+    {
+        const float3 reflection_dir = reflect(-view_dir, unit_normal);
+        const float lod = material.r * (gSpecularMipCount - 1);
+        const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
+        const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
+        lighting += calculateSpecularIBL(filtered_radiance, integrated_brdf, albedo.rgb, material.g);
     }
 
     if (gHasDirectionalLight != 0)

@@ -85,6 +85,7 @@ private:
 	{
 		ITexture* radiance = nullptr;
 		ITexture* diffuse_irradiance = nullptr;
+		ITexture* specular_radiance = nullptr;
 	};
 
 	struct MaterialTextures
@@ -104,7 +105,7 @@ private:
 	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
-		const ITexture* diffuse_irradiance);
+		const EnvironmentTextures& environment);
 	void skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture);
 	void postprocessPass(ITexture& output_target);
 
@@ -126,6 +127,8 @@ private:
 	ITexture* gbuffer_material_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
+	ITexture* default_black_cube_ = nullptr;
+	ITexture* specular_brdf_lut_ = nullptr;
 
 	std::unordered_map<std::string, EnvironmentTextures> environment_textures_;
 	std::unordered_map<std::string, RenderMesh> render_meshes_;

@@ -13,4 +13,10 @@ float3 calculateDiffuseIBL(float3 irradiance_over_pi, float3 albedo, float metal
     return irradiance_over_pi * albedo * ((1.0 - kDielectricF0) * (1.0 - metallic));
 }
 
+float3 calculateSpecularIBL(float3 filtered_radiance, float2 integrated_brdf, float3 albedo, float metallic)
+{
+    const float3 f0 = lerp(kDielectricF0, albedo, metallic);
+    return filtered_radiance * (f0 * integrated_brdf.x + integrated_brdf.y);
+}
+
 #endif

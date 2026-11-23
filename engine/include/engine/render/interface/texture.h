@@ -21,6 +21,7 @@ public:
 		uint32_t mipCount = 1;
 		ETextureFormat format = ETextureFormat::kUnknown;
 		bool render_target = false;
+		bool cube = false;
 	};
 
 public:
@@ -31,7 +32,7 @@ public:
 
 	virtual ~ITexture();
 
-	// Initialize a new single-mip RGBA8 or RGBA32_FLOAT texture from tightly packed pixels.
+	// Upload tightly packed RGBA8 or RGBA32_FLOAT pixels in face-major order, with all mips per face.
 	virtual void uploadPixels(const void* data, uint32_t size) = 0;
 
 protected:
