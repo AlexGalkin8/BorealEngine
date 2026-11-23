@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="include">
@@ -38,6 +38,9 @@
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\texture.h">
       <Filter>include\interface</Filter>
+    </ClInclude>
+    <ClInclude Include="source\environmentlighting.hpp">
+      <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\deferredrenderer.hpp">
       <Filter>source</Filter>
@@ -119,6 +122,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\environmentlighting.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\deferredrenderer.cpp">
       <Filter>source</Filter>
     </ClCompile>

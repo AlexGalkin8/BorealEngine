@@ -99,6 +99,7 @@
     <ClInclude Include="..\..\include\engine\render\interface\texture.h" />
     <ClInclude Include="..\..\include\engine\render\renderer.h" />
     <ClInclude Include="source\deferredrenderer.hpp" />
+    <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
@@ -123,6 +124,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\deferredrenderer.cpp" />
+    <ClCompile Include="source\environmentlighting.cpp" />
     <ClCompile Include="source\imguibackend.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" />

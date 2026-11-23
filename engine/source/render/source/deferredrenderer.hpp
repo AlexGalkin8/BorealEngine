@@ -84,6 +84,7 @@ private:
 	struct EnvironmentTextures
 	{
 		ITexture* radiance = nullptr;
+		ITexture* diffuse_irradiance = nullptr;
 	};
 
 	struct MaterialTextures
@@ -102,7 +103,8 @@ private:
 	using StaticMeshBucket = std::vector<StaticMeshDraw>;
 	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture);
-	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture);
+	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
+		const ITexture* diffuse_irradiance);
 	void skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture);
 	void postprocessPass(ITexture& output_target);
 

@@ -4,12 +4,14 @@
 #include "fullscreen_triangle.hlsli"
 #include "space_transform.hlsli"
 #include "shader_constants.hlsli"
+#include "environment_sampling.hlsli"
 
 Texture2D<float4> gAlbedo : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
 
 Texture2D<float> gDepth : register(t2);
 Texture2D<float2> gMaterial : register(t3);
+Texture2D<float4> gDiffuseIrradiance : register(t4);
 
 struct PointLight
 {
@@ -29,6 +31,7 @@ cbuffer Lighting : register(b0)
     uint gPointLightCount;
     float3 gCameraPosition;
     PointLight gPointLights[4];
+    uint gHasDiffuseIrradiance;
 }
 
 // Match render::ELightingModel.
@@ -79,6 +82,12 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     const float2 material = lighting_model == kLightingPBR ? gMaterial.Load(pixel_position) : float2(0.0, 0.0);
 
     float3 lighting = 0.0;
+    if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && material.g < 1.0)
+    {
+        const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
+        lighting = calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
+    }
+
     if (gHasDirectionalLight != 0)
     {
         lighting = evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);

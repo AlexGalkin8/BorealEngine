@@ -1,4 +1,5 @@
 #include "deferredrenderer.hpp"
+#include "environmentlighting.hpp"
 #include "interface/gpuresourcemanager.h"
 #include "pipelinestatemanager.hpp"
 
@@ -51,9 +52,10 @@ struct LightingConstants
 	uint32_t point_light_count;
 	float camera_position[3];
 	PointLightConstants point_lights[scene::kMaxPointLights];
+	uint32_t has_diffuse_irradiance;
 };
 
-static_assert(sizeof(LightingConstants) == 60 * sizeof(uint32_t));
+static_assert(sizeof(LightingConstants) == 61 * sizeof(uint32_t));
 
 // Invert the rigid view transform and the camera's D3D perspective projection.
 static math::Matrix4x4 buildInverseViewProjection(const scene::Camera& camera, const math::Vector3& view_origin)
@@ -206,7 +208,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	const StaticMeshBucket bucket = buildStaticMeshBucket(scene, camera);
 	depthPrepass(bucket, depth_texture);
 	gBufferPass(bucket, depth_texture);
-	deferredLightingPass(scene, camera, depth_texture);
+	deferredLightingPass(scene, camera, depth_texture, environment.diffuse_irradiance);
 	if (environment.radiance)
 	{
 		skyPass(camera, depth_texture, *environment.radiance);
@@ -345,7 +347,7 @@ void DeferredRenderer::initPipelineStates()
 
 	GraphicsPipelineDesc lighting_desc = {};
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
-	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
+	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
 	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -404,7 +406,8 @@ void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& dep
 }
 
 
-void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture)
+void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
+	const ITexture* diffuse_irradiance)
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
@@ -421,6 +424,7 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 	}
 
 	constants.inverse_view_projection = buildInverseViewProjection(camera, camera.getPosition());
+	constants.has_diffuse_irradiance = diffuse_irradiance != nullptr;
 	const math::Vector3& camera_position = camera.getPosition();
 	constants.camera_position[0] = camera_position.x;
 	constants.camera_position[1] = camera_position.y;
@@ -453,7 +457,8 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 	setFullscreenViewport(command_list, lighting_target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(gbuffer_base_color_),
 		DescriptorResource::textureSRV(gbuffer_normal_), DescriptorResource::textureSRV(&depth_texture),
-		DescriptorResource::textureSRV(gbuffer_material_) });
+		DescriptorResource::textureSRV(gbuffer_material_),
+		DescriptorResource::textureSRV(diffuse_irradiance ? diffuse_irradiance : default_white_texture_) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -739,6 +744,7 @@ DeferredRenderer::EnvironmentTextures DeferredRenderer::getOrCreateEnvironmentTe
 
 	EnvironmentTextures& environment = entry->second;
 	environment.radiance = upload(image, "SkyEnvironment");
+	environment.diffuse_irradiance = upload(buildDiffuseIrradiance(image), "DiffuseIrradiance");
 	return environment;
 }
 
