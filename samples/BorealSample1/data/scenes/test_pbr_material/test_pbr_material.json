@@ -1,6 +1,7 @@
 {
   "name": "test_pbr_material",
   "scene_path": "test_pbr_material",
+  "environment": "scenes/test_pbr_material/environment/studio_sky.hdr",
   "models": [
     {
       "name": "gltf-test-pbr-material/source/gltfTest_PBRMaterial.glb",

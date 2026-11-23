@@ -216,17 +216,18 @@ D3D12Texture::~D3D12Texture()
 
 void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 {
+	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
+		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
 	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
-		!desc_.render_target && (desc_.format == ETextureFormat::kRGBA8_Unorm || desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb) &&
-		desc_.depth == 1 && desc_.mipCount == 1,
-		"Upload requires a new single-mip RGBA8 texture");
-	const uint64_t row_size = static_cast<uint64_t>(desc_.width) * 4;
-	ASSERT_MSG_RETURN_VOID(row_size * desc_.height == size, "Invalid texture upload size");
-	auto* device = render_device_->getD3D12Device();
-	const auto texture_desc = resource_->GetDesc();
+		!desc_.render_target && supported_format && desc_.depth == 1 && desc_.mipCount == 1,
+		"Upload requires a new single-mip RGBA8 or RGBA32_FLOAT texture");
+	ID3D12Device9* device = render_device_->getD3D12Device();
+	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();
 	D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+	UINT64 row_size = 0;
 	UINT64 upload_size = 0;
-	device->GetCopyableFootprints(&texture_desc, 0, 1, 0, &footprint, nullptr, nullptr, &upload_size);
+	device->GetCopyableFootprints(&texture_desc, 0, 1, 0, &footprint, nullptr, &row_size, &upload_size);
+	ASSERT_MSG_RETURN_VOID(row_size * desc_.height == size, "Invalid texture upload size");
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_UPLOAD;
 	D3D12_RESOURCE_DESC buffer = {};

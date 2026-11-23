@@ -52,6 +52,9 @@ public:
 
 	void setCamera(std::unique_ptr<Camera> camera);
 
+	const std::string& getEnvironmentPath() const { return environment_path_; }
+	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
+
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
 	const DirectionalLight& getDirectionalLight() const { return directional_light_; }
 
@@ -66,6 +69,7 @@ public:
 private:
 	const std::string name_;
 	std::unique_ptr<Camera> camera_;
+	std::string environment_path_;
 	DirectionalLight directional_light_;
 	std::vector<PointLight> point_lights_;
 	std::vector<std::shared_ptr<Actor>> actors_;

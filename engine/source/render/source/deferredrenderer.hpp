@@ -81,6 +81,11 @@ private:
 		asset::LoadedMeshData mesh_data;
 	};
 
+	struct EnvironmentTextures
+	{
+		ITexture* radiance = nullptr;
+	};
+
 	struct MaterialTextures
 	{
 		ITexture* base_color = nullptr;
@@ -98,16 +103,19 @@ private:
 	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture);
+	void skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture);
 	void postprocessPass(ITexture& output_target);
 
 	void drawStaticMeshes(ICommandList& command_list, const StaticMeshBucket& bucket, bool bind_material) const;
 	StaticMeshBucket buildStaticMeshBucket(const scene::Scene& scene, const scene::Camera& camera);
 	const RenderMesh* getOrCreateRenderMesh(const scene::MeshHandle& mesh);
+	EnvironmentTextures getOrCreateEnvironmentTextures(const std::string& path);
 
 private:
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* gbuffer_pipeline_state_ = nullptr;
 	IPipelineState* deferred_lighting_pipeline_state_ = nullptr;
+	IPipelineState* sky_pipeline_state_ = nullptr;
 	IPipelineState* postprocess_pipeline_state_ = nullptr;
 
 	ITexture* depth_texture_ = nullptr;
@@ -117,6 +125,7 @@ private:
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
 
+	std::unordered_map<std::string, EnvironmentTextures> environment_textures_;
 	std::unordered_map<std::string, RenderMesh> render_meshes_;
 	std::unordered_map<std::string, std::vector<PrimitiveCacheEntry>> file_primitives_cache_;
 	std::unordered_map<std::string, std::vector<asset::LoadedMaterialData>> file_materials_cache_;

@@ -526,6 +526,13 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	camera->setPerspective(math::radians(camera_fov_degrees), camera_aspect, camera_near, camera_far);
 	scene->setCamera(std::move(camera));
 
+	const std::string environment_path = extractStringValue(json_text, "environment");
+	if (!environment_path.empty())
+	{
+		const std::string data_root = data_root_path.empty() ? kDataDirectory : data_root_path;
+		scene->setEnvironmentPath(data_root + "/" + environment_path);
+	}
+
 	const std::string light_object = extractObjectValue(json_text, "directional_light");
 	if (!light_object.empty())
 	{

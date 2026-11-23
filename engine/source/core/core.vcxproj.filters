@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="include">
@@ -38,6 +38,9 @@
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h">
       <Filter>include\asset</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\asset\hdrimageloader.h">
+      <Filter>include\asset</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\enum.h">
       <Filter>include\utility</Filter>
     </ClInclude>
@@ -50,6 +53,9 @@
       <Filter>source\utility</Filter>
     </ClCompile>
     <ClCompile Include="source\gltfloader.cpp">
+      <Filter>source\asset</Filter>
+    </ClCompile>
+    <ClCompile Include="source\hdrimageloader.cpp">
       <Filter>source\asset</Filter>
     </ClCompile>
     <ClCompile Include="source\enum.cpp">

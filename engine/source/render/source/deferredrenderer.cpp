@@ -8,6 +8,7 @@
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/asset/gltfloader.h>
+#include <engine/core/asset/hdrimageloader.h>
 
 #include "interface/pipelinestate.hpp"
 #include "interface/renderdevice.h"
@@ -55,15 +56,14 @@ struct LightingConstants
 static_assert(sizeof(LightingConstants) == 60 * sizeof(uint32_t));
 
 // Invert the rigid view transform and the camera's D3D perspective projection.
-static math::Matrix4x4 buildInverseViewProjection(const scene::Camera& camera)
+static math::Matrix4x4 buildInverseViewProjection(const scene::Camera& camera, const math::Vector3& view_origin)
 {
 	const math::Matrix4x4& view = camera.getViewMatrix();
 	const math::Matrix4x4& projection = camera.getProjectionMatrix();
-	const math::Vector3& eye = camera.getPosition();
 	const math::Matrix4x4 inverse_view = {
-		view.m00, view.m10, view.m20, eye.x,
-		view.m01, view.m11, view.m21, eye.y,
-		view.m02, view.m12, view.m22, eye.z,
+		view.m00, view.m10, view.m20, view_origin.x,
+		view.m01, view.m11, view.m21, view_origin.y,
+		view.m02, view.m12, view.m22, view_origin.z,
 		0.0f, 0.0f, 0.0f, 1.0f
 	};
 	const math::Matrix4x4 inverse_projection = {
@@ -202,10 +202,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	ASSERT_MSG_RETURN_VOID(output_target.getWidth() == depth_texture.getWidth() && output_target.getHeight() == depth_texture.getHeight(),
 		"Depth and color targets must have the same dimensions");
 
+	const EnvironmentTextures environment = getOrCreateEnvironmentTextures(scene.getEnvironmentPath());
 	const StaticMeshBucket bucket = buildStaticMeshBucket(scene, camera);
 	depthPrepass(bucket, depth_texture);
 	gBufferPass(bucket, depth_texture);
 	deferredLightingPass(scene, camera, depth_texture);
+	if (environment.radiance)
+	{
+		skyPass(camera, depth_texture, *environment.radiance);
+	}
 	postprocessPass(output_target);
 	render_device_.executeCommandLists(ECommandListType::kDirect);
 }
@@ -347,6 +352,16 @@ void DeferredRenderer::initPipelineStates()
 	lighting_desc.output_merger_state.depth_stencil.depth_write = false;
 	deferred_lighting_pipeline_state_ = &pipeline_state_manager_.createPipelineState(lighting_desc);
 
+	GraphicsPipelineDesc sky_desc = {};
+	sky_desc.shader_state.shader_name = "sky";
+	sky_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
+	sky_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t));
+	sky_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	sky_desc.output_merger_state.depth_stencil.format = ETextureFormat::D32_Float;
+	sky_desc.output_merger_state.depth_stencil.depth_write = false;
+	sky_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
+	sky_pipeline_state_ = &pipeline_state_manager_.createPipelineState(sky_desc);
+
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
 	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
@@ -405,7 +420,7 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 		};
 	}
 
-	constants.inverse_view_projection = buildInverseViewProjection(camera);
+	constants.inverse_view_projection = buildInverseViewProjection(camera, camera.getPosition());
 	const math::Vector3& camera_position = camera.getPosition();
 	constants.camera_position[0] = camera_position.x;
 	constants.camera_position[1] = camera_position.y;
@@ -443,6 +458,23 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 	command_list.draw(3, 0);
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	render_device_.submitCommandList(command_list);
+}
+
+
+void DeferredRenderer::skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture)
+{
+	const math::Matrix4x4 inverse_view_projection = buildInverseViewProjection(camera, math::Vector3(0.0f, 0.0f, 0.0f));
+	ITexture& lighting_target = *scene_lighting_hdr_;
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Sky");
+	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.setRenderTarget(lighting_target, &depth_texture);
+	command_list.setPipelineState(*sky_pipeline_state_);
+	setFullscreenViewport(command_list, lighting_target);
+	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&environment_texture) });
+	command_list.setGraphicsRoot32BitConstants(1, sizeof(math::Matrix4x4) / sizeof(uint32_t), &inverse_view_projection);
+	command_list.draw(3, 0);
+	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(command_list);
 }
 
@@ -664,6 +696,50 @@ const DeferredRenderer::RenderMesh* DeferredRenderer::getOrCreateRenderMesh(cons
 	auto [inserted_it, inserted] = render_meshes_.emplace(mesh_cache_key, std::move(gpu_data));
 	ASSERT(inserted);
 	return &inserted_it->second;
+}
+
+DeferredRenderer::EnvironmentTextures DeferredRenderer::getOrCreateEnvironmentTextures(const std::string& path)
+{
+	if (path.empty())
+	{
+		return {};
+	}
+
+	const auto [entry, inserted] = environment_textures_.try_emplace(path);
+	if (!inserted)
+	{
+		return entry->second;
+	}
+
+	const asset::LoadedHdrImage image = asset::loadHdrImage(path);
+	if (image.pixels.empty())
+	{
+		LOG_WARNING("Sky", "Failed to load HDR environment '{}'.", path);
+		return {};
+	}
+
+	GpuResourceManager& resource_manager = render_device_.getResourceManager();
+	const auto upload = [&](const asset::LoadedHdrImage& source, const char* name) -> ITexture*
+	{
+		ITexture::Desc desc = {};
+		desc.width = source.width;
+		desc.height = source.height;
+		desc.format = ETextureFormat::kRGBA32_Float;
+		ITexture* texture = resource_manager.createTexture(desc);
+		if (!texture)
+		{
+			LOG_WARNING("Sky", "Failed to allocate {} for HDR environment '{}'.", name, path);
+			return nullptr;
+		}
+
+		SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);
+		texture->uploadPixels(source.pixels.data(), static_cast<uint32_t>(source.pixels.size() * sizeof(float)));
+		return texture;
+	};
+
+	EnvironmentTextures& environment = entry->second;
+	environment.radiance = upload(image, "SkyEnvironment");
+	return environment;
 }
 
 }  // namespace render

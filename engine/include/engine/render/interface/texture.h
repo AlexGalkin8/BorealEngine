@@ -31,7 +31,7 @@ public:
 
 	virtual ~ITexture();
 
-	// Initialize a new single-mip RGBA8 texture from tightly packed pixels.
+	// Initialize a new single-mip RGBA8 or RGBA32_FLOAT texture from tightly packed pixels.
 	virtual void uploadPixels(const void* data, uint32_t size) = 0;
 
 protected:
