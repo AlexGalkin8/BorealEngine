@@ -48,6 +48,7 @@ status is explicitly recorded elsewhere.
 |---|---|---|
 | P0 | Integrated demo and performance run | Needs M3–M5. Open an editor-authored scene after restart and capture the full pipeline. Record frame times against the target with fixed render size and known VSync state. |
 | P1 | Reproducibility and documentation | Reference image comparison with tolerance; camera/scene/quality snapshot; known limitations (028); milestone evidence (029, initiated in this roadmap); build/run README and dependency licenses before distribution. |
+| P1 | [Assertion diagnostics](020-assertion-diagnostics.md) | Report failing call sites and relevant values, including D3D12 descriptor allocator state. |
 | P1 | Platform diagnostics | Record adapter, driver and debug-layer state; report unsupported required capabilities clearly. Verify live objects where relevant and assess crash logs/minidumps before wider testing. |
 | P2 | Optimize measured bottlenecks | Counters before frustum culling, batching or upload memory work. Assess Release symbols, CI toolchain, build time and profiler integration when needed. |
 

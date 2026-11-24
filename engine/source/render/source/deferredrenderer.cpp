@@ -3,6 +3,7 @@
 #include "interface/gpuresourcemanager.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/math/projection.h>
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/actor.h>
@@ -59,13 +60,13 @@ struct LightingConstants
 
 static_assert(sizeof(LightingConstants) == 62 * sizeof(uint32_t));
 
-struct AmbientOcclusionConstants
+struct DepthProjectionConstants
 {
 	math::Matrix4x4 inverse_view_projection;
 	math::Matrix4x4 view_projection;
 };
 
-static_assert(sizeof(AmbientOcclusionConstants) == 32 * sizeof(uint32_t));
+static_assert(sizeof(DepthProjectionConstants) == 32 * sizeof(uint32_t));
 
 // Invert the rigid view transform and the camera's D3D perspective projection.
 static math::Matrix4x4 buildInverseViewProjection(const scene::Camera& camera, const math::Vector3& view_origin)
@@ -202,7 +203,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	std::unique_ptr<DeferredRenderer> deferred_renderer(new DeferredRenderer(render_device, render_settings));
 	deferred_renderer->initTextures();
 	ASSERT_MSG_RETURN_NULL(deferred_renderer->depth_texture_ && deferred_renderer->default_white_texture_ &&
-		deferred_renderer->default_black_cube_,
+		deferred_renderer->default_black_cube_ && deferred_renderer->shadow_map_,
 		"Failed to initialize renderer textures");
 	deferred_renderer->initPipelineStates();
 	return deferred_renderer;
@@ -216,11 +217,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		"Depth and color targets must have the same dimensions");
 
 	const EnvironmentTextures environment = getOrCreateEnvironmentTextures(scene.getEnvironmentPath());
-	const StaticMeshBucket bucket = buildStaticMeshBucket(scene, camera);
-	depthPrepass(bucket, depth_texture);
-	gBufferPass(bucket, depth_texture);
+	const StaticMeshBucket bucket = buildStaticMeshBucket(scene);
+	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
+	depthPrepass(bucket, depth_texture, view_projection);
+	gBufferPass(bucket, depth_texture, view_projection);
+	const bool has_shadow = directionalShadowPass(bucket, scene, camera, depth_texture);
 	ambientOcclusionPass(camera, depth_texture);
-	deferredLightingPass(scene, camera, depth_texture, environment);
+	deferredLightingPass(scene, camera, depth_texture, environment, has_shadow);
 	if (environment.radiance)
 	{
 		skyPass(camera, depth_texture, *environment.radiance);
@@ -281,6 +284,16 @@ void DeferredRenderer::initTextures()
 	white_texture->uploadPixels(kWhitePixel, sizeof(kWhitePixel));
 	default_white_texture_ = white_texture;
 
+	ITexture::Desc shadow_desc = {};
+	shadow_desc.width = 2048;
+	shadow_desc.height = shadow_desc.width;
+	shadow_desc.format = ETextureFormat::D32_Float;
+	shadow_map_ = resource_manager.createTexture(shadow_desc);
+	if (shadow_map_)
+	{
+		SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map_, "DirectionalShadowMap");
+	}
+
 	ITexture::Desc cube_desc = white_desc;
 	cube_desc.cube = true;
 	default_black_cube_ = resource_manager.createTexture(cube_desc);
@@ -296,11 +309,11 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 {
 	GpuResourceManager& resource_manager = render_device_.getResourceManager();
 
-	constexpr std::array<ETextureFormat, 6> formats = {
+	constexpr std::array<ETextureFormat, 7> formats = {
 		ETextureFormat::D32_Float, kGBufferBaseColorFormat, kGBufferNormalFormat, kGBufferMaterialFormat, kSceneLightingFormat,
-		kAmbientOcclusionFormat };
+		kAmbientOcclusionFormat, kAmbientOcclusionFormat };
 	const std::array<ITexture**, formats.size()> targets = {
-		&depth_texture_, &gbuffer_base_color_, &gbuffer_normal_, &gbuffer_material_, &scene_lighting_hdr_, &ambient_occlusion_ };
+		&depth_texture_, &gbuffer_base_color_, &gbuffer_normal_, &gbuffer_material_, &scene_lighting_hdr_, &ambient_occlusion_, &shadow_visibility_ };
 	std::array<ITexture*, formats.size()> replacements = {};
 	ITexture::Desc desc = {};
 	desc.width = width;
@@ -326,6 +339,7 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[3], "GBufferMaterial");
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[4], "SceneLightingHDR");
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[5], "AmbientOcclusion");
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[6], "DirectionalShadowVisibility");
 	for (size_t index = 0; index < targets.size(); ++index)
 	{
 		ITexture*& target = *targets[index];
@@ -371,15 +385,20 @@ void DeferredRenderer::initPipelineStates()
 	GraphicsPipelineDesc ao_desc = {};
 	ao_desc.shader_state.shader_name = "ssao";
 	ao_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 2 } });
-	ao_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t));
+	ao_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(DepthProjectionConstants) / sizeof(uint32_t));
 	ao_desc.output_merger_state.addRenderTarget(kAmbientOcclusionFormat);
 	ao_desc.output_merger_state.depth_stencil.depth_enable = false;
 	ao_desc.output_merger_state.depth_stencil.depth_write = false;
 	ambient_occlusion_pipeline_state_ = &pipeline_state_manager_.createPipelineState(ao_desc);
 
+	GraphicsPipelineDesc shadow_resolve_desc = ao_desc;
+	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
+	shadow_resolve_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
+	shadow_resolve_pipeline_state_ = &pipeline_state_manager_.createPipelineState(shadow_resolve_desc);
+
 	GraphicsPipelineDesc lighting_desc = {};
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
-	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
+	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
 	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -398,7 +417,7 @@ void DeferredRenderer::initPipelineStates()
 
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
+	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 6 } });
 	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 2);
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -407,19 +426,19 @@ void DeferredRenderer::initPipelineStates()
 }
 
 
-void DeferredRenderer::depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture)
+void DeferredRenderer::depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture, const math::Matrix4x4& view_projection)
 {
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DepthPrepass");
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
 	command_list.setPipelineState(*depth_prepass_pipeline_state_);
-	drawStaticMeshes(command_list, bucket, false);
+	drawStaticMeshes(command_list, bucket, view_projection, false, depth_texture);
 
 	render_device_.submitCommandList(command_list);
 }
 
 
-void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture)
+void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture, const math::Matrix4x4& view_projection)
 {
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "GBufferPass");
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
@@ -430,7 +449,7 @@ void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& dep
 	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.setPipelineState(*gbuffer_pipeline_state_);
-	drawStaticMeshes(command_list, bucket, true);
+	drawStaticMeshes(command_list, bucket, view_projection, true, depth_texture);
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -438,9 +457,64 @@ void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& dep
 }
 
 
+bool DeferredRenderer::directionalShadowPass(const StaticMeshBucket& bucket, const scene::Scene& scene,
+	const scene::Camera& camera, ITexture& depth_texture)
+{
+	const scene::DirectionalLight& light = scene.getDirectionalLight();
+	const bool has_shadow = light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f;
+	if (!has_shadow && render_settings_.debug_view != EDebugRenderView::kShadowMap)
+	{
+		return false;
+	}
+
+	ITexture& shadow_map = *shadow_map_;
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "DirectionalShadow");
+	commands.setDepthStencil(shadow_map);
+	commands.clearDepthStencil(shadow_map);
+	if (has_shadow)
+	{
+		constexpr float kShadowWidth = 16.0f;
+		constexpr float kLightDistance = 16.0f;
+		const math::Vector3 direction = light.direction_to_light.normalize();
+		const math::Vector3 up = std::abs(direction.y) < 0.99f
+			? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(0.0f, 0.0f, 1.0f);
+		const math::Vector3 center(0.0f, 0.0f, 0.0f);
+		const math::Matrix4x4 view_projection = math::orthographicLH(kShadowWidth, kShadowWidth, 0.0f, 2.0f * kLightDistance) *
+			math::lookAtLH(center + direction * kLightDistance, center, up);
+		commands.setPipelineState(*depth_prepass_pipeline_state_);
+		drawStaticMeshes(commands, bucket, view_projection, false, shadow_map);
+		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+
+		ITexture& visibility = *shadow_visibility_;
+		const DepthProjectionConstants constants = { buildInverseViewProjection(camera, camera.getPosition()), view_projection };
+		commands.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.transitionTexture(visibility, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.setRenderTarget(visibility);
+		commands.setPipelineState(*shadow_resolve_pipeline_state_);
+		setFullscreenViewport(commands, visibility);
+		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth_texture), DescriptorResource::textureSRV(&shadow_map),
+			DescriptorResource::textureSRV(gbuffer_normal_) });
+		commands.setGraphicsRoot32BitConstants(1, sizeof(DepthProjectionConstants) / sizeof(uint32_t), &constants);
+		commands.draw(3, 0);
+		commands.transitionTexture(visibility, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		commands.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	}
+	else
+	{
+		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+	}
+	if (render_settings_.debug_view != EDebugRenderView::kShadowMap)
+	{
+		commands.transitionTexture(shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	}
+	render_device_.submitCommandList(commands);
+	return has_shadow;
+}
+
+
 void DeferredRenderer::ambientOcclusionPass(const scene::Camera& camera, ITexture& depth_texture)
 {
-	const AmbientOcclusionConstants constants = {
+	const DepthProjectionConstants constants = {
 		buildInverseViewProjection(camera, camera.getPosition()), camera.getViewProjectionMatrix()
 	};
 	ITexture& target = *ambient_occlusion_;
@@ -452,7 +526,7 @@ void DeferredRenderer::ambientOcclusionPass(const scene::Camera& camera, ITextur
 	setFullscreenViewport(command_list, target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth_texture),
 		DescriptorResource::textureSRV(gbuffer_normal_) });
-	command_list.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+	command_list.setGraphicsRoot32BitConstants(1, sizeof(DepthProjectionConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
@@ -461,7 +535,7 @@ void DeferredRenderer::ambientOcclusionPass(const scene::Camera& camera, ITextur
 
 
 void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
-	const EnvironmentTextures& environment)
+	const EnvironmentTextures& environment, bool has_shadow)
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
@@ -519,7 +593,8 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 		DescriptorResource::textureSRV(environment.diffuse_irradiance ? environment.diffuse_irradiance : default_white_texture_),
 		DescriptorResource::textureSRV(environment.specular_radiance ? environment.specular_radiance : default_black_cube_),
 		DescriptorResource::textureSRV(specular_brdf_lut_ ? specular_brdf_lut_ : default_white_texture_),
-		DescriptorResource::textureSRV(ambient_occlusion_) });
+		DescriptorResource::textureSRV(ambient_occlusion_),
+		DescriptorResource::textureSRV(has_shadow ? shadow_visibility_ : default_white_texture_) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -561,23 +636,28 @@ void DeferredRenderer::postprocessPass(ITexture& output_target)
 	setFullscreenViewport(command_list, output_target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(scene_lighting_hdr_),
 		DescriptorResource::textureSRV(gbuffer_base_color_), DescriptorResource::textureSRV(gbuffer_normal_),
-		DescriptorResource::textureSRV(gbuffer_material_), DescriptorResource::textureSRV(ambient_occlusion_) });
+		DescriptorResource::textureSRV(gbuffer_material_), DescriptorResource::textureSRV(ambient_occlusion_),
+		DescriptorResource::textureSRV(render_settings_.debug_view == EDebugRenderView::kShadowMap ? shadow_map_ : default_white_texture_) });
 	command_list.setGraphicsRoot32BitConstants(1, 2, &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(output_target, EResourceState::kRenderTarget, EResourceState::kPresent);
+	if (render_settings_.debug_view == EDebugRenderView::kShadowMap)
+	{
+		command_list.transitionTexture(*shadow_map_, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	}
 	render_device_.submitCommandList(command_list);
 }
 
 
-void DeferredRenderer::drawStaticMeshes(ICommandList& command_list, const StaticMeshBucket& bucket, bool bind_material) const
+void DeferredRenderer::drawStaticMeshes(ICommandList& command_list, const StaticMeshBucket& bucket,
+	const math::Matrix4x4& view_projection, bool bind_material, const ITexture& target) const
 {
-	command_list.setViewport(0.0f, 0.0f, static_cast<float>(render_settings_.render_width), static_cast<float>(render_settings_.render_height));
-	command_list.setScissorRect(0, 0, static_cast<int32_t>(render_settings_.render_width), static_cast<int32_t>(render_settings_.render_height));
-	command_list.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
+	setFullscreenViewport(command_list, target);
 
 	for (const StaticMeshDraw& draw : bucket)
 	{
-		command_list.setGraphicsRoot32BitConstants(0, 32, &draw.constants);
+		const CameraObjectConstants constants = { draw.world, view_projection };
+		command_list.setGraphicsRoot32BitConstants(0, 32, &constants);
 		if (bind_material)
 		{
 			command_list.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
@@ -592,12 +672,11 @@ void DeferredRenderer::drawStaticMeshes(ICommandList& command_list, const Static
 }
 
 
-DeferredRenderer::StaticMeshBucket DeferredRenderer::buildStaticMeshBucket(const scene::Scene& scene, const scene::Camera& camera)
+DeferredRenderer::StaticMeshBucket DeferredRenderer::buildStaticMeshBucket(const scene::Scene& scene)
 {
 	StaticMeshBucket bucket;
 	const std::vector<std::shared_ptr<scene::StaticMeshActor>>& static_mesh_actors = scene.getStaticMeshActors();
 	bucket.reserve(static_mesh_actors.size());
-	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	for (const std::shared_ptr<scene::StaticMeshActor>& static_mesh_actor : static_mesh_actors)
 	{
@@ -613,8 +692,7 @@ DeferredRenderer::StaticMeshBucket DeferredRenderer::buildStaticMeshBucket(const
 			if (mesh)
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, bucket, "Base color texture is not initialized");
-				const CameraObjectConstants constants = { actor_world * slot.local_transform, view_projection };
-				bucket.push_back({ *mesh, constants });
+				bucket.push_back({ *mesh, actor_world * slot.local_transform });
 			}
 		}
 	}

@@ -15,6 +15,7 @@ Texture2D<float4> gDiffuseIrradiance : register(t4);
 TextureCube<float4> gPrefilteredSpecular : register(t5);
 Texture2D<float4> gSpecularBrdfLut : register(t6);
 Texture2D<float> gAmbientOcclusion : register(t7);
+Texture2D<float> gShadowVisibility : register(t8);
 
 struct PointLight
 {
@@ -105,7 +106,8 @@ float4 shadeDeferred(float4 position, uint lighting_model)
 
     if (gHasDirectionalLight != 0)
     {
-        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
+        lighting += gShadowVisibility.Load(pixel_position) *
+            evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
     }
 
     for (uint index = 0; index < gPointLightCount; ++index)

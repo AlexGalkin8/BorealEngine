@@ -36,6 +36,7 @@ enum class EDebugRenderView : uint32_t
 	kRoughness = 4,
 	kMetallic = 5,
 	kAmbientOcclusion = 6,
+	kShadowMap = 7,
 };
 
 enum class ELightingModel : uint32_t

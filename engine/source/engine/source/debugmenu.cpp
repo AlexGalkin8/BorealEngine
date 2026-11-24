@@ -137,6 +137,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 					{ "Roughness", EDebugRenderView::kRoughness },
 					{ "Metallic", EDebugRenderView::kMetallic },
 					{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
+					{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
 				};
 				for (const View& view : kViews)
 				{

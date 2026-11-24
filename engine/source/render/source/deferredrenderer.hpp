@@ -70,7 +70,7 @@ private:
 	struct StaticMeshDraw
 	{
 		const RenderMesh& mesh;
-		CameraObjectConstants constants;
+		math::Matrix4x4 world;
 	};
 
 	struct PrimitiveCacheEntry
@@ -102,22 +102,24 @@ private:
 	void initPipelineStates();
 
 	using StaticMeshBucket = std::vector<StaticMeshDraw>;
-	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture);
-	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture);
+	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture, const math::Matrix4x4& view_projection);
+	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture, const math::Matrix4x4& view_projection);
+	bool directionalShadowPass(const StaticMeshBucket& bucket, const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture);
 	void ambientOcclusionPass(const scene::Camera& camera, ITexture& depth_texture);
 	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
-		const EnvironmentTextures& environment);
+		const EnvironmentTextures& environment, bool has_shadow);
 	void skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture);
 	void postprocessPass(ITexture& output_target);
 
-	void drawStaticMeshes(ICommandList& command_list, const StaticMeshBucket& bucket, bool bind_material) const;
-	StaticMeshBucket buildStaticMeshBucket(const scene::Scene& scene, const scene::Camera& camera);
+	void drawStaticMeshes(ICommandList& command_list, const StaticMeshBucket& bucket, const math::Matrix4x4& view_projection, bool bind_material, const ITexture& target) const;
+	StaticMeshBucket buildStaticMeshBucket(const scene::Scene& scene);
 	const RenderMesh* getOrCreateRenderMesh(const scene::MeshHandle& mesh);
 	EnvironmentTextures getOrCreateEnvironmentTextures(const std::string& path);
 
 private:
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* gbuffer_pipeline_state_ = nullptr;
+	IPipelineState* shadow_resolve_pipeline_state_ = nullptr;
 	IPipelineState* ambient_occlusion_pipeline_state_ = nullptr;
 	IPipelineState* deferred_lighting_pipeline_state_ = nullptr;
 	IPipelineState* sky_pipeline_state_ = nullptr;
@@ -127,6 +129,8 @@ private:
 	ITexture* gbuffer_base_color_ = nullptr;
 	ITexture* gbuffer_normal_ = nullptr;
 	ITexture* gbuffer_material_ = nullptr;
+	ITexture* shadow_map_ = nullptr;
+	ITexture* shadow_visibility_ = nullptr;
 	ITexture* ambient_occlusion_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;

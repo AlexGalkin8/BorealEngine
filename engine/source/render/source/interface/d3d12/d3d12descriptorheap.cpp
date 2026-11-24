@@ -116,7 +116,8 @@ D3D12DescriptorHeap::Allocation D3D12DescriptorHeap::allocate()
 	}
 	else
 	{
-		ASSERT_MSG_RETURN(last_descriptor_idx_ < heap_capacity_, Allocation{}, "D3D12DescriptorHeap: pool heap is out of descriptors");
+		ASSERT_MSG_RETURN(last_descriptor_idx_ < heap_capacity_, Allocation{}, "D3D12DescriptorHeap: pool heap is out of descriptors (type=%u, capacity=%u)",
+			static_cast<uint32_t>(heap_->GetDesc().Type), heap_capacity_);
 		descriptor_index = last_descriptor_idx_++;
 	}
 

@@ -6,6 +6,7 @@ Texture2D<float4> gAlbedo : register(t1);
 Texture2D<float4> gWorldNormal : register(t2);
 Texture2D<float2> gMaterial : register(t3);
 Texture2D<float> gAmbientOcclusion : register(t4);
+Texture2D<float> gShadowMap : register(t5);
 
 cbuffer Postprocess : register(b0)
 {
@@ -44,6 +45,16 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     {
         const float visibility = gAmbientOcclusion.Load(coordinates);
         return float4(visibility.xxx, 1.0);
+    }
+
+    if (gDebugView == 7)
+    {
+        uint width, height, shadow_width, shadow_height;
+        gSceneLighting.GetDimensions(width, height);
+        gShadowMap.GetDimensions(shadow_width, shadow_height);
+        const float2 uv = position.xy / float2(width, height);
+        const float depth = gShadowMap.Load(int3(int2(uv * float2(shadow_width, shadow_height)), 0));
+        return float4(depth.xxx, 1.0);
     }
 
     const float3 hdr = max(gSceneLighting.Load(coordinates).rgb, 0.0);

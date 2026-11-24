@@ -1,0 +1,45 @@
+{
+  "name": "directional_shadows",
+  "scene_path": "directional_shadows",
+  "models": [
+    {
+      "name": "shadow_test.glb",
+      "node_transforms": "gltf"
+    }
+  ],
+  "directional_light": {
+    "direction_to_light": [
+      -0.65,
+      0.65,
+      -0.4
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "intensity": 2.4
+  },
+  "camera": {
+    "type": "fps",
+    "eye": [
+      3.6,
+      3.8,
+      -5.5
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "fov_degrees": 51,
+    "aspect": 1.7777778,
+    "near": 0.1,
+    "far": 100
+  }
+}

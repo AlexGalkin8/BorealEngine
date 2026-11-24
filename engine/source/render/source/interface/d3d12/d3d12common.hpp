@@ -21,6 +21,7 @@
 
 namespace render {
 
+inline constexpr uint32_t kD3D12DSVDescriptorCount = 16;
 inline constexpr uint32_t kD3D12RTVDescriptorCount = 1024;
 inline constexpr uint32_t kD3D12SRVDescriptorCount = 2048;
 
