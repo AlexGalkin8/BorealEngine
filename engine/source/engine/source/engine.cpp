@@ -5,6 +5,7 @@
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/profiler.h>
 
 #include <engine/platform/window.h>
 #include <engine/platform/input.h>
@@ -232,6 +233,7 @@ bool Engine::isPaused() const
 
 void Engine::frame()
 {
+	PROFILE_CPU_FUNCTION();
 	double dt = time_.tick(0.0, 0.1);
 	if (time_.isPaused())
 	{
@@ -273,7 +275,10 @@ void Engine::frame()
 
 	render::ITexture& back_buffer = swap_chain_->getCurrentBackBuffer();
 	render_device_->beginFrameCapture();
-	renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
+	{
+		PROFILE_CPU("Render frame");
+		renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
+	}
 	imgui_backend_->draw(back_buffer);
 	swap_chain_->present();
 	render_device_->endFrameCapture();

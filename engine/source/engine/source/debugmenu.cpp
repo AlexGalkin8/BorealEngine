@@ -1,5 +1,6 @@
 #include "debugmenu.h"
 
+#include <engine/core/utility/profiler.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/scene.h>
@@ -217,6 +218,23 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 			ImGui::Text("Frame rate: %.1f FPS", io.Framerate);
 			ImGui::Separator();
 			ImGui::Text("Back buffer: %u x %u", render_settings.render_width, render_settings.render_height);
+#ifdef _DEBUG
+			const core::Profiler::Snapshot timings = core::Profiler::getSnapshot();
+			if (ImGui::CollapsingHeader("CPU timings"))
+			{
+				for (const std::pair<const std::string, double>& sample : timings.cpu)
+				{
+					ImGui::Text("%s: %.3f ms", sample.first.c_str(), sample.second);
+				}
+			}
+			if (ImGui::CollapsingHeader("GPU timings (last completed)"))
+			{
+				for (const std::pair<const std::string, double>& sample : timings.gpu)
+				{
+					ImGui::Text("%s: %.3f ms", sample.first.c_str(), sample.second);
+				}
+			}
+#endif
 		}
 		ImGui::End();
 	}

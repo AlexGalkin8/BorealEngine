@@ -14,6 +14,9 @@ D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
 		{
 			D3D12CommandList& command_list = executing_command_lists_.front().get();
 			executing_command_lists_.pop();
+#ifdef _DEBUG
+			command_list.collectGpuTiming();
+#endif
 			command_list.setName(name);
 			return command_list;
 		}

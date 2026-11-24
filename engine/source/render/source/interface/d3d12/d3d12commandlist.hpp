@@ -15,6 +15,8 @@ struct ID3D12CommandAllocator;
 struct ID3D12GraphicsCommandList;
 struct ID3D12CommandQueue;
 struct ID3D12RootSignature;
+struct ID3D12QueryHeap;
+struct ID3D12Resource;
 
 namespace render {
 class IRenderDevice;
@@ -94,6 +96,11 @@ private:
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
 
+#ifdef _DEBUG
+	void initGpuTimestamps();
+	void collectGpuTiming();
+#endif
+
 	void setGpuDebugName() override;
 
 private:
@@ -104,6 +111,13 @@ private:
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;
 	bool descriptor_exhaustion_logged_ = false;
+
+#ifdef _DEBUG
+	ID3D12QueryHeap* timestamp_heap_ = nullptr;
+	ID3D12Resource* timestamp_readback_ = nullptr;
+	uint64_t timestamp_frequency_ = 0;
+	bool has_timestamp_result_ = false;
+#endif
 };
 
 }  // namespace render

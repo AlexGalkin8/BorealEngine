@@ -11,6 +11,7 @@
 #include "interface/swapchain.h"
 
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/profiler.h>
 
 
 namespace render {
@@ -62,7 +63,14 @@ std::unique_ptr<D3D12CommandList> D3D12CommandList::create(IRenderDevice& render
 	// Command list starts in recording state, close it immediately
 	D3D12_ASSERT_RETURN_NULL(command_list->Close());
 
-	return std::unique_ptr<D3D12CommandList>(new D3D12CommandList(render_device, type, command_list.Detach(), command_allocator.Detach()));
+	std::unique_ptr<D3D12CommandList> result(new D3D12CommandList(render_device, type, command_list.Detach(), command_allocator.Detach()));
+#ifdef _DEBUG
+	if (type == ECommandListType::kDirect)
+	{
+		result->initGpuTimestamps();
+	}
+#endif
+	return result;
 }
 
 
@@ -87,6 +95,19 @@ void D3D12CommandList::beginRecording()
 		command_list_->SetDescriptorHeaps(_countof(descriptor_heaps), descriptor_heaps);
 	}
 
+	const std::string& name = getName();
+	if (!name.empty())
+	{
+		// RenderDoc expects a null-terminated ANSI string for metadata value 1.
+		constexpr uint32_t kAnsiEventMetadata = 1;
+		command_list_->BeginEvent(kAnsiEventMetadata, name.c_str(), static_cast<uint32_t>(name.size() + 1));
+	}
+#ifdef _DEBUG
+	if (timestamp_heap_ && !name.empty())
+	{
+		command_list_->EndQuery(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+	}
+#endif
 	is_recording_ = true;
 }
 
@@ -94,6 +115,18 @@ void D3D12CommandList::beginRecording()
 void D3D12CommandList::endRecording()
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "CommandList: end() called without begin()");
+#ifdef _DEBUG
+	if (timestamp_heap_ && !getName().empty())
+	{
+		command_list_->EndQuery(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+		command_list_->ResolveQueryData(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, timestamp_readback_, 0);
+		has_timestamp_result_ = true;
+	}
+#endif
+	if (!getName().empty())
+	{
+		command_list_->EndEvent();
+	}
 	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
 	is_recording_ = false;
 }
@@ -398,6 +431,10 @@ void D3D12CommandList::drawIndexedInstanced(uint32_t index_count_per_instance, u
 
 D3D12CommandList::~D3D12CommandList()
 {
+#ifdef _DEBUG
+	D3D12_SAFE_RELEASE(timestamp_readback_);
+	D3D12_SAFE_RELEASE(timestamp_heap_);
+#endif
 	D3D12_SAFE_RELEASE(command_list_);
 	D3D12_SAFE_RELEASE(command_allocator_);
 }
@@ -428,6 +465,63 @@ void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 	getRenderDevice().getCbvSrvUavDescriptorHeap()->retire(descriptor_tables_, type_, fence_value);
 	descriptor_tables_.clear();
 }
+
+
+#ifdef _DEBUG
+void D3D12CommandList::initGpuTimestamps()
+{
+	D3D12RenderDevice& device = getRenderDevice();
+	D3D12_ASSERT_RETURN_VOID(device.getDirectCommandQueue()->GetTimestampFrequency(&timestamp_frequency_));
+	ASSERT_MSG_RETURN_VOID(timestamp_frequency_ > 0, "Direct queue returned zero timestamp frequency");
+
+	D3D12_QUERY_HEAP_DESC query_desc = {};
+	query_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+	query_desc.Count = 2;
+	Microsoft::WRL::ComPtr<ID3D12QueryHeap> query_heap;
+	D3D12_ASSERT_RETURN_VOID(device.getD3D12Device()->CreateQueryHeap(&query_desc, IID_PPV_ARGS(&query_heap)));
+
+	D3D12_HEAP_PROPERTIES heap_desc = {};
+	heap_desc.Type = D3D12_HEAP_TYPE_READBACK;
+	heap_desc.CreationNodeMask = 1;
+	heap_desc.VisibleNodeMask = 1;
+
+	D3D12_RESOURCE_DESC readback_desc = {};
+	readback_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	readback_desc.Width = 2 * sizeof(uint64_t);
+	readback_desc.Height = 1;
+	readback_desc.DepthOrArraySize = 1;
+	readback_desc.MipLevels = 1;
+	readback_desc.SampleDesc.Count = 1;
+	readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+	D3D12_ASSERT_RETURN_VOID(device.getD3D12Device()->CreateCommittedResource(&heap_desc, D3D12_HEAP_FLAG_NONE,
+		&readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+
+	timestamp_readback_ = readback.Detach();
+	timestamp_heap_ = query_heap.Detach();
+}
+
+
+void D3D12CommandList::collectGpuTiming()
+{
+	if (!has_timestamp_result_)
+	{
+		return;
+	}
+	has_timestamp_result_ = false;
+
+	void* data = nullptr;
+	const D3D12_RANGE read_range = { 0, 2 * sizeof(uint64_t) };
+	D3D12_ASSERT_RETURN_VOID(timestamp_readback_->Map(0, &read_range, &data));
+	const uint64_t* timestamps = static_cast<const uint64_t*>(data);
+	const uint64_t begin = timestamps[0];
+	const uint64_t end = timestamps[1];
+	const D3D12_RANGE written_range = { 0, 0 };
+	timestamp_readback_->Unmap(0, &written_range);
+	ASSERT_MSG_RETURN_VOID(end >= begin, "GPU end timestamp precedes begin timestamp");
+	core::Profiler::recordGpu(getName(), 1000.0 * static_cast<double>(end - begin) / timestamp_frequency_);
+}
+#endif
 
 
 void D3D12CommandList::setGpuDebugName()
