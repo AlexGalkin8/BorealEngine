@@ -97,13 +97,22 @@ void Camera::setNearFar(float zNear, float zFar)
 }
 
 
+void Camera::rotate(float yawDegrees, float pitchDegrees)
+{
+	constexpr float kMaxPitch = math::constants::kHalfPi - 0.001f;
+
+	yaw_   += math::radians(yawDegrees);
+	pitch_ -= math::radians(pitchDegrees);
+	pitch_  = math::clamp(pitch_, -kMaxPitch, kMaxPitch);
+
+	rebuildFromAngles();
+}
+
+
 void Camera::move(float forward, float right, float up)
 {
 	// Forward along the actual view direction (free camera, not grounded)
-	const math::Vector3 fwd_dir = math::normalize(math::Vector3(
-		std::cos(pitch_) * std::sin(yaw_),
-		std::sin(pitch_),
-		std::cos(pitch_) * std::cos(yaw_)));
+	const math::Vector3 fwd_dir = math::normalize(math::Vector3(std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_), std::cos(pitch_) * std::cos(yaw_)));
 	const math::Vector3 right_dir = math::normalize(math::Vector3(std::cos(yaw_), 0.0f, -std::sin(yaw_)));
 	const math::Vector3 world_up(0.0f, 1.0f, 0.0f);
 
@@ -114,24 +123,33 @@ void Camera::move(float forward, float right, float up)
 }
 
 
+// Invert the rigid view transform and the camera's D3D perspective projection.
+math::Matrix4x4 Camera::buildInverseViewProjection(const math::Vector3& view_origin) const
+{
+	const math::Matrix4x4& view = getViewMatrix();
+	const math::Matrix4x4& projection = getProjectionMatrix();
+	const math::Matrix4x4 inverse_view = {
+		view.m00, view.m10, view.m20, view_origin.x,
+		view.m01, view.m11, view.m21, view_origin.y,
+		view.m02, view.m12, view.m22, view_origin.z,
+		0.0f, 0.0f, 0.0f, 1.0f
+	};
+	const math::Matrix4x4 inverse_projection = {
+		1.0f / projection.m00, 0.0f, 0.0f, 0.0f,
+		0.0f, 1.0f / projection.m11, 0.0f, 0.0f,
+		0.0f, 0.0f, 0.0f, 1.0f,
+		0.0f, 0.0f, 1.0f / projection.m23, -projection.m22 / projection.m23
+	};
+	return inverse_view * inverse_projection;
+}
+
+
 void Camera::rebuild()
 {
 	view_ = math::lookAtLH(eye_, target_, up_);
 	projection_ = math::perspectiveFovLH(fovYRadians_, aspect_, zNear_, zFar_);
 	viewProjection_ = projection_ * view_;
 	frustum_ = math::Frustum::fromViewProjection(viewProjection_);
-}
-
-
-void Camera::rotate(float yawDegrees, float pitchDegrees)
-{
-	constexpr float kMaxPitch = math::constants::kHalfPi - 0.001f;
-
-	yaw_   += math::radians(yawDegrees);
-	pitch_ -= math::radians(pitchDegrees);
-	pitch_  = math::clamp(pitch_, -kMaxPitch, kMaxPitch);
-
-	rebuildFromAngles();
 }
 
 

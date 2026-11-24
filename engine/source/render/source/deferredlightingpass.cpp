@@ -1,0 +1,142 @@
+#include "deferredlightingpass.hpp"
+
+#include "deferredrenderformats.hpp"
+
+#include "interface/commandlist.h"
+#include "interface/renderdevice.h"
+#include "interface/texture.h"
+#include "pipelinestatemanager.hpp"
+
+#include <engine/render/renderer.h>
+#include <engine/scene/camera.h>
+#include <engine/scene/scene.h>
+
+#include <algorithm>
+
+
+namespace render {
+
+namespace {
+
+struct DirectionalLightConstants
+{
+	float direction_to_light[3];
+	ELightingModel lighting_model;
+	float light_gain[3];
+	uint32_t has_directional_light;
+};
+
+struct PointLightConstants
+{
+	float position[3];
+	float radius;
+	float light_gain[3];
+	float padding;
+};
+
+struct LightingConstants
+{
+	DirectionalLightConstants directional;
+	math::Matrix4x4 inverse_view_projection;
+	uint32_t point_light_count;
+	float camera_position[3];
+	PointLightConstants point_lights[scene::kMaxPointLights];
+	uint32_t has_diffuse_irradiance;
+	uint32_t specular_mip_count;
+};
+
+static_assert(sizeof(LightingConstants) == 62 * sizeof(uint32_t));
+
+}  // namespace
+
+
+std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+{
+	GraphicsPipelineDesc lighting_desc = {};
+	lighting_desc.shader_state.shader_name = "deferred_lighting";
+	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
+	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
+	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
+	lighting_desc.output_merger_state.depth_stencil.depth_write = false;
+	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+
+	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, pipeline_state));
+}
+
+
+void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
+	const DeferredLightingInputs& inputs, ITexture& lighting_target) const
+{
+	const scene::DirectionalLight& light = scene.getDirectionalLight();
+	LightingConstants constants = {};
+	constants.directional.lighting_model = lighting_model;
+	if (light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
+	{
+		const math::Vector3 direction = light.direction_to_light.normalize();
+		constants.directional = {
+			{ direction.x, direction.y, direction.z }, lighting_model,
+			{ std::max(light.color.x, 0.0f) * light.intensity,
+			  std::max(light.color.y, 0.0f) * light.intensity,
+			  std::max(light.color.z, 0.0f) * light.intensity }, 1,
+		};
+	}
+
+	constants.inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
+	constants.has_diffuse_irradiance = inputs.diffuse_irradiance != nullptr;
+	if (inputs.specular_radiance && inputs.specular_brdf_lut)
+	{
+		constants.specular_mip_count = inputs.specular_radiance->getDesc().mipCount;
+	}
+	const math::Vector3& camera_position = camera.getPosition();
+	constants.camera_position[0] = camera_position.x;
+	constants.camera_position[1] = camera_position.y;
+	constants.camera_position[2] = camera_position.z;
+	for (const scene::PointLight& point : scene.getPointLights())
+	{
+		if (constants.point_light_count == scene::kMaxPointLights)
+		{
+			break;
+		}
+		if (!point.enabled || point.radius <= 0.0f || point.intensity <= 0.0f)
+		{
+			continue;
+		}
+
+		constants.point_lights[constants.point_light_count++] = {
+			{ point.position.x, point.position.y, point.position.z }, point.radius,
+			{ std::max(point.color.x, 0.0f) * point.intensity,
+			  std::max(point.color.y, 0.0f) * point.intensity,
+			  std::max(point.color.z, 0.0f) * point.intensity }, 0.0f,
+		};
+	}
+
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
+	command_list.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.setRenderTarget(lighting_target);
+	command_list.setPipelineState(pipeline_state_);
+	command_list.setFullscreenViewport(lighting_target);
+	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&inputs.albedo),
+		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
+		DescriptorResource::textureSRV(&inputs.material),
+		DescriptorResource::textureSRV(inputs.diffuse_irradiance ? inputs.diffuse_irradiance : &inputs.white_fallback),
+		DescriptorResource::textureSRV(inputs.specular_radiance ? inputs.specular_radiance : &inputs.black_cube_fallback),
+		DescriptorResource::textureSRV(inputs.specular_brdf_lut ? inputs.specular_brdf_lut : &inputs.white_fallback),
+		DescriptorResource::textureSRV(&inputs.ambient_occlusion),
+		DescriptorResource::textureSRV(&inputs.shadow_visibility) });
+	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
+	command_list.draw(3, 0);
+	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	command_list.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	render_device_.submitCommandList(command_list);
+}
+
+
+DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
+	: render_device_(render_device)
+	, pipeline_state_(pipeline_state)
+{}
+
+
+}  // namespace render

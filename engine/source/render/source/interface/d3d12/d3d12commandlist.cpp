@@ -51,8 +51,7 @@ std::unique_ptr<D3D12CommandList> D3D12CommandList::create(IRenderDevice& render
 	ID3D12Device9* device = d3d12_device.getD3D12Device();
 
 	Microsoft::WRL::ComPtr<ID3D12CommandAllocator> command_allocator;
-	D3D12_ASSERT_RETURN_NULL(device->CreateCommandAllocator(
-		translateCommandListType(type), IID_PPV_ARGS(&command_allocator)));
+	D3D12_ASSERT_RETURN_NULL(device->CreateCommandAllocator(translateCommandListType(type), IID_PPV_ARGS(&command_allocator)));
 
 	Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
 	D3D12_ASSERT_RETURN_NULL(device->CreateCommandList(
@@ -166,6 +165,13 @@ void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_
 	for (ITexture* render_target : render_targets)
 	{
 		ASSERT_MSG_RETURN_VOID(render_target != nullptr, "Render target texture is null");
+		if (depth_stencil)
+		{
+			ASSERT_MSG_RETURN_VOID(render_target->getWidth() == depth_stencil->getWidth() &&
+				render_target->getHeight() == depth_stencil->getHeight(),
+				"Render target (%u x %u) and depth target (%u x %u) must have the same dimensions",
+				render_target->getWidth(), render_target->getHeight(), depth_stencil->getWidth(), depth_stencil->getHeight());
+		}
 		D3D12Texture& texture = static_cast<D3D12Texture&>(*render_target);
 		ASSERT_MSG_RETURN_VOID(texture.hasRtv(), "Render target texture has no RTV descriptor");
 		rtv_handles[count++] = texture.getRtvHandle();
@@ -272,16 +278,13 @@ void D3D12CommandList::setPrimitiveTopology(EPrimitiveTopology topology)
 }
 
 
-void D3D12CommandList::setGraphicsRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values, const void* data, uint32_t dest_offset_32bit_values)
+void D3D12CommandList::setGraphicsRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
+	const void* data, uint32_t dest_offset_32bit_values)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "Called while not recording");
 	ASSERT_MSG_RETURN_VOID(data != nullptr, "data is null");
 
-	command_list_->SetGraphicsRoot32BitConstants(
-		root_parameter_index,
-		num_32bit_values,
-		data,
-		dest_offset_32bit_values);
+	command_list_->SetGraphicsRoot32BitConstants(root_parameter_index, num_32bit_values, data, dest_offset_32bit_values);
 }
 
 
@@ -347,8 +350,7 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::init
 		}
 
 		ASSERT_MSG_RETURN_VOID(src_handle.ptr != 0, "Descriptor set contains an invalid source view");
-		render_device.getD3D12Device()->CopyDescriptorsSimple(
-			1, dst_handle, src_handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		render_device.getD3D12Device()->CopyDescriptorsSimple(1, dst_handle, src_handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		dst_handle.ptr += descriptor_size;
 	}
 
@@ -421,8 +423,7 @@ void D3D12CommandList::drawIndexedInstanced(uint32_t index_count_per_instance, u
 {
 	if (failed_descriptor_tables_.none())
 	{
-		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count,
-			start_index_location, base_vertex_location, start_instance_location);
+		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count, start_index_location, base_vertex_location, start_instance_location);
 	}
 }
 

@@ -35,6 +35,7 @@ public:
 
 	// Move camera along its local axes: forward/right/up
 	void move(float forward, float right, float up);
+	math::Matrix4x4 buildInverseViewProjection(const math::Vector3& view_origin) const;
 
 	const math::Vector3& getPosition() const { return eye_; }
 	const math::Vector3& getTarget() const { return target_; }
@@ -51,7 +52,6 @@ public:
 	const math::Frustum& getFrustum() const { return frustum_; }
 
 	virtual ECameraType getType() const { return ECameraType::kBase; }
-
 	virtual void update(double dt) {}
 
 private:
@@ -59,6 +59,7 @@ private:
 	// Rebuild target_ from eye_, yaw_, pitch_ and distance_
 	void rebuildFromAngles();
 
+private:
 	math::Vector3 eye_;     // Camera position in world space
 	math::Vector3 target_;  // Point the camera is looking at in world space
 	math::Vector3 up_;      // Up direction vector defining camera orientation

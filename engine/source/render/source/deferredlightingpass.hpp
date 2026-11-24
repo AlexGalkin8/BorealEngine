@@ -1,0 +1,54 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+
+
+namespace scene {
+class Camera;
+class Scene;
+}  // namespace scene
+
+
+namespace render {
+
+class IPipelineState;
+class IPipelineStateManager;
+class IRenderDevice;
+class ITexture;
+enum class ELightingModel : uint32_t;
+
+
+struct DeferredLightingInputs
+{
+	ITexture& depth;
+	const ITexture& albedo;
+	const ITexture& world_normal;
+	const ITexture& material;
+	const ITexture& ambient_occlusion;
+	const ITexture& shadow_visibility;
+	const ITexture& white_fallback;
+	const ITexture& black_cube_fallback;
+	const ITexture* diffuse_irradiance;
+	const ITexture* specular_radiance;
+	const ITexture* specular_brdf_lut;
+};
+
+
+class DeferredLightingPass
+{
+public:
+	static std::unique_ptr<DeferredLightingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+
+	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
+		const DeferredLightingInputs& inputs, ITexture& lighting_target) const;
+
+private:
+	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state);
+
+private:
+	IRenderDevice& render_device_;
+	IPipelineState& pipeline_state_;
+};
+
+}  // namespace render

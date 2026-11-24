@@ -88,6 +88,8 @@ enum class EResourceState
 class ICommandList : public internal::RenderObject
 {
 public:
+	void setFullscreenViewport(const ITexture& target);
+
 	// Resource barriers
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
 
@@ -97,13 +99,15 @@ public:
 	virtual void setDepthStencil(ITexture& depth_stencil) = 0;
 	virtual void clearRenderTarget(ITexture& render_target, float r, float g, float b, float a) = 0;
 	virtual void clearDepthStencil(ITexture& depth_stencil, float depth = 1.0f, uint8_t stencil = 0) = 0;
+
 	virtual void setViewport(float x, float y, float width, float height) = 0;
 	virtual void setScissorRect(int32_t left, int32_t top, int32_t right, int32_t bottom) = 0;
 
 	// Pipeline
 	virtual void setPipelineState(IPipelineState& pipeline_state) = 0;
 	virtual void setPrimitiveTopology(EPrimitiveTopology topology) = 0;
-	virtual void setGraphicsRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values, const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
+	virtual void setGraphicsRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
+		const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
 	virtual void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources) = 0;
 
 	// Input

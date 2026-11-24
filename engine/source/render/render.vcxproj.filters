@@ -19,6 +19,12 @@
     <Filter Include="source\interface\vulkan">
       <UniqueIdentifier>{0cfa0ad8-dd83-49df-9ddf-9051f39accd6}</UniqueIdentifier>
     </Filter>
+    <Filter Include="third_party">
+      <UniqueIdentifier>{80649efc-af50-44a6-a54c-fa7099e9a5d3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party\imgui">
+      <UniqueIdentifier>{c8bc85ab-e646-4bba-a485-331dcf84509f}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\render\imguibackend.h">
@@ -43,6 +49,36 @@
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\deferredrenderer.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\skypass.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendermeshcache.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\staticmeshdraw.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\environmentlightingcache.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\deferredlightingpass.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\deferredrenderformats.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\frametargetresize.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\postprocesspass.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\directionalshadowpass.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\ambientocclusionpass.hpp">
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
@@ -128,13 +164,45 @@
     <ClCompile Include="source\deferredrenderer.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\skypass.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\rendermeshcache.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\staticmeshdraw.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\environmentlightingcache.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\deferredlightingpass.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\postprocesspass.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\directionalshadowpass.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\ambientocclusionpass.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />
-    <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" />
-    <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" />
-    <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="..\..\third_party\imgui\imgui.cpp">
+      <Filter>third_party\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp">
+      <Filter>third_party\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp">
+      <Filter>third_party\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp">
+      <Filter>third_party\imgui</Filter>
+    </ClCompile>
     <ClCompile Include="source\renderdoccapturer.cpp">
       <Filter>source</Filter>
     </ClCompile>
