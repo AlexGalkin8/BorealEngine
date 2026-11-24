@@ -26,6 +26,7 @@ namespace render {
 static constexpr ETextureFormat kGBufferBaseColorFormat = ETextureFormat::kRGBA8_Unorm_Srgb;
 static constexpr ETextureFormat kGBufferNormalFormat = ETextureFormat::kRGBA16_Float;
 static constexpr uint32_t kGBufferMaterialTextureCount = 3;
+static constexpr ETextureFormat kAmbientOcclusionFormat = ETextureFormat::kRG8_Unorm;
 static constexpr ETextureFormat kGBufferMaterialFormat = ETextureFormat::kRG8_Unorm;
 static constexpr ETextureFormat kSceneLightingFormat = ETextureFormat::kRGBA16_Float;
 
@@ -57,6 +58,14 @@ struct LightingConstants
 };
 
 static_assert(sizeof(LightingConstants) == 62 * sizeof(uint32_t));
+
+struct AmbientOcclusionConstants
+{
+	math::Matrix4x4 inverse_view_projection;
+	math::Matrix4x4 view_projection;
+};
+
+static_assert(sizeof(AmbientOcclusionConstants) == 32 * sizeof(uint32_t));
 
 // Invert the rigid view transform and the camera's D3D perspective projection.
 static math::Matrix4x4 buildInverseViewProjection(const scene::Camera& camera, const math::Vector3& view_origin)
@@ -210,6 +219,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	const StaticMeshBucket bucket = buildStaticMeshBucket(scene, camera);
 	depthPrepass(bucket, depth_texture);
 	gBufferPass(bucket, depth_texture);
+	ambientOcclusionPass(camera, depth_texture);
 	deferredLightingPass(scene, camera, depth_texture, environment);
 	if (environment.radiance)
 	{
@@ -286,10 +296,11 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 {
 	GpuResourceManager& resource_manager = render_device_.getResourceManager();
 
-	constexpr std::array<ETextureFormat, 5> formats = {
-		ETextureFormat::D32_Float, kGBufferBaseColorFormat, kGBufferNormalFormat, kGBufferMaterialFormat, kSceneLightingFormat };
+	constexpr std::array<ETextureFormat, 6> formats = {
+		ETextureFormat::D32_Float, kGBufferBaseColorFormat, kGBufferNormalFormat, kGBufferMaterialFormat, kSceneLightingFormat,
+		kAmbientOcclusionFormat };
 	const std::array<ITexture**, formats.size()> targets = {
-		&depth_texture_, &gbuffer_base_color_, &gbuffer_normal_, &gbuffer_material_, &scene_lighting_hdr_ };
+		&depth_texture_, &gbuffer_base_color_, &gbuffer_normal_, &gbuffer_material_, &scene_lighting_hdr_, &ambient_occlusion_ };
 	std::array<ITexture*, formats.size()> replacements = {};
 	ITexture::Desc desc = {};
 	desc.width = width;
@@ -314,6 +325,7 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[2], "GBufferWorldNormal");
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[3], "GBufferMaterial");
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[4], "SceneLightingHDR");
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacements[5], "AmbientOcclusion");
 	for (size_t index = 0; index < targets.size(); ++index)
 	{
 		ITexture*& target = *targets[index];
@@ -356,9 +368,18 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	gbuffer_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
 
+	GraphicsPipelineDesc ao_desc = {};
+	ao_desc.shader_state.shader_name = "ssao";
+	ao_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 2 } });
+	ao_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t));
+	ao_desc.output_merger_state.addRenderTarget(kAmbientOcclusionFormat);
+	ao_desc.output_merger_state.depth_stencil.depth_enable = false;
+	ao_desc.output_merger_state.depth_stencil.depth_write = false;
+	ambient_occlusion_pipeline_state_ = &pipeline_state_manager_.createPipelineState(ao_desc);
+
 	GraphicsPipelineDesc lighting_desc = {};
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
-	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
+	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
 	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -377,7 +398,7 @@ void DeferredRenderer::initPipelineStates()
 
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
+	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
 	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 2);
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -413,6 +434,28 @@ void DeferredRenderer::gBufferPass(const StaticMeshBucket& bucket, ITexture& dep
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	render_device_.submitCommandList(command_list);
+}
+
+
+void DeferredRenderer::ambientOcclusionPass(const scene::Camera& camera, ITexture& depth_texture)
+{
+	const AmbientOcclusionConstants constants = {
+		buildInverseViewProjection(camera, camera.getPosition()), camera.getViewProjectionMatrix()
+	};
+	ITexture& target = *ambient_occlusion_;
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "SSAO");
+	command_list.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+	command_list.transitionTexture(target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.setRenderTarget(target);
+	command_list.setPipelineState(*ambient_occlusion_pipeline_state_);
+	setFullscreenViewport(command_list, target);
+	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth_texture),
+		DescriptorResource::textureSRV(gbuffer_normal_) });
+	command_list.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+	command_list.draw(3, 0);
+	command_list.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	command_list.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 	render_device_.submitCommandList(command_list);
 }
 
@@ -475,7 +518,8 @@ void DeferredRenderer::deferredLightingPass(const scene::Scene& scene, const sce
 		DescriptorResource::textureSRV(gbuffer_material_),
 		DescriptorResource::textureSRV(environment.diffuse_irradiance ? environment.diffuse_irradiance : default_white_texture_),
 		DescriptorResource::textureSRV(environment.specular_radiance ? environment.specular_radiance : default_black_cube_),
-		DescriptorResource::textureSRV(specular_brdf_lut_ ? specular_brdf_lut_ : default_white_texture_) });
+		DescriptorResource::textureSRV(specular_brdf_lut_ ? specular_brdf_lut_ : default_white_texture_),
+		DescriptorResource::textureSRV(ambient_occlusion_) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -517,7 +561,7 @@ void DeferredRenderer::postprocessPass(ITexture& output_target)
 	setFullscreenViewport(command_list, output_target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(scene_lighting_hdr_),
 		DescriptorResource::textureSRV(gbuffer_base_color_), DescriptorResource::textureSRV(gbuffer_normal_),
-		DescriptorResource::textureSRV(gbuffer_material_) });
+		DescriptorResource::textureSRV(gbuffer_material_), DescriptorResource::textureSRV(ambient_occlusion_) });
 	command_list.setGraphicsRoot32BitConstants(1, 2, &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(output_target, EResourceState::kRenderTarget, EResourceState::kPresent);

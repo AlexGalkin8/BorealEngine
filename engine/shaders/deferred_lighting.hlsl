@@ -14,6 +14,7 @@ Texture2D<float2> gMaterial : register(t3);
 Texture2D<float4> gDiffuseIrradiance : register(t4);
 TextureCube<float4> gPrefilteredSpecular : register(t5);
 Texture2D<float4> gSpecularBrdfLut : register(t6);
+Texture2D<float> gAmbientOcclusion : register(t7);
 
 struct PointLight
 {
@@ -88,7 +89,8 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && material.g < 1.0)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
-        lighting = calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
+        const float ambient_visibility = gAmbientOcclusion.Load(pixel_position);
+        lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
     }
 
     const float n_dot_v = saturate(dot(unit_normal, view_dir));
@@ -103,7 +105,7 @@ float4 shadeDeferred(float4 position, uint lighting_model)
 
     if (gHasDirectionalLight != 0)
     {
-        lighting = evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
+        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
     }
 
     for (uint index = 0; index < gPointLightCount; ++index)

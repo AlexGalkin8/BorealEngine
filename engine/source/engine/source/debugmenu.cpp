@@ -136,6 +136,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 					{ "HDR lighting (clipped SDR)", EDebugRenderView::kLightingHDR },
 					{ "Roughness", EDebugRenderView::kRoughness },
 					{ "Metallic", EDebugRenderView::kMetallic },
+					{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
 				};
 				for (const View& view : kViews)
 				{

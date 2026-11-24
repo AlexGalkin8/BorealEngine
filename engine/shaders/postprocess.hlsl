@@ -5,6 +5,7 @@ Texture2D<float4> gSceneLighting : register(t0);
 Texture2D<float4> gAlbedo : register(t1);
 Texture2D<float4> gWorldNormal : register(t2);
 Texture2D<float2> gMaterial : register(t3);
+Texture2D<float> gAmbientOcclusion : register(t4);
 
 cbuffer Postprocess : register(b0)
 {
@@ -37,6 +38,12 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         const float2 material = gMaterial.Load(coordinates);
         const float value = gDebugView == 4 ? material.r : material.g;
         return float4(value.xxx, 1.0);
+    }
+
+    if (gDebugView == 6)
+    {
+        const float visibility = gAmbientOcclusion.Load(coordinates);
+        return float4(visibility.xxx, 1.0);
     }
 
     const float3 hdr = max(gSceneLighting.Load(coordinates).rgb, 0.0);

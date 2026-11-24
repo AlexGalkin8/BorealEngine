@@ -104,6 +104,7 @@ private:
 	using StaticMeshBucket = std::vector<StaticMeshDraw>;
 	void depthPrepass(const StaticMeshBucket& bucket, ITexture& depth_texture);
 	void gBufferPass(const StaticMeshBucket& bucket, ITexture& depth_texture);
+	void ambientOcclusionPass(const scene::Camera& camera, ITexture& depth_texture);
 	void deferredLightingPass(const scene::Scene& scene, const scene::Camera& camera, ITexture& depth_texture,
 		const EnvironmentTextures& environment);
 	void skyPass(const scene::Camera& camera, ITexture& depth_texture, ITexture& environment_texture);
@@ -117,6 +118,7 @@ private:
 private:
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* gbuffer_pipeline_state_ = nullptr;
+	IPipelineState* ambient_occlusion_pipeline_state_ = nullptr;
 	IPipelineState* deferred_lighting_pipeline_state_ = nullptr;
 	IPipelineState* sky_pipeline_state_ = nullptr;
 	IPipelineState* postprocess_pipeline_state_ = nullptr;
@@ -125,6 +127,7 @@ private:
 	ITexture* gbuffer_base_color_ = nullptr;
 	ITexture* gbuffer_normal_ = nullptr;
 	ITexture* gbuffer_material_ = nullptr;
+	ITexture* ambient_occlusion_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
 	ITexture* default_black_cube_ = nullptr;

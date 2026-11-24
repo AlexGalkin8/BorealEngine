@@ -50,6 +50,7 @@
     <File Path="shaders/mesh_transform.hlsli" />
     <File Path="shaders/shader_constants.hlsli" />
     <File Path="shaders/sky.hlsl" />
+    <File Path="shaders/ssao.hlsl" />
     <File Path="shaders/space_transform.hlsli" />
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />
