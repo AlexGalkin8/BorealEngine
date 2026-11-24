@@ -22,8 +22,13 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 - Public headers typically use `.h`, internal headers `.hpp`, implementations `.cpp`.
   File names are typically lowercase without separators (`d3d12buffer.cpp`).
 
+- Name references of type `IPipelineStateManager&` `pipeline_state_manager`.
+
 ## Formatting
 
+- Limit each source line to 150 characters, including indentation and comments.
+  Keep declarations and expressions on one line when they fit and have no separate formatting rule.
+  Track existing violations in [Task 021](tasks/021-line-length.md).
 - Indent C++ blocks with one tab per level. Set the tab width to four columns.
   Use spaces for alignment within a line.
 - Opening braces of classes, functions and multiline
@@ -41,6 +46,11 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 - Use one space after a comma and around binary operators such as `=`.
   In a single-line function body, use one space inside each brace. Use two spaces
   before the namespace closing comment: `}  // namespace render`.
+- Use separate access sections for methods and data members. Repeat the access
+  label when both have the same visibility, including `public:`, `protected:`
+  and `private:`.
+- Group getters and setters with methods of the same kind. Keep virtual methods
+  together within their access section.
 - Short getters and simple functions may be inline on one line.
 - Keep out-of-line method definitions in the `.cpp` file in the same order as
   their declarations in the class header (`.h` or `.hpp`).

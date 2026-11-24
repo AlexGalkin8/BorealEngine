@@ -19,6 +19,7 @@ status is explicitly recorded elsewhere.
 | P1 | Capture diagnostics | Reuse [009](009-renderdoc-launch.md); fill gaps in D3D12 object names and named pass markers when testing M3. PIX and [capture startup refactoring](010-capture-tool-refactor.md) are follow-ups when needed. |
 | P1 | Reproducible build and launch | Check the existing build and paths first. Merge the build helper, sample preflight and CMake script audit where appropriate. Check Debug/Release, working directory independence and missing inputs. Verify settings fallback before extending settings. |
 | P2 | Repository and workflow hygiene | Ignore/attributes, style examples (027), task/decision/review/devlog templates and automation, renderer review checklist. Apply where concrete friction exists. |
+| P2 | [Source line length](021-line-length.md) | Bring existing first-party C++ and HLSL files within 150 characters per line. |
 
 ## M3–M4 — Rendering
 

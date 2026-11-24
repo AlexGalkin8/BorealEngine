@@ -89,7 +89,10 @@ Start with [agent/README.md](README.md).
 - Extend the RHI for concrete requirements; justify large subsystems and dependencies
   through the current task.
 
-## Indentation
+## Indentation and line length
+
+- Limit C++ and HLSL source lines to 150 characters, including indentation and
+  comments. Track existing files in [Task 021](tasks/021-line-length.md).
 
 - Use one tab per block level in C++ with a tab width of four columns.
   Use spaces for alignment within a line.
