@@ -28,6 +28,10 @@ A minimal Dear ImGui editor is also planned for level creation and object placem
 
 Vulkan and additional platforms remain open directions; they are not committed milestones. See [the project brief](agent/ProjectBrief.md) for goals and open questions.
 
+## Documentation
+
+See the [documentation index](docs/README.md) for sample guides, developer references, and upcoming pages.
+
 ## Build
 
 ### Requirements
