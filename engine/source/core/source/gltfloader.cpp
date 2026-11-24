@@ -315,6 +315,68 @@ LoadedMeshData loadStaticMeshPrimitiveFromGltf(const std::string& file_path, uin
 }
 
 
+static const tg3_value* findObjectValue(const tg3_value& object, const char* key)
+{
+	for (uint32_t index = 0; index < object.object_count; ++index)
+	{
+		if (tg3_str_equals_cstr(object.object_data[index].key, key) != 0)
+		{
+			return &object.object_data[index].value;
+		}
+	}
+	return nullptr;
+}
+
+
+static void applySpecularGlossinessFallback(const tg3_material& material, uint32_t texture_count, LoadedMaterialData& result)
+{
+	for (uint32_t index = 0; index < material.ext.extensions_count; ++index)
+	{
+		const tg3_extension& extension = material.ext.extensions[index];
+		if (tg3_str_equals_cstr(extension.name, "KHR_materials_pbrSpecularGlossiness") == 0)
+		{
+			continue;
+		}
+
+		// Preserve diffuse inputs when rendering a legacy material through metallic-roughness.
+		result.metallic_factor = 0.0f;
+		result.metallic_roughness_texture_index = -1;
+		const tg3_value* texture = findObjectValue(extension.value, "diffuseTexture");
+		if (texture)
+		{
+			const tg3_value* texture_index = findObjectValue(*texture, "index");
+			if (texture_index && texture_index->type == TG3_VALUE_INT && texture_index->int_val >= 0 &&
+				texture_index->int_val < texture_count)
+			{
+				result.base_color_texture_index = static_cast<int32_t>(texture_index->int_val);
+			}
+		}
+
+		const tg3_value* factor = findObjectValue(extension.value, "diffuseFactor");
+		if (factor && factor->array_count == 4)
+		{
+			for (uint32_t channel = 0; channel < 4; ++channel)
+			{
+				const tg3_value& value = factor->array_data[channel];
+				if (value.type == TG3_VALUE_INT || value.type == TG3_VALUE_REAL)
+				{
+					result.base_color_factor[channel] = value.type == TG3_VALUE_INT
+						? static_cast<float>(value.int_val) : static_cast<float>(value.real_val);
+				}
+			}
+		}
+		const tg3_value* glossiness = findObjectValue(extension.value, "glossinessFactor");
+		if (glossiness && (glossiness->type == TG3_VALUE_INT || glossiness->type == TG3_VALUE_REAL))
+		{
+			const float value = glossiness->type == TG3_VALUE_INT
+				? static_cast<float>(glossiness->int_val) : static_cast<float>(glossiness->real_val);
+			result.roughness_factor = 1.0f - value;
+		}
+		return;
+	}
+}
+
+
 static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelData& loaded_model, const std::string& file_path)
 {
 	loaded_model.textures.reserve(model->textures_count);
@@ -386,6 +448,7 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		material_data.base_color_factor[1] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[1]);
 		material_data.base_color_factor[2] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[2]);
 		material_data.base_color_factor[3] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[3]);
+		applySpecularGlossinessFallback(material, model->textures_count, material_data);
 		loaded_model.materials.push_back(std::move(material_data));
 	}
 }

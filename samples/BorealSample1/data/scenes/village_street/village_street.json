@@ -1,0 +1,27 @@
+{
+  "name": "village_street",
+  "scene_path": "village_street",
+  "environment": "environments/studio_sky.hdr",
+  "models": [
+    {
+      "name": "after_the_rain..._-_vr__sound.glb",
+      "node_transforms": "gltf",
+      "scale": [0.25, 0.25, 0.25]
+    }
+  ],
+  "directional_light": {
+    "direction_to_light": [0.36, 0.80, -0.48],
+    "color": [1.0, 0.95, 0.87],
+    "intensity": 2.0
+  },
+  "camera": {
+    "type": "fps",
+    "eye": [1.9, 0.85, -13.0],
+    "target": [2.0, 0.75, -2.0],
+    "up": [0.0, 1.0, 0.0],
+    "fov_degrees": 65.0,
+    "aspect": 1.7777778,
+    "near": 0.1,
+    "far": 300.0
+  }
+}
