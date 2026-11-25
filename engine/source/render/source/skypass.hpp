@@ -5,6 +5,7 @@
 
 namespace scene {
 class Camera;
+struct DirectionalLight;
 }  // namespace scene
 
 
@@ -22,7 +23,8 @@ public:
 
 	virtual ~ISkyPass() = default;
 
-	virtual void execute(const scene::Camera& camera, ITexture& depth, ITexture& lighting_target, const ITexture* environment_radiance) = 0;
+	virtual void execute(const scene::Camera& camera, ITexture& depth, ITexture& lighting_target,
+		const ITexture* environment_radiance, const scene::DirectionalLight* sun) = 0;
 };
 
 }  // namespace render

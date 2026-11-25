@@ -1,6 +1,7 @@
 #include "staticmeshdraw.hpp"
 
 #include "interface/commandlist.h"
+#include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
 
 #include <engine/core/utility/assert.h>
@@ -67,11 +68,38 @@ StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMesh
 }
 
 
-void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
+IPipelineState& createMaskedDepthPipeline(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc)
 {
+	GraphicsPipelineDesc desc = opaque_desc;
+	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
+	desc.shader_state.addDefine(L"ALPHA_MASKED", L"1");
+	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
+	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA32_Float);
+	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
+	desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
+	return pipeline_state_manager.createPipelineState(desc);
+}
+
+
+void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	IPipelineState& opaque_pipeline, IPipelineState& masked_pipeline)
+{
+	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
 	{
+		const bool masked = draw.mesh.material.alpha_cutoff >= 0.0f;
+		IPipelineState& pipeline = masked ? masked_pipeline : opaque_pipeline;
+		if (current_pipeline != &pipeline)
+		{
+			commands.setPipelineState(pipeline);
+			current_pipeline = &pipeline;
+		}
 		bindTransform(commands, draw, view_projection);
+		if (masked)
+		{
+			commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture) });
+			commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
+		}
 		drawGeometry(commands, draw.mesh);
 	}
 }
@@ -84,7 +112,7 @@ void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& dra
 		bindTransform(commands, draw, view_projection);
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
 			DescriptorResource::textureSRV(draw.mesh.normal_texture),
-			DescriptorResource::textureSRV(draw.mesh.metallic_roughness_texture) });
+			DescriptorResource::textureSRV(draw.mesh.material_texture) });
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		drawGeometry(commands, draw.mesh);
 	}

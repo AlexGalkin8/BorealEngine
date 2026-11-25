@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -533,6 +534,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene->setEnvironmentPath(data_root + "/" + environment_path);
 	}
 
+	scene->setDirectionalSkySun(extractStringValue(json_text, "sky_sun") == "follow_light");
+
 	const std::string light_object = extractObjectValue(json_text, "directional_light");
 	if (!light_object.empty())
 	{
@@ -540,6 +543,12 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractVector3Value(light_object, "direction_to_light", light.direction_to_light);
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);
+		extractVector3Value(light_object, "shadow_center", light.shadow_center);
+		float shadow_width = light.shadow_width;
+		if (extractNumberValue(light_object, "shadow_width", shadow_width) && shadow_width > 0.0f && std::isfinite(shadow_width))
+		{
+			light.shadow_width = shadow_width;
+		}
 	}
 
 	const std::vector<std::string> point_light_objects = extractObjectsArray(json_text, "point_lights");

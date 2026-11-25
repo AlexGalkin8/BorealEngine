@@ -37,15 +37,17 @@ public:
 		ITexture& depth, const ITexture& world_normal, bool show_shadow_map, const StaticMeshDrawList& draws);
 
 private:
-	math::Matrix4x4 beginDepth(ICommandList& commands, const scene::DirectionalLight& light) const;
+	math::Matrix4x4 buildLightViewProjection(const scene::DirectionalLight& light) const;
 	void recordResolve(ICommandList& commands, const scene::Camera& camera, const math::Matrix4x4& light_view_projection,
-		const ITexture& depth, const ITexture& world_normal) const;
+		const ITexture& depth, const ITexture& world_normal, float depth_bias) const;
 
-	DirectionalShadowPass(IRenderDevice& render_device, IPipelineState& depth_pipeline, IPipelineState& resolve_pipeline, ITexture& shadow_map);
+	DirectionalShadowPass(IRenderDevice& render_device, IPipelineState& depth_pipeline, IPipelineState& masked_depth_pipeline,
+		IPipelineState& resolve_pipeline, ITexture& shadow_map);
 
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& depth_pipeline_;
+	IPipelineState& masked_depth_pipeline_;
 	IPipelineState& resolve_pipeline_;
 	ITexture& shadow_map_;
 	ITexture* output_ = nullptr;

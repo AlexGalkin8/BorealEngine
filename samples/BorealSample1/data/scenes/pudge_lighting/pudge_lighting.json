@@ -1,6 +1,8 @@
 {
   "name": "pudge_lighting",
   "scene_path": "pudge_lighting",
+  "environment": "environments/village_sky.hdr",
+  "sky_sun": "follow_light",
   "models": [
     {
       "name": "pudge.glb",

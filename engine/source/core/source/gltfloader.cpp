@@ -163,6 +163,33 @@ static void readTexcoord(const VertexAttributeData& attribute, uint64_t vertex_i
 }
 
 
+static const tg3_value* findObjectValue(const tg3_value& object, const char* key)
+{
+	for (uint32_t index = 0; index < object.object_count; ++index)
+	{
+		if (tg3_str_equals_cstr(object.object_data[index].key, key) != 0)
+		{
+			return &object.object_data[index].value;
+		}
+	}
+	return nullptr;
+}
+
+
+static const tg3_value* findSpecularGlossiness(const tg3_material& material)
+{
+	for (uint32_t index = 0; index < material.ext.extensions_count; ++index)
+	{
+		const tg3_extension& extension = material.ext.extensions[index];
+		if (tg3_str_equals_cstr(extension.name, "KHR_materials_pbrSpecularGlossiness"))
+		{
+			return &extension.value;
+		}
+	}
+	return nullptr;
+}
+
+
 static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, const tg3_primitive& primitive)
 {
     ASSERT_MSG_RETURN(primitive.mode == TG3_MODE_TRIANGLES, LoadedMeshData{}, "Only triangle lists are supported");
@@ -189,6 +216,15 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         if (metallic_roughness_texture.index >= 0)
         {
             const std::string attribute_name = "TEXCOORD_" + std::to_string(metallic_roughness_texture.tex_coord);
+            metallic_roughness_texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
+        }
+        const tg3_value* legacy = findSpecularGlossiness(material);
+        const tg3_value* legacy_texture = legacy ? findObjectValue(*legacy, "specularGlossinessTexture") : nullptr;
+        if (legacy_texture)
+        {
+            const tg3_value* uv_set = findObjectValue(*legacy_texture, "texCoord");
+            const int64_t texcoord_index = uv_set && uv_set->type == TG3_VALUE_INT ? uv_set->int_val : 0;
+            const std::string attribute_name = "TEXCOORD_" + std::to_string(texcoord_index);
             metallic_roughness_texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
         }
     }
@@ -315,64 +351,61 @@ LoadedMeshData loadStaticMeshPrimitiveFromGltf(const std::string& file_path, uin
 }
 
 
-static const tg3_value* findObjectValue(const tg3_value& object, const char* key)
-{
-	for (uint32_t index = 0; index < object.object_count; ++index)
-	{
-		if (tg3_str_equals_cstr(object.object_data[index].key, key) != 0)
-		{
-			return &object.object_data[index].value;
-		}
-	}
-	return nullptr;
-}
-
-
 static void applySpecularGlossinessFallback(const tg3_material& material, uint32_t texture_count, LoadedMaterialData& result)
 {
-	for (uint32_t index = 0; index < material.ext.extensions_count; ++index)
+	const tg3_value* legacy = findSpecularGlossiness(material);
+	if (!legacy)
 	{
-		const tg3_extension& extension = material.ext.extensions[index];
-		if (tg3_str_equals_cstr(extension.name, "KHR_materials_pbrSpecularGlossiness") == 0)
-		{
-			continue;
-		}
-
-		// Preserve diffuse inputs when rendering a legacy material through metallic-roughness.
-		result.metallic_factor = 0.0f;
-		result.metallic_roughness_texture_index = -1;
-		const tg3_value* texture = findObjectValue(extension.value, "diffuseTexture");
-		if (texture)
-		{
-			const tg3_value* texture_index = findObjectValue(*texture, "index");
-			if (texture_index && texture_index->type == TG3_VALUE_INT && texture_index->int_val >= 0 &&
-				texture_index->int_val < texture_count)
-			{
-				result.base_color_texture_index = static_cast<int32_t>(texture_index->int_val);
-			}
-		}
-
-		const tg3_value* factor = findObjectValue(extension.value, "diffuseFactor");
-		if (factor && factor->array_count == 4)
-		{
-			for (uint32_t channel = 0; channel < 4; ++channel)
-			{
-				const tg3_value& value = factor->array_data[channel];
-				if (value.type == TG3_VALUE_INT || value.type == TG3_VALUE_REAL)
-				{
-					result.base_color_factor[channel] = value.type == TG3_VALUE_INT
-						? static_cast<float>(value.int_val) : static_cast<float>(value.real_val);
-				}
-			}
-		}
-		const tg3_value* glossiness = findObjectValue(extension.value, "glossinessFactor");
-		if (glossiness && (glossiness->type == TG3_VALUE_INT || glossiness->type == TG3_VALUE_REAL))
-		{
-			const float value = glossiness->type == TG3_VALUE_INT
-				? static_cast<float>(glossiness->int_val) : static_cast<float>(glossiness->real_val);
-			result.roughness_factor = 1.0f - value;
-		}
 		return;
+	}
+
+	// Preserve diffuse inputs when rendering a legacy material through metallic-roughness.
+	result.metallic_factor = 0.0f;
+	result.metallic_roughness_texture_index = -1;
+	result.roughness_factor = 0.0f;
+	const tg3_value* specular_glossiness = findObjectValue(*legacy, "specularGlossinessTexture");
+	const tg3_value* specular_index = specular_glossiness ? findObjectValue(*specular_glossiness, "index") : nullptr;
+	if (specular_index && specular_index->type == TG3_VALUE_INT && specular_index->int_val >= 0 && specular_index->int_val < texture_count)
+	{
+		result.specular_glossiness_texture_index = static_cast<int32_t>(specular_index->int_val);
+	}
+	const tg3_value* texture = findObjectValue(*legacy, "diffuseTexture");
+	if (texture)
+	{
+		const tg3_value* texture_index = findObjectValue(*texture, "index");
+		if (texture_index && texture_index->type == TG3_VALUE_INT && texture_index->int_val >= 0 &&
+			texture_index->int_val < texture_count)
+		{
+			result.base_color_texture_index = static_cast<int32_t>(texture_index->int_val);
+		}
+	}
+
+	const tg3_value* factor = findObjectValue(*legacy, "diffuseFactor");
+	if (factor && factor->array_count == 4)
+	{
+		for (uint32_t channel = 0; channel < 4; ++channel)
+		{
+			const tg3_value& value = factor->array_data[channel];
+			if (value.type == TG3_VALUE_INT || value.type == TG3_VALUE_REAL)
+			{
+				result.base_color_factor[channel] = value.type == TG3_VALUE_INT
+					? static_cast<float>(value.int_val) : static_cast<float>(value.real_val);
+			}
+		}
+	}
+	// Approximate legacy textured blend materials with fully opaque factors as cutouts.
+	if (tg3_str_equals_cstr(material.alpha_mode, "BLEND") && material.double_sided &&
+		result.base_color_texture_index >= 0 && result.base_color_factor[3] == 1.0f)
+	{
+		result.alpha_cutoff = 0.5f;
+	}
+
+	const tg3_value* glossiness = findObjectValue(*legacy, "glossinessFactor");
+	if (glossiness && (glossiness->type == TG3_VALUE_INT || glossiness->type == TG3_VALUE_REAL))
+	{
+		const float value = glossiness->type == TG3_VALUE_INT
+			? static_cast<float>(glossiness->int_val) : static_cast<float>(glossiness->real_val);
+		result.roughness_factor = 1.0f - value;
 	}
 }
 
@@ -448,6 +481,10 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		material_data.base_color_factor[1] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[1]);
 		material_data.base_color_factor[2] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[2]);
 		material_data.base_color_factor[3] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[3]);
+		if (tg3_str_equals_cstr(material.alpha_mode, "MASK"))
+		{
+			material_data.alpha_cutoff = static_cast<float>(material.alpha_cutoff);
+		}
 		applySpecularGlossinessFallback(material, model->textures_count, material_data);
 		loaded_model.materials.push_back(std::move(material_data));
 	}

@@ -21,9 +21,10 @@ struct DepthProjectionConstants
 {
 	math::Matrix4x4 inverse_view_projection;
 	math::Matrix4x4 view_projection;
+	float depth_bias;
 };
 
-static_assert(sizeof(DepthProjectionConstants) == 32 * sizeof(uint32_t));
+static_assert(sizeof(DepthProjectionConstants) == 33 * sizeof(uint32_t));
 
 
 std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
@@ -43,6 +44,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	shadow_depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
 	shadow_depth_desc.output_merger_state.depth_stencil.format = desc.format;
 	IPipelineState& depth_pipeline = pipeline_state_manager.createPipelineState(shadow_depth_desc);
+	IPipelineState& masked_depth_pipeline = createMaskedDepthPipeline(pipeline_state_manager, shadow_depth_desc);
 
 	GraphicsPipelineDesc shadow_resolve_desc = {};
 	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
@@ -53,7 +55,8 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	shadow_resolve_desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState& resolve_pipeline = pipeline_state_manager.createPipelineState(shadow_resolve_desc);
 
-	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(render_device, depth_pipeline, resolve_pipeline, *shadow_map));
+	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
+		render_device, depth_pipeline, masked_depth_pipeline, resolve_pipeline, *shadow_map));
 }
 
 
@@ -83,15 +86,17 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 	commands.clearDepthStencil(shadow_map);
 	if (has_shadow)
 	{
-		const math::Matrix4x4 view_projection = beginDepth(commands, light);
+		const math::Matrix4x4 view_projection = buildLightViewProjection(light);
 		commands.setFullscreenViewport(shadow_map);
-		drawStaticMeshDepth(commands, draws, view_projection);
+		drawStaticMeshDepth(commands, draws, view_projection, depth_pipeline_, masked_depth_pipeline_);
 		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 
 		ITexture& visibility = getOutput();
 		commands.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 		commands.transitionTexture(visibility, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		recordResolve(commands, camera, view_projection, depth_texture, world_normal);
+		constexpr float kWorldDepthBias = 0.0256f;
+		const float depth_bias = kWorldDepthBias / (2.0f * light.shadow_width);
+		recordResolve(commands, camera, view_projection, depth_texture, world_normal, depth_bias);
 		commands.transitionTexture(visibility, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 		commands.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		commands.transitionTexture(shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
@@ -101,24 +106,23 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 }
 
 
-math::Matrix4x4 DirectionalShadowPass::beginDepth(ICommandList& commands, const scene::DirectionalLight& light) const
+math::Matrix4x4 DirectionalShadowPass::buildLightViewProjection(const scene::DirectionalLight& light) const
 {
-	commands.setPipelineState(depth_pipeline_);
-	constexpr float kShadowWidth = 16.0f;
-	constexpr float kLightDistance = 16.0f;
+	const float width = light.shadow_width;
 	const math::Vector3 direction = light.direction_to_light.normalize();
 	const math::Vector3 up = std::abs(direction.y) < 0.99f ? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(0.0f, 0.0f, 1.0f);
-	const math::Vector3 center(0.0f, 0.0f, 0.0f);
-	return math::orthographicLH(kShadowWidth, kShadowWidth, 0.0f, 2.0f * kLightDistance) *
-		math::lookAtLH(center + direction * kLightDistance, center, up);
+	const math::Vector3& center = light.shadow_center;
+	return math::orthographicLH(width, width, 0.0f, 2.0f * width) * math::lookAtLH(center + direction * width, center, up);
 }
 
 
 void DirectionalShadowPass::recordResolve(ICommandList& commands, const scene::Camera& camera,
-	const math::Matrix4x4& light_view_projection, const ITexture& depth, const ITexture& world_normal) const
+	const math::Matrix4x4& light_view_projection, const ITexture& depth, const ITexture& world_normal, float depth_bias) const
 {
 	ITexture& output = getOutput();
-	const DepthProjectionConstants constants = { camera.buildInverseViewProjection(camera.getPosition()), light_view_projection };
+	const DepthProjectionConstants constants = {
+		camera.buildInverseViewProjection(camera.getPosition()), light_view_projection, depth_bias
+	};
 	commands.setRenderTarget(output);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setFullscreenViewport(output);
@@ -130,9 +134,10 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const scene::C
 
 
 DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, IPipelineState& depth_pipeline,
-	IPipelineState& resolve_pipeline, ITexture& shadow_map)
+	IPipelineState& masked_depth_pipeline, IPipelineState& resolve_pipeline, ITexture& shadow_map)
 	: render_device_(render_device)
 	, depth_pipeline_(depth_pipeline)
+	, masked_depth_pipeline_(masked_depth_pipeline)
 	, resolve_pipeline_(resolve_pipeline)
 	, shadow_map_(shadow_map)
 {}

@@ -99,7 +99,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	gpu_data.index_count = static_cast<uint32_t>(loaded_mesh.indices.size());
 	gpu_data.base_color_texture = &default_white_texture_;
 	gpu_data.normal_texture = &default_white_texture_;
-	gpu_data.metallic_roughness_texture = &default_white_texture_;
+	gpu_data.material_texture = &default_white_texture_;
 
 	const std::vector<asset::LoadedMaterialData>& materials = file.materials;
 	const std::vector<MaterialTextures>& textures = file.textures;
@@ -109,6 +109,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 		std::copy_n(material.base_color_factor, 4, gpu_data.material.base_color_factor);
 		gpu_data.material.roughness_factor = material.roughness_factor;
 		gpu_data.material.metallic_factor = material.metallic_factor;
+		gpu_data.material.alpha_cutoff = material.alpha_cutoff;
 		if (material.base_color_texture_index >= 0 && static_cast<uint32_t>(material.base_color_texture_index) < textures.size())
 		{
 			ITexture* texture = textures[material.base_color_texture_index].base_color;
@@ -126,14 +127,17 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 				gpu_data.material.normal_scale = material.normal_scale;
 			}
 		}
-		const int32_t metallic_roughness_index = material.metallic_roughness_texture_index;
-		if (metallic_roughness_index >= 0 && static_cast<size_t>(metallic_roughness_index) < textures.size())
+		const bool uses_specular_glossiness = material.specular_glossiness_texture_index >= 0;
+		const int32_t material_index = uses_specular_glossiness
+			? material.specular_glossiness_texture_index : material.metallic_roughness_texture_index;
+		if (material_index >= 0 && static_cast<size_t>(material_index) < textures.size())
 		{
-			ITexture* texture = textures[metallic_roughness_index].linear;
+			ITexture* texture = textures[material_index].linear;
 			if (texture)
 			{
-				gpu_data.metallic_roughness_texture = texture;
-				gpu_data.material.has_metallic_roughness_texture = 1;
+				gpu_data.material_texture = texture;
+				gpu_data.material.material_texture_type = uses_specular_glossiness
+					? EMaterialTextureType::kSpecularGlossiness : EMaterialTextureType::kMetallicRoughness;
 			}
 		}
 	}
@@ -178,7 +182,9 @@ RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 				texture = createTextureFromLoadedTextureData(resources_, loaded_model.textures[base_color_index], ETextureFormat::kRGBA8_Unorm_Srgb);
 			}
 		}
-		const int32_t linear_texture_indices[] = { material.normal_texture_index, material.metallic_roughness_texture_index };
+		const int32_t linear_texture_indices[] = {
+			material.normal_texture_index, material.metallic_roughness_texture_index, material.specular_glossiness_texture_index
+		};
 		for (const int32_t index : linear_texture_indices)
 		{
 			if (index >= 0 && static_cast<size_t>(index) < loaded_textures.size())

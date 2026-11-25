@@ -1,19 +1,13 @@
-#include "static_samplers.hlsli"
+#include "mesh_material.hlsli"
 #include "mesh_transform.hlsli"
 #include "shader_constants.hlsli"
 
-Texture2D<float4> gBaseColorTexture : register(t0);
 Texture2D<float4> gNormalTexture : register(t1);
-Texture2D<float4> gMetallicRoughnessTexture : register(t2);
+Texture2D<float4> gMaterialTexture : register(t2);
 
-cbuffer MaterialCB : register(b1)
-{
-    float4 gBaseColorFactor;
-    float gNormalScale;
-    float gRoughnessFactor;
-    float gMetallicFactor;
-    uint gHasMetallicRoughnessTexture;
-}
+// Match render::EMaterialTextureType.
+static const uint kMetallicRoughnessTexture = 1;
+static const uint kSpecularGlossinessTexture = 2;
 
 struct VS_INPUT
 {
@@ -108,12 +102,23 @@ float3 getWorldNormal(VS_OUTPUT input)
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
-    output.base_color = float4(gBaseColorTexture.Sample(gLinearWrapSampler, input.texcoord).rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
+    const float4 base_color = gBaseColorTexture.Sample(gLinearWrapSampler, input.texcoord);
+    clipMaterialAlpha(base_color.a, input.color.a);
+    output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
     output.world_normal = float4(getWorldNormal(input), 0.0);
     output.material = float2(gRoughnessFactor, gMetallicFactor);
-    if (gHasMetallicRoughnessTexture != 0)
+    if (gMaterialTextureType != 0)
     {
-        output.material *= gMetallicRoughnessTexture.Sample(gLinearWrapSampler, input.metallic_roughness_texcoord).gb;
+        const float4 surface = gMaterialTexture.Sample(gLinearWrapSampler, input.metallic_roughness_texcoord);
+        if (gMaterialTextureType == kMetallicRoughnessTexture)
+        {
+            output.material *= surface.gb;
+        }
+        else if (gMaterialTextureType == kSpecularGlossinessTexture)
+        {
+            // Specular-glossiness stores linear glossiness in alpha.
+            output.material.r = 1.0 - surface.a * (1.0 - gRoughnessFactor);
+        }
     }
     return output;
 }

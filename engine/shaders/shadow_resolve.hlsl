@@ -8,9 +8,8 @@ cbuffer ShadowResolve : register(b0)
 {
     float4x4 gInverseViewProjection;
     float4x4 gLightViewProjection;
+    float gDepthBias;
 }
-
-static const float kDepthBias = 0.0008;
 static const float kNormalBias = 0.018;
 
 float pixelShader(float4 position : SV_POSITION) : SV_Target
@@ -51,7 +50,7 @@ float pixelShader(float4 position : SV_POSITION) : SV_Target
             }
             else
             {
-                visibility += step(ndc.z - kDepthBias, gShadowDepth.Load(int3(pixel, 0)));
+                visibility += step(ndc.z - gDepthBias, gShadowDepth.Load(int3(pixel, 0)));
             }
         }
     }

@@ -45,9 +45,11 @@ struct LoadedMaterialData
 	int32_t base_color_texture_index = -1;
 	int32_t normal_texture_index = -1;
 	int32_t metallic_roughness_texture_index = -1;
+	int32_t specular_glossiness_texture_index = -1;
 	float normal_scale = 1.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
+	float alpha_cutoff = -1.0f;
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 };
 

@@ -20,13 +20,22 @@ class IBuffer;
 class ITexture;
 
 
+enum class EMaterialTextureType : uint32_t
+{
+	kNone = 0,
+	kMetallicRoughness = 1,
+	kSpecularGlossiness = 2,
+};
+
+
 struct MaterialConstants
 {
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	float normal_scale = 0.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
-	uint32_t has_metallic_roughness_texture = 0;
+	EMaterialTextureType material_texture_type = EMaterialTextureType::kNone;
+	float alpha_cutoff = -1.0f;
 };
 
 struct RenderMesh
@@ -35,7 +44,7 @@ struct RenderMesh
 	IBuffer* index_buffer = nullptr;
 	ITexture* base_color_texture = nullptr;
 	ITexture* normal_texture = nullptr;
-	ITexture* metallic_roughness_texture = nullptr;
+	ITexture* material_texture = nullptr;
 	MaterialConstants material;
 	uint32_t vertex_stride = 0;
 	uint32_t index_count = 0;

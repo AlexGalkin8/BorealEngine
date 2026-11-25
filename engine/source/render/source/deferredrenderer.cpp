@@ -76,7 +76,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	};
 	deferred_lighting_pass_->execute(scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_);
 
-	sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance);
+	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
+	sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
 
 	ITexture& shadow_debug_source = render_settings_.debug_view == EDebugRenderView::kShadowMap
 		? directional_shadow_pass_->getShadowMap() : *default_white_texture_;
@@ -196,6 +197,7 @@ void DeferredRenderer::initPipelineStates()
 	depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
 	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	depth_prepass_pipeline_state_ = &pipeline_state_manager_.createPipelineState(depth_desc);
+	masked_depth_prepass_pipeline_state_ = &createMaskedDepthPipeline(pipeline_state_manager_, depth_desc);
 
 	GraphicsPipelineDesc gbuffer_desc = depth_desc;
 	gbuffer_desc.shader_state.shader_name = "gbuffer";
@@ -224,9 +226,8 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DepthPrepass");
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
-	command_list.setPipelineState(*depth_prepass_pipeline_state_);
 	command_list.setFullscreenViewport(depth_texture);
-	drawStaticMeshDepth(command_list, draws, view_projection);
+	drawStaticMeshDepth(command_list, draws, view_projection, *depth_prepass_pipeline_state_, *masked_depth_prepass_pipeline_state_);
 
 	render_device_.submitCommandList(command_list);
 }

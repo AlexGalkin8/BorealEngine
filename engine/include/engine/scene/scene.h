@@ -21,6 +21,8 @@ struct DirectionalLight
 	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
 	float intensity = 2.0f;
 	bool enabled = true;
+	math::Vector3 shadow_center = { 0.0f, 0.0f, 0.0f };
+	float shadow_width = 16.0f;
 };
 
 
@@ -53,7 +55,10 @@ public:
 	void setCamera(std::unique_ptr<Camera> camera);
 
 	const std::string& getEnvironmentPath() const { return environment_path_; }
+	bool usesDirectionalSkySun() const { return use_directional_sky_sun_; }
+
 	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
+	void setDirectionalSkySun(bool enabled) { use_directional_sky_sun_ = enabled; }
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
 	const DirectionalLight& getDirectionalLight() const { return directional_light_; }
@@ -70,6 +75,7 @@ private:
 	const std::string name_;
 	std::unique_ptr<Camera> camera_;
 	std::string environment_path_;
+	bool use_directional_sky_sun_ = false;
 	DirectionalLight directional_light_;
 	std::vector<PointLight> point_lights_;
 	std::vector<std::shared_ptr<Actor>> actors_;

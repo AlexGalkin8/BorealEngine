@@ -55,6 +55,7 @@ private:
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
+	IPipelineState* masked_depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* gbuffer_pipeline_state_ = nullptr;
 
 	ITexture* depth_texture_ = nullptr;
