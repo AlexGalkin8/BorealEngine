@@ -73,7 +73,8 @@ Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the r
 
 1. Set **BorealSample1** as the startup project.
 2. Set its debugger **Working Directory** to `$(ProjectDir)` (the `samples/BorealSample1` directory).
-3. Make the x64 DXC runtime available to the executable: `dxcompiler.dll` and its matching `dxil.dll`, for example beside the executable. Shader compilation happens at runtime.
+3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK into the executable's output directory.
+   Shader compilation happens at runtime.
 4. Check the shader source path before launching. It is currently hardcoded to `C:/Projects/BorealEngine/engine/shaders` in [d3d12shadercompiler.cpp](engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp). A checkout elsewhere requires adjusting that constant and rebuilding.
 5. Launch the sample with the selected configuration.
 

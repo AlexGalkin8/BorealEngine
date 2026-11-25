@@ -3,6 +3,7 @@
 #include "interface/shader.hpp"
 #include "d3d12common.hpp"
 
+#include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
 
 #include <vector>
@@ -32,18 +33,19 @@ static const wchar_t* translateShaderTypeToDxcTargetProfile(EShaderType type)
 
 }
 
-// Helper to get error message from compile result
-static std::string GetDxcErrorMessage(IDxcResult* result)
+static std::string getDxcDiagnostics(IDxcResult* result)
 {
 	if (result)
 	{
 		Microsoft::WRL::ComPtr<IDxcBlobEncoding> error_blob;
-		if (SUCCEEDED(result->GetErrorBuffer(&error_blob)) && error_blob)
+		if (SUCCEEDED(result->GetErrorBuffer(&error_blob)) && error_blob && error_blob->GetBufferSize() != 0)
 		{
-			return std::string(static_cast<const char*>(error_blob->GetBufferPointer()), error_blob->GetBufferSize());
+			const char* message = static_cast<const char*>(error_blob->GetBufferPointer());
+			const size_t size = error_blob->GetBufferSize();
+			return std::string(message, message[size - 1] == '\0' ? size - 1 : size);
 		}
 	}
-	return "Unknown compilation error";
+	return {};
 }
 
 
@@ -113,9 +115,8 @@ private:
 
 std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_debug_info)
 {
-	HMODULE lib = nullptr;
-	ASSERT_MSG_RETURN_NULL(lib = LoadLibraryW(L"dxcompiler.dll"),
-		L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
+	HMODULE lib = LoadLibraryW(L"dxcompiler.dll");
+	ASSERT_MSG_RETURN_NULL(lib, L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
 
 	struct LibGuard
 	{
@@ -205,7 +206,13 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 	// Check compilation status
 	HRESULT compile_status;
 	D3D12_ASSERT_RETURN_NULL(compile_result->GetStatus(&compile_status));
-	ASSERT_MSG_RETURN(SUCCEEDED(compile_status), result, "Compile error: %s", GetDxcErrorMessage(compile_result.Get()).c_str());
+	const std::string diagnostics = getDxcDiagnostics(compile_result.Get());
+	ASSERT_MSG_RETURN_NULL(SUCCEEDED(compile_status), "Failed to compile shader '%s': %s", source.c_str(),
+		diagnostics.empty() ? "No compiler diagnostics." : diagnostics.c_str());
+	if (!diagnostics.empty())
+	{
+		LOG_WARNING("DXC", "Shader '{}': {}", source, diagnostics);
+	}
 
 	// Get compiled object
 	Microsoft::WRL::ComPtr<IDxcBlob> bytecode;

@@ -31,6 +31,7 @@ std::unique_ptr<IRenderDevice> IRenderDevice::create<ERenderAPI::kD3D12>(const C
     if (!render_device) return nullptr;
     render_device->resource_manager_.reset(new GpuResourceManager(*render_device));
     render_device->pipeline_state_manager_ = IPipelineStateManager::create<ERenderAPI::kD3D12>(*render_device);
+    ASSERT_MSG_RETURN_NULL(render_device->pipeline_state_manager_, "Failed to initialize the pipeline state manager");
     render_device->frame_capturer_ = std::move(frame_capturer);
     return render_device;
 }
