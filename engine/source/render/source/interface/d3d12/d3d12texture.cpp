@@ -49,7 +49,8 @@ bool createDsvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 }
 
 
-bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, const D3D12_RESOURCE_DESC& resource_desc, DXGI_FORMAT format, D3D12OwnedDescriptor& out_descriptor, bool cube = false)
+bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, const D3D12_RESOURCE_DESC& resource_desc,
+	DXGI_FORMAT format, D3D12OwnedDescriptor& out_descriptor, bool cube = false)
 {
 	ASSERT_MSG_RETURN(resource != nullptr, false, "D3D12Texture: SRV resource is null");
 
@@ -184,7 +185,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		{
 			ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.Get(), rtv_descriptor), "Failed to create RTV descriptor for texture");
 		}
-		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube), "Failed to create SRV descriptor for texture");
+		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube),
+			"Failed to create SRV descriptor for texture");
 	}
 
 	D3D12OwnedDescriptor uav_descriptor;
@@ -214,7 +216,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::createBackBuffer(D3D12RenderDevice& 
 	D3D12OwnedDescriptor srv_descriptor = {};
 
 	ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource, rtv_descriptor), "Failed to create RTV descriptor for texture");
-	ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource, resource->GetDesc(), resource->GetDesc().Format, srv_descriptor), "Failed to create SRV descriptor for texture");
+	ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource, resource->GetDesc(), resource->GetDesc().Format, srv_descriptor),
+		"Failed to create SRV descriptor for texture");
 
 	return std::unique_ptr<D3D12Texture>(new D3D12Texture(desc, resource, std::move(srv_descriptor), std::move(rtv_descriptor)));
 }
@@ -240,7 +243,8 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getRtvHandle() const
 
 D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getDsvHandle() const
 {
-	ASSERT_MSG_RETURN(dsv_descriptor_.has_value(), D3D12_CPU_DESCRIPTOR_HANDLE{}, "D3D12Texture: attempted to get DSV handle from a texture that doesn't have a DSV descriptor");
+	ASSERT_MSG_RETURN(dsv_descriptor_.has_value(), D3D12_CPU_DESCRIPTOR_HANDLE{},
+		"D3D12Texture: attempted to get DSV handle from a texture that doesn't have a DSV descriptor");
 	return dsv_descriptor_->getCpuHandle();
 }
 

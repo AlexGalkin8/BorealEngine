@@ -477,7 +477,8 @@ void D3D12CommandList::drawIndexedInstanced(uint32_t index_count_per_instance, u
 	ASSERT_MSG_RETURN_VOID(is_recording_ && graphics_root_signature_ && !compute_pipeline_bound_, "Draw requires a bound graphics pipeline");
 	if (failed_descriptor_tables_.none())
 	{
-		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count, start_index_location, base_vertex_location, start_instance_location);
+		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count,
+			start_index_location, base_vertex_location, start_instance_location);
 	}
 }
 

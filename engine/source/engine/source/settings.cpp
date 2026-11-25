@@ -69,7 +69,8 @@ static bool extractUIntValue(std::string_view text, std::string_view key, uint32
 	}
 
 	size_t number_begin = colon_pos + 1;
-	while (number_begin < text.size() && (text[number_begin] == ' ' || text[number_begin] == '\t' || text[number_begin] == '\n' || text[number_begin] == '\r'))
+	while (number_begin < text.size() &&
+		(text[number_begin] == ' ' || text[number_begin] == '\t' || text[number_begin] == '\n' || text[number_begin] == '\r'))
 	{
 		++number_begin;
 	}

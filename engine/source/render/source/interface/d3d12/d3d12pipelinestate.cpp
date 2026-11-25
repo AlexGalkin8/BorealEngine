@@ -571,7 +571,8 @@ D3D12ComputePipelineState::D3D12ComputePipelineState(
 
 #pragma region MeshPipelineState
 
-std::unique_ptr<D3D12MeshPipelineState> D3D12MeshPipelineState::create(ID3D12Device9* device, const MeshPipelineDesc& desc, const MeshCompiledShaders& shaders)
+std::unique_ptr<D3D12MeshPipelineState> D3D12MeshPipelineState::create(
+	ID3D12Device9* device, const MeshPipelineDesc& desc, const MeshCompiledShaders& shaders)
 {
 	return std::unique_ptr<D3D12MeshPipelineState>();
 }

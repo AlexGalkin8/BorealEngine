@@ -36,5 +36,4 @@ D3D12RenderDevice& D3D12PipelineStateManager::getRenderDevice()
 	return static_cast<D3D12RenderDevice&>(IPipelineStateManager::getRenderDevice());
 }
 
-
 }  // namespace render
