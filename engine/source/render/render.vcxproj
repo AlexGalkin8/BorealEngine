@@ -99,16 +99,16 @@
     <ClInclude Include="..\..\include\engine\render\interface\texture.h" />
     <ClInclude Include="..\..\include\engine\render\renderer.h" />
     <ClInclude Include="source\deferredrenderer.hpp" />
-    <ClInclude Include="source\skypass.hpp" />
+    <ClInclude Include="source\passes\skypass.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
-    <ClInclude Include="source\deferredlightingpass.hpp" />
+    <ClInclude Include="source\passes\deferredlightingpass.hpp" />
     <ClInclude Include="source\deferredrenderformats.hpp" />
     <ClInclude Include="source\frametargetresize.hpp" />
-    <ClInclude Include="source\postprocesspass.hpp" />
-    <ClInclude Include="source\directionalshadowpass.hpp" />
-    <ClInclude Include="source\ambientocclusionpass.hpp" />
+    <ClInclude Include="source\passes\postprocesspass.hpp" />
+    <ClInclude Include="source\passes\directionalshadowpass.hpp" />
+    <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
@@ -134,14 +134,14 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\deferredrenderer.cpp" />
-    <ClCompile Include="source\skypass.cpp" />
+    <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
-    <ClCompile Include="source\deferredlightingpass.cpp" />
-    <ClCompile Include="source\postprocesspass.cpp" />
-    <ClCompile Include="source\directionalshadowpass.cpp" />
-    <ClCompile Include="source\ambientocclusionpass.cpp" />
+    <ClCompile Include="source\passes\deferredlightingpass.cpp" />
+    <ClCompile Include="source\passes\postprocesspass.cpp" />
+    <ClCompile Include="source\passes\directionalshadowpass.cpp" />
+    <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
     <ClCompile Include="source\environmentlighting.cpp" />
     <ClCompile Include="source\imguibackend.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />

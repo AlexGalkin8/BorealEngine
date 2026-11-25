@@ -10,6 +10,9 @@
     <Filter Include="include\interface">
       <UniqueIdentifier>{9a5d8db3-ce40-491f-b7b6-d8673b926505}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\passes">
+      <UniqueIdentifier>{f15fd381-46bf-4d05-94f7-805486d6432a}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\interface">
       <UniqueIdentifier>{3eec57a4-f3d1-495a-b33e-112549ab64ae}</UniqueIdentifier>
     </Filter>
@@ -51,8 +54,8 @@
     <ClInclude Include="source\deferredrenderer.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\skypass.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\skypass.hpp">
+      <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\rendermeshcache.hpp">
       <Filter>source</Filter>
@@ -63,8 +66,8 @@
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\deferredlightingpass.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\deferredlightingpass.hpp">
+      <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\deferredrenderformats.hpp">
       <Filter>source</Filter>
@@ -72,14 +75,14 @@
     <ClInclude Include="source\frametargetresize.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\postprocesspass.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\postprocesspass.hpp">
+      <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\directionalshadowpass.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\directionalshadowpass.hpp">
+      <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\ambientocclusionpass.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\ambientocclusionpass.hpp">
+      <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
       <Filter>source\interface\d3d12</Filter>
@@ -164,8 +167,8 @@
     <ClCompile Include="source\deferredrenderer.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\skypass.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\skypass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\rendermeshcache.cpp">
       <Filter>source</Filter>
@@ -176,17 +179,17 @@
     <ClCompile Include="source\environmentlightingcache.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\deferredlightingpass.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\deferredlightingpass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\postprocesspass.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\postprocesspass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\directionalshadowpass.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\directionalshadowpass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\ambientocclusionpass.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\ambientocclusionpass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
       <Filter>source</Filter>

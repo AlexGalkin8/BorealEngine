@@ -1,15 +1,18 @@
 #include "deferredrenderer.hpp"
 #include "rendermeshcache.hpp"
 #include "deferredrenderformats.hpp"
-#include "deferredlightingpass.hpp"
+
 #include "frametargetresize.hpp"
-#include "ambientocclusionpass.hpp"
-#include "directionalshadowpass.hpp"
-#include "environmentlightingcache.hpp"
-#include "skypass.hpp"
-#include "postprocesspass.hpp"
-#include "interface/gpuresourcemanager.h"
 #include "pipelinestatemanager.hpp"
+#include "environmentlightingcache.hpp"
+#include "passes/deferredlightingpass.hpp"
+#include "passes/ambientocclusionpass.hpp"
+#include "passes/directionalshadowpass.hpp"
+#include "passes/skypass.hpp"
+#include "passes/postprocesspass.hpp"
+
+#include "interface/gpuresourcemanager.h"
+
 
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
