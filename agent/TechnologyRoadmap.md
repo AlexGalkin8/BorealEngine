@@ -25,7 +25,7 @@ Keep the minimal ImGui editor on its parallel track.
 | Scene scale, alongside feature work | Draw counters, CPU bounds and frustum culling; instancing and mesh LOD; small terrain. Decide forward transparency before particles, glass or water; start with height fog before froxels | Measure with a heavier scene. Use the results to prioritize Hi-Z occlusion, indirect draws, meshlets, terrain tiling or streaming. Keep visibility buffers and virtualized geometry as separate architecture candidates. |
 | When pass composition needs it | Incremental render graph | Show a concrete recurring problem in toggles, resource lifetime, transitions or pass ordering. Compare the same reference frame throughout migration. |
 | After raster and temporal baselines | DXR prototype and dynamic GI comparison | Validate a small RT feature and a fallback, then compare indirect-light candidates at the same quality settings. |
-| Separate game UI track | One Figma-authored HUD through a versioned export contract and a runtime prototype | Verify layout, text, assets, scaling, focus and clipping. Compare a small custom runtime, RmlUi and NoesisGUI against the same screen before selecting a dependency. |
+| Separate game UI track | [RmlUi HUD prototype](tasks/035-rmlui-hud.md) rendered through the RHI | Verify layout, text, assets, scaling, clipping and data binding. Evaluate Figma automation after the prototype. |
 | Research only | Vendor upscalers and frame generation, neural textures and radiance caching, RTX Mega Geometry and emerging DirectX features | Verify SDK availability, primary specs, feature queries, licensing, driver/GPU support and the fallback before proposing integration. |
 
 ## Incremental infrastructure prototypes
@@ -46,11 +46,11 @@ applicable, and retain a raster fallback. The RTX 3070 Ti noted in the DXR draft
 is a prototype test adapter candidate. The project target remains RTX 3060,
 i7-8700K and 16 GB at 1920×1080 and 60 FPS.
 
-**Game UI and Figma.** Exercise one small HUD with a versioned manifest, named
-assets, layout constraints, style tokens and fonts. Test import and runtime
-output before building a full exporter. Treat interaction, localization,
-font licensing and world-space UI as distinct requirements. ImGui remains the
-editor and debug UI under the existing editor decision.
+**Game UI and Figma.** Use RmlUi for the first HUD prototype. Use the Figma
+design and exported assets to author one RML and RCSS screen. Validate layout,
+fonts and C++ data binding in the engine before designing an automated export
+contract. ImGui remains the editor and debug UI under the existing editor
+decision.
 
 ## Decisions by first consumer
 

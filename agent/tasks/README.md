@@ -22,6 +22,12 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [016 — Postprocess and debug render views](016-postprocess-and-debug-views.md) | Implemented. |
 | [017 — Standardize CRLF line endings](017-crlf-line-endings.md) | Planned. |
 | [018 — Standardize C++ and HLSL indentation](018-code-indentation.md) | Planned. |
+| [030 — Volumetric light shafts](030-volumetric-light-shafts.md) | Planned. |
+| [031 — HDR lens flare](031-lens-flare.md) | Planned; pass scaffold connected. |
+| [032 — Auto exposure and eye adaptation](032-auto-exposure.md) | Planned; metering input connected. |
+| [033 — Small heightmap terrain](033-heightmap-terrain.md) | Planned for M7. |
+| [034 — CPU particles and billboard rendering](034-cpu-particles.md) | Planned after forward translucency. |
+| [035 — RmlUi game HUD prototype](035-rmlui-hud.md) | Planned. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

@@ -18,7 +18,7 @@ adoption prerequisites and decisions beyond the baseline.
 | M4. Postprocessing | Consume M3 HDR, apply exposure and tone mapping, and encode SDR once. Verify reference pixels and resize. | Proposed. Depends on M3. |
 | M5. Minimal editor | Embed the scene in an ImGui viewport. List, select, add, remove and transform objects. Save and restore a versioned level after restart. | Proposed. The debug UI and editor data model can start in parallel with M3–M4. Final viewport integration uses the M4 output. |
 | M6. Integrated demo | Render an editor-authored level through the full pipeline. Record reference captures, known limitations and steady-state frame times. | Proposed. Depends on M3–M5. |
-| M7. Terrain extension | First validate a small heightmap level through the same depth, G-buffer and lighting passes. Test large-world features as a separate increment. | Candidate after M6. Terrain design remains open. |
+| M7. Terrain extension | First validate a [small heightmap level](tasks/033-heightmap-terrain.md) through the same depth, G-buffer and lighting passes. Test large-world features as a separate increment. | Candidate after M6. Terrain design remains open. |
 
 ## Sequence and decisions
 

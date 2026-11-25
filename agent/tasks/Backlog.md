@@ -26,7 +26,7 @@ status is explicitly recorded elsewhere.
 | Priority | Task | Dependency or completion check |
 |---|---|---|
 | P0 | Directional light and linear HDR ([012](012-deferred-directional-lighting.md), L1 and first slice of L3) | Needs the format contract. Validate known diffuse reference pixels, HDR values above 1, normal maps and resize. |
-| P0 | Exposure and tone mapping | Needs M3 HDR. Verify output transfer and exposure response; add runtime controls when ImGui is available. |
+| P0 | [Auto exposure and eye adaptation](032-auto-exposure.md) | Start with manual EV controls, then meter linear HDR and validate adaptation in both directions. |
 | P1 | Reference scenes and measurement (L7) | Start with a fixed material/light scene in M3; add a heavier load scene for M6. Record GPU pass timing, CPU frame time and frame statistics. |
 | P1 | Debug views and named target registry (023, L6) | Add albedo, signed normals and HDR views as consumers arrive. Centralize target names and formats when shared by passes and UI. Add depth view when depth SRV exists. |
 | P2 | Local lights (L2, L4, L5) | Depth SRV and inverse-view-projection reconstruction first; check reprojection after camera movement and resize. Then point light buffer, attenuation and radius, followed by spot cones and controls. |
@@ -43,6 +43,12 @@ status is explicitly recorded elsewhere.
 | P1 | Rendering, Camera and Log panel content; wireframe (026) | Needs the debug shell. Expose narrow settings and counters. Check wireframe depth/G-buffer consistency and restoring the normal view. |
 | P2 | Editing extensions (E4, E5, E8) | Gizmo and snapping, undo/redo for object commands, then Play In Editor if needed. Also consider editor settings, autosave, docking, thumbnails, drag/drop, grouping, hierarchy, light gizmos and camera bookmarks. |
 
+## Game UI
+
+| Priority | Task | Dependency or completion check |
+|---|---|---|
+| P2 | [RmlUi game HUD prototype](035-rmlui-hud.md) | Render a minimal HUD through the RHI after postprocessing. Verify data updates, resize and resource lifetime. |
+
 ## M6 — Integration and release readiness
 
 | Priority | Task | Dependency or completion check |
@@ -57,9 +63,21 @@ status is explicitly recorded elsewhere.
 
 | Priority | Task | Dependency or completion check |
 |---|---|---|
-| P0 for M7 | Small terrain (T1–T7, T9) | Decide heightmap and chunk representation. Render grid relief, then normals and layers in the existing passes. Add culling and seam-safe LOD as needed. Add height query and editor placement, persist terrain data, and record pass timings. |
+| P0 for M7 | [Small heightmap terrain](033-heightmap-terrain.md) (T1–T7, T9) | Decide heightmap and chunk representation. Render grid relief, then normals and layers in the existing passes. Add culling and seam-safe LOD as needed. Add height query and editor placement, persist terrain data, and record pass timings. |
 | P2 | Large terrain (T8) | After small terrain works, compare quadtree and simpler chunk layouts, measure memory and precision, then add tiled data or streaming if needed. Sculpting, painting, vegetation, water, procedural generation, terrain collision and caves are separate candidates. |
 | P2 | Image quality | Directional shadows before cascades; IBL/skybox, SSAO after depth SRV, bloom/emissive after HDR, and TAA after motion vectors and jitter. Area lights and clustered lighting need separate justification. |
+| P2 | [Volumetric light shafts](030-volumetric-light-shafts.md) | Add shadowed directional scattering to volumetric fog and validate it on village_street. |
+| P2 | [HDR lens flare](031-lens-flare.md) | Validate bright-source extraction and flare composition before tone mapping. |
+| P2 | Candidate: local exposure | After global auto exposure, evaluate contrast preservation in a dark room with a bright exterior in view. Check for halos and stability during camera motion. |
+| P2 | Candidate: white balance adaptation | Evaluate temporal chromatic adaptation when moving between warm indoor lighting and cooler daylight. |
+| P2 | Candidate: low-light desaturation | Evaluate luminance-dependent saturation in dark scenes with stable color under normal lighting. |
+| P2 | Candidate: veiling glare | Evaluate a broad highlight-scattering kernel and its effect on contrast near bright sources. Reuse bloom inputs where feasible. |
+| P2 | Candidate: flash afterimages | Evaluate event-driven, fading afterimages for controlled bright flashes. |
+| P2 | Candidate: volumetric spotlight cones | Extend volumetric light shafts to spot lights after adding spot cones and their shadow visibility. |
+| P2 | Candidate: aerial perspective | Share atmospheric parameters with the sky and composite distance haze and color shift using scene depth. |
+| P2 | Candidate: local fog, steam and smoke | Reuse local density volumes or particles, with injection into volumetric fog when available. |
+| P2 | Candidate: volumetric clouds and cloud shadows | Evaluate a sky volume and a transmittance map for directional lighting. |
 | P2 | [Forward translucency](022-forward-translucency.md) | Validate glTF BLEND materials in a forward HDR pass using the lamp glass in village_street. |
+| P2 | [CPU particles and billboard rendering](034-cpu-particles.md) | Start with chimney smoke after forward translucency and measure the CPU baseline. |
 | P2 | [SSAO stability and filtering](019-ssao-stability-and-filtering.md) | Compare camera motion and contact regions, then validate filtering quality and GPU cost. |
 | P2 | Engine scaling | Asset cache, compression/mips and hot reload as assets grow. Evaluate descriptor and upload reuse, asset IDs and scene reload lifetime with concrete workloads. Consider configurable input, fixed timesteps, shared pass abstractions, job systems and other architectural changes when a feature or measurement calls for them. |
