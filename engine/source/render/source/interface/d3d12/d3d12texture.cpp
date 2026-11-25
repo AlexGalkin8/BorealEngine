@@ -75,7 +75,21 @@ bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 	return true;
 }
 
-} // namespace
+bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& resource, DXGI_FORMAT format, D3D12OwnedDescriptor& descriptor)
+{
+	D3D12DescriptorHeap* heap = render_device.getCbvSrvUavCpuDescriptorHeap();
+	const D3D12DescriptorHeap::Allocation allocation = heap->allocate();
+	ASSERT_MSG_RETURN(allocation.isValid(), false, "D3D12Texture: failed to allocate persistent UAV descriptor");
+
+	D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc = {};
+	view_desc.Format = format;
+	view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	render_device.getD3D12Device()->CreateUnorderedAccessView(&resource, nullptr, &view_desc, allocation.cpu);
+	descriptor.reset(heap, allocation);
+	return true;
+}
+
+}  // namespace
 
 std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_device, const ITexture::Desc& desc)
 {
@@ -134,6 +148,19 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		clear_value_ptr = &clear_value;
 	}
 
+	if (desc.unordered_access)
+	{
+		ASSERT_MSG_RETURN_NULL(!is_depth_texture && !desc.cube && desc.depth == 1 && desc.mipCount == 1,
+			"Texture UAV requires a single-mip 2D color texture");
+		D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+		support.Format = view_format;
+		D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));
+		ASSERT_MSG_RETURN_NULL((support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) != 0 &&
+			(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) != 0, "Texture format does not support typed UAV stores");
+		resource_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+		initial_state = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+	}
+
 	D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CreateCommittedResource(
 		&HeapProps, D3D12_HEAP_FLAG_NONE, &resource_desc, initial_state, clear_value_ptr, IID_PPV_ARGS(&resource)));
 
@@ -160,12 +187,19 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube), "Failed to create SRV descriptor for texture");
 	}
 
-	auto texture = std::unique_ptr<D3D12Texture>(new D3D12Texture(
+	D3D12OwnedDescriptor uav_descriptor;
+	if (desc.unordered_access)
+	{
+		ASSERT_MSG_RETURN_NULL(createUavDescriptor(render_device, *resource.Get(), view_format, uav_descriptor), "Failed to create texture UAV");
+	}
+
+	std::unique_ptr<D3D12Texture> texture(new D3D12Texture(
 		desc,
 		resource.Detach(),
 		std::move(srv_descriptor),
 		std::move(rtv_descriptor),
-		std::move(dsv_descriptor)));
+		std::move(dsv_descriptor),
+		std::move(uav_descriptor)));
 	texture->render_device_ = &render_device;
 	return texture;
 }
@@ -192,6 +226,12 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getSrvHandle() const
 }
 
 
+D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getUavHandle() const
+{
+	return uav_descriptor_.getCpuHandle();
+}
+
+
 D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getRtvHandle() const
 {
 	return rtv_descriptor_.getCpuHandle();
@@ -210,12 +250,14 @@ D3D12Texture::D3D12Texture(
 	ID3D12Resource2* resource,
 	D3D12OwnedDescriptor&& srv_descriptor,
 	D3D12OwnedDescriptor&& rtv_descriptor,
-	std::optional<D3D12OwnedDescriptor>&& dsv_descriptor)
+	std::optional<D3D12OwnedDescriptor>&& dsv_descriptor,
+	D3D12OwnedDescriptor&& uav_descriptor)
 	: ITexture(desc)
 	, resource_(resource)
 	, srv_descriptor_(std::move(srv_descriptor))
 	, rtv_descriptor_(std::move(rtv_descriptor))
 	, dsv_descriptor_(std::move(dsv_descriptor))
+	, uav_descriptor_(std::move(uav_descriptor))
 {
 }
 
@@ -231,7 +273,7 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
 		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
 	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
-		!desc_.render_target && supported_format && desc_.depth == 1 && desc_.mipCount > 0,
+		!desc_.render_target && !desc_.unordered_access && supported_format && desc_.depth == 1 && desc_.mipCount > 0,
 		"Upload requires a new RGBA8 or RGBA32_FLOAT texture");
 	ID3D12Device9* device = render_device_->getD3D12Device();
 	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();

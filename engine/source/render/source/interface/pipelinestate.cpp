@@ -9,7 +9,8 @@ IPipelineState::~IPipelineState()
 }
 
 
-IPipelineState::IPipelineState()
+IPipelineState::IPipelineState(EPipelineType type)
+	: type_(type)
 {
 
 }
@@ -20,7 +21,8 @@ IGraphicsPipelineState::~IGraphicsPipelineState()
 
 
 IGraphicsPipelineState::IGraphicsPipelineState(const GraphicsPipelineDesc& desc)
-	: desc_(desc)
+	: IPipelineState(EPipelineType::kGraphics)
+	, desc_(desc)
 {
 }
 
@@ -31,7 +33,8 @@ IComputePipelineState::~IComputePipelineState()
 
 
 IComputePipelineState::IComputePipelineState(const ComputePipelineDesc& desc)
-	: desc_(desc)
+	: IPipelineState(EPipelineType::kCompute)
+	, desc_(desc)
 {
 }
 
@@ -42,6 +45,7 @@ IMeshPipelineState::~IMeshPipelineState()
 
 
 IMeshPipelineState::IMeshPipelineState(const MeshPipelineDesc& desc)
+	: IPipelineState(EPipelineType::kMesh)
 {
 }
 

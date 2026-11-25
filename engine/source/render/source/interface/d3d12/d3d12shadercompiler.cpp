@@ -49,20 +49,16 @@ static std::string GetDxcErrorMessage(IDxcResult* result)
 
 static std::string loadShaderSourceFromFile(const std::string& source)
 {
-	std::filesystem::path shader_path = std::filesystem::path(kShaderDirectory) / std::string(source + ".hlsl");
-	std::ifstream shader_file(shader_path, std::ios::binary);
-	ASSERT_MSG_RETURN(shader_file.is_open(), std::string{},
-		L"Failed to open shader source file. \nPath: %s", std::filesystem::absolute(shader_path).c_str());
+	const std::filesystem::path shader_path = std::filesystem::path(kShaderDirectory) / (source + ".hlsl");
+	std::ifstream shader_file(shader_path, std::ios::binary | std::ios::ate);
+	ASSERT_MSG_RETURN_EMPTY(shader_file.is_open(), L"Failed to open shader source file: %s", shader_path.c_str());
 
-	shader_file.seekg(0, std::ios::end);
-	size_t file_size = shader_file.tellg();
+	const std::streamoff file_size = shader_file.tellg();
+	ASSERT_MSG_RETURN_EMPTY(file_size > 0, L"Failed to determine shader source size: %s", shader_path.c_str());
+	std::string shader_source(static_cast<size_t>(file_size), '\0');
 	shader_file.seekg(0, std::ios::beg);
-	std::string shader_source(file_size, '\0');
-	shader_file.read(&shader_source[0], file_size);
-	if (!shader_file)
-	{
-		throw std::runtime_error("Failed to read shader file: " + shader_path.string());
-	}
+	shader_file.read(shader_source.data(), file_size);
+	ASSERT_MSG_RETURN_EMPTY(shader_file, L"Failed to read shader source file: %s", shader_path.c_str());
 	return shader_source;
 }
 
@@ -180,7 +176,7 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 	}
 
 	// Defines
-	std::vector<DxcDefine> dxc_defines;
+	wide_strings.reserve(defines.size());
 	for (const auto& define : defines)
 	{
 		wide_strings.push_back(define.name + L"=" + define.value);

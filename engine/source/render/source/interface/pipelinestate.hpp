@@ -9,17 +9,26 @@
 
 namespace render {
 
+enum class EPipelineType
+{
+	kGraphics,
+	kCompute,
+	kMesh,
+};
+
+
 class IPipelineState : public internal::RenderObject
 {
 public:
+	EPipelineType getType() const { return type_; }
 
-public:
 	virtual ~IPipelineState();
 
 protected:
-	IPipelineState();
+	explicit IPipelineState(EPipelineType type);
 
-protected:
+private:
+	EPipelineType type_;
 };
 
 

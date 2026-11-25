@@ -22,6 +22,7 @@ public:
 		ETextureFormat format = ETextureFormat::kUnknown;
 		bool render_target = false;
 		bool cube = false;
+		bool unordered_access = false;
 	};
 
 public:

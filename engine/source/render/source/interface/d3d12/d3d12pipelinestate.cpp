@@ -533,7 +533,29 @@ D3D12GraphicsPipelineState::D3D12GraphicsPipelineState(
 std::unique_ptr<D3D12ComputePipelineState> D3D12ComputePipelineState::create(
 	ID3D12Device9* device, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders)
 {
-	return std::unique_ptr<D3D12ComputePipelineState>();
+	ASSERT_MSG_RETURN_NULL(shaders.compute_shader, "Compute pipeline requires a compiled shader");
+
+	DescriptorRangesStorage descriptor_ranges = {};
+	RootParametersStorage root_parameters = {};
+	D3D12_ROOT_SIGNATURE_DESC root_signature_desc = translateResourceLayoutStateToD3D12RootSignatureDesc(
+		root_parameters, descriptor_ranges, desc.resource_layout_state);
+	root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	Microsoft::WRL::ComPtr<ID3DBlob> serialized_root_signature;
+	Microsoft::WRL::ComPtr<ID3DBlob> error_blob;
+	D3D12_ASSERT_RETURN_NULL(D3D12SerializeRootSignature(
+		&root_signature_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_root_signature, &error_blob));
+
+	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature;
+	D3D12_ASSERT_RETURN_NULL(device->CreateRootSignature(0, serialized_root_signature->GetBufferPointer(),
+		serialized_root_signature->GetBufferSize(), IID_PPV_ARGS(&root_signature)));
+
+	D3D12_COMPUTE_PIPELINE_STATE_DESC native_desc = {};
+	native_desc.pRootSignature = root_signature.Get();
+	native_desc.CS = { shaders.compute_shader->getBytecodeData(), shaders.compute_shader->getBytecodeSize() };
+	Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_state;
+	D3D12_ASSERT_RETURN_NULL(device->CreateComputePipelineState(&native_desc, IID_PPV_ARGS(&pipeline_state)));
+	return std::unique_ptr<D3D12ComputePipelineState>(new D3D12ComputePipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
 }
 
 

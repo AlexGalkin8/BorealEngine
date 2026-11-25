@@ -41,6 +41,15 @@ struct DescriptorResource
 		return r;
 	}
 
+	static DescriptorResource textureUAV(const ITexture& texture)
+	{
+		DescriptorResource resource;
+		resource.resource_type = EResourceType::kTexture;
+		resource.view_type = EViewType::kUAV;
+		resource.texture = &texture;
+		return resource;
+	}
+
 	static DescriptorResource bufferSRV(const IBuffer* b)
 	{
 		DescriptorResource r;
@@ -108,6 +117,8 @@ public:
 	virtual void setPrimitiveTopology(EPrimitiveTopology topology) = 0;
 	virtual void setGraphicsRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
 		const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
+	virtual void setComputeRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
+		const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
 	virtual void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources) = 0;
 
 	// Input
@@ -121,6 +132,8 @@ public:
 		uint32_t start_vertex_location, uint32_t start_instance_location) = 0;
 	virtual void drawIndexedInstanced(uint32_t index_count_per_instance, uint32_t instance_count,
 		uint32_t start_index_location, int32_t base_vertex_location, uint32_t start_instance_location) = 0;
+
+	virtual void dispatch(uint32_t group_count_x, uint32_t group_count_y, uint32_t group_count_z) = 0;
 
 	virtual ~ICommandList();
 

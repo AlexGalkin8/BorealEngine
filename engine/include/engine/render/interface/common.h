@@ -40,6 +40,7 @@ enum class ETextureFormat
 	D16_Unorm,
 	D24_Unorm_S8_Uint,
 	D32_Float,
+	kR32_Float,
 };
 
 enum class EShaderType

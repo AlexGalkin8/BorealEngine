@@ -86,10 +86,18 @@ IPipelineState& IPipelineStateManager::createPipelineState(const GraphicsPipelin
 }
 
 
-IPipelineState& IPipelineStateManager::createPipelineState(const ComputePipelineDesc& desc)
+IPipelineState* IPipelineStateManager::createPipelineState(const ComputePipelineDesc& desc)
 {
-	// TODO: Implement compute pipeline state creation
-	throw std::runtime_error("ComputePipelineState creation not yet implemented");
+	const PipelineStateKey key = makePipelineStateKey(desc);
+	const auto cached = compute_pipeline_state_cache_.find(key);
+	if (cached != compute_pipeline_state_cache_.end())
+	{
+		return cached->second.get();
+	}
+
+	std::unique_ptr<IPipelineState> pipeline_state = createPipelineStateInternal(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create compute pipeline state for shader '%s'", desc.shader_state.shader_name.c_str());
+	return compute_pipeline_state_cache_.emplace(key, std::move(pipeline_state)).first->second.get();
 }
 
 
@@ -120,7 +128,7 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 
 	// Shader state
 	oss << desc.shader_state.shader_name << '|';
-	for (const auto& define : desc.shader_state.defines)
+	for (const ShaderDefine& define : desc.shader_state.defines)
 	{
 		oss << utility::translateWStringToString(define.name) << '|';
 		oss << utility::translateWStringToString(define.value) << '|';
@@ -159,6 +167,21 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 	oss << desc.resource_layout_state.makeHash();
 
 	return oss.str();
+}
+
+
+IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineStateKey(const ComputePipelineDesc& desc)
+{
+	std::ostringstream key;
+	key << desc.shader_state.shader_name.size() << ':' << desc.shader_state.shader_name;
+	for (const ShaderDefine& define : desc.shader_state.defines)
+	{
+		const std::string name = utility::translateWStringToString(define.name);
+		const std::string value = utility::translateWStringToString(define.value);
+		key << name.size() << ':' << name << value.size() << ':' << value;
+	}
+	key << '|' << desc.resource_layout_state.makeHash();
+	return key.str();
 }
 
 
@@ -224,7 +247,7 @@ ComputeCompiledShaders IPipelineStateManager::compileComputeShaders(const Comput
 		desc.shader_state.shader_name,
 		L"computeShader",
 		desc.shader_state.defines);
-	return ComputeCompiledShaders();
+	return compiled_shaders;
 }
 
 

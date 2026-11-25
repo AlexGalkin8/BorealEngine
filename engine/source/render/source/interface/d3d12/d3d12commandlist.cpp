@@ -84,6 +84,9 @@ void D3D12CommandList::beginRecording()
 	D3D12_ASSERT_RETURN_VOID(command_list_->Reset(command_allocator_, nullptr));
 
 	graphics_root_signature_ = nullptr;
+	compute_root_signature_ = nullptr;
+	compute_pipeline_bound_ = false;
+	failed_compute_descriptor_tables_.reset();
 	failed_descriptor_tables_.reset();
 	descriptor_exhaustion_logged_ = false;
 	if (type_ != ECommandListType::kCopy)
@@ -252,15 +255,44 @@ void D3D12CommandList::setScissorRect(int32_t left, int32_t top, int32_t right, 
 
 void D3D12CommandList::setPipelineState(IPipelineState& pipeline_state)
 {
-	D3D12GraphicsPipelineState& d3d12_pso = static_cast<D3D12GraphicsPipelineState&>(pipeline_state);
-	ID3D12RootSignature* root_signature = d3d12_pso.getRootSignature();
-	if (graphics_root_signature_ != root_signature)
+	ASSERT_MSG_RETURN_VOID(is_recording_, "PSO binding requires a recording command list");
+
+	switch (pipeline_state.getType())
 	{
-		failed_descriptor_tables_.reset();
-		graphics_root_signature_ = root_signature;
+	case EPipelineType::kGraphics:
+	{
+		ASSERT_MSG_RETURN_VOID(type_ == ECommandListType::kDirect, "Graphics PSO requires a direct list");
+		const D3D12GraphicsPipelineState& d3d12_pso = static_cast<const D3D12GraphicsPipelineState&>(pipeline_state);
+		ID3D12RootSignature* root_signature = d3d12_pso.getRootSignature();
+		if (graphics_root_signature_ != root_signature)
+		{
+			failed_descriptor_tables_.reset();
+			graphics_root_signature_ = root_signature;
+			command_list_->SetGraphicsRootSignature(root_signature);
+		}
+		command_list_->SetPipelineState(d3d12_pso.getPipelineState());
+		compute_pipeline_bound_ = false;
+		break;
 	}
-	command_list_->SetGraphicsRootSignature(root_signature);
-	command_list_->SetPipelineState(d3d12_pso.getPipelineState());
+	case EPipelineType::kCompute:
+	{
+		ASSERT_MSG_RETURN_VOID(type_ != ECommandListType::kCopy, "Compute PSO requires a direct or compute list");
+		const D3D12ComputePipelineState& d3d12_pso = static_cast<const D3D12ComputePipelineState&>(pipeline_state);
+		ID3D12RootSignature* root_signature = d3d12_pso.getRootSignature();
+		if (compute_root_signature_ != root_signature)
+		{
+			failed_compute_descriptor_tables_.reset();
+			compute_root_signature_ = root_signature;
+			command_list_->SetComputeRootSignature(root_signature);
+		}
+		command_list_->SetPipelineState(d3d12_pso.getPipelineState());
+		compute_pipeline_bound_ = true;
+		break;
+	}
+	case EPipelineType::kMesh:
+		ASSERT_FAIL("Mesh PSO binding is not implemented");
+		break;
+	}
 }
 
 
@@ -288,11 +320,23 @@ void D3D12CommandList::setGraphicsRoot32BitConstants(uint32_t root_parameter_ind
 }
 
 
+void D3D12CommandList::setComputeRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
+	const void* data, uint32_t dest_offset_32bit_values)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && compute_pipeline_bound_, "Compute constants require a bound compute pipeline");
+	ASSERT_MSG_RETURN_VOID(data != nullptr, "Compute constants data is null");
+
+	command_list_->SetComputeRoot32BitConstants(root_parameter_index, num_32bit_values, data, dest_offset_32bit_values);
+}
+
+
 void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "Called while not recording");
-	ASSERT_MSG_RETURN_VOID(root_parameter_index < failed_descriptor_tables_.size(), "Invalid descriptor table root index");
-	failed_descriptor_tables_.set(root_parameter_index);
+	ASSERT_MSG_RETURN_VOID(compute_pipeline_bound_ || graphics_root_signature_, "Descriptor tables require a bound pipeline");
+	std::bitset<kMaxRootParameters>& failed_tables = compute_pipeline_bound_ ? failed_compute_descriptor_tables_ : failed_descriptor_tables_;
+	ASSERT_MSG_RETURN_VOID(root_parameter_index < failed_tables.size(), "Invalid descriptor table root index");
+	failed_tables.set(root_parameter_index);
 	ASSERT_MSG_RETURN_VOID(type_ != ECommandListType::kCopy && resources.size() > 0,
 		"Descriptor tables require a graphics or compute list and at least one descriptor");
 
@@ -321,8 +365,16 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::init
 		{
 			ASSERT_MSG_RETURN_VOID(res.texture != nullptr, "Descriptor set contains null texture");
 			const D3D12Texture& tex = static_cast<const D3D12Texture&>(*res.texture);
-			ASSERT_MSG_RETURN_VOID(tex.hasSrv(), "Texture has no SRV descriptor");
-			src_handle = tex.getSrvHandle();
+			if (res.view_type == DescriptorResource::EViewType::kUAV)
+			{
+				ASSERT_MSG_RETURN_VOID(tex.hasUav(), "Texture has no UAV descriptor");
+				src_handle = tex.getUavHandle();
+			}
+			else
+			{
+				ASSERT_MSG_RETURN_VOID(res.view_type == DescriptorResource::EViewType::kSRV && tex.hasSrv(), "Texture has no requested SRV");
+				src_handle = tex.getSrvHandle();
+			}
 		}
 		else if (res.resource_type == DescriptorResource::EResourceType::kBuffer)
 		{
@@ -354,7 +406,7 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::init
 		dst_handle.ptr += descriptor_size;
 	}
 
-	if (type_ == ECommandListType::kCompute)
+	if (compute_pipeline_bound_)
 	{
 		command_list_->SetComputeRootDescriptorTable(root_parameter_index, allocation.gpu);
 	}
@@ -362,7 +414,7 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::init
 	{
 		command_list_->SetGraphicsRootDescriptorTable(root_parameter_index, allocation.gpu);
 	}
-	failed_descriptor_tables_.reset(root_parameter_index);
+	failed_tables.reset(root_parameter_index);
 }
 
 
@@ -411,6 +463,7 @@ void D3D12CommandList::drawIndexed(uint32_t index_count, uint32_t start_index_lo
 void D3D12CommandList::drawInstanced(uint32_t vertex_count_per_instance, uint32_t instance_count,
 	uint32_t start_vertex_location, uint32_t start_instance_location)
 {
+	ASSERT_MSG_RETURN_VOID(is_recording_ && graphics_root_signature_ && !compute_pipeline_bound_, "Draw requires a bound graphics pipeline");
 	if (failed_descriptor_tables_.none())
 	{
 		command_list_->DrawInstanced(vertex_count_per_instance, instance_count, start_vertex_location, start_instance_location);
@@ -421,9 +474,20 @@ void D3D12CommandList::drawInstanced(uint32_t vertex_count_per_instance, uint32_
 void D3D12CommandList::drawIndexedInstanced(uint32_t index_count_per_instance, uint32_t instance_count,
 	uint32_t start_index_location, int32_t base_vertex_location, uint32_t start_instance_location)
 {
+	ASSERT_MSG_RETURN_VOID(is_recording_ && graphics_root_signature_ && !compute_pipeline_bound_, "Draw requires a bound graphics pipeline");
 	if (failed_descriptor_tables_.none())
 	{
 		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count, start_index_location, base_vertex_location, start_instance_location);
+	}
+}
+
+
+void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, uint32_t group_count_z)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && compute_pipeline_bound_, "Dispatch requires a bound compute pipeline");
+	if (failed_compute_descriptor_tables_.none())
+	{
+		command_list_->Dispatch(group_count_x, group_count_y, group_count_z);
 	}
 }
 

@@ -62,6 +62,8 @@ public:
 		const void* data,
 		uint32_t dest_offset_32bit_values = 0) override;
 
+	void setComputeRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
+		const void* data, uint32_t dest_offset_32bit_values = 0) override;
 	void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources) override;
 
 	// Input
@@ -82,6 +84,8 @@ public:
 		uint32_t start_index_location,
 		int32_t base_vertex_location,
 		uint32_t start_instance_location) override;
+
+	void dispatch(uint32_t group_count_x, uint32_t group_count_y, uint32_t group_count_z) override;
 
 	~D3D12CommandList() override;
 
@@ -110,6 +114,9 @@ private:
 	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;
+	ID3D12RootSignature* compute_root_signature_ = nullptr;
+	std::bitset<kMaxRootParameters> failed_compute_descriptor_tables_;
+	bool compute_pipeline_bound_ = false;
 	bool descriptor_exhaustion_logged_ = false;
 
 #ifdef _DEBUG

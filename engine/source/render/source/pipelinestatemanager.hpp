@@ -28,7 +28,7 @@ public:
 	static std::unique_ptr<IPipelineStateManager> create(IRenderDevice& render_device);
 
 	IPipelineState& createPipelineState(const GraphicsPipelineDesc& desc);
-	IPipelineState& createPipelineState(const ComputePipelineDesc& desc);
+	IPipelineState* createPipelineState(const ComputePipelineDesc& desc);
 	IPipelineState& createPipelineState(const MeshPipelineDesc& desc);
 
 	virtual ~IPipelineStateManager();
