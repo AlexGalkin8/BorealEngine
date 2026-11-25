@@ -84,6 +84,9 @@
     <ClInclude Include="source\passes\ambientocclusionpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\ambientocclusionconstants.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
@@ -189,6 +192,12 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\ambientocclusionpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\computeambientocclusionpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\rasterambientocclusionpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">

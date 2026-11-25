@@ -109,6 +109,7 @@
     <ClInclude Include="source\passes\postprocesspass.hpp" />
     <ClInclude Include="source\passes\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
+    <ClInclude Include="source\passes\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
@@ -142,6 +143,8 @@
     <ClCompile Include="source\passes\postprocesspass.cpp" />
     <ClCompile Include="source\passes\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
+    <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
+    <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
     <ClCompile Include="source\environmentlighting.cpp" />
     <ClCompile Include="source\imguibackend.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />
