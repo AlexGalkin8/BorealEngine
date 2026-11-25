@@ -55,6 +55,7 @@
     <File Path="shaders/directional_shadow_depth.hlsl" />
     <File Path="shaders/shadow_resolve.hlsl" />
     <File Path="shaders/ssao.hlsl" />
+    <File Path="shaders/ssao_compute.hlsl" />
     <File Path="shaders/space_transform.hlsli" />
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />

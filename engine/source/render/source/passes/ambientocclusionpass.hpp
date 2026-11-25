@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/render/renderer.h>
+
 #include <cstdint>
 #include <memory>
 
@@ -20,7 +22,11 @@ class ITexture;
 class IAmbientOcclusionPass
 {
 public:
-	static std::unique_ptr<IAmbientOcclusionPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+	template<EAmbientOcclusion implementation>
+	static std::unique_ptr<IAmbientOcclusionPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager) = delete;
+
+	static std::unique_ptr<IAmbientOcclusionPass> create(
+		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, EAmbientOcclusion implementation);
 
 	virtual ~IAmbientOcclusionPass() = default;
 
@@ -29,5 +35,13 @@ public:
 
 	virtual ITexture& getOutput() const = 0;
 };
+
+template<>
+std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcclusion::kRaster>(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+
+template<>
+std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcclusion::kCompute>(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 }  // namespace render

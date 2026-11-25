@@ -46,12 +46,19 @@ enum class ELightingModel : uint32_t
 	kPBR = 2,
 };
 
+enum class EAmbientOcclusion
+{
+	kRaster,
+	kCompute,
+};
+
 struct RenderSettings
 {
 	uint32_t render_width = 0;
 	uint32_t render_height = 0;
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	ELightingModel lighting_model = ELightingModel::kPBR;
+	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kRaster;
 };
 
 

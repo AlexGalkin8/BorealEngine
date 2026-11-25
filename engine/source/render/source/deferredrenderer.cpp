@@ -37,7 +37,9 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	deferred_renderer->initPipelineStates();
 
 	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->ambient_occlusion_pass_  = IAmbientOcclusionPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(
+		render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
+	ASSERT_MSG_RETURN_NULL(deferred_renderer->ambient_occlusion_pass_, "Failed to initialize ambient occlusion pass");
 	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_);
