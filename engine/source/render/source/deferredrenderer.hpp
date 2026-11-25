@@ -1,5 +1,7 @@
 #pragma once
 
+#include "passes/forwardtranslucencypass.hpp"
+#include "passes/screenspacereflectionspass.hpp"
 #include "renderer.h"
 #include "staticmeshdraw.hpp"
 
@@ -15,6 +17,7 @@ class Camera;
 namespace render {
 class IPipelineState;
 class ISkyPass;
+class IFogPass;
 class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PostprocessPass;
@@ -52,6 +55,9 @@ private:
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<ISkyPass> sky_pass_;
+	ScreenSpaceReflectionsPass screen_space_reflections_pass_;
+	std::unique_ptr<IFogPass> fog_pass_;
+	ForwardTranslucencyPass forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;

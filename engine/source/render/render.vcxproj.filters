@@ -78,6 +78,33 @@
     <ClInclude Include="source\passes\postprocesspass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\antialiasingpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\bloompass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\exposurepass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lensflarepass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\fogpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\motionblurpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\depthoffieldpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\directionalshadowpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -186,6 +213,42 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\postprocesspass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\fxaapass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\taapass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\rasterbloompass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\computebloompass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\exposurepass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lensflarepass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\exponentialheightfogpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\volumetricfogpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\motionblurpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\depthoffieldpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\screenspacereflectionspass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\directionalshadowpass.cpp">

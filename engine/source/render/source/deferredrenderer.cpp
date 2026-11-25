@@ -9,6 +9,7 @@
 #include "passes/ambientocclusionpass.hpp"
 #include "passes/directionalshadowpass.hpp"
 #include "passes/skypass.hpp"
+#include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
 
 #include "interface/gpuresourcemanager.h"
@@ -42,6 +43,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	ASSERT_MSG_RETURN_NULL(deferred_renderer->ambient_occlusion_pass_, "Failed to initialize ambient occlusion pass");
 	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->fog_pass_ = IFogPass::create<EFogImplementation::kExponentialHeight>();
 	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 
 	deferred_renderer->initTextures();
@@ -84,11 +86,19 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
 	sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
 
+	const ScreenSpaceReflectionsInputs reflection_inputs = {
+		*scene_lighting_hdr_, depth_texture, *gbuffer_normal_, *gbuffer_material_
+	};
+	ITexture& reflected_color_hdr = screen_space_reflections_pass_.execute(camera, reflection_inputs);
+	ITexture& scene_color_hdr = fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, reflected_color_hdr });
+	forward_translucency_pass_.execute({}, camera, depth_texture, scene_color_hdr);
+
 	ITexture& shadow_debug_source = render_settings_.debug_view == EDebugRenderView::kShadowMap
 		? directional_shadow_pass_->getShadowMap() : *default_white_texture_;
 
 	const PostprocessInputs postprocess_inputs = {
-		*scene_lighting_hdr_,
+		scene_color_hdr,
+		depth_texture,
 		*gbuffer_base_color_,
 		*gbuffer_normal_,
 		*gbuffer_material_,

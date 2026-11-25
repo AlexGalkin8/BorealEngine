@@ -1,5 +1,7 @@
 #include "postprocesspass.hpp"
 
+#include "antialiasingpass.hpp"
+#include "bloompass.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -37,10 +39,37 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(IRenderDevice& render_d
 }
 
 
-void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view) const
+void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view)
 {
-	constexpr float kExposure = 1.0f;
-	const PostprocessConstants constants = { kExposure, debug_view };
+	const ITexture& temporal_color_hdr = taa_pass_->execute(inputs.lighting_hdr);
+	const float exposure = exposure_pass_.execute(temporal_color_hdr);
+	const ITexture& motion_blurred_hdr = motion_blur_pass_.execute(temporal_color_hdr, inputs.depth);
+	const ITexture& focused_color_hdr = depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth);
+	const ITexture& bloom_composited_hdr = bloom_pass_->execute(focused_color_hdr);
+	const ITexture& flare_composited_hdr = lens_flare_pass_.execute(focused_color_hdr, bloom_composited_hdr);
+	toneMap(inputs, flare_composited_hdr, exposure, output, debug_view);
+
+	// The FXAA scaffold forwards the back buffer. A real resolve needs a separate LDR input.
+	(void)fxaa_pass_->execute(output);
+}
+
+
+PostprocessPass::~PostprocessPass() = default;
+
+
+PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
+	: render_device_(render_device)
+	, pipeline_state_(pipeline_state)
+	, taa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kTaa>())
+	, bloom_pass_(IBloomPass::create<EBloomImplementation::kRaster>())
+	, fxaa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>())
+{}
+
+
+void PostprocessPass::toneMap(
+	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output, EDebugRenderView debug_view) const
+{
+	const PostprocessConstants constants = { exposure, debug_view };
 	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Postprocess");
 	if (show_shadow_map)
@@ -51,7 +80,7 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&inputs.lighting_hdr),
+	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&color_hdr),
 		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
 		DescriptorResource::textureSRV(&inputs.shadow_debug_source) });
@@ -64,12 +93,6 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	}
 	render_device_.submitCommandList(commands);
 }
-
-
-PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
-	: render_device_(render_device)
-	, pipeline_state_(pipeline_state)
-{}
 
 
 }  // namespace render
