@@ -107,11 +107,13 @@ must exit the current function. If the caller can recover, store the `HRESULT`,
 check it with `D3D12_ASSERT`, and handle the failure in both Debug and Release.
 Handle expected or recoverable failures, such as a window resize that can be
 skipped, through the normal error path and log the reason where it is handled.
-Exceptions also occur in shader compilation and parsing. There is no established
-blanket prohibition on exceptions; do not introduce one implicitly.
-Preserve an API's error-reporting contract. External data and loading failures
-must be handled in Release too: inspect macro definitions instead of relying on
-debug-only assertions. Change project-wide error policy in a separate task.
+Do not throw or catch C++ exceptions in engine code. Report recoverable failures
+through the API's return value. Use the engine's assertion macros for violated
+invariants. Use an `ASSERT_MSG_RETURN` variant when the operation cannot
+continue, and propagate the failure to the caller. Do not use `std::abort()`
+or other explicit process termination calls for assertion failures.
+External data and loading failures must be handled in Release too. Check macro
+definitions when relying on an assertion to return from a function.
 
 ## Reference examples
 
