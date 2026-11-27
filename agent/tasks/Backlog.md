@@ -57,7 +57,8 @@ status is explicitly recorded elsewhere.
 | P1 | Reproducibility and documentation | Reference image comparison with tolerance; camera/scene/quality snapshot; known limitations (028); milestone evidence (029, initiated in this roadmap); build/run README and dependency licenses before distribution. |
 | P1 | [Assertion diagnostics](020-assertion-diagnostics.md) | Report failing call sites and relevant values, including D3D12 descriptor allocator state. |
 | P1 | Platform diagnostics | Record adapter, driver and debug-layer state; report unsupported required capabilities clearly. Verify live objects where relevant and assess crash logs/minidumps before wider testing. |
-| P2 | Optimize measured bottlenecks | Counters before frustum culling, batching or upload memory work. Assess Release symbols, CI toolchain, build time and profiler integration when needed. |
+| P2 | Optimize measured bottlenecks | Counters before frustum culling, batching or upload memory work. Assess Release symbols, CI toolchain and profiler integration when needed. |
+| P2 | [Reduce build times](036-build-time-optimization.md) | Measure full and incremental MSBuild scenarios, then optimize the measured bottleneck. |
 
 ## M7 and later — Extensions
 

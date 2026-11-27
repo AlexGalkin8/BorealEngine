@@ -28,6 +28,7 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [033 — Small heightmap terrain](033-heightmap-terrain.md) | Planned for M7. |
 | [034 — CPU particles and billboard rendering](034-cpu-particles.md) | Planned after forward translucency. |
 | [035 — RmlUi game HUD prototype](035-rmlui-hud.md) | Planned. |
+| [036 — Reduce build times](036-build-time-optimization.md) | Planned. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.
