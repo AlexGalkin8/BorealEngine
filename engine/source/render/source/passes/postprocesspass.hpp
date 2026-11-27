@@ -18,6 +18,7 @@ class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 enum class EDebugRenderView : uint32_t;
+struct RenderPassSettings;
 
 
 struct PostprocessInputs
@@ -37,7 +38,7 @@ class PostprocessPass
 public:
 	static std::unique_ptr<PostprocessPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view);
+	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes);
 	~PostprocessPass();
 
 private:

@@ -25,7 +25,7 @@ float pixelShader(float4 position : SV_POSITION) : SV_Target
     const float3 world = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const float3 normal = gWorldNormal.Load(int3(int2(position.xy), 0)).xyz;
     const float3 receiver = world + normal * kNormalBias;
-    const float3 ndc = homogeneousToCartesian(mul(gLightViewProjection, float4(receiver, 1.0)));
+    const float3 ndc = perspectiveDivide(mul(gLightViewProjection, float4(receiver, 1.0)));
     const float2 uv = ndcToUv(ndc.xy);
     if (any(uv < 0.0) || any(uv >= 1.0) || ndc.z <= 0.0 || ndc.z >= 1.0)
     {

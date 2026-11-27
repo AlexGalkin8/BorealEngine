@@ -19,6 +19,7 @@
 #include <engine/scene/camera.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/profiler.h>
 
 #include "interface/pipelinestate.hpp"
 #include "interface/renderdevice.h"
@@ -38,42 +39,56 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	deferred_renderer->initPipelineStates();
 
 	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(
-		render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
-	ASSERT_MSG_RETURN_NULL(deferred_renderer->ambient_occlusion_pass_, "Failed to initialize ambient occlusion pass");
+	deferred_renderer->ambient_occlusion_pass_  = IAmbientOcclusionPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
 	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->fog_pass_ = IFogPass::create<EFogImplementation::kExponentialHeight>();
+	deferred_renderer->fog_pass_                = IFogPass::create<EFogImplementation::kExponentialHeight>();
 	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 
 	deferred_renderer->initTextures();
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
 	deferred_renderer->render_mesh_cache_ = std::make_unique<RenderMeshCache>(resource_manager, *deferred_renderer->default_white_texture_);
 	deferred_renderer->environment_lighting_cache_ = std::make_unique<EnvironmentLightingCache>(resource_manager);
+
 	return deferred_renderer;
 }
 
 
 void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target)
 {
+	PROFILE_CPU("Deferred renderer");
 	ITexture& depth_texture = *depth_texture_;
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	const StaticMeshDrawList draws = buildStaticMeshDrawList(scene, *render_mesh_cache_);
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
-	depthPrepass(draws, view_projection);
+	const RenderPassSettings& passes = render_settings_.passes;
+	if (passes.depth_prepass)
+	{
+		depthPrepass(draws, view_projection);
+	}
 	gBufferPass(draws, view_projection);
 
-	const bool has_shadow = directional_shadow_pass_->execute(scene.getDirectionalLight(), camera, depth_texture,
-		*gbuffer_normal_, render_settings_.debug_view == EDebugRenderView::kShadowMap, draws);
+	const bool has_shadow = passes.directional_shadows && directional_shadow_pass_->execute(
+		scene.getDirectionalLight(),
+		camera,
+		depth_texture,
+		*gbuffer_normal_,
+		render_settings_.debug_view == EDebugRenderView::kShadowMap,
+		draws);
 
-	ambient_occlusion_pass_->execute(camera, depth_texture, *gbuffer_normal_);
+	const ITexture* ambient_visibility = default_white_texture_;
+	if (passes.ambient_occlusion)
+	{
+		ambient_occlusion_pass_->execute(camera, depth_texture, *gbuffer_normal_, passes);
+		ambient_visibility = &ambient_occlusion_pass_->getOutput(passes.ambient_occlusion_blur);
+	}
 
 	const DeferredLightingInputs lighting_inputs = {
 		depth_texture, *gbuffer_base_color_,
 		*gbuffer_normal_, *gbuffer_material_,
-		ambient_occlusion_pass_->getOutput(),
+		*ambient_visibility,
 		has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_,
 		*default_white_texture_,
 		*default_black_cube_,
@@ -81,19 +96,39 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		environment.specular_radiance,
 		environment_lighting_cache_->getSpecularBrdfLut()
 	};
-	deferred_lighting_pass_->execute(scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_);
+	if (passes.deferred_lighting)
+	{
+		deferred_lighting_pass_->execute(scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_);
+	}
+	else
+	{
+		ITexture& lighting = *scene_lighting_hdr_;
+		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Clear Scene Lighting");
+		commands.transitionTexture(lighting, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.clearRenderTarget(lighting, 0.0f, 0.0f, 0.0f, 0.0f);
+		commands.transitionTexture(lighting, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		render_device_.submitCommandList(commands);
+	}
 
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
-	sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
+	if (passes.sky)
+	{
+		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
+	}
 
 	const ScreenSpaceReflectionsInputs reflection_inputs = {
 		*scene_lighting_hdr_, depth_texture, *gbuffer_normal_, *gbuffer_material_
 	};
-	ITexture& reflected_color_hdr = screen_space_reflections_pass_.execute(camera, reflection_inputs);
-	ITexture& scene_color_hdr = fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, reflected_color_hdr });
-	forward_translucency_pass_.execute({}, camera, depth_texture, scene_color_hdr);
+	ITexture& reflected_color_hdr = passes.screen_space_reflections
+		? screen_space_reflections_pass_.execute(camera, reflection_inputs) : *scene_lighting_hdr_;
+	ITexture& scene_color_hdr = passes.fog
+		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, reflected_color_hdr }) : reflected_color_hdr;
+	if (passes.forward_translucency)
+	{
+		forward_translucency_pass_.execute({}, camera, depth_texture, scene_color_hdr);
+	}
 
-	ITexture& shadow_debug_source = render_settings_.debug_view == EDebugRenderView::kShadowMap
+	ITexture& shadow_debug_source = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap
 		? directional_shadow_pass_->getShadowMap() : *default_white_texture_;
 
 	const PostprocessInputs postprocess_inputs = {
@@ -102,12 +137,34 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		*gbuffer_base_color_,
 		*gbuffer_normal_,
 		*gbuffer_material_,
-		ambient_occlusion_pass_->getOutput(),
+		*ambient_visibility,
 		shadow_debug_source
 	};
-	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view);
+	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes);
 
 	render_device_.executeCommandLists(ECommandListType::kDirect);
+}
+
+
+void DeferredRenderer::setAmbientOcclusion(EAmbientOcclusion implementation)
+{
+	if (render_settings_.ambient_occlusion == implementation)
+	{
+		return;
+	}
+
+	std::unique_ptr<IAmbientOcclusionPass> replacement = IAmbientOcclusionPass::create(render_device_, pipeline_state_manager_, implementation);
+	ASSERT_MSG_RETURN_VOID(replacement, "Failed to create the requested ambient occlusion pass");
+
+	GpuResourceManager& resources = render_device_.getResourceManager();
+	FrameTargetResize targets(resources);
+	replacement->resize(render_settings_.render_width, render_settings_.render_height, targets);
+	ASSERT_MSG_RETURN_VOID(targets.apply(), "Failed to allocate the requested ambient occlusion target");
+
+	render_device_.waitGpuIdle();
+	ambient_occlusion_pass_->releaseTargets();
+	ambient_occlusion_pass_ = std::move(replacement);
+	render_settings_.ambient_occlusion = implementation;
 }
 
 
@@ -232,13 +289,17 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	gbuffer_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
+	gbuffer_desc.output_merger_state.depth_stencil.depth_write = true;
+	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLess;
+	gbuffer_depth_write_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
 }
 
 
 void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
 {
+	PROFILE_CPU("Depth prepass");
 	ITexture& depth_texture = *depth_texture_;
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DepthPrepass");
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Depth prepass");
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
 	command_list.setFullscreenViewport(depth_texture);
@@ -250,8 +311,9 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 
 void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
 {
+	PROFILE_CPU("G-buffer");
 	ITexture& depth_texture = *depth_texture_;
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "GBufferPass");
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "G-buffer");
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
@@ -259,9 +321,18 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.clearRenderTarget(*gbuffer_base_color_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.setPipelineState(*gbuffer_pipeline_state_);
-	command_list.setFullscreenViewport(depth_texture);
-	drawStaticMeshGBuffer(command_list, draws, view_projection);
+	const RenderPassSettings& passes = render_settings_.passes;
+	if (!passes.depth_prepass)
+	{
+		command_list.clearDepthStencil(depth_texture);
+	}
+	if (passes.gbuffer)
+	{
+		IPipelineState& pipeline_state = passes.depth_prepass ? *gbuffer_pipeline_state_ : *gbuffer_depth_write_pipeline_state_;
+		command_list.setPipelineState(pipeline_state);
+		command_list.setFullscreenViewport(depth_texture);
+		drawStaticMeshGBuffer(command_list, draws, view_projection);
+	}
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);

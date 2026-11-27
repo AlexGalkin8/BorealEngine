@@ -1,5 +1,6 @@
 #include "fullscreen_triangle.hlsli"
 #include "shader_constants.hlsli"
+#include "static_samplers.hlsli"
 
 Texture2D<float4> gSceneLighting : register(t0);
 Texture2D<float4> gAlbedo : register(t1);
@@ -43,7 +44,10 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 
     if (gDebugView == 6)
     {
-        const float visibility = gAmbientOcclusion.Load(coordinates);
+        uint width, height;
+        gSceneLighting.GetDimensions(width, height);
+        const float2 uv = position.xy / float2(width, height);
+        const float visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, uv, 0.0);
         return float4(visibility.xxx, 1.0);
     }
 

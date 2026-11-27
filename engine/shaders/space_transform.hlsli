@@ -1,7 +1,8 @@
 #ifndef BOREAL_SPACE_TRANSFORM_HLSLI
 #define BOREAL_SPACE_TRANSFORM_HLSLI
 
-float3 homogeneousToCartesian(float4 position)
+// Divide by w to recover NDC coordinates in the space represented by the input.
+float3 perspectiveDivide(float4 position)
 {
     return position.xyz / position.w;
 }
@@ -23,7 +24,7 @@ float3 reconstructWorldPosition(float2 pixel_center, float depth, float2 target_
     const float2 uv = pixel_center / target_size;
     const float2 ndc = uvToNdc(uv);
     const float4 world = mul(inverse_view_projection, float4(ndc, depth, 1.0));
-    return homogeneousToCartesian(world);
+    return perspectiveDivide(world);
 }
 
 #endif

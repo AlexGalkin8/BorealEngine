@@ -54,8 +54,13 @@
     <File Path="shaders/sky.hlsl" />
     <File Path="shaders/directional_shadow_depth.hlsl" />
     <File Path="shaders/shadow_resolve.hlsl" />
-    <File Path="shaders/ssao.hlsl" />
+    <File Path="shaders/ssao_raster.hlsl" />
+    <File Path="shaders/ssao_blur.hlsl" />
+    <File Path="shaders/ssao_blur_compute.hlsl" />
     <File Path="shaders/ssao_compute.hlsl" />
+    <File Path="shaders/ssao_constants.hlsli" />
+    <File Path="shaders/ssao_filter.hlsli" />
+    <File Path="shaders/ssao_sampling.hlsli" />
     <File Path="shaders/space_transform.hlsli" />
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />

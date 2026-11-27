@@ -36,6 +36,7 @@ public:
 	static std::unique_ptr<DeferredRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target) override;
+	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
 	void resize(uint32_t width, uint32_t height) override;
 
 	~DeferredRenderer() override;
@@ -63,6 +64,7 @@ private:
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* masked_depth_prepass_pipeline_state_ = nullptr;
 	IPipelineState* gbuffer_pipeline_state_ = nullptr;
+	IPipelineState* gbuffer_depth_write_pipeline_state_ = nullptr;
 
 	ITexture* depth_texture_ = nullptr;
 	ITexture* gbuffer_base_color_ = nullptr;

@@ -10,6 +10,7 @@
 
   "renderer": [
     { "render_width"  : 1280 },
-    { "render_height" : 720  }
+    { "render_height" : 720  },
+    { "ambient_occlusion": "compute" }
   ]
 }

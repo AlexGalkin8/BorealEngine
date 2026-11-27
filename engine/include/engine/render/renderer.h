@@ -52,6 +52,32 @@ enum class EAmbientOcclusion
 	kCompute,
 };
 
+struct RenderPassSettings
+{
+	bool depth_prepass = true;
+	bool gbuffer = true;
+	bool directional_shadows = true;
+	bool ambient_occlusion = true;
+	bool ambient_occlusion_blur = true;
+	bool deferred_lighting = true;
+	bool sky = true;
+	bool screen_space_reflections = true;
+	bool fog = true;
+	bool forward_translucency = true;
+	bool postprocess = true;
+	bool taa = true;
+	bool exposure = true;
+	bool motion_blur = true;
+	bool depth_of_field = true;
+	bool bloom = true;
+	bool lens_flare = true;
+	bool tone_mapping = true;
+	bool fxaa = true;
+	float exposure_ev = 0.0f;
+	float ssao_radius = 0.22f;
+	float ssao_power = 2.3f;
+};
+
 struct RenderSettings
 {
 	uint32_t render_width = 0;
@@ -59,6 +85,7 @@ struct RenderSettings
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	ELightingModel lighting_model = ELightingModel::kPBR;
 	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kRaster;
+	RenderPassSettings passes;
 };
 
 
@@ -74,7 +101,9 @@ public:
 	void setDebugView(EDebugRenderView view) { render_settings_.debug_view = view; }
 
 	void setLightingModel(ELightingModel model) { render_settings_.lighting_model = model; }
+	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
 
+	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 
 	virtual ~IRenderer();

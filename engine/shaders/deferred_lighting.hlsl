@@ -79,8 +79,9 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     const float3 unit_normal = normal * rsqrt(normal_length_squared);
     uint width, height;
     gDepth.GetDimensions(width, height);
-    const float3 world_position = reconstructWorldPosition(position.xy, gDepth.Load(pixel_position),
-        float2(width, height), gInverseViewProjection);
+    const float2 dimensions = float2(width, height);
+    const float2 screen_uv = position.xy / dimensions;
+    const float3 world_position = reconstructWorldPosition(position.xy, gDepth.Load(pixel_position), dimensions, gInverseViewProjection);
     const float3 to_camera = gCameraPosition - world_position;
     const float view_distance_squared = dot(to_camera, to_camera);
     const float3 view_dir = to_camera * rsqrt(max(view_distance_squared, kMinViewVectorLengthSquared));
@@ -90,7 +91,7 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && material.g < 1.0)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
-        const float ambient_visibility = gAmbientOcclusion.Load(pixel_position);
+        const float ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
         lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
     }
 
@@ -106,7 +107,7 @@ float4 shadeDeferred(float4 position, uint lighting_model)
 
     if (gHasDirectionalLight != 0)
     {
-        lighting += gShadowVisibility.Load(pixel_position) *
+        lighting += gShadowVisibility.SampleLevel(gPointClampSampler, screen_uv, 0.0) *
             evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
     }
 
