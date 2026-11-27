@@ -7,6 +7,10 @@
 
 #include <engine/core/utility/enum.h>
 
+#ifdef _DEBUG
+#include <engine/core/utility/profiler.h>
+#endif
+
 #include <algorithm>
 #include <iterator>
 
@@ -72,6 +76,9 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 	const FenceValue signal_value = fence_->signalOnGpu(command_queue_);
 	for (D3D12CommandList& command_list : pending_command_lists_)
 	{
+#ifdef _DEBUG
+		command_list.gpu_timing_order_ = core::Profiler::nextTimingOrder();
+#endif
 		command_list.recordDescriptorTableUsage(signal_value);
 	}
 	command_list_pool_->release(pending_command_lists_, signal_value);

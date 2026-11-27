@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/core/utility/profiler.h>
+
 #include <string>
 #include <vector>
 
@@ -26,6 +28,7 @@ public:
 	bool isVisible() const { return visible_; }
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
+	void recordFrameTime(float seconds);
 	std::string draw(scene::Scene& scene, render::IRenderer& renderer);
 
 private:
@@ -39,6 +42,9 @@ private:
 	bool show_point_lights_ = false;
 	bool show_rendering_stats_ = false;
 	bool show_imgui_metrics_ = false;
+	int selected_pass_ = -1;
+	core::TimingStatistics frame_times_;
+	core::TimingStatistics frame_rates_;
 };
 
 }  // namespace engine

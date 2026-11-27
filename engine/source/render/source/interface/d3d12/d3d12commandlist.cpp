@@ -107,6 +107,7 @@ void D3D12CommandList::beginRecording()
 #ifdef _DEBUG
 	if (timestamp_heap_ && !name.empty())
 	{
+		gpu_timing_path_ = core::CpuProfileScope::makeGpuPath(name);
 		command_list_->EndQuery(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0);
 	}
 #endif
@@ -585,7 +586,7 @@ void D3D12CommandList::collectGpuTiming()
 	const D3D12_RANGE written_range = { 0, 0 };
 	timestamp_readback_->Unmap(0, &written_range);
 	ASSERT_MSG_RETURN_VOID(end >= begin, "GPU end timestamp precedes begin timestamp");
-	core::Profiler::recordGpu(getName(), 1000.0 * static_cast<double>(end - begin) / timestamp_frequency_);
+	core::Profiler::recordGpu(gpu_timing_path_, 1000.0 * static_cast<double>(end - begin) / timestamp_frequency_, gpu_timing_order_);
 }
 #endif
 

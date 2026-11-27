@@ -7,10 +7,247 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <utility>
 
 
 namespace engine {
+
+#ifdef _DEBUG
+
+struct TimingNode
+{
+	std::string name;
+	std::vector<TimingNode> children;
+	const core::TimingStatistics* history = nullptr;
+};
+
+
+static void drawTimingNode(const TimingNode& node, core::TimingStatistics::Clock::time_point now)
+{
+	const core::TimingStatistics* history = node.history;
+	const bool is_leaf = node.children.empty();
+	const ImGuiTreeNodeFlags flags = is_leaf ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen : ImGuiTreeNodeFlags_None;
+	const bool stale = history && !history->isActive(now);
+	if (stale)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+	}
+	const bool open = history
+		? ImGui::TreeNodeEx(node.name.c_str(), flags, "%s  %.3f ms  (avg %.3f)", node.name.c_str(), history->getLatest(), history->getAverage())
+		: ImGui::TreeNodeEx(node.name.c_str(), flags);
+	if (stale)
+	{
+		ImGui::PopStyleColor();
+	}
+	if (!open || is_leaf)
+	{
+		return;
+	}
+
+	for (const TimingNode& child : node.children)
+	{
+		drawTimingNode(child, now);
+	}
+	ImGui::TreePop();
+}
+
+
+static void drawTimingTree(const core::Profiler::Timings& timings)
+{
+	using TimingEntry = core::Profiler::Timings::value_type;
+	std::vector<const TimingEntry*> entries;
+	entries.reserve(timings.size());
+	for (const TimingEntry& timing : timings)
+	{
+		entries.push_back(&timing);
+	}
+	std::sort(entries.begin(), entries.end(), [](const TimingEntry* left, const TimingEntry* right)
+	{
+		return left->second.order < right->second.order;
+	});
+
+	TimingNode root;
+	for (const TimingEntry* timing : entries)
+	{
+		TimingNode* node = &root;
+		std::string_view path = timing->first;
+		for (;;)
+		{
+			const size_t separator = path.find('/');
+			const std::string_view name = path.substr(0, separator);
+			const auto child = std::find_if(node->children.begin(), node->children.end(), [name](const TimingNode& entry)
+			{
+				return entry.name == name;
+			});
+			if (child == node->children.end())
+			{
+				node->children.push_back({ std::string(name), {}, nullptr });
+				node = &node->children.back();
+			}
+			else
+			{
+				node = &*child;
+			}
+
+			if (separator == std::string_view::npos)
+			{
+				node->history = &timing->second.statistics;
+				break;
+			}
+			path.remove_prefix(separator + 1);
+		}
+	}
+	const core::TimingStatistics::Clock::time_point now = core::TimingStatistics::Clock::now();
+	for (const TimingNode& child : root.children)
+	{
+		drawTimingNode(child, now);
+	}
+}
+
+#endif
+
+
+using render::RenderPassSettings;
+
+struct PassControls
+{
+	const char* name;
+	bool RenderPassSettings::* enabled;
+	const char* gpu_path = nullptr;
+};
+
+#define PASS_TIMING_PATH(name) "/Render frame/Deferred renderer/" name
+
+static constexpr PassControls kPasses[] = {
+	{ "Depth prepass", &RenderPassSettings::depth_prepass, PASS_TIMING_PATH("Depth prepass") },
+	{ "G-buffer", &RenderPassSettings::gbuffer, PASS_TIMING_PATH("G-buffer") },
+	{ "Directional shadows", &RenderPassSettings::directional_shadows, PASS_TIMING_PATH("DirectionalShadow") },
+	{ "SSAO", &RenderPassSettings::ambient_occlusion, PASS_TIMING_PATH("Raster SSAO") },
+	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, PASS_TIMING_PATH("DeferredLighting") },
+	{ "Sky", &RenderPassSettings::sky, PASS_TIMING_PATH("Sky") },
+	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections },
+	{ "Fog", &RenderPassSettings::fog },
+	{ "Forward translucency", &RenderPassSettings::forward_translucency },
+	{ "Postprocess", &RenderPassSettings::postprocess, PASS_TIMING_PATH("Postprocess") },
+	{ "TAA", &RenderPassSettings::taa },
+	{ "Exposure", &RenderPassSettings::exposure },
+	{ "Motion blur", &RenderPassSettings::motion_blur },
+	{ "Depth of field", &RenderPassSettings::depth_of_field },
+	{ "Bloom", &RenderPassSettings::bloom },
+	{ "Lens flare", &RenderPassSettings::lens_flare },
+	{ "Tone mapping", &RenderPassSettings::tone_mapping },
+	{ "FXAA", &RenderPassSettings::fxaa },
+};
+
+static constexpr const char* kComputeSsaoPath = PASS_TIMING_PATH("Compute SSAO");
+
+#undef PASS_TIMING_PATH
+
+
+static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
+{
+	bool changed = false;
+	if (pass.enabled == &RenderPassSettings::directional_shadows)
+	{
+		scene::DirectionalLight& light = scene.getDirectionalLight();
+		ImGui::DragFloat("Coverage width", &light.shadow_width, 0.1f, 0.1f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		float center[] = { light.shadow_center.x, light.shadow_center.y, light.shadow_center.z };
+		if (ImGui::DragFloat3("Coverage center", center, 0.1f))
+		{
+			light.shadow_center = { center[0], center[1], center[2] };
+		}
+	}
+	else if (pass.enabled == &RenderPassSettings::ambient_occlusion)
+	{
+		using render::EAmbientOcclusion;
+		int implementation = renderer.getRenderSettings().ambient_occlusion == EAmbientOcclusion::kCompute ? 1 : 0;
+		if (ImGui::Combo("Implementation", &implementation, "Raster\0Compute\0"))
+		{
+			renderer.setAmbientOcclusion(implementation == 1 ? EAmbientOcclusion::kCompute : EAmbientOcclusion::kRaster);
+		}
+		changed |= ImGui::Checkbox("Blur", &settings.ambient_occlusion_blur);
+		changed |= ImGui::SliderFloat("Radius", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	}
+	else if (pass.enabled == &RenderPassSettings::exposure)
+	{
+		changed |= ImGui::SliderFloat("Exposure (EV)", &settings.exposure_ev, -8.0f, 8.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+	}
+	else
+	{
+		ImGui::TextDisabled("No adjustable parameters.");
+	}
+	return changed;
+}
+
+
+#ifdef _DEBUG
+
+static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings)
+{
+	if (!path)
+	{
+		ImGui::TextDisabled("No separate GPU timing.");
+		return;
+	}
+
+	const auto timing = std::find_if(timings.gpu.begin(), timings.gpu.end(), [path](const core::Profiler::Timings::value_type& entry)
+	{
+		const std::string_view recorded_path = entry.first;
+		return recorded_path == std::string_view(path).substr(1) || recorded_path.ends_with(path);
+	});
+	if (timing == timings.gpu.end())
+	{
+		ImGui::TextDisabled("Waiting for a completed GPU sample.");
+		return;
+	}
+
+	const core::TimingStatistics& history = timing->second.statistics;
+	ImGui::Text("Current: %.3f ms", history.getLatest());
+	ImGui::Text("Avg: %.3f ms", history.getAverage());
+	ImGui::Text("Max: %.3f ms", history.getMaximum());
+	if (!history.isActive(core::TimingStatistics::Clock::now()))
+	{
+		ImGui::TextDisabled("No recent GPU samples.");
+	}
+}
+
+#endif
+
+
+static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer
+#ifdef _DEBUG
+	, const core::Profiler::Snapshot& timings
+#endif
+)
+{
+	bool is_open = true;
+	ImGui::SetNextWindowSize(ImVec2(400.0f, 340.0f), ImGuiCond_FirstUseEver);
+	if (ImGui::Begin(pass.name, &is_open))
+	{
+		RenderPassSettings settings = renderer.getRenderSettings().passes;
+		bool changed = ImGui::Checkbox("Enabled", &(settings.*pass.enabled));
+		ImGui::SeparatorText("Settings");
+		changed |= drawPassSettings(pass, scene, renderer, settings);
+		if (changed)
+		{
+			renderer.setPassSettings(settings);
+		}
+
+		ImGui::SeparatorText("Profile");
+#ifdef _DEBUG
+		const bool compute_ssao = pass.enabled == &RenderPassSettings::ambient_occlusion
+			&& renderer.getRenderSettings().ambient_occlusion == render::EAmbientOcclusion::kCompute;
+		drawPassProfile(compute_ssao ? kComputeSsaoPath : pass.gpu_path, timings);
+#else
+		ImGui::TextDisabled("GPU profiling is available in Debug builds.");
+#endif
+	}
+	ImGui::End();
+	return is_open;
+}
+
 
 static void drawPointLights(scene::Scene& scene, bool& is_open)
 {
@@ -63,6 +300,16 @@ DebugMenu::DebugMenu(render::IRenderDevice& render_device, std::vector<std::stri
 {}
 
 
+void DebugMenu::recordFrameTime(float seconds)
+{
+	if (seconds > 0.0f)
+	{
+		frame_times_.add(seconds * 1000.0f);
+		frame_rates_.add(1.0f / seconds);
+	}
+}
+
+
 std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
@@ -97,9 +344,25 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 		}
 		if (ImGui::BeginMenu("Render"))
 		{
-			ImGui::MenuItem("Directional light", nullptr, &show_directional_light_);
-			ImGui::MenuItem("Point lights", nullptr, &show_point_lights_);
+			if (ImGui::BeginMenu("Lights"))
+			{
+				ImGui::MenuItem("Directional Light", nullptr, &show_directional_light_);
+				ImGui::MenuItem("Point lights", nullptr, &show_point_lights_);
+				ImGui::EndMenu();
+			}
 			ImGui::MenuItem("Rendering statistics", nullptr, &show_rendering_stats_);
+
+			if (ImGui::BeginMenu("Passes"))
+			{
+				for (int index = 0; index < static_cast<int>(std::size(kPasses)); ++index)
+				{
+					if (ImGui::MenuItem(kPasses[index].name, nullptr, selected_pass_ == index))
+					{
+						selected_pass_ = index;
+					}
+				}
+				ImGui::EndMenu();
+			}
 			if (ImGui::BeginMenu("Lighting model"))
 			{
 				using render::ELightingModel;
@@ -207,32 +470,45 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 	{
 		drawPointLights(scene, show_point_lights_);
 	}
+#ifdef _DEBUG
+	const bool show_profiler = selected_pass_ >= 0 || show_rendering_stats_;
+	const core::Profiler::Snapshot timings = show_profiler ? core::Profiler::getSnapshot() : core::Profiler::Snapshot{};
+#endif
+	if (selected_pass_ >= 0)
+	{
+		const PassControls& pass = kPasses[selected_pass_];
+#ifdef _DEBUG
+		const bool open = drawPassWindow(pass, scene, renderer, timings);
+#else
+		const bool open = drawPassWindow(pass, scene, renderer);
+#endif
+		if (!open)
+		{
+			selected_pass_ = -1;
+		}
+	}
 	if (show_rendering_stats_)
 	{
 		ImGui::SetNextWindowPos(ImVec2(12.0f, menu_height + 8.0f), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSize(ImVec2(270.0f, 125.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSize(ImVec2(480.0f, 420.0f), ImGuiCond_FirstUseEver);
 		if (ImGui::Begin("Rendering statistics", &show_rendering_stats_))
 		{
-			const ImGuiIO& io = ImGui::GetIO();
-			ImGui::Text("Frame time: %.2f ms", io.DeltaTime * 1000.0f);
-			ImGui::Text("Frame rate: %.1f FPS", io.Framerate);
+			ImGui::Text("Frame time: %.2f ms (avg %.2f)", frame_times_.getLatest(), frame_times_.getAverage());
+			ImGui::Text("Frame rate: %.1f FPS (avg %.1f)", frame_rates_.getLatest(), frame_rates_.getAverage());
 			ImGui::Separator();
 			ImGui::Text("Back buffer: %u x %u", render_settings.render_width, render_settings.render_height);
 #ifdef _DEBUG
-			const core::Profiler::Snapshot timings = core::Profiler::getSnapshot();
 			if (ImGui::CollapsingHeader("CPU timings"))
 			{
-				for (const std::pair<const std::string, double>& sample : timings.cpu)
-				{
-					ImGui::Text("%s: %.3f ms", sample.first.c_str(), sample.second);
-				}
+				ImGui::PushID("cpu_timings");
+				drawTimingTree(timings.cpu);
+				ImGui::PopID();
 			}
 			if (ImGui::CollapsingHeader("GPU timings (last completed)"))
 			{
-				for (const std::pair<const std::string, double>& sample : timings.gpu)
-				{
-					ImGui::Text("%s: %.3f ms", sample.first.c_str(), sample.second);
-				}
+				ImGui::PushID("gpu_timings");
+				drawTimingTree(timings.gpu);
+				ImGui::PopID();
 			}
 #endif
 		}

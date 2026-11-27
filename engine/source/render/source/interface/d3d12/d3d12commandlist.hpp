@@ -7,6 +7,7 @@
 
 #include <bitset>
 #include <memory>
+#include <string>
 #include <initializer_list>
 #include <vector>
 
@@ -123,6 +124,8 @@ private:
 	ID3D12QueryHeap* timestamp_heap_ = nullptr;
 	ID3D12Resource* timestamp_readback_ = nullptr;
 	uint64_t timestamp_frequency_ = 0;
+	std::string gpu_timing_path_;
+	uint64_t gpu_timing_order_ = 0;
 	bool has_timestamp_result_ = false;
 #endif
 };

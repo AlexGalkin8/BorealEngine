@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include <queue>
+#include <deque>
 #include <span>
 #include <functional>
 
@@ -42,7 +42,10 @@ private:
 	D3D12Fence& fence_;
 
 	std::vector<std::unique_ptr<D3D12CommandList>> command_lists_;
-	std::queue<std::reference_wrapper<D3D12CommandList>> executing_command_lists_;
+	std::deque<std::reference_wrapper<D3D12CommandList>> executing_command_lists_;
+#ifdef _DEBUG
+	size_t collected_timing_count_ = 0;
+#endif
 };
 
 

@@ -10,13 +10,25 @@ D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
 {
 	if (!executing_command_lists_.empty())
 	{
-		if (executing_command_lists_.front().get().fence_value_ <= fence_.getCompletedValue())
+		const FenceValue completed_value = fence_.getCompletedValue();
+		if (executing_command_lists_.front().get().fence_value_ <= completed_value)
 		{
 			D3D12CommandList& command_list = executing_command_lists_.front().get();
-			executing_command_lists_.pop();
 #ifdef _DEBUG
-			command_list.collectGpuTiming();
+			// Read all completed timings before recycling a list so one submission appears together in the profiler.
+			while (collected_timing_count_ < executing_command_lists_.size())
+			{
+				D3D12CommandList& completed = executing_command_lists_[collected_timing_count_].get();
+				if (completed.fence_value_ > completed_value)
+				{
+					break;
+				}
+				completed.collectGpuTiming();
+				++collected_timing_count_;
+			}
+			--collected_timing_count_;
 #endif
+			executing_command_lists_.pop_front();
 			command_list.setName(name);
 			return command_list;
 		}
@@ -39,7 +51,7 @@ void D3D12CommandListPool<kType>::release(std::span<const std::reference_wrapper
 	{
 		D3D12CommandList& command_list = command_list_ref.get();
 		command_list.fence_value_ = fence_value;
-		executing_command_lists_.push(command_list);
+		executing_command_lists_.push_back(command_list);
 	}
 }
 

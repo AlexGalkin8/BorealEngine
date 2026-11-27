@@ -260,6 +260,7 @@ void Engine::frame()
 	const uint32_t width = swap_chain_->getWidth();
 	const uint32_t height = swap_chain_->getHeight();
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
+	debug_menu_->recordFrameTime(static_cast<float>(dt));
 	if (debug_menu_->isVisible())
 	{
 		const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_);

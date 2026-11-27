@@ -1,20 +1,75 @@
 #pragma once
 
-#ifdef _DEBUG
-
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+
+#ifdef _DEBUG
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
+#endif
 
 
 namespace core {
 
+class TimingStatistics
+{
+public:
+	using Clock = std::chrono::steady_clock;
+
+	void add(float value, Clock::time_point now = Clock::now())
+	{
+		const float elapsed = std::chrono::duration<float>(now - last_sample_).count();
+		if (!has_sample_ || elapsed > kExpirySeconds)
+		{
+			average_ = value;
+			maximum_ = value;
+		}
+		else
+		{
+			const float weight = std::sqrt(std::clamp(elapsed / kAverageWindowSeconds, 0.0f, 1.0f));
+			average_ += (value - average_) * weight;
+			maximum_ = std::max(maximum_, value);
+		}
+		latest_ = value;
+		last_sample_ = now;
+		has_sample_ = true;
+	}
+
+	float getLatest() const { return latest_; }
+	float getAverage() const { return average_; }
+	float getMaximum() const { return maximum_; }
+	bool isActive(Clock::time_point now) const { return has_sample_ && now - last_sample_ < std::chrono::duration<float>(kActiveSeconds); }
+	bool isExpired(Clock::time_point now) const { return has_sample_ && now - last_sample_ > std::chrono::duration<float>(kExpirySeconds); }
+
+private:
+	static constexpr float kAverageWindowSeconds = 2.0f;
+	static constexpr float kActiveSeconds = 0.5f;
+	static constexpr float kExpirySeconds = 4.0f;
+	Clock::time_point last_sample_;
+	float latest_ = 0.0f;
+	float average_ = 0.0f;
+	float maximum_ = 0.0f;
+	bool has_sample_ = false;
+};
+
+
+#ifdef _DEBUG
+
 class Profiler
 {
 public:
-	using Timings = std::map<std::string, double, std::less<>>;
+	struct Timing
+	{
+		TimingStatistics statistics;
+		uint64_t order = 0;
+	};
+
+	using Timings = std::map<std::string, Timing, std::less<>>;
 
 	struct Snapshot
 	{
@@ -22,28 +77,45 @@ public:
 		Timings gpu;
 	};
 
-	static void recordCpu(std::string_view name, double milliseconds)
+	static uint64_t nextTimingOrder()
 	{
-		Profiler& profiler = get();
-		const std::lock_guard<std::mutex> lock(profiler.mutex_);
-		profiler.timings_.cpu.insert_or_assign(std::string(name), milliseconds);
+		static std::atomic<uint64_t> next_order{0};
+		return next_order.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	static void recordGpu(std::string_view name, double milliseconds)
+	static void recordCpu(std::string_view name, double milliseconds, uint64_t order)
 	{
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
-		profiler.timings_.gpu.insert_or_assign(std::string(name), milliseconds);
+		recordTiming(profiler.timings_.cpu, name, milliseconds, order);
+	}
+
+	static void recordGpu(std::string_view name, double milliseconds, uint64_t order)
+	{
+		Profiler& profiler = get();
+		const std::lock_guard<std::mutex> lock(profiler.mutex_);
+		recordTiming(profiler.timings_.gpu, name, milliseconds, order);
 	}
 
 	static Snapshot getSnapshot()
 	{
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
+		const TimingStatistics::Clock::time_point now = TimingStatistics::Clock::now();
+		const auto expired = [now](const Timings::value_type& entry) { return entry.second.statistics.isExpired(now); };
+		std::erase_if(profiler.timings_.cpu, expired);
+		std::erase_if(profiler.timings_.gpu, expired);
 		return profiler.timings_;
 	}
 
 private:
+	static void recordTiming(Timings& timings, std::string_view name, double milliseconds, uint64_t order)
+	{
+		Timing& timing = timings[std::string(name)];
+		timing.statistics.add(static_cast<float>(milliseconds));
+		timing.order = std::max(timing.order, order);
+	}
+
 	static Profiler& get()
 	{
 		static Profiler profiler;
@@ -59,15 +131,47 @@ class CpuProfileScope
 {
 public:
 	explicit CpuProfileScope(std::string_view name)
-		: name_(name)
+		: path_(makePath(name))
+		, parent_(current_scope_)
 		, start_(Clock::now())
-	{}
+	, order_(Profiler::nextTimingOrder())
+	{
+		current_scope_ = this;
+	}
 
 	~CpuProfileScope()
 	{
 		const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start_;
-		Profiler::recordCpu(name_, elapsed.count());
+		current_scope_ = parent_;
+		Profiler::recordCpu(path_, elapsed.count(), order_);
 	}
+
+	static std::string makePath(std::string_view name)
+	{
+		std::string path;
+		if (current_scope_)
+		{
+			path = current_scope_->path_;
+			path += '/';
+		}
+		path += name;
+		return path;
+	}
+
+	static std::string makeGpuPath(std::string_view name)
+	{
+		if (current_scope_)
+		{
+			const std::string& path = current_scope_->path_;
+			const std::string_view scope_name = std::string_view(path).substr(path.find_last_of('/') + 1);
+			if (scope_name == name)
+			{
+				return path;
+			}
+		}
+		return makePath(name);
+	}
+
 
 	CpuProfileScope(const CpuProfileScope&) = delete;
 	CpuProfileScope& operator=(const CpuProfileScope&) = delete;
@@ -75,12 +179,18 @@ public:
 private:
 	using Clock = std::chrono::steady_clock;
 
-	std::string_view name_;
+	inline static thread_local const CpuProfileScope* current_scope_ = nullptr;
+	std::string path_;
+	const CpuProfileScope* parent_;
 	Clock::time_point start_;
+	uint64_t order_;
 };
+
+#endif
 
 }  // namespace core
 
+#ifdef _DEBUG
 #define PROFILE_CPU(name) const core::CpuProfileScope cpu_profile_scope(name)
 #define PROFILE_CPU_FUNCTION() PROFILE_CPU(__func__)
 
