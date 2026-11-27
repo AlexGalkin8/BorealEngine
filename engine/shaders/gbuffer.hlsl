@@ -1,9 +1,16 @@
 #include "mesh_material.hlsli"
 #include "mesh_transform.hlsli"
 #include "shader_constants.hlsli"
+#include "space_transform.hlsli"
 
 Texture2D<float4> gNormalTexture : register(t1);
 Texture2D<float4> gMaterialTexture : register(t2);
+
+cbuffer MotionHistory : register(b2)
+{
+    float4x4 gPreviousWorldViewProjection;
+    uint gHasMotionHistory;
+}
 
 // Match render::EMaterialTextureType.
 static const uint kMetallicRoughnessTexture = 1;
@@ -29,6 +36,8 @@ struct VS_OUTPUT
     float3 world_normal : TEXCOORD3;
     float4 world_tangent : TEXCOORD4;
     float2 metallic_roughness_texcoord : TEXCOORD5;
+    float4 current_clip_position : TEXCOORD6;
+    float4 previous_clip_position : TEXCOORD7;
     float4 color : COLOR0;
 };
 
@@ -37,6 +46,7 @@ struct GBUFFER_OUTPUT
     float4 base_color : SV_Target0;
     float4 world_normal : SV_Target1;
     float2 material : SV_Target2;
+    float2 motion : SV_Target3;
 };
 
 VS_OUTPUT vertexShader(VS_INPUT input)
@@ -44,7 +54,12 @@ VS_OUTPUT vertexShader(VS_INPUT input)
     VS_OUTPUT output;
     output.position = transformMeshPositionToClipSpace(input.position);
     output.texcoord = input.texcoord;
-    output.world_position = mul(gWorld, float4(input.position, 1.0)).xyz;
+    const float4 world_position = mul(gWorld, float4(input.position, 1.0));
+    output.world_position = world_position.xyz;
+    output.current_clip_position = output.position;
+    output.previous_clip_position = gHasMotionHistory != 0
+        ? mul(gPreviousWorldViewProjection, float4(input.position, 1.0))
+        : output.current_clip_position;
     output.normal_texcoord = input.normal_texcoord;
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
     const float3 world_x = mul(gWorld, float4(1.0, 0.0, 0.0, 0.0)).xyz;
@@ -99,26 +114,49 @@ float3 getWorldNormal(VS_OUTPUT input)
 }
 
 
+float2 calculateMotionVector(float4 current_clip_position, float4 previous_clip_position)
+{
+    if (previous_clip_position.w <= 0.0)
+    {
+        return float2(0.0, 0.0);
+    }
+
+    const float2 current_uv = ndcToUv(perspectiveDivide(current_clip_position).xy);
+    const float2 previous_uv = ndcToUv(perspectiveDivide(previous_clip_position).xy);
+    return previous_uv - current_uv;
+}
+
+
+float2 calculateMaterial(float2 texcoord)
+{
+    // The G-buffer stores roughness in R and metallic in G. Use the material factors when no texture is present.
+    float2 material = float2(gRoughnessFactor, gMetallicFactor);
+    if (gMaterialTextureType != 0)
+    {
+        const float4 surface = gMaterialTexture.Sample(gLinearWrapSampler, texcoord);
+        if (gMaterialTextureType == kMetallicRoughnessTexture)
+        {
+            // glTF packs roughness into G and metallic into B. Each channel scales its material factor.
+            material *= surface.gb;
+        }
+        else if (gMaterialTextureType == kSpecularGlossinessTexture)
+        {
+            // The factor is stored as roughness, so convert it to glossiness before applying the alpha channel.
+            material.r = 1.0 - surface.a * (1.0 - gRoughnessFactor);
+        }
+    }
+    return material;
+}
+
+
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
     const float4 base_color = gBaseColorTexture.Sample(gLinearWrapSampler, input.texcoord);
     clipMaterialAlpha(base_color.a, input.color.a);
+    output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);
     output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
     output.world_normal = float4(getWorldNormal(input), 0.0);
-    output.material = float2(gRoughnessFactor, gMetallicFactor);
-    if (gMaterialTextureType != 0)
-    {
-        const float4 surface = gMaterialTexture.Sample(gLinearWrapSampler, input.metallic_roughness_texcoord);
-        if (gMaterialTextureType == kMetallicRoughnessTexture)
-        {
-            output.material *= surface.gb;
-        }
-        else if (gMaterialTextureType == kSpecularGlossinessTexture)
-        {
-            // Specular-glossiness stores linear glossiness in alpha.
-            output.material.r = 1.0 - surface.a * (1.0 - gRoughnessFactor);
-        }
-    }
+    output.material = calculateMaterial(input.metallic_roughness_texcoord);
     return output;
 }

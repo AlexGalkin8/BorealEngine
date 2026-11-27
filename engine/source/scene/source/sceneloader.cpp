@@ -29,6 +29,34 @@ struct SceneModelEntry
 	math::Vector3 position = math::Vector3(0.0f, 0.0f, 0.0f);
 	math::Vector3 scale = math::Vector3(1.0f, 1.0f, 1.0f);
 	math::Vector3 rotation_euler_degrees = math::Vector3(0.0f, 0.0f, 0.0f);
+	math::Vector3 translation_amplitude = {};
+	float translation_period_seconds = 4.0f;
+};
+
+
+class OscillatingMeshActor final : public StaticMeshActor
+{
+public:
+	OscillatingMeshActor(const math::Vector3& base_position, const math::Vector3& amplitude, float period_seconds)
+		: StaticMeshActor("oscillating_mesh")
+		, base_position_(base_position)
+		, amplitude_(amplitude)
+		, period_seconds_(period_seconds)
+	{
+	}
+
+	void update(double dt) override
+	{
+		elapsed_seconds_ = std::fmod(elapsed_seconds_ + dt, period_seconds_);
+		const float phase = static_cast<float>(elapsed_seconds_ / period_seconds_) * math::constants::kTwoPi;
+		transform_.position = base_position_ + amplitude_ * std::sin(phase);
+	}
+
+private:
+	math::Vector3 base_position_;
+	math::Vector3 amplitude_;
+	double period_seconds_;
+	double elapsed_seconds_ = 0.0;
 };
 
 
@@ -384,6 +412,13 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 		extractVector3Value(model_object, "position", entry.position);
 		extractVector3Value(model_object, "scale", entry.scale);
 		extractVector3Value(model_object, "rotation_euler_degrees", entry.rotation_euler_degrees);
+		extractVector3Value(model_object, "translation_amplitude", entry.translation_amplitude);
+		float period_seconds = 0.0f;
+		if (extractNumberValue(model_object, "translation_period_seconds", period_seconds)
+			&& period_seconds > 0.0f && std::isfinite(period_seconds))
+		{
+			entry.translation_period_seconds = period_seconds;
+		}
 
 		if (!entry.model_name.empty())
 		{
@@ -400,9 +435,18 @@ static void addActorsFromLoadedModel(
 	const asset::LoadedModelData& loaded_model,
 	const std::string& resource_path,
 	const math::Transform& base_transform,
-	bool use_gltf_node_transforms = false)
+	const SceneModelEntry& entry)
 {
-	auto actor = std::make_shared<StaticMeshActor>("gltf_actor");
+	const math::Vector3& amplitude = entry.translation_amplitude;
+	std::shared_ptr<StaticMeshActor> actor;
+	if (amplitude.x != 0.0f || amplitude.y != 0.0f || amplitude.z != 0.0f)
+	{
+		actor = std::make_shared<OscillatingMeshActor>(base_transform.position, amplitude, entry.translation_period_seconds);
+	}
+	else
+	{
+		actor = std::make_shared<StaticMeshActor>("gltf_actor");
+	}
 	actor->getTransform() = base_transform;
 
 	scene::MeshRendererComponent& mesh_renderer = actor->getMeshRenderer();
@@ -435,7 +479,7 @@ static void addActorsFromLoadedModel(
 		}
 	};
 
-	if (use_gltf_node_transforms && !loaded_model.mesh_instances.empty())
+	if (entry.use_gltf_node_transforms && !loaded_model.mesh_instances.empty())
 	{
 		for (const asset::LoadedMeshInstance& instance : loaded_model.mesh_instances)
 		{
@@ -606,7 +650,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 			math::radians(model_entry.rotation_euler_degrees.y),
 			math::radians(model_entry.rotation_euler_degrees.z));
 
-		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry.use_gltf_node_transforms);
+		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry);
 	}
 
 	if (scene->getStaticMeshActors().empty())
@@ -674,7 +718,7 @@ void SceneLoader::populateSceneActorsFromGltf(Scene& scene, const std::string& g
 void SceneLoader::populateSceneActorsFromGltf(Scene& scene, const std::string& gltf_file_path, ResourceManager& resource_manager)
 {
 	const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(gltf_file_path, gltf_file_path);
-	addActorsFromLoadedModel(scene, loaded_model, gltf_file_path, math::Transform::identity());
+	addActorsFromLoadedModel(scene, loaded_model, gltf_file_path, math::Transform::identity(), SceneModelEntry{});
 }
 
 }  // namespace scene

@@ -60,7 +60,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 	ITexture& depth_texture = *depth_texture_;
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
-	const StaticMeshDrawList draws = buildStaticMeshDrawList(scene, *render_mesh_cache_);
+	ActorWorldTransforms current_actor_transforms;
+	const StaticMeshDrawList draws =
+		buildStaticMeshDrawList(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	const RenderPassSettings& passes = render_settings_.passes;
@@ -138,11 +140,21 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		*gbuffer_normal_,
 		*gbuffer_material_,
 		*ambient_visibility,
+		*gbuffer_motion_,
 		shadow_debug_source
 	};
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes);
 
 	render_device_.executeCommandLists(ECommandListType::kDirect);
+	previous_view_projection_ = view_projection;
+	if (passes.gbuffer)
+	{
+		previous_actor_transforms_.swap(current_actor_transforms);
+	}
+	else
+	{
+		invalidateMotionHistory();
+	}
 }
 
 
@@ -165,6 +177,12 @@ void DeferredRenderer::setAmbientOcclusion(EAmbientOcclusion implementation)
 	ambient_occlusion_pass_->releaseTargets();
 	ambient_occlusion_pass_ = std::move(replacement);
 	render_settings_.ambient_occlusion = implementation;
+}
+
+
+void DeferredRenderer::invalidateMotionHistory()
+{
+	previous_actor_transforms_.clear();
 }
 
 
@@ -246,6 +264,8 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	targets.allocate(gbuffer_normal_, desc, "GBufferWorldNormal");
 	desc.format = kGBufferMaterialFormat;
 	targets.allocate(gbuffer_material_, desc, "GBufferMaterial");
+	desc.format = kGBufferMotionFormat;
+	targets.allocate(gbuffer_motion_, desc, "GBufferMotion");
 	desc.format = kSceneLightingFormat;
 	targets.allocate(scene_lighting_hdr_, desc, "SceneLightingHDR");
 
@@ -256,6 +276,7 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	{
 		render_settings_.render_width = width;
 		render_settings_.render_height = height;
+		invalidateMotionHistory();
 	}
 }
 
@@ -283,9 +304,11 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, kGBufferMaterialTextureCount } });
 	gbuffer_desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t), 0);
+	gbuffer_desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(2, sizeof(MotionTransformConstants) / sizeof(uint32_t));
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferBaseColorFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMaterialFormat);
+	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMotionFormat);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	gbuffer_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
@@ -317,10 +340,12 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.setRenderTargets({ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_ }, &depth_texture);
+	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.setRenderTargets({ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_ }, &depth_texture);
 	command_list.clearRenderTarget(*gbuffer_base_color_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
+	command_list.clearRenderTarget(*gbuffer_motion_, 0.0f, 0.0f, 0.0f, 0.0f);
 	const RenderPassSettings& passes = render_settings_.passes;
 	if (!passes.depth_prepass)
 	{
@@ -336,6 +361,7 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(command_list);
 }
 

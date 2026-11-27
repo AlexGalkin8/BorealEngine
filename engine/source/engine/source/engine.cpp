@@ -163,6 +163,7 @@ bool Engine::loadScene(const std::string& scene_name)
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
 	active_scene_name_ = scene_name;
 	current_scene_ = std::move(next_scene);
+	renderer_->invalidateMotionHistory();
 	return true;
 }
 

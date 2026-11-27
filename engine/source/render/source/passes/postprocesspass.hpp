@@ -29,6 +29,7 @@ struct PostprocessInputs
 	const ITexture& world_normal;
 	const ITexture& material;
 	const ITexture& ambient_occlusion;
+	const ITexture& motion_vectors;
 	ITexture& shadow_debug_source;
 };
 

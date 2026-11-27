@@ -32,7 +32,7 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(IRenderDevice& render_d
 {
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 6 } });
+	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
 	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PostprocessConstants) / sizeof(uint32_t));
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -103,7 +103,7 @@ void PostprocessPass::toneMap(
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&color_hdr),
 		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
-		DescriptorResource::textureSRV(&inputs.shadow_debug_source) });
+		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(PostprocessConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kPresent);

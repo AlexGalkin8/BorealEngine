@@ -402,6 +402,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 					{ "Metallic", EDebugRenderView::kMetallic },
 					{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
 					{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
+					{ "Motion vectors", EDebugRenderView::kMotionVectors },
 				};
 				for (const View& view : kViews)
 				{

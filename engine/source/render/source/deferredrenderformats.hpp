@@ -9,6 +9,7 @@ inline constexpr ETextureFormat kSceneDepthFormat = ETextureFormat::D32_Float;
 inline constexpr ETextureFormat kGBufferBaseColorFormat = ETextureFormat::kRGBA8_Unorm_Srgb;
 inline constexpr ETextureFormat kGBufferNormalFormat = ETextureFormat::kRGBA16_Float;
 inline constexpr ETextureFormat kGBufferMaterialFormat = ETextureFormat::kRG8_Unorm;
+inline constexpr ETextureFormat kGBufferMotionFormat = ETextureFormat::kRG16_Float;
 inline constexpr ETextureFormat kAmbientOcclusionFormat = ETextureFormat::kR32_Float;
 inline constexpr ETextureFormat kDirectionalShadowMapFormat = ETextureFormat::D32_Float;
 inline constexpr ETextureFormat kDirectionalShadowVisibilityFormat = ETextureFormat::kRG8_Unorm;

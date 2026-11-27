@@ -37,6 +37,7 @@ enum class EDebugRenderView : uint32_t
 	kMetallic = 5,
 	kAmbientOcclusion = 6,
 	kShadowMap = 7,
+	kMotionVectors = 8,
 };
 
 enum class ELightingModel : uint32_t
@@ -104,6 +105,7 @@ public:
 	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
 
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
+	virtual void invalidateMotionHistory() = 0;
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 
 	virtual ~IRenderer();

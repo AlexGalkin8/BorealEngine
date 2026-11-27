@@ -2,11 +2,15 @@
 
 #include <engine/math/matrix.h>
 
+#include <cstdint>
+#include <map>
+#include <memory>
 #include <vector>
 
 
 namespace scene {
 class Scene;
+class StaticMeshActor;
 }  // namespace scene
 
 
@@ -20,15 +24,28 @@ class RenderMeshCache;
 struct RenderMesh;
 
 
+struct MotionTransformConstants
+{
+	math::Matrix4x4 previous_world_view_projection{};
+	uint32_t has_history = 0;
+};
+
+static_assert(sizeof(MotionTransformConstants) == 17 * sizeof(uint32_t));
+
+
 struct StaticMeshDraw
 {
 	const RenderMesh& mesh;
 	math::Matrix4x4 world;
+	MotionTransformConstants motion;
 };
 
 using StaticMeshDrawList = std::vector<StaticMeshDraw>;
 
-StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMeshCache& mesh_cache);
+using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, math::Matrix4x4, std::owner_less<>>;
+
+StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
+	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms);
 IPipelineState& createMaskedDepthPipeline(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc);
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
 	IPipelineState& opaque_pipeline, IPipelineState& masked_pipeline);

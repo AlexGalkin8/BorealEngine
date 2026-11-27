@@ -37,6 +37,7 @@ public:
 
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target) override;
 	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
+	void invalidateMotionHistory() override;
 	void resize(uint32_t width, uint32_t height) override;
 
 	~DeferredRenderer() override;
@@ -70,9 +71,13 @@ private:
 	ITexture* gbuffer_base_color_ = nullptr;
 	ITexture* gbuffer_normal_ = nullptr;
 	ITexture* gbuffer_material_ = nullptr;
+	ITexture* gbuffer_motion_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
 	ITexture* default_black_cube_ = nullptr;
+
+	math::Matrix4x4 previous_view_projection_{};
+	ActorWorldTransforms previous_actor_transforms_;
 
 	std::unique_ptr<EnvironmentLightingCache> environment_lighting_cache_;
 	std::unique_ptr<RenderMeshCache> render_mesh_cache_;

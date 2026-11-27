@@ -39,7 +39,8 @@ void drawGeometry(ICommandList& commands, const RenderMesh& mesh)
 }  // namespace
 
 
-StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMeshCache& mesh_cache)
+StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
+	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms)
 {
 	StaticMeshDrawList draws;
 	const std::vector<std::shared_ptr<scene::StaticMeshActor>>& static_mesh_actors = scene.getStaticMeshActors();
@@ -53,14 +54,28 @@ StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMesh
 		}
 
 		const math::Matrix4x4 actor_world = static_mesh_actor->getTransform().toMatrix4x4();
+		const ActorWorldTransforms::const_iterator previous = previous_transforms.find(static_mesh_actor);
+		const bool has_history = previous != previous_transforms.end();
+		const math::Matrix4x4 previous_actor_world_view_projection = has_history
+			? previous_view_projection * previous->second : math::Matrix4x4{};
+		const size_t first_draw = draws.size();
 		for (const scene::MeshSlot& slot : static_mesh_actor->getMeshRenderer().getMeshSlots())
 		{
 			const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh);
 			if (mesh)
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, draws, "Base color texture is not initialized");
-				draws.push_back({ *mesh, actor_world * slot.local_transform });
+				StaticMeshDraw& draw = draws.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
+				if (has_history)
+				{
+					draw.motion.previous_world_view_projection = previous_actor_world_view_projection * slot.local_transform;
+					draw.motion.has_history = 1;
+				}
 			}
+		}
+		if (draws.size() != first_draw)
+		{
+			current_transforms.emplace(static_mesh_actor, actor_world);
 		}
 	}
 
@@ -110,6 +125,7 @@ void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& dra
 	for (const StaticMeshDraw& draw : draws)
 	{
 		bindTransform(commands, draw, view_projection);
+		commands.setGraphicsRoot32BitConstants(3, sizeof(MotionTransformConstants) / sizeof(uint32_t), &draw.motion);
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
 			DescriptorResource::textureSRV(draw.mesh.normal_texture),
 			DescriptorResource::textureSRV(draw.mesh.material_texture) });
