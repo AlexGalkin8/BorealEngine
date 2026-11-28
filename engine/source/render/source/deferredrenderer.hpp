@@ -37,6 +37,7 @@ public:
 
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target) override;
 	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
+	void setTaaImplementation(ETaaImplementation implementation) override;
 	void invalidateMotionHistory() override;
 	void resize(uint32_t width, uint32_t height) override;
 
@@ -78,6 +79,7 @@ private:
 
 	math::Matrix4x4 previous_view_projection_{};
 	ActorWorldTransforms previous_actor_transforms_;
+	bool used_taa_jitter_ = false;
 
 	std::unique_ptr<EnvironmentLightingCache> environment_lighting_cache_;
 	std::unique_ptr<RenderMeshCache> render_mesh_cache_;

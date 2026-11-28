@@ -13,6 +13,7 @@ inline constexpr ETextureFormat kGBufferMotionFormat = ETextureFormat::kRG16_Flo
 inline constexpr ETextureFormat kAmbientOcclusionFormat = ETextureFormat::kR32_Float;
 inline constexpr ETextureFormat kDirectionalShadowMapFormat = ETextureFormat::D32_Float;
 inline constexpr ETextureFormat kDirectionalShadowVisibilityFormat = ETextureFormat::kRG8_Unorm;
+inline constexpr ETextureFormat kTaaHistoryDepthFormat = ETextureFormat::kR32_Float;
 inline constexpr ETextureFormat kSceneLightingFormat = ETextureFormat::kRGBA16_Float;
 
 }  // namespace render

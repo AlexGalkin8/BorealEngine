@@ -108,6 +108,7 @@
     <ClInclude Include="source\frametargetresize.hpp" />
     <ClInclude Include="source\passes\postprocesspass.hpp" />
     <ClInclude Include="source\passes\antialiasingpass.hpp" />
+    <ClInclude Include="source\passes\taapass.hpp" />
     <ClInclude Include="source\passes\bloompass.hpp" />
     <ClInclude Include="source\passes\exposurepass.hpp" />
     <ClInclude Include="source\passes\lensflarepass.hpp" />
@@ -152,6 +153,8 @@
     <ClCompile Include="source\passes\postprocesspass.cpp" />
     <ClCompile Include="source\passes\fxaapass.cpp" />
     <ClCompile Include="source\passes\taapass.cpp" />
+    <ClCompile Include="source\passes\rastertaapass.cpp" />
+    <ClCompile Include="source\passes\computetaapass.cpp" />
     <ClCompile Include="source\passes\rasterbloompass.cpp" />
     <ClCompile Include="source\passes\computebloompass.cpp" />
     <ClCompile Include="source\passes\exposurepass.cpp" />

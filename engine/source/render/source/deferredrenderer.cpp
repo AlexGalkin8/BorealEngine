@@ -43,7 +43,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->fog_pass_                = IFogPass::create<EFogImplementation::kExponentialHeight>();
-	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.taa_implementation);
 
 	deferred_renderer->initTextures();
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
@@ -54,10 +54,28 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 }
 
 
-void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target)
+void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target)
 {
 	PROFILE_CPU("Deferred renderer");
 	ITexture& depth_texture = *depth_texture_;
+	const RenderPassSettings& passes = render_settings_.passes;
+	const bool use_jitter = passes.taa_jitter && PostprocessPass::isTaaActive(render_settings_.debug_view, passes);
+	if (use_jitter != used_taa_jitter_)
+	{
+		invalidateMotionHistory();
+		used_taa_jitter_ = use_jitter;
+	}
+
+	scene::Camera jittered_camera = scene_camera;
+	const math::Vector2 jitter_pixels = use_jitter ? postprocess_pass_->getTaaJitterPixels() : math::Vector2{};
+	if (use_jitter)
+	{
+		jittered_camera.setProjectionJitter({
+			2.0f * jitter_pixels.x / static_cast<float>(render_settings_.render_width),
+			-2.0f * jitter_pixels.y / static_cast<float>(render_settings_.render_height)
+		});
+	}
+	const scene::Camera& camera = use_jitter ? jittered_camera : scene_camera;
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	ActorWorldTransforms current_actor_transforms;
@@ -65,7 +83,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		buildStaticMeshDrawList(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
-	const RenderPassSettings& passes = render_settings_.passes;
 	if (passes.depth_prepass)
 	{
 		depthPrepass(draws, view_projection);
@@ -141,7 +158,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& ca
 		*gbuffer_material_,
 		*ambient_visibility,
 		*gbuffer_motion_,
-		shadow_debug_source
+		shadow_debug_source,
+		jitter_pixels,
+		camera.getNearPlane(),
+		camera.getFarPlane()
 	};
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes);
 
@@ -180,9 +200,23 @@ void DeferredRenderer::setAmbientOcclusion(EAmbientOcclusion implementation)
 }
 
 
+void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
+{
+	if (implementation != render_settings_.taa_implementation)
+	{
+		if (postprocess_pass_->setTaaImplementation(pipeline_state_manager_, implementation, render_settings_.render_width, render_settings_.render_height))
+		{
+		render_settings_.taa_implementation = implementation;
+			invalidateMotionHistory();
+		}
+	}
+}
+
+
 void DeferredRenderer::invalidateMotionHistory()
 {
 	previous_actor_transforms_.clear();
+	postprocess_pass_->invalidateTaaHistory();
 }
 
 
@@ -271,6 +305,7 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 
 	directional_shadow_pass_->resize(width, height, targets);
 	ambient_occlusion_pass_->resize(width, height, targets);
+	postprocess_pass_->resize(width, height, targets);
 
 	if (targets.apply())
 	{

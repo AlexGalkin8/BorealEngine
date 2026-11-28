@@ -97,6 +97,13 @@ void Camera::setNearFar(float zNear, float zFar)
 }
 
 
+void Camera::setProjectionJitter(const math::Vector2& jitter_ndc)
+{
+	projection_jitter_ndc_ = jitter_ndc;
+	rebuild();
+}
+
+
 void Camera::rotate(float yawDegrees, float pitchDegrees)
 {
 	constexpr float kMaxPitch = math::constants::kHalfPi - 0.001f;
@@ -135,8 +142,8 @@ math::Matrix4x4 Camera::buildInverseViewProjection(const math::Vector3& view_ori
 		0.0f, 0.0f, 0.0f, 1.0f
 	};
 	const math::Matrix4x4 inverse_projection = {
-		1.0f / projection.m00, 0.0f, 0.0f, 0.0f,
-		0.0f, 1.0f / projection.m11, 0.0f, 0.0f,
+		1.0f / projection.m00, 0.0f, 0.0f, -projection.m02 / projection.m00,
+		0.0f, 1.0f / projection.m11, 0.0f, -projection.m12 / projection.m11,
 		0.0f, 0.0f, 0.0f, 1.0f,
 		0.0f, 0.0f, 1.0f / projection.m23, -projection.m22 / projection.m23
 	};
@@ -148,6 +155,8 @@ void Camera::rebuild()
 {
 	view_ = math::lookAtLH(eye_, target_, up_);
 	projection_ = math::perspectiveFovLH(fovYRadians_, aspect_, zNear_, zFar_);
+	projection_.m02 = projection_jitter_ndc_.x;
+	projection_.m12 = projection_jitter_ndc_.y;
 	viewProjection_ = projection_ * view_;
 	frustum_ = math::Frustum::fromViewProjection(viewProjection_);
 }

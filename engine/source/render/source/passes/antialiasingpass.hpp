@@ -11,13 +11,11 @@ class ITexture;
 enum class EAntiAliasingMethod
 {
 	kFxaa,
-	kTaa,
 };
 
 
 enum class EAntiAliasingStage
 {
-	kBeforeToneMapping,
 	kAfterToneMapping,
 };
 
@@ -39,8 +37,5 @@ public:
 
 template<>
 std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>();
-
-template<>
-std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod::kTaa>();
 
 }  // namespace render

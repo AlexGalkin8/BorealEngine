@@ -18,6 +18,19 @@ float2 uvToNdc(float2 uv)
     return uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
 }
 
+// Convert integer pixel coordinates to a pixel-space position at the center.
+float2 getPixelCenter(int2 pixel)
+{
+    return float2(pixel) + 0.5;
+}
+
+
+// Recover view-space Z from standard D3D perspective depth (near = 0, far = 1).
+float linearizeDepth(float depth, float near_plane, float far_plane)
+{
+    return near_plane * far_plane / (near_plane + (1.0 - depth) * (far_plane - near_plane));
+}
+
 // SV_Position uses pixel centers and a top-left origin. D3D depth is already in [0, 1].
 float3 reconstructWorldPosition(float2 pixel_center, float depth, float2 target_size, float4x4 inverse_view_projection)
 {

@@ -38,7 +38,7 @@ float filterAmbientVisibility(int2 pixel, uint2 dimensions)
     }
 
     const float3 center_normal = normal * rsqrt(normal_length_squared);
-    const float3 center = reconstructWorldPosition(float2(pixel) + 0.5, depth, dimensions, gInverseViewProjection);
+    const float3 center = reconstructWorldPosition(getPixelCenter(pixel), depth, dimensions, gInverseViewProjection);
     float visibility = 0.0;
     float weight_sum = 0.0;
 
@@ -63,7 +63,7 @@ float filterAmbientVisibility(int2 pixel, uint2 dimensions)
                 continue;
             }
 
-            const float3 sample_position = reconstructWorldPosition(float2(sample_pixel) + 0.5,
+            const float3 sample_position = reconstructWorldPosition(getPixelCenter(sample_pixel),
                 sample_depth, dimensions, gInverseViewProjection);
             const float weight = calculateFilterWeight(center, center_normal, sample_position, sample_normal,
                 rsqrt(sample_normal_length_squared), int2(x, y));

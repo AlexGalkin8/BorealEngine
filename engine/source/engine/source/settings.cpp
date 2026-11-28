@@ -151,6 +151,10 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.ambient_occlusion = render::EAmbientOcclusion::kCompute;
 	}
+	if (extractStringValue(text, "taa_implementation") == "compute")
+	{
+		settings->render_settings.taa_implementation = render::ETaaImplementation::kCompute;
+	}
 
 	uint32_t render_width = 0;
 	if (extractUIntValue(text, "render_width", render_width) && render_width > 0)

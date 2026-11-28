@@ -2,15 +2,19 @@
 
 #include "antialiasingpass.hpp"
 #include "bloompass.hpp"
+#include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 #include "pipelinestatemanager.hpp"
+#include "taapass.hpp"
 
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/renderer.h>
 
 #include <cmath>
+#include <utility>
 
 
 namespace render {
@@ -28,7 +32,8 @@ static_assert(sizeof(PostprocessConstants) == 2 * sizeof(uint32_t));
 }  // namespace
 
 
-std::unique_ptr<PostprocessPass> PostprocessPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+std::unique_ptr<PostprocessPass> PostprocessPass::create(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation)
 {
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
@@ -39,13 +44,61 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(IRenderDevice& render_d
 	postprocess_desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(postprocess_desc);
 
-	return std::unique_ptr<PostprocessPass>(new PostprocessPass(render_device, pipeline_state));
+	std::unique_ptr<ITaaPass> taa_pass = ITaaPass::create(render_device, pipeline_state_manager, implementation);
+	ASSERT_MSG_RETURN_NULL(taa_pass, "Failed to create the initial TAA pass");
+	return std::unique_ptr<PostprocessPass>(new PostprocessPass(render_device, pipeline_state, std::move(taa_pass)));
+}
+
+
+bool PostprocessPass::isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes)
+{
+	return passes.taa && passes.gbuffer && passes.postprocess && debug_view == EDebugRenderView::kFinal;
+}
+
+
+math::Vector2 PostprocessPass::getTaaJitterPixels() const
+{
+	return taa_pass_->getJitterPixels();
+}
+
+
+void PostprocessPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+{
+	taa_pass_->resize(width, height, targets);
+}
+
+
+bool PostprocessPass::setTaaImplementation(
+	IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height)
+{
+	std::unique_ptr<ITaaPass> replacement = ITaaPass::create(render_device_, pipeline_state_manager, implementation);
+	ASSERT_MSG_RETURN(replacement, false, "Failed to create the requested TAA pass");
+
+	FrameTargetResize targets(render_device_.getResourceManager());
+	replacement->resize(width, height, targets);
+	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
+
+	render_device_.waitGpuIdle();
+	taa_pass_->releaseTargets();
+	taa_pass_ = std::move(replacement);
+	return true;
+}
+
+
+void PostprocessPass::invalidateTaaHistory()
+{
+	taa_pass_->invalidateHistory();
 }
 
 
 void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes)
 {
 	PROFILE_CPU("Postprocess");
+	const bool use_taa = isTaaActive(debug_view, passes);
+	if (!use_taa)
+	{
+		invalidateTaaHistory();
+	}
 	if (debug_view != EDebugRenderView::kFinal)
 	{
 		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, debug_view);
@@ -57,7 +110,9 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		return;
 	}
 
-	const ITexture& temporal_color_hdr = passes.taa ? taa_pass_->execute(inputs.lighting_hdr) : inputs.lighting_hdr;
+	const ITexture& temporal_color_hdr = use_taa
+		? taa_pass_->execute({ inputs.lighting_hdr, inputs.depth, inputs.motion_vectors, inputs.jitter_pixels, inputs.near_plane, inputs.far_plane })
+		: inputs.lighting_hdr;
 	const float exposure = passes.exposure ? exposure_pass_.execute(temporal_color_hdr) * std::exp2(passes.exposure_ev) : 1.0f;
 	const ITexture& motion_blurred_hdr = passes.motion_blur ? motion_blur_pass_.execute(temporal_color_hdr, inputs.depth) : temporal_color_hdr;
 	const ITexture& focused_color_hdr = passes.depth_of_field ? depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth) : motion_blurred_hdr;
@@ -77,10 +132,10 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 PostprocessPass::~PostprocessPass() = default;
 
 
-PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
+PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass)
 	: render_device_(render_device)
 	, pipeline_state_(pipeline_state)
-	, taa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kTaa>())
+	, taa_pass_(std::move(taa_pass))
 	, bloom_pass_(IBloomPass::create<EBloomImplementation::kRaster>())
 	, fxaa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>())
 {}

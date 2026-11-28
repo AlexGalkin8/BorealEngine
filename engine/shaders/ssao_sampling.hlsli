@@ -48,7 +48,7 @@ float calculateAmbientVisibility(int2 pixel, uint2 dimensions, float3 world_posi
     const float3 rotated_tangent = tangent * rotation_cosine + bitangent * rotation_sine;
     const float3 rotated_bitangent = bitangent * rotation_cosine - tangent * rotation_sine;
     const float radius_squared = gRadius * gRadius;
-    const float2 pixel_center = float2(pixel) + 0.5;
+    const float2 pixel_center = getPixelCenter(pixel);
     const float2 pixel_to_edge = min(pixel_center, dimensions - pixel_center);
     float occlusion = 0.0;
 
@@ -77,7 +77,7 @@ float calculateAmbientVisibility(int2 pixel, uint2 dimensions, float3 world_posi
             continue;
         }
 
-        const float3 sample_position = reconstructWorldPosition(float2(sample_pixel) + 0.5,
+        const float3 sample_position = reconstructWorldPosition(getPixelCenter(sample_pixel),
             sample_depth, dimensions, gInverseViewProjection);
         const float3 delta = sample_position - world_position;
         const float distance_squared = dot(delta, delta);
@@ -106,6 +106,6 @@ float evaluateAmbientVisibility(int2 pixel, uint2 dimensions)
         return 1.0;
     }
 
-    const float3 world_position = reconstructWorldPosition(float2(pixel) + 0.5, depth, dimensions, gInverseViewProjection);
+    const float3 world_position = reconstructWorldPosition(getPixelCenter(pixel), depth, dimensions, gInverseViewProjection);
     return calculateAmbientVisibility(pixel, dimensions, world_position, normal * rsqrt(normal_length_squared));
 }

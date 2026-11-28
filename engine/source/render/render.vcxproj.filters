@@ -81,6 +81,9 @@
     <ClInclude Include="source\passes\antialiasingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\taapass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\bloompass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -219,6 +222,12 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\taapass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\rastertaapass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\computetaapass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\rasterbloompass.cpp">

@@ -34,7 +34,7 @@ FilterSample loadFilterSample(int2 pixel, uint2 dimensions)
         return sample;
     }
 
-    sample.position = reconstructWorldPosition(float2(pixel) + 0.5, depth, dimensions, gInverseViewProjection);
+    sample.position = reconstructWorldPosition(getPixelCenter(pixel), depth, dimensions, gInverseViewProjection);
     sample.normal = normal;
     sample.inverse_normal_length = rsqrt(normal_length_squared);
     sample.visibility = gAmbientVisibility.Load(coordinates);

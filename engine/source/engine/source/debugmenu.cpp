@@ -130,7 +130,7 @@ static constexpr PassControls kPasses[] = {
 	{ "Fog", &RenderPassSettings::fog },
 	{ "Forward translucency", &RenderPassSettings::forward_translucency },
 	{ "Postprocess", &RenderPassSettings::postprocess, PASS_TIMING_PATH("Postprocess") },
-	{ "TAA", &RenderPassSettings::taa },
+	{ "TAA", &RenderPassSettings::taa, PASS_TIMING_PATH("Postprocess/Raster TAA") },
 	{ "Exposure", &RenderPassSettings::exposure },
 	{ "Motion blur", &RenderPassSettings::motion_blur },
 	{ "Depth of field", &RenderPassSettings::depth_of_field },
@@ -141,6 +141,8 @@ static constexpr PassControls kPasses[] = {
 };
 
 static constexpr const char* kComputeSsaoPath = PASS_TIMING_PATH("Compute SSAO");
+
+static constexpr const char* kComputeTaaPath = PASS_TIMING_PATH("Postprocess/Compute TAA");
 
 #undef PASS_TIMING_PATH
 
@@ -169,6 +171,16 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= ImGui::Checkbox("Blur", &settings.ambient_occlusion_blur);
 		changed |= ImGui::SliderFloat("Radius", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	}
+	else if (pass.enabled == &RenderPassSettings::taa)
+	{
+		using render::ETaaImplementation;
+		int implementation = renderer.getRenderSettings().taa_implementation == ETaaImplementation::kCompute ? 1 : 0;
+		if (ImGui::Combo("Implementation", &implementation, "Raster\0Compute\0"))
+		{
+			renderer.setTaaImplementation(implementation == 1 ? ETaaImplementation::kCompute : ETaaImplementation::kRaster);
+		}
+		changed |= ImGui::Checkbox("Projection jitter", &settings.taa_jitter);
 	}
 	else if (pass.enabled == &RenderPassSettings::exposure)
 	{
@@ -239,7 +251,10 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 #ifdef _DEBUG
 		const bool compute_ssao = pass.enabled == &RenderPassSettings::ambient_occlusion
 			&& renderer.getRenderSettings().ambient_occlusion == render::EAmbientOcclusion::kCompute;
-		drawPassProfile(compute_ssao ? kComputeSsaoPath : pass.gpu_path, timings);
+		const bool compute_taa = pass.enabled == &RenderPassSettings::taa
+			&& renderer.getRenderSettings().taa_implementation == render::ETaaImplementation::kCompute;
+		const char* gpu_path = compute_ssao ? kComputeSsaoPath : pass.gpu_path;
+		drawPassProfile(compute_taa ? kComputeTaaPath : gpu_path, timings);
 #else
 		ImGui::TextDisabled("GPU profiling is available in Debug builds.");
 #endif

@@ -29,6 +29,7 @@ public:
 	void setAspect(float aspect);
 	void setFovY(float fovYRadians);
 	void setNearFar(float zNear, float zFar);
+	void setProjectionJitter(const math::Vector2& jitter_ndc);
 
 	// Rotate camera by yaw (world Y axis) and pitch (camera right axis), degrees
 	void rotate(float yawDegrees, float pitchDegrees);
@@ -77,7 +78,7 @@ private:
 	math::Matrix4x4 viewProjection_;
 	math::Frustum frustum_;
 
-	ECameraType type_;
+	math::Vector2 projection_jitter_ndc_{};
 };
 
 }  // namespace scene

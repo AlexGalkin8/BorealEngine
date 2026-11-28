@@ -53,6 +53,12 @@ enum class EAmbientOcclusion
 	kCompute,
 };
 
+enum class ETaaImplementation
+{
+	kRaster,
+	kCompute,
+};
+
 struct RenderPassSettings
 {
 	bool depth_prepass = true;
@@ -67,6 +73,7 @@ struct RenderPassSettings
 	bool forward_translucency = true;
 	bool postprocess = true;
 	bool taa = true;
+	bool taa_jitter = true;
 	bool exposure = true;
 	bool motion_blur = true;
 	bool depth_of_field = true;
@@ -86,6 +93,7 @@ struct RenderSettings
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	ELightingModel lighting_model = ELightingModel::kPBR;
 	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kRaster;
+	ETaaImplementation taa_implementation = ETaaImplementation::kRaster;
 	RenderPassSettings passes;
 };
 
@@ -105,6 +113,7 @@ public:
 	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
 
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
+	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;
 	virtual void invalidateMotionHistory() = 0;
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 

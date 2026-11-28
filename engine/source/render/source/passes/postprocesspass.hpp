@@ -5,18 +5,23 @@
 #include "lensflarepass.hpp"
 #include "motionblurpass.hpp"
 
+#include <engine/math/vector.h>
+
 #include <cstdint>
 #include <memory>
 
 
 namespace render {
 
+class FrameTargetResize;
 class IAntiAliasingPass;
 class IBloomPass;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
+class ITaaPass;
+enum class ETaaImplementation;
 enum class EDebugRenderView : uint32_t;
 struct RenderPassSettings;
 
@@ -24,33 +29,44 @@ struct RenderPassSettings;
 struct PostprocessInputs
 {
 	const ITexture& lighting_hdr;
-	const ITexture& depth;
+	ITexture& depth;
 	const ITexture& albedo;
 	const ITexture& world_normal;
 	const ITexture& material;
 	const ITexture& ambient_occlusion;
 	const ITexture& motion_vectors;
 	ITexture& shadow_debug_source;
+	math::Vector2 jitter_pixels;
+	float near_plane;
+	float far_plane;
 };
 
 
 class PostprocessPass
 {
 public:
-	static std::unique_ptr<PostprocessPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+	static std::unique_ptr<PostprocessPass> create(
+		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation);
+
+	static bool isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes);
+
+	math::Vector2 getTaaJitterPixels() const;
+	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
+	void invalidateTaaHistory();
 
 	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes);
 	~PostprocessPass();
 
 private:
-	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state);
+	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass);
 
 	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output, EDebugRenderView debug_view) const;
 
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
-	std::unique_ptr<IAntiAliasingPass> taa_pass_;
+	std::unique_ptr<ITaaPass> taa_pass_;
 	MotionBlurPass motion_blur_pass_;
 	DepthOfFieldPass depth_of_field_pass_;
 	std::unique_ptr<IBloomPass> bloom_pass_;
