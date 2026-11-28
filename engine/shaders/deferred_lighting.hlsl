@@ -96,9 +96,10 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     }
 
     const float n_dot_v = saturate(dot(unit_normal, view_dir));
-    if (lighting_model == kLightingPBR && gSpecularMipCount > 0 && n_dot_v > 0.0)
+    if (lighting_model == kLightingPBR && gSpecularMipCount > 0)
     {
-        const float3 reflection_dir = reflect(-view_dir, unit_normal);
+        // Smooth normals can point past grazing on a faceted silhouette. Keep the IBL lookup at grazing.
+        const float3 reflection_dir = 2.0 * n_dot_v * unit_normal - view_dir;
         const float lod = material.r * (gSpecularMipCount - 1);
         const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
