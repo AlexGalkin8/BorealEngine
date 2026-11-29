@@ -185,6 +185,18 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 			renderer.setTaaImplementation(implementation == 1 ? ETaaImplementation::kCompute : ETaaImplementation::kRaster);
 		}
 		changed |= ImGui::Checkbox("Projection jitter", &settings.taa_jitter);
+		using render::ETaaDebugView;
+		int debug_view = static_cast<int>(settings.taa_debug_view);
+		if (ImGui::Combo("History debug view", &debug_view, "Off\0History weight\0History decision\0"))
+		{
+			settings.taa_debug_view = static_cast<ETaaDebugView>(debug_view);
+			changed = true;
+		}
+		if (settings.taa_debug_view == ETaaDebugView::kHistoryDecision)
+		{
+			ImGui::TextUnformatted("Green: accepted | Yellow: color clamped");
+			ImGui::TextUnformatted("Gray: no history | Blue: off-screen | Red: depth mismatch");
+		}
 	}
 	else if (pass.enabled == &RenderPassSettings::exposure)
 	{

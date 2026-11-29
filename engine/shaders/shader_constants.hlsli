@@ -13,4 +13,10 @@ static const float kSrgbPowerScale = 1.055;
 static const float kSrgbPowerOffset = 0.055;
 static const float kSrgbExponent = 1.0 / 2.4;
 
+// TAA stores rejection codes and accepted history weights in the unused history alpha channel.
+static const float kTaaNoHistory = -1.0;
+static const float kTaaHistoryOffScreen = -2.0;
+static const float kTaaHistoryDepthMismatch = -3.0;
+static const float kTaaClampedHistoryOffset = 2.0;
+
 #endif

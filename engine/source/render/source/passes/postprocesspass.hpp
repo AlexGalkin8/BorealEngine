@@ -22,6 +22,7 @@ class IRenderDevice;
 class ITexture;
 class ITaaPass;
 enum class ETaaImplementation;
+enum class ETaaDebugView : uint32_t;
 enum class EDebugRenderView : uint32_t;
 struct RenderPassSettings;
 
@@ -61,7 +62,8 @@ public:
 private:
 	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass);
 
-	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output, EDebugRenderView debug_view) const;
+	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
+		EDebugRenderView debug_view, ETaaDebugView taa_debug_view) const;
 
 private:
 	IRenderDevice& render_device_;

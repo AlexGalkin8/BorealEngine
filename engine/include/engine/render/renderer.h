@@ -59,6 +59,13 @@ enum class ETaaImplementation
 	kCompute,
 };
 
+enum class ETaaDebugView : uint32_t
+{
+	kOff,
+	kHistoryWeight,
+	kHistoryDecision,
+};
+
 struct RenderPassSettings
 {
 	bool depth_prepass = true;
@@ -75,6 +82,7 @@ struct RenderPassSettings
 	bool postprocess = true;
 	bool taa = true;
 	bool taa_jitter = true;
+	ETaaDebugView taa_debug_view = ETaaDebugView::kOff;
 	bool exposure = true;
 	bool motion_blur = true;
 	bool depth_of_field = true;

@@ -25,9 +25,10 @@ struct PostprocessConstants
 {
 	float exposure;
 	EDebugRenderView debug_view;
+	ETaaDebugView taa_debug_view;
 };
 
-static_assert(sizeof(PostprocessConstants) == 2 * sizeof(uint32_t));
+static_assert(sizeof(PostprocessConstants) == 3 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -101,25 +102,32 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	}
 	if (debug_view != EDebugRenderView::kFinal)
 	{
-		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, debug_view);
+		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, debug_view, ETaaDebugView::kOff);
 		return;
 	}
 	if (!passes.postprocess)
 	{
-		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR);
+		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR, ETaaDebugView::kOff);
 		return;
 	}
 
 	const ITexture& temporal_color_hdr = use_taa
 		? taa_pass_->execute({ inputs.lighting_hdr, inputs.depth, inputs.motion_vectors, inputs.jitter_pixels, inputs.near_plane, inputs.far_plane })
 		: inputs.lighting_hdr;
+	if (use_taa && passes.taa_debug_view != ETaaDebugView::kOff)
+	{
+		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, passes.taa_debug_view);
+		return;
+	}
+
 	const float exposure = passes.exposure ? exposure_pass_.execute(temporal_color_hdr) * std::exp2(passes.exposure_ev) : 1.0f;
 	const ITexture& motion_blurred_hdr = passes.motion_blur ? motion_blur_pass_.execute(temporal_color_hdr, inputs.depth) : temporal_color_hdr;
 	const ITexture& focused_color_hdr = passes.depth_of_field ? depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth) : motion_blurred_hdr;
 	const ITexture& bloom_composited_hdr = passes.bloom ? bloom_pass_->execute(focused_color_hdr) : focused_color_hdr;
 	const ITexture& flare_composited_hdr = passes.lens_flare
 		? lens_flare_pass_.execute(focused_color_hdr, bloom_composited_hdr) : bloom_composited_hdr;
-	toneMap(inputs, flare_composited_hdr, exposure, output, passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR);
+	toneMap(inputs, flare_composited_hdr, exposure, output,
+		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff);
 
 	if (passes.fxaa)
 	{
@@ -142,9 +150,10 @@ PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& p
 
 
 void PostprocessPass::toneMap(
-	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output, EDebugRenderView debug_view) const
+	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
+	EDebugRenderView debug_view, ETaaDebugView taa_debug_view) const
 {
-	const PostprocessConstants constants = { exposure, debug_view };
+	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view };
 	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap && isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Postprocess");
 	if (show_shadow_map)

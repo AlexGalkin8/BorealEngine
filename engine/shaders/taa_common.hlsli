@@ -1,6 +1,7 @@
 #ifndef BOREAL_TAA_COMMON_HLSLI
 #define BOREAL_TAA_COMMON_HLSLI
 
+#include "shader_constants.hlsli"
 #include "static_samplers.hlsli"
 #include "space_transform.hlsli"
 
@@ -25,7 +26,8 @@ static const float kRelativeHistoryDepthTolerance = 0.002;
 static const float kMaxHistoryDepthTolerance = 0.2;
 static const float kCurrentFrameWeight = 0.1;
 static const float kEdgeCurrentFrameWeight = 0.35;
-static const float kStationaryMotionPixels = 0.1;
+static const float kEdgeMaxMotionPixels = 0.75;
+static const float kEdgeMotionTolerancePixels = 0.1;
 
 struct TaaResult
 {
@@ -66,8 +68,13 @@ bool matchesHistoryDepth(float current_depth, float history_depth)
     return abs(current_depth - history_depth) <= tolerance;
 }
 
-bool canReuseStationaryEdgeHistory(int2 pixel, int2 dimensions, float history_depth)
+bool canReuseEdgeHistory(int2 pixel, int2 dimensions, float history_depth, float2 center_motion_pixels)
 {
+    if (dot(center_motion_pixels, center_motion_pixels) > kEdgeMaxMotionPixels * kEdgeMaxMotionPixels)
+    {
+        return false;
+    }
+
     bool has_matching_depth = false;
     [unroll]
     for (int y = -1; y <= 1; ++y)
@@ -80,7 +87,9 @@ bool canReuseStationaryEdgeHistory(int2 pixel, int2 dimensions, float history_de
             const float sample_depth = gCurrentDepth.Load(sample_coordinates);
             const float2 sample_motion = gMotionVectors.Load(sample_coordinates);
             const float2 motion_pixels = (sample_motion + gJitterDeltaUv) * float2(dimensions);
-            if (sample_depth < 1.0 && dot(motion_pixels, motion_pixels) > kStationaryMotionPixels * kStationaryMotionPixels)
+            // Coherent motion allows a slow camera pan while a velocity discontinuity can indicate disocclusion.
+            const float2 motion_delta = motion_pixels - center_motion_pixels;
+            if (sample_depth < 1.0 && dot(motion_delta, motion_delta) > kEdgeMotionTolerancePixels * kEdgeMotionTolerancePixels)
             {
                 return false;
             }
@@ -105,6 +114,7 @@ TaaResult resolveTaa(uint2 pixel)
 
     TaaResult result;
     result.color = gCurrentColor.SampleLevel(gLinearClampSampler, current_sample_uv, 0.0);
+    result.color.a = kTaaNoHistory;
     result.depth = gCurrentDepth.Load(coordinates);
 
     if (gHistoryValid == 0)
@@ -117,6 +127,7 @@ TaaResult resolveTaa(uint2 pixel)
     const float2 history_uv = current_uv + motion_uv;
     if (!all(history_uv >= 0.0) || !all(history_uv < 1.0))
     {
+        result.color.a = kTaaHistoryOffScreen;
         return result;
     }
 
@@ -126,8 +137,10 @@ TaaResult resolveTaa(uint2 pixel)
     float current_frame_weight = kCurrentFrameWeight;
     if (!matchesHistoryDepth(linear_current_depth, linear_history_depth))
     {
-        if (!canReuseStationaryEdgeHistory(int2(pixel), int2(width, height), linear_history_depth))
+        const float2 motion_pixels = motion_uv * float2(width, height);
+        if (!canReuseEdgeHistory(int2(pixel), int2(width, height), linear_history_depth, motion_pixels))
         {
+            result.color.a = kTaaHistoryDepthMismatch;
             return result;
         }
         current_frame_weight = kEdgeCurrentFrameWeight;
@@ -135,7 +148,9 @@ TaaResult resolveTaa(uint2 pixel)
 
     const float4 history_color = gHistoryColor.SampleLevel(gLinearClampSampler, history_uv, 0.0);
     const float4 clamped_history = clampHistoryColor(history_color, result.color.rgb, current_sample_uv, pixel_size);
-    result.color = lerp(clamped_history, result.color, current_frame_weight);
+    result.color.rgb = lerp(clamped_history.rgb, result.color.rgb, current_frame_weight);
+    const bool history_clamped = any(history_color.rgb != clamped_history.rgb);
+    result.color.a = 1.0 - current_frame_weight + (history_clamped ? kTaaClampedHistoryOffset : 0.0);
 
     return result;
 }

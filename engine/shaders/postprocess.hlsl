@@ -14,6 +14,7 @@ cbuffer Postprocess : register(b0)
 {
     float gExposure;
     uint gDebugView;
+    uint gTaaDebugView;
 }
 
 float3 encodeSrgb(float3 linear_color)
@@ -22,9 +23,36 @@ float3 encodeSrgb(float3 linear_color)
         step(kSrgbLinearThreshold, linear_color));
 }
 
+float3 visualizeTaaHistory(float encoded_history)
+{
+    const bool history_clamped = encoded_history >= kTaaClampedHistoryOffset;
+    if (gTaaDebugView == 1)
+    {
+        const float weight = encoded_history - (history_clamped ? kTaaClampedHistoryOffset : 0.0);
+        return saturate(weight).xxx;
+    }
+    if (encoded_history == kTaaNoHistory)
+    {
+        return float3(0.4, 0.4, 0.4);
+    }
+    if (encoded_history == kTaaHistoryOffScreen)
+    {
+        return float3(0.1, 0.45, 1.0);
+    }
+    if (encoded_history == kTaaHistoryDepthMismatch)
+    {
+        return float3(1.0, 0.15, 0.1);
+    }
+    return history_clamped ? float3(1.0, 0.8, 0.1) : float3(0.15, 0.8, 0.2);
+}
+
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 {
     const int3 coordinates = int3(int2(position.xy), 0);
+    if (gTaaDebugView != 0)
+    {
+        return float4(visualizeTaaHistory(gSceneLighting.Load(coordinates).a), 1.0);
+    }
     if (gDebugView == 1)
     {
         return float4(encodeSrgb(saturate(gAlbedo.Load(coordinates).rgb)), 1.0);
