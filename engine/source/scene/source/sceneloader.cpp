@@ -579,6 +579,11 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	}
 
 	scene->setDirectionalSkySun(extractStringValue(json_text, "sky_sun") == "follow_light");
+	float exposure_ev = 0.0f;
+	if (extractNumberValue(json_text, "exposure_ev", exposure_ev) && std::isfinite(exposure_ev))
+	{
+		scene->setExposureEv(std::clamp(exposure_ev, kMinExposureEv, kMaxExposureEv));
+	}
 
 	const std::string light_object = extractObjectValue(json_text, "directional_light");
 	if (!light_object.empty())

@@ -200,7 +200,8 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::exposure)
 	{
-		changed |= ImGui::SliderFloat("Exposure (EV)", &settings.exposure_ev, -8.0f, 8.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+		changed |= ImGui::SliderFloat("Exposure (EV)", &settings.exposure_ev, scene::kMinExposureEv, scene::kMaxExposureEv,
+			"%.1f", ImGuiSliderFlags_AlwaysClamp);
 	}
 	else
 	{

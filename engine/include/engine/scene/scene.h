@@ -38,6 +38,10 @@ struct PointLight
 };
 
 
+inline constexpr float kMinExposureEv = -8.0f;
+inline constexpr float kMaxExposureEv = 8.0f;
+
+
 class Scene
 {
 public:
@@ -55,9 +59,11 @@ public:
 	void setCamera(std::unique_ptr<Camera> camera);
 
 	const std::string& getEnvironmentPath() const { return environment_path_; }
+	float getExposureEv() const { return exposure_ev_; }
 	bool usesDirectionalSkySun() const { return use_directional_sky_sun_; }
 
 	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
+	void setExposureEv(float exposure_ev) { exposure_ev_ = exposure_ev; }
 	void setDirectionalSkySun(bool enabled) { use_directional_sky_sun_ = enabled; }
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
@@ -75,6 +81,7 @@ private:
 	const std::string name_;
 	std::unique_ptr<Camera> camera_;
 	std::string environment_path_;
+	float exposure_ev_ = 0.0f;
 	bool use_directional_sky_sun_ = false;
 	DirectionalLight directional_light_;
 	std::vector<PointLight> point_lights_;
