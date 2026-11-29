@@ -1,6 +1,7 @@
 #include "mesh_transform.hlsli"
 
 #ifdef ALPHA_MASKED
+
 #include "mesh_material.hlsli"
 
 struct DepthVertex
@@ -21,12 +22,15 @@ DepthVertex vertexShader(float3 position : POSITION, float2 uv : TEXCOORD0, floa
 
 void pixelShader(DepthVertex input)
 {
-    const float alpha = gBaseColorTexture.Sample(gLinearWrapSampler, input.uv).a;
+    const float alpha = sampleBaseColor(input.uv).a;
     clipMaterialAlpha(alpha, input.alpha);
 }
+
 #else
+
 float4 vertexShader(float3 position : POSITION) : SV_POSITION
 {
     return transformMeshPositionToClipSpace(position);
 }
+
 #endif

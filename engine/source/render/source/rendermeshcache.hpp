@@ -36,6 +36,7 @@ struct MaterialConstants
 	float metallic_factor = 1.0f;
 	EMaterialTextureType material_texture_type = EMaterialTextureType::kNone;
 	float alpha_cutoff = -1.0f;
+	uint32_t clamp_base_color_u = 0;
 };
 
 struct RenderMesh

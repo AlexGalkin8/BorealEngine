@@ -187,6 +187,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 		gpu_data.material.roughness_factor = material.roughness_factor;
 		gpu_data.material.metallic_factor = material.metallic_factor;
 		gpu_data.material.alpha_cutoff = material.alpha_cutoff;
+		gpu_data.material.clamp_base_color_u = material.clamp_base_color_u ? 1u : 0u;
 		if (material.base_color_texture_index >= 0 && static_cast<uint32_t>(material.base_color_texture_index) < textures.size())
 		{
 			ITexture* texture = textures[material.base_color_texture_index].base_color;

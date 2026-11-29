@@ -13,6 +13,17 @@ cbuffer MaterialCB : register(b1)
     float gMetallicFactor;
     uint gMaterialTextureType;
     float gAlphaCutoff;
+    uint gClampBaseColorU;
+}
+
+float4 sampleBaseColor(float2 uv)
+{
+    if (gClampBaseColorU != 0)
+    {
+        return gBaseColorTexture.Sample(gLinearClampUSampler, uv);
+    }
+
+    return gBaseColorTexture.Sample(gLinearWrapSampler, uv);
 }
 
 void clipMaterialAlpha(float texture_alpha, float vertex_alpha)

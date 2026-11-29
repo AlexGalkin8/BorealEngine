@@ -486,6 +486,15 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 			material_data.alpha_cutoff = static_cast<float>(material.alpha_cutoff);
 		}
 		applySpecularGlossinessFallback(material, model->textures_count, material_data);
+		const int32_t texture_index = material_data.base_color_texture_index;
+		if (texture_index >= 0 && static_cast<uint32_t>(texture_index) < model->textures_count)
+		{
+			const int32_t sampler_index = model->textures[texture_index].sampler;
+			if (sampler_index >= 0 && static_cast<uint32_t>(sampler_index) < model->samplers_count)
+			{
+				material_data.clamp_base_color_u = model->samplers[sampler_index].wrap_s == TG3_TEXTURE_WRAP_CLAMP_TO_EDGE;
+			}
+		}
 		loaded_model.materials.push_back(std::move(material_data));
 	}
 }

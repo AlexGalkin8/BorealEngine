@@ -152,7 +152,7 @@ float2 calculateMaterial(float2 texcoord)
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
-    const float4 base_color = gBaseColorTexture.Sample(gLinearWrapSampler, input.texcoord);
+    const float4 base_color = sampleBaseColor(input.texcoord);
     clipMaterialAlpha(base_color.a, input.color.a);
     output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);
     output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);

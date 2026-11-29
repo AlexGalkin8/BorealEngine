@@ -43,6 +43,7 @@ struct LoadedMaterialData
 	uint32_t material_index = 0;
 	std::string name;
 	int32_t base_color_texture_index = -1;
+	bool clamp_base_color_u = false;
 	int32_t normal_texture_index = -1;
 	int32_t metallic_roughness_texture_index = -1;
 	int32_t specular_glossiness_texture_index = -1;

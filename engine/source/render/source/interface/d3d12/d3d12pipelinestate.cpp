@@ -343,6 +343,7 @@ enum class EStaticSamplerSlot : uint32_t
 	kAnisotropicWrap,
 	kAnisotropicClamp,
 	kShadow,
+	kLinearClampU,
 	kCount
 };
 
@@ -402,10 +403,14 @@ static const std::array<D3D12_STATIC_SAMPLER_DESC, kStaticSamplerCount> kStaticS
 	samplers[slotIndex(EStaticSamplerSlot::kShadow)] =
 		makeSampler(6, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL);
 
+	samplers[slotIndex(EStaticSamplerSlot::kLinearClampU)] =
+		makeSampler(7, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, 1, D3D12_COMPARISON_FUNC_ALWAYS);
+	samplers[slotIndex(EStaticSamplerSlot::kLinearClampU)].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+
 	return samplers;
 }();
 
-static_assert(kStaticSamplerCount == 7, "Update HLSL static_samplers.hlsli registers when changing static sampler count");
+static_assert(kStaticSamplerCount == 8, "Update HLSL static_samplers.hlsli registers when changing static sampler count");
 static_assert(kStaticSamplers.size() == kStaticSamplerCount, "Static sampler array size mismatch");
 
 static D3D12_ROOT_SIGNATURE_DESC translateResourceLayoutStateToD3D12RootSignatureDesc(
