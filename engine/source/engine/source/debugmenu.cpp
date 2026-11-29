@@ -172,6 +172,10 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= ImGui::SliderFloat("Radius", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	}
+	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
+	{
+		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
+	}
 	else if (pass.enabled == &RenderPassSettings::taa)
 	{
 		using render::ETaaImplementation;

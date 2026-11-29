@@ -106,7 +106,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const DeferredLightingInputs lighting_inputs = {
 		depth_texture, *gbuffer_base_color_,
-		*gbuffer_normal_, *gbuffer_material_,
+		*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_,
 		*ambient_visibility,
 		has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_,
 		*default_white_texture_,
@@ -117,7 +117,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	};
 	if (passes.deferred_lighting)
 	{
-		deferred_lighting_pass_->execute(scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_);
+		deferred_lighting_pass_->execute(
+			scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_, passes.specular_anti_aliasing);
 	}
 	else
 	{
@@ -300,6 +301,8 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	targets.allocate(gbuffer_material_, desc, "GBufferMaterial");
 	desc.format = kGBufferMotionFormat;
 	targets.allocate(gbuffer_motion_, desc, "GBufferMotion");
+	desc.format = kGBufferGeometricNormalFormat;
+	targets.allocate(gbuffer_geometric_normal_, desc, "GBufferGeometricNormal");
 	desc.format = kSceneLightingFormat;
 	targets.allocate(scene_lighting_hdr_, desc, "SceneLightingHDR");
 
@@ -344,6 +347,7 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMaterialFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMotionFormat);
+	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferGeometricNormalFormat);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	gbuffer_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
@@ -376,11 +380,14 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.setRenderTargets({ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_ }, &depth_texture);
+	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.setRenderTargets(
+		{ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_, gbuffer_geometric_normal_ }, &depth_texture);
 	command_list.clearRenderTarget(*gbuffer_base_color_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_motion_, 0.0f, 0.0f, 0.0f, 0.0f);
+	command_list.clearRenderTarget(*gbuffer_geometric_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	const RenderPassSettings& passes = render_settings_.passes;
 	if (!passes.depth_prepass)
 	{
@@ -397,6 +404,7 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(command_list);
 }
 

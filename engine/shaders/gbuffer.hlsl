@@ -1,5 +1,6 @@
 #include "mesh_material.hlsli"
 #include "mesh_transform.hlsli"
+#include "normal_encoding.hlsli"
 #include "shader_constants.hlsli"
 #include "space_transform.hlsli"
 
@@ -47,6 +48,7 @@ struct GBUFFER_OUTPUT
     float4 world_normal : SV_Target1;
     float2 material : SV_Target2;
     float2 motion : SV_Target3;
+    float2 geometric_normal : SV_Target4;
 };
 
 VS_OUTPUT vertexShader(VS_INPUT input)
@@ -75,15 +77,27 @@ VS_OUTPUT vertexShader(VS_INPUT input)
     return output;
 }
 
-float3 getWorldNormal(VS_OUTPUT input)
+float3 calculateWorldNormal(VS_OUTPUT input, out float3 face_normal)
 {
     const float3 position_dx = ddx(input.world_position);
     const float3 position_dy = ddy(input.world_position);
     const float2 uv_dx = ddx(input.normal_texcoord);
     const float2 uv_dy = ddy(input.normal_texcoord);
     const float3 geometric_normal = cross(position_dx, position_dy);
-    const float3 base_normal = dot(input.world_normal, input.world_normal) > 0.0
-        ? normalize(input.world_normal) : geometric_normal * rsqrt(max(dot(geometric_normal, geometric_normal), kMinGeometricNormalLengthSquared));
+    const float geometric_length_squared = dot(geometric_normal, geometric_normal);
+
+    float3 base_normal = 0.0;
+    if (dot(input.world_normal, input.world_normal) > 0.0)
+    {
+        base_normal = normalize(input.world_normal);
+    }
+    else
+    {
+        base_normal = geometric_normal * rsqrt(max(geometric_length_squared, kMinGeometricNormalLengthSquared));
+    }
+
+    // Keep the geometric normal separate from the smooth or normal-mapped lighting normal.
+    face_normal = geometric_length_squared > 0.0 ? geometric_normal * rsqrt(geometric_length_squared) : base_normal;
     const float facing = dot(base_normal, geometric_normal) < 0.0 ? -1.0 : 1.0;
     if (gNormalScale == 0.0)
     {
@@ -149,14 +163,35 @@ float2 calculateMaterial(float2 texcoord)
 }
 
 
+float calculateSpecularRoughness(float perceptual_roughness, float3 world_normal)
+{
+    const float3 normal_dx = ddx_fine(world_normal);
+    const float3 normal_dy = ddy_fine(world_normal);
+    const float normal_variance = dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy);
+
+    // Broaden GGX where the shading normal changes across a pixel. GGX alpha is roughness squared.
+    const float kSpecularVarianceScale = 0.25;
+    const float kMaxSpecularKernelVariance = 0.04;
+    const float alpha = perceptual_roughness * perceptual_roughness;
+    const float kernel_variance = min(normal_variance * kSpecularVarianceScale, kMaxSpecularKernelVariance);
+    return sqrt(sqrt(saturate(alpha * alpha + kernel_variance)));
+}
+
+
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
     const float4 base_color = sampleBaseColor(input.texcoord);
+    // Evaluate quad derivatives before alpha testing so masked pixels retain a valid normal footprint.
+    float3 face_normal;
+    const float3 world_normal = calculateWorldNormal(input, face_normal);
+    output.material = calculateMaterial(input.metallic_roughness_texcoord);
+    const float specular_roughness = calculateSpecularRoughness(output.material.r, world_normal);
     clipMaterialAlpha(base_color.a, input.color.a);
     output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);
     output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
-    output.world_normal = float4(getWorldNormal(input), 0.0);
-    output.material = calculateMaterial(input.metallic_roughness_texcoord);
+    // Keep the asset roughness in the material target and the filtered value with the shading normal.
+    output.world_normal = float4(world_normal, specular_roughness);
+    output.geometric_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
     return output;
 }

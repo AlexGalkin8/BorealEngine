@@ -5,6 +5,7 @@
 #include "space_transform.hlsli"
 #include "shader_constants.hlsli"
 #include "environment_sampling.hlsli"
+#include "normal_encoding.hlsli"
 
 Texture2D<float4> gAlbedo : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
@@ -16,6 +17,7 @@ TextureCube<float4> gPrefilteredSpecular : register(t5);
 Texture2D<float4> gSpecularBrdfLut : register(t6);
 Texture2D<float> gAmbientOcclusion : register(t7);
 Texture2D<float> gShadowVisibility : register(t8);
+Texture2D<float2> gGeometricNormal : register(t9);
 
 struct PointLight
 {
@@ -37,6 +39,7 @@ cbuffer Lighting : register(b0)
     PointLight gPointLights[4];
     uint gHasDiffuseIrradiance;
     uint gSpecularMipCount;
+    uint gSpecularAntiAliasing;
 }
 
 // Match render::ELightingModel.
@@ -68,7 +71,8 @@ float4 shadeDeferred(float4 position, uint lighting_model)
 {
     const int3 pixel_position = int3(int2(position.xy), 0);
     const float4 albedo = gAlbedo.Load(pixel_position);
-    const float3 normal = gWorldNormal.Load(pixel_position).xyz;
+    const float4 normal_data = gWorldNormal.Load(pixel_position);
+    const float3 normal = normal_data.xyz;
 
     const float normal_length_squared = dot(normal, normal);
     if (albedo.a == 0.0 || normal_length_squared <= 0.0) // Skip uncovered pixels and degenerate normals
@@ -85,7 +89,12 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     const float3 to_camera = gCameraPosition - world_position;
     const float view_distance_squared = dot(to_camera, to_camera);
     const float3 view_dir = to_camera * rsqrt(max(view_distance_squared, kMinViewVectorLengthSquared));
-    const float2 material = lighting_model == kLightingPBR ? gMaterial.Load(pixel_position) : float2(0.0, 0.0);
+    float2 material = lighting_model == kLightingPBR ? gMaterial.Load(pixel_position) : float2(0.0, 0.0);
+    if (lighting_model == kLightingPBR && gSpecularAntiAliasing != 0)
+    {
+        // Use the same roughness for direct GGX, the specular BRDF LUT and the prefiltered environment.
+        material.r = max(material.r, normal_data.w);
+    }
 
     float3 lighting = 0.0;
     if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && material.g < 1.0)
@@ -95,11 +104,13 @@ float4 shadeDeferred(float4 position, uint lighting_model)
         lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
     }
 
-    const float n_dot_v = saturate(dot(unit_normal, view_dir));
     if (lighting_model == kLightingPBR && gSpecularMipCount > 0)
     {
-        // Smooth normals can point past grazing on a faceted silhouette. Keep the IBL lookup at grazing.
-        const float3 reflection_dir = 2.0 * n_dot_v * unit_normal - view_dir;
+        const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
+        const float3 specular_normal = correctSpecularNormal(unit_normal, face_normal, view_dir);
+        // Use the same corrected normal for the BRDF lookup and the environment direction.
+        const float n_dot_v = saturate(dot(specular_normal, view_dir));
+        const float3 reflection_dir = reflect(-view_dir, specular_normal);
         const float lod = material.r * (gSpecularMipCount - 1);
         const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;

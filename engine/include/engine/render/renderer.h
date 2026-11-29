@@ -67,6 +67,7 @@ struct RenderPassSettings
 	bool ambient_occlusion = true;
 	bool ambient_occlusion_blur = true;
 	bool deferred_lighting = true;
+	bool specular_anti_aliasing = true;
 	bool sky = true;
 	bool screen_space_reflections = true;
 	bool fog = true;

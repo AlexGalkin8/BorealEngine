@@ -65,6 +65,7 @@
     <File Path="shaders/ssao_filter.hlsli" />
     <File Path="shaders/ssao_sampling.hlsli" />
     <File Path="shaders/space_transform.hlsli" />
+    <File Path="shaders/normal_encoding.hlsli" />
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />
   </Folder>

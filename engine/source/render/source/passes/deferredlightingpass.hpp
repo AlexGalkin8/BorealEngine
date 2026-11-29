@@ -25,6 +25,7 @@ struct DeferredLightingInputs
 	const ITexture& albedo;
 	const ITexture& world_normal;
 	const ITexture& material;
+	const ITexture& geometric_normal;
 	const ITexture& ambient_occlusion;
 	const ITexture& shadow_visibility;
 	const ITexture& white_fallback;
@@ -41,7 +42,7 @@ public:
 	static std::unique_ptr<DeferredLightingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-		const DeferredLightingInputs& inputs, ITexture& lighting_target) const;
+		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing) const;
 
 private:
 	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state);

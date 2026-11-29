@@ -43,9 +43,10 @@ struct LightingConstants
 	PointLightConstants point_lights[scene::kMaxPointLights];
 	uint32_t has_diffuse_irradiance;
 	uint32_t specular_mip_count;
+	uint32_t specular_anti_aliasing;
 };
 
-static_assert(sizeof(LightingConstants) == 62 * sizeof(uint32_t));
+static_assert(sizeof(LightingConstants) == 63 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -54,7 +55,7 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 {
 	GraphicsPipelineDesc lighting_desc = {};
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
-	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
+	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 10 } });
 	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -66,11 +67,12 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 
 
 void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-	const DeferredLightingInputs& inputs, ITexture& lighting_target) const
+	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing) const
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
 	constants.directional.lighting_model = lighting_model;
+	constants.specular_anti_aliasing = specular_anti_aliasing;
 	if (light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();
@@ -124,7 +126,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		DescriptorResource::textureSRV(inputs.specular_radiance ? inputs.specular_radiance : &inputs.black_cube_fallback),
 		DescriptorResource::textureSRV(inputs.specular_brdf_lut ? inputs.specular_brdf_lut : &inputs.white_fallback),
 		DescriptorResource::textureSRV(&inputs.ambient_occlusion),
-		DescriptorResource::textureSRV(&inputs.shadow_visibility) });
+		DescriptorResource::textureSRV(&inputs.shadow_visibility),
+		DescriptorResource::textureSRV(&inputs.geometric_normal) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
