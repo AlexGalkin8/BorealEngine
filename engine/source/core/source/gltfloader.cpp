@@ -163,6 +163,38 @@ static void readTexcoord(const VertexAttributeData& attribute, uint64_t vertex_i
 }
 
 
+static void readVertexColor(const VertexAttributeData& attribute, uint64_t vertex_index, uint32_t component_count, float (&color)[4])
+{
+	color[0] = color[1] = color[2] = color[3] = 1.0f;
+	if (!attribute.data)
+	{
+		return;
+	}
+
+	const uint8_t* source = attribute.data + attribute.stride * vertex_index;
+	switch (attribute.component_type)
+	{
+	case TG3_COMPONENT_TYPE_FLOAT:
+		std::memcpy(color, source, component_count * sizeof(float));
+		break;
+	case TG3_COMPONENT_TYPE_UNSIGNED_BYTE:
+		for (uint32_t component = 0; component < component_count; ++component)
+		{
+			color[component] = static_cast<float>(source[component]) / 255.0f;
+		}
+		break;
+	case TG3_COMPONENT_TYPE_UNSIGNED_SHORT:
+		for (uint32_t component = 0; component < component_count; ++component)
+		{
+			uint16_t value = 0;
+			std::memcpy(&value, source + component * sizeof(value), sizeof(value));
+			color[component] = static_cast<float>(value) / 65535.0f;
+		}
+		break;
+	}
+}
+
+
 static const tg3_value* findObjectValue(const tg3_value& object, const char* key)
 {
 	for (uint32_t index = 0; index < object.object_count; ++index)
@@ -243,6 +275,16 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
     const VertexAttributeData tangent = resolveVertexAttribute(
         model, findAttributeAccessor(model, primitive, "TANGENT"), TG3_TYPE_VEC4, position_accessor->count);
 
+    const tg3_accessor* color_accessor = findAttributeAccessor(model, primitive, "COLOR_0");
+    VertexAttributeData color;
+    uint32_t color_component_count = 0;
+    if (color_accessor && (color_accessor->type == TG3_TYPE_VEC3 || color_accessor->type == TG3_TYPE_VEC4)
+        && (color_accessor->component_type == TG3_COMPONENT_TYPE_FLOAT || color_accessor->normalized))
+    {
+        color = resolveVertexAttribute(model, color_accessor, color_accessor->type, position_accessor->count);
+        color_component_count = color_accessor->type == TG3_TYPE_VEC3 ? 3u : 4u;
+    }
+
     LoadedMeshData loaded_mesh{};
     loaded_mesh.vertices.resize(static_cast<size_t>(position_accessor->count));
 
@@ -270,10 +312,7 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
             }
         }
 
-        dst_vertex.color[0] = 1.0f;
-        dst_vertex.color[1] = 1.0f;
-        dst_vertex.color[2] = 1.0f;
-        dst_vertex.color[3] = 1.0f;
+        readVertexColor(color, i, color_component_count, dst_vertex.color);
     }
 
     if (primitive.indices >= 0)
