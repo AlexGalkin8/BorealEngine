@@ -234,9 +234,16 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
     const tg3_accessor* texcoord_accessor = findAttributeAccessor(model, primitive, "TEXCOORD_0");
     const tg3_accessor* normal_texcoord_accessor = nullptr;
     const tg3_accessor* metallic_roughness_texcoord_accessor = nullptr;
+    const tg3_accessor* emissive_texcoord_accessor = nullptr;
     if (primitive.material >= 0 && static_cast<uint32_t>(primitive.material) < model->materials_count)
     {
         const tg3_material& material = model->materials[primitive.material];
+        if (material.emissive_texture.index >= 0)
+        {
+            const std::string attribute_name = "TEXCOORD_" + std::to_string(material.emissive_texture.tex_coord);
+            emissive_texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
+        }
+
         const tg3_normal_texture_info& normal_texture = material.normal_texture;
         if (normal_texture.index >= 0)
         {
@@ -270,6 +277,7 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
     const VertexAttributeData normal_texcoord = resolveVertexAttribute(model, normal_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
     const VertexAttributeData metallic_roughness_texcoord = resolveVertexAttribute(
         model, metallic_roughness_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
+    const VertexAttributeData emissive_texcoord = resolveVertexAttribute(model, emissive_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
     const VertexAttributeData normal = resolveVertexAttribute(
         model, findAttributeAccessor(model, primitive, "NORMAL"), TG3_TYPE_VEC3, position_accessor->count);
     const VertexAttributeData tangent = resolveVertexAttribute(
@@ -299,6 +307,7 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         readTexcoord(texcoord, i, dst_vertex.texcoord);
         readTexcoord(normal_texcoord, i, dst_vertex.normal_texcoord);
         readTexcoord(metallic_roughness_texcoord, i, dst_vertex.metallic_roughness_texcoord);
+        readTexcoord(emissive_texcoord, i, dst_vertex.emissive_texcoord);
         if (normal.data && normal.component_type == TG3_COMPONENT_TYPE_FLOAT)
         {
             std::memcpy(dst_vertex.normal, normal.data + normal.stride * i, sizeof(dst_vertex.normal));
@@ -511,6 +520,11 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		material_data.material_index = material_index;
 		material_data.name = material.name.data ? material.name.data : "";
 		material_data.base_color_texture_index = material.pbr_metallic_roughness.base_color_texture.index;
+		material_data.emissive_texture_index = material.emissive_texture.index;
+		for (uint32_t channel = 0; channel < 3; ++channel)
+		{
+			material_data.emissive_factor[channel] = static_cast<float>(material.emissive_factor[channel]);
+		}
 		material_data.normal_texture_index = material.normal_texture.index;
 		material_data.metallic_roughness_texture_index = material.pbr_metallic_roughness.metallic_roughness_texture.index;
 		material_data.normal_scale = static_cast<float>(material.normal_texture.scale);

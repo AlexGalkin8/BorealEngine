@@ -20,6 +20,7 @@ struct LoadedMeshData
 		float tangent[4];
 		float normal_texcoord[2];
 		float metallic_roughness_texcoord[2];
+		float emissive_texcoord[2];
 	};
 
 	std::vector<Vertex> vertices;
@@ -44,6 +45,7 @@ struct LoadedMaterialData
 	std::string name;
 	int32_t base_color_texture_index = -1;
 	bool clamp_base_color_u = false;
+	int32_t emissive_texture_index = -1;
 	int32_t normal_texture_index = -1;
 	int32_t metallic_roughness_texture_index = -1;
 	int32_t specular_glossiness_texture_index = -1;
@@ -51,6 +53,7 @@ struct LoadedMaterialData
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
 	float alpha_cutoff = -1.0f;
+	float emissive_factor[3] = {};
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 };
 

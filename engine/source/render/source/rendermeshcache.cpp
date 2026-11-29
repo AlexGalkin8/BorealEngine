@@ -177,6 +177,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	gpu_data.base_color_texture = &default_white_texture_;
 	gpu_data.normal_texture = &default_white_texture_;
 	gpu_data.material_texture = &default_white_texture_;
+	gpu_data.emissive_texture = &default_white_texture_;
 
 	const std::vector<asset::LoadedMaterialData>& materials = file.materials;
 	const std::vector<MaterialTextures>& textures = file.textures;
@@ -184,16 +185,25 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	{
 		const asset::LoadedMaterialData& material = materials[primitive_it->material_index];
 		std::copy_n(material.base_color_factor, 4, gpu_data.material.base_color_factor);
+		std::copy_n(material.emissive_factor, 3, gpu_data.material.emissive_factor);
 		gpu_data.material.roughness_factor = material.roughness_factor;
 		gpu_data.material.metallic_factor = material.metallic_factor;
 		gpu_data.material.alpha_cutoff = material.alpha_cutoff;
 		gpu_data.material.clamp_base_color_u = material.clamp_base_color_u ? 1u : 0u;
 		if (material.base_color_texture_index >= 0 && static_cast<uint32_t>(material.base_color_texture_index) < textures.size())
 		{
-			ITexture* texture = textures[material.base_color_texture_index].base_color;
+			ITexture* texture = textures[material.base_color_texture_index].srgb;
 			if (texture != nullptr)
 			{
 				gpu_data.base_color_texture = texture;
+			}
+		}
+		if (material.emissive_texture_index >= 0 && static_cast<size_t>(material.emissive_texture_index) < textures.size())
+		{
+			ITexture* texture = textures[material.emissive_texture_index].srgb;
+			if (texture)
+			{
+				gpu_data.emissive_texture = texture;
 			}
 		}
 		if (material.normal_texture_index >= 0 && static_cast<size_t>(material.normal_texture_index) < textures.size())
@@ -251,13 +261,16 @@ RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 	std::vector<MaterialTextures> loaded_textures(loaded_model.textures.size());
 	for (const asset::LoadedMaterialData& material : loaded_model.materials)
 	{
-		const int32_t base_color_index = material.base_color_texture_index;
-		if (base_color_index >= 0 && static_cast<size_t>(base_color_index) < loaded_textures.size())
+		const int32_t srgb_texture_indices[] = { material.base_color_texture_index, material.emissive_texture_index };
+		for (const int32_t index : srgb_texture_indices)
 		{
-			ITexture*& texture = loaded_textures[base_color_index].base_color;
-			if (!texture)
+			if (index >= 0 && static_cast<size_t>(index) < loaded_textures.size())
 			{
-				texture = createTextureFromLoadedTextureData(resources_, loaded_model.textures[base_color_index], ETextureFormat::kRGBA8_Unorm_Srgb);
+				ITexture*& texture = loaded_textures[index].srgb;
+				if (!texture)
+				{
+					texture = createTextureFromLoadedTextureData(resources_, loaded_model.textures[index], ETextureFormat::kRGBA8_Unorm_Srgb);
+				}
 			}
 		}
 		const int32_t linear_texture_indices[] = {

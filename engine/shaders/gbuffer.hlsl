@@ -6,6 +6,7 @@
 
 Texture2D<float4> gNormalTexture : register(t1);
 Texture2D<float4> gMaterialTexture : register(t2);
+Texture2D<float4> gEmissiveTexture : register(t3);
 
 cbuffer MotionHistory : register(b2)
 {
@@ -26,6 +27,7 @@ struct VS_INPUT
     float4 tangent : TANGENT0;
     float2 normal_texcoord : TEXCOORD1;
     float2 metallic_roughness_texcoord : TEXCOORD2;
+    float2 emissive_texcoord : TEXCOORD3;
 };
 
 struct VS_OUTPUT
@@ -39,6 +41,7 @@ struct VS_OUTPUT
     float2 metallic_roughness_texcoord : TEXCOORD5;
     float4 current_clip_position : TEXCOORD6;
     float4 previous_clip_position : TEXCOORD7;
+    float2 emissive_texcoord : TEXCOORD8;
     float4 color : COLOR0;
 };
 
@@ -49,6 +52,7 @@ struct GBUFFER_OUTPUT
     float2 material : SV_Target2;
     float2 motion : SV_Target3;
     float2 geometric_normal : SV_Target4;
+    float4 emissive : SV_Target5;
 };
 
 VS_OUTPUT vertexShader(VS_INPUT input)
@@ -64,6 +68,7 @@ VS_OUTPUT vertexShader(VS_INPUT input)
         : output.current_clip_position;
     output.normal_texcoord = input.normal_texcoord;
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
+    output.emissive_texcoord = input.emissive_texcoord;
     const float3 world_x = mul(gWorld, float4(1.0, 0.0, 0.0, 0.0)).xyz;
     const float3 world_y = mul(gWorld, float4(0.0, 1.0, 0.0, 0.0)).xyz;
     const float3 world_z = mul(gWorld, float4(0.0, 0.0, 1.0, 0.0)).xyz;
@@ -193,5 +198,11 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     // Keep the asset roughness in the material target and the filtered value with the shading normal.
     output.world_normal = float4(world_normal, specular_roughness);
     output.geometric_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
+    float3 emissive = 0.0;
+    if (any(gEmissiveFactor > 0.0))
+    {
+        emissive = gEmissiveTexture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * gEmissiveFactor;
+    }
+    output.emissive = float4(emissive, 0.0);
     return output;
 }

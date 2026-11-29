@@ -31,6 +31,7 @@ enum class EMaterialTextureType : uint32_t
 struct MaterialConstants
 {
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	float emissive_factor[3] = {};
 	float normal_scale = 0.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
@@ -39,6 +40,8 @@ struct MaterialConstants
 	uint32_t clamp_base_color_u = 0;
 };
 
+static_assert(sizeof(MaterialConstants) == 13 * sizeof(uint32_t));
+
 struct RenderMesh
 {
 	IBuffer* vertex_buffer = nullptr;
@@ -46,6 +49,7 @@ struct RenderMesh
 	ITexture* base_color_texture = nullptr;
 	ITexture* normal_texture = nullptr;
 	ITexture* material_texture = nullptr;
+	ITexture* emissive_texture = nullptr;
 	MaterialConstants material;
 	uint32_t vertex_stride = 0;
 	uint32_t index_count = 0;
@@ -61,7 +65,7 @@ public:
 private:
 	struct MaterialTextures
 	{
-		ITexture* base_color = nullptr;
+		ITexture* srgb = nullptr;
 		ITexture* linear = nullptr;
 	};
 

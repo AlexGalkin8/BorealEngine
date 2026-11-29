@@ -18,6 +18,7 @@ Texture2D<float4> gSpecularBrdfLut : register(t6);
 Texture2D<float> gAmbientOcclusion : register(t7);
 Texture2D<float> gShadowVisibility : register(t8);
 Texture2D<float2> gGeometricNormal : register(t9);
+Texture2D<float4> gEmissive : register(t10);
 
 struct PointLight
 {
@@ -75,9 +76,14 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     const float3 normal = normal_data.xyz;
 
     const float normal_length_squared = dot(normal, normal);
-    if (albedo.a == 0.0 || normal_length_squared <= 0.0) // Skip uncovered pixels and degenerate normals
+    if (albedo.a == 0.0)
     {
-        return float4(0.0, 0.0, 0.0, albedo.a);
+        return 0.0;
+    }
+    const float3 emissive = gEmissive.Load(pixel_position).rgb;
+    if (normal_length_squared <= 0.0)
+    {
+        return float4(emissive, albedo.a);
     }
 
     const float3 unit_normal = normal * rsqrt(normal_length_squared);
@@ -139,7 +145,7 @@ float4 shadeDeferred(float4 position, uint lighting_model)
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
         lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir,albedo.rgb, material, light.light_gain * attenuation);
     }
-    return float4(lighting, albedo.a);
+    return float4(lighting + emissive, albedo.a);
 }
 
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target

@@ -8,6 +8,7 @@ Texture2D<float4> gBaseColorTexture : register(t0);
 cbuffer MaterialCB : register(b1)
 {
     float4 gBaseColorFactor;
+    float3 gEmissiveFactor;
     float gNormalScale;
     float gRoughnessFactor;
     float gMetallicFactor;

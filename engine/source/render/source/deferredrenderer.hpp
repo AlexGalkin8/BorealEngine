@@ -73,6 +73,7 @@ private:
 	ITexture* gbuffer_normal_ = nullptr;
 	ITexture* gbuffer_material_ = nullptr;
 	ITexture* gbuffer_motion_ = nullptr;
+	ITexture* gbuffer_emissive_ = nullptr;
 	ITexture* gbuffer_geometric_normal_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
