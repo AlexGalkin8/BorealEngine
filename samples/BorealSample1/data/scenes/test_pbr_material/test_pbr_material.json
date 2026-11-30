@@ -17,7 +17,9 @@
     "shadow_center": [0.0, 0.15, -0.75],
     "shadow_width": 4.5,
     "shadow_depth_bias": 0.007,
-    "shadow_normal_bias": 0.005
+    "shadow_normal_bias": 0.005,
+    "shadow_filter": "pcss",
+    "shadow_light_angular_radius_degrees": 1.0
   },
   "camera": {
     "type": "fps",

@@ -36,7 +36,7 @@ struct ShadowResolveConstants
 	math::Vector4 depth_biases_and_normal_bias;
 	float camera_near;
 	float camera_far;
-	uint32_t cascade_count;
+	float light_angular_radius_tangent;
 };
 
 // The descriptor table consumes the remaining DWORD of the D3D12 root signature.
@@ -143,10 +143,12 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		constants.camera_near = camera.getNearPlane();
 		constants.camera_far = camera.getFarPlane();
 		constants.depth_biases_and_normal_bias.w = light.shadow_normal_bias;
+		const float angular_radius = std::clamp(light.shadow_light_angular_radius_degrees, 0.0f, scene::kMaxShadowLightAngularRadiusDegrees);
+		constants.light_angular_radius_tangent = light.shadow_filter == scene::EShadowFilter::kPcss
+			? std::tan(math::radians(angular_radius)) : 0.0f;
 		const float cascade_far = std::min(light.cascade_shadow_distance, constants.camera_far);
 		if (cascade_far > constants.camera_near)
 		{
-			constants.cascade_count = kCascadeCount;
 			commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 			constants.split_depths_and_blend.w = kCascadeBlend;
 			const math::Vector3 direction = light.direction_to_light.normalize();
@@ -175,7 +177,6 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		}
 		else
 		{
-			constants.cascade_count = 1;
 			const math::Matrix4x4 projection = buildLightViewProjection(light);
 			storeProjection(constants, 0, projection);
 			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);

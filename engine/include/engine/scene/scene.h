@@ -15,6 +15,16 @@ class Camera;
 namespace scene
 {
 
+enum class EShadowFilter
+{
+	kPcf,
+	kPcss,
+};
+
+
+inline constexpr float kMaxShadowLightAngularRadiusDegrees = 5.0f;
+
+
 struct DirectionalLight
 {
 	math::Vector3 direction_to_light = { 0.36f, 0.48f, -0.8f };
@@ -26,6 +36,8 @@ struct DirectionalLight
 	float shadow_depth_bias = 0.0256f;
 	float shadow_normal_bias = 0.018f;
 	float cascade_shadow_distance = 0.0f;
+	EShadowFilter shadow_filter = EShadowFilter::kPcf;
+	float shadow_light_angular_radius_degrees = 1.0f;
 };
 
 

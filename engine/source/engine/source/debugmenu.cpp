@@ -156,6 +156,16 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		ImGui::DragFloat("Coverage width", &light.shadow_width, 0.1f, 0.1f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::DragFloat("Cascade distance", &light.cascade_shadow_distance, 1.0f, 0.0f, 1000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SetItemTooltip("Zero uses a single shadow map.");
+		int shadow_filter = static_cast<int>(light.shadow_filter);
+		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0"))
+		{
+			light.shadow_filter = static_cast<scene::EShadowFilter>(shadow_filter);
+		}
+		if (light.shadow_filter == scene::EShadowFilter::kPcss)
+		{
+			ImGui::DragFloat("Light angular radius (deg)", &light.shadow_light_angular_radius_degrees,
+				0.05f, 0.0f, scene::kMaxShadowLightAngularRadiusDegrees, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		}
 		ImGui::DragFloat("Depth bias", &light.shadow_depth_bias, 0.0001f, 0.0f, 1.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::DragFloat("Normal bias", &light.shadow_normal_bias, 0.0001f, 0.0f, 1.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
 		float center[] = { light.shadow_center.x, light.shadow_center.y, light.shadow_center.z };
