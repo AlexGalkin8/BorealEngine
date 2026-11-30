@@ -32,6 +32,7 @@
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\..\assimp.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
   <ImportGroup Label="Shared">
@@ -85,6 +86,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h" />
+    <ClInclude Include="..\..\include\engine\core\asset\modelloader.h" />
     <ClInclude Include="..\..\include\engine\core\asset\hdrimageloader.h" />
     <ClInclude Include="..\..\include\engine\core\time\time.h" />
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
@@ -96,11 +98,19 @@
   <ItemGroup>
     <ClCompile Include="source\enum.cpp" />
     <ClCompile Include="source\gltfloader.cpp" />
+    <ClCompile Include="source\modelloader.cpp">
+      <AdditionalIncludeDirectories Condition="'$(BorealUseAssimp)' == 'true'">$(BorealAssimpRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions Condition="'$(BorealUseAssimp)' != 'true'">BOREAL_USE_ASSIMP=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="source\hdrimageloader.cpp" />
     <ClCompile Include="source\log.cpp" />
     <ClCompile Include="source\utility.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="EnsureAssimpDependency" BeforeTargets="PrepareForBuild" Condition="'$(BorealUseAssimp)' == 'true'">
+    <Error Condition="!Exists('$(BorealAssimpRoot)\include\assimp\Importer.hpp') Or !Exists('$(BorealAssimpRoot)\lib\assimp.lib')"
+      Text="Assimp is missing for $(Configuration). Run scripts/build_assimp.ps1 -Configuration $(Configuration) from the repository root." />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

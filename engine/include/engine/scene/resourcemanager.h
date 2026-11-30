@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/core/asset/gltfloader.h>
+#include <engine/core/asset/modelloader.h>
 
 #include <memory>
 #include <string>

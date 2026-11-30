@@ -1,5 +1,7 @@
 #include <engine/scene/resourcemanager.h>
 
+#include <engine/core/asset/modelloader.h>
+
 #include <unordered_map>
 
 
@@ -17,7 +19,7 @@ public:
 			return it->second;
 		}
 
-		auto inserted = models_by_path_.emplace(model_path, asset::loadModelFromGltf(model_path));
+		auto inserted = models_by_path_.emplace(model_path, asset::loadModel(model_path));
 		return inserted.first->second;
 	}
 

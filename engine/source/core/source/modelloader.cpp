@@ -1,0 +1,434 @@
+#include <engine/core/asset/modelloader.h>
+
+#include <engine/core/asset/gltfloader.h>
+#include <engine/core/utility/log.h>
+#include <engine/core/utility/utility.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+
+#ifndef BOREAL_USE_ASSIMP
+#define BOREAL_USE_ASSIMP 1
+#endif
+
+#if BOREAL_USE_ASSIMP
+
+#include <assimp/Importer.hpp>
+#include <assimp/GltfMaterial.h>
+#include <assimp/config.h>
+#include <assimp/postprocess.h>
+#include <assimp/scene.h>
+#include "../../../third_party/tinygltf/source/stb_image.h"
+
+
+#include <fstream>
+#include <limits>
+#include <memory>
+#include <unordered_map>
+#include <utility>
+#endif
+
+
+namespace asset {
+
+#if BOREAL_USE_ASSIMP
+namespace {
+
+struct TextureBinding
+{
+	int32_t index = -1;
+	uint32_t uv_channel = 0;
+};
+
+
+struct MaterialBindings
+{
+	TextureBinding color;
+	TextureBinding normal;
+	TextureBinding metallic_roughness;
+	TextureBinding emissive;
+	TextureBinding occlusion;
+};
+
+
+using TextureIndices = std::unordered_map<std::string, int32_t>;
+
+
+std::vector<uint8_t> readImageBytes(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	const std::streamoff size = file.tellg();
+	if (size <= 0 || size > std::numeric_limits<int>::max())
+	{
+		return {};
+	}
+
+	std::vector<uint8_t> bytes(static_cast<size_t>(size));
+	file.seekg(0);
+	if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
+	{
+		return {};
+	}
+	return bytes;
+}
+
+
+bool decodeTexture(const aiScene& scene, const std::filesystem::path& directory, const aiString& path, LoadedTextureData& texture)
+{
+	const aiTexture* embedded = scene.GetEmbeddedTexture(path.C_Str());
+	if (embedded && embedded->mHeight > 0)
+	{
+		if (embedded->mWidth > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+			embedded->mHeight > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+		{
+			return false;
+		}
+
+		texture.width = static_cast<int32_t>(embedded->mWidth);
+		texture.height = static_cast<int32_t>(embedded->mHeight);
+		texture.component_count = 4;
+		const size_t count = static_cast<size_t>(texture.width) * texture.height;
+		texture.pixel_data.resize(count * 4);
+		for (size_t i = 0; i < count; ++i)
+		{
+			const aiTexel& texel = embedded->pcData[i];
+			texture.pixel_data[i * 4] = texel.r;
+			texture.pixel_data[i * 4 + 1] = texel.g;
+			texture.pixel_data[i * 4 + 2] = texel.b;
+			texture.pixel_data[i * 4 + 3] = texel.a;
+		}
+		return true;
+	}
+
+	std::vector<uint8_t> file_bytes;
+	const uint8_t* bytes = nullptr;
+	int size = 0;
+	if (embedded)
+	{
+		if (embedded->mWidth > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+		{
+			return false;
+		}
+		bytes = reinterpret_cast<const uint8_t*>(embedded->pcData);
+		size = static_cast<int>(embedded->mWidth);
+	}
+	else
+	{
+		const std::filesystem::path image_path = std::filesystem::path(utility::translateStringToWString(path.C_Str()));
+		file_bytes = readImageBytes(directory / image_path);
+		if (file_bytes.empty() && image_path.has_parent_path())
+		{
+			file_bytes = readImageBytes(directory / image_path.filename());
+		}
+		bytes = file_bytes.data();
+		size = static_cast<int>(file_bytes.size());
+	}
+
+	if (size == 0)
+	{
+		return false;
+	}
+
+	int original_channels = 0;
+	const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+		stbi_load_from_memory(bytes, size, &texture.width, &texture.height, &original_channels, STBI_rgb_alpha), stbi_image_free);
+	if (!pixels)
+	{
+		return false;
+	}
+
+	texture.component_count = 4;
+	const size_t byte_count = static_cast<size_t>(texture.width) * texture.height * texture.component_count;
+	texture.pixel_data.assign(pixels.get(), pixels.get() + byte_count);
+	return true;
+}
+
+
+TextureBinding loadTexture(const aiScene& scene, const aiMaterial& material, const std::filesystem::path& directory,
+	aiTextureType type, TextureIndices& indices, LoadedModelData& output)
+{
+	aiString path;
+	uint32_t uv_channel = 0;
+	if (material.GetTexture(type, 0, &path, nullptr, &uv_channel) != AI_SUCCESS)
+	{
+		return {};
+	}
+
+	const std::string uri = path.C_Str();
+	const TextureIndices::const_iterator existing = indices.find(uri);
+	if (existing != indices.end())
+	{
+		return { existing->second, uv_channel };
+	}
+
+	LoadedTextureData texture;
+	texture.uri = uri;
+	texture.texture_index = static_cast<uint32_t>(output.textures.size());
+	if (!decodeTexture(scene, directory, path, texture))
+	{
+		LOG_WARNING("Assimp", "Could not decode texture '{}' from '{}'.", uri, directory.string());
+		indices.emplace(uri, -1);
+		return {};
+	}
+
+	const int32_t index = static_cast<int32_t>(texture.texture_index);
+	output.textures.push_back(std::move(texture));
+	indices.emplace(uri, index);
+	return { index, uv_channel };
+}
+
+
+MaterialBindings loadMaterial(const aiScene& scene, uint32_t index, const std::filesystem::path& directory,
+	TextureIndices& indices, LoadedModelData& output)
+{
+	const aiMaterial& input = *scene.mMaterials[index];
+	LoadedMaterialData& material = output.materials.emplace_back();
+	material.material_index = index;
+	aiString name;
+	if (input.Get(AI_MATKEY_NAME, name) == AI_SUCCESS)
+	{
+		material.name = name.C_Str();
+	}
+
+	MaterialBindings bindings;
+	float glossiness = 0.0f;
+	const bool use_specular_glossiness = input.Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) == AI_SUCCESS;
+	const bool use_base_color = !use_specular_glossiness && input.GetTextureCount(aiTextureType_BASE_COLOR) > 0;
+	const aiTextureType color_type = use_base_color ? aiTextureType_BASE_COLOR : aiTextureType_DIFFUSE;
+	bindings.color = loadTexture(scene, input, directory, color_type, indices, output);
+	bindings.normal = loadTexture(scene, input, directory, aiTextureType_NORMALS, indices, output);
+	bindings.emissive = loadTexture(scene, input, directory, aiTextureType_EMISSIVE, indices, output);
+	const aiTextureType occlusion_type = input.GetTextureCount(aiTextureType_AMBIENT_OCCLUSION) > 0
+		? aiTextureType_AMBIENT_OCCLUSION : aiTextureType_LIGHTMAP;
+	bindings.occlusion = loadTexture(scene, input, directory, occlusion_type, indices, output);
+	const aiTextureType material_type = use_specular_glossiness ? aiTextureType_SPECULAR : aiTextureType_GLTF_METALLIC_ROUGHNESS;
+	bindings.metallic_roughness = loadTexture(scene, input, directory, material_type, indices, output);
+	if (use_specular_glossiness)
+	{
+		material.specular_glossiness_texture_index = bindings.metallic_roughness.index;
+	}
+	else
+	{
+		material.metallic_roughness_texture_index = bindings.metallic_roughness.index;
+	}
+	material.base_color_texture_index = bindings.color.index;
+	material.normal_texture_index = bindings.normal.index;
+	material.emissive_texture_index = bindings.emissive.index;
+	material.occlusion_texture_index = bindings.occlusion.index;
+	input.Get(AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0), material.normal_scale);
+	input.Get(AI_MATKEY_GLTF_TEXTURE_STRENGTH(occlusion_type, 0), material.occlusion_strength);
+	aiTextureMapMode wrap_u = aiTextureMapMode_Wrap;
+	input.Get(AI_MATKEY_MAPPINGMODE_U(color_type, 0), wrap_u);
+	material.clamp_base_color_u = wrap_u == aiTextureMapMode_Clamp;
+
+	aiColor4D color(1, 1, 1, 1);
+	if (use_specular_glossiness || input.Get(AI_MATKEY_BASE_COLOR, color) != AI_SUCCESS)
+	{
+		input.Get(AI_MATKEY_COLOR_DIFFUSE, color);
+	}
+	float opacity = 1.0f;
+	input.Get(AI_MATKEY_OPACITY, opacity);
+	material.base_color_factor[0] = color.r;
+	material.base_color_factor[1] = color.g;
+	material.base_color_factor[2] = color.b;
+	material.base_color_factor[3] = std::clamp(std::min(color.a, opacity), 0.0f, 1.0f);
+	aiString alpha_mode;
+	if (input.Get(AI_MATKEY_GLTF_ALPHAMODE, alpha_mode) == AI_SUCCESS)
+	{
+		const std::string_view mode = alpha_mode.C_Str();
+		if (mode == "MASK")
+		{
+			material.alpha_mode = EAlphaMode::kMask;
+			material.alpha_cutoff = 0.5f;
+			input.Get(AI_MATKEY_GLTF_ALPHACUTOFF, material.alpha_cutoff);
+		}
+		else if (mode == "BLEND")
+		{
+			material.alpha_mode = EAlphaMode::kBlend;
+		}
+	}
+	else if (material.base_color_factor[3] < 1.0f)
+	{
+		material.alpha_mode = EAlphaMode::kBlend;
+	}
+	aiShadingMode shading = aiShadingMode_PBR_BRDF;
+	input.Get(AI_MATKEY_SHADING_MODEL, shading);
+	material.unlit = shading == aiShadingMode_Unlit;
+	int two_sided = 0;
+	input.Get(AI_MATKEY_TWOSIDED, two_sided);
+	material.double_sided = two_sided != 0;
+
+	material.metallic_factor = 0.0f;
+	input.Get(AI_MATKEY_METALLIC_FACTOR, material.metallic_factor);
+	input.Get(AI_MATKEY_ROUGHNESS_FACTOR, material.roughness_factor);
+	aiColor3D emissive;
+	if (input.Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS)
+	{
+		material.emissive_factor[0] = emissive.r;
+		material.emissive_factor[1] = emissive.g;
+		material.emissive_factor[2] = emissive.b;
+	}
+	else if (bindings.emissive.index >= 0)
+	{
+		std::fill_n(material.emissive_factor, 3, 1.0f);
+	}
+	return bindings;
+}
+
+
+void readTexcoord(const aiMesh& mesh, uint32_t vertex_index, uint32_t channel, float (&uv)[2])
+{
+	if (channel < AI_MAX_NUMBER_OF_TEXTURECOORDS && mesh.HasTextureCoords(channel))
+	{
+		uv[0] = mesh.mTextureCoords[channel][vertex_index].x;
+		uv[1] = mesh.mTextureCoords[channel][vertex_index].y;
+	}
+}
+
+
+LoadedMeshData loadMesh(const aiMesh& mesh, const MaterialBindings& bindings)
+{
+	LoadedMeshData output;
+	output.vertices.resize(mesh.mNumVertices);
+	for (uint32_t i = 0; i < mesh.mNumVertices; ++i)
+	{
+		LoadedMeshData::Vertex& vertex = output.vertices[i];
+		const aiVector3D& position = mesh.mVertices[i];
+		vertex.position[0] = position.x;
+		vertex.position[1] = position.y;
+		vertex.position[2] = position.z;
+
+		const aiVector3D normal = mesh.HasNormals() ? mesh.mNormals[i] : aiVector3D(0.0f, 1.0f, 0.0f);
+		vertex.normal[0] = normal.x;
+		vertex.normal[1] = normal.y;
+		vertex.normal[2] = normal.z;
+		if (mesh.HasTangentsAndBitangents() && bindings.normal.uv_channel == 0)
+		{
+			const aiVector3D& tangent = mesh.mTangents[i];
+			vertex.tangent[0] = tangent.x;
+			vertex.tangent[1] = tangent.y;
+			vertex.tangent[2] = tangent.z;
+			vertex.tangent[3] = ((normal ^ tangent) * mesh.mBitangents[i]) < 0.0f ? -1.0f : 1.0f;
+		}
+
+		const aiColor4D color = mesh.HasVertexColors(0) ? mesh.mColors[0][i] : aiColor4D(1, 1, 1, 1);
+		vertex.color[0] = color.r;
+		vertex.color[1] = color.g;
+		vertex.color[2] = color.b;
+		vertex.color[3] = color.a;
+		readTexcoord(mesh, i, bindings.color.uv_channel, vertex.texcoord);
+		readTexcoord(mesh, i, bindings.normal.uv_channel, vertex.normal_texcoord);
+		readTexcoord(mesh, i, bindings.metallic_roughness.uv_channel, vertex.metallic_roughness_texcoord);
+		readTexcoord(mesh, i, bindings.emissive.uv_channel, vertex.emissive_texcoord);
+		readTexcoord(mesh, i, bindings.occlusion.uv_channel, vertex.occlusion_texcoord);
+	}
+
+	output.indices.reserve(static_cast<size_t>(mesh.mNumFaces) * 3);
+	for (uint32_t i = 0; i < mesh.mNumFaces; ++i)
+	{
+		const aiFace& face = mesh.mFaces[i];
+		if (face.mNumIndices == 3)
+		{
+			output.indices.insert(output.indices.end(), face.mIndices, face.mIndices + 3);
+		}
+	}
+	return output;
+}
+
+
+void collectMeshInstances(const aiNode& node, const math::Matrix4x4& parent, LoadedModelData& output)
+{
+	const aiMatrix4x4& matrix = node.mTransformation;
+	const math::Matrix4x4 local = {
+		matrix.a1, matrix.a2, matrix.a3, matrix.a4,
+		matrix.b1, matrix.b2, matrix.b3, matrix.b4,
+		matrix.c1, matrix.c2, matrix.c3, matrix.c4,
+		matrix.d1, matrix.d2, matrix.d3, matrix.d4
+	};
+	const math::Matrix4x4 transform = parent * local;
+	for (uint32_t i = 0; i < node.mNumMeshes; ++i)
+	{
+		output.mesh_instances.push_back({ node.mMeshes[i], transform });
+	}
+	for (uint32_t i = 0; i < node.mNumChildren; ++i)
+	{
+		collectMeshInstances(*node.mChildren[i], transform, output);
+	}
+}
+
+
+LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_transforms_by_default)
+{
+	Assimp::Importer importer;
+	importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
+	constexpr uint32_t flags = aiProcess_Triangulate | aiProcess_SortByPType | aiProcess_JoinIdenticalVertices |
+		aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace | aiProcess_MakeLeftHanded | aiProcess_FlipWindingOrder |
+		aiProcess_FlipUVs | aiProcess_TransformUVCoords;
+	const aiScene* scene = importer.ReadFile(file_path, flags);
+	if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE))
+	{
+		LOG_WARNING("Assimp", "Could not import model '{}': {}.", file_path, importer.GetErrorString());
+		return {};
+	}
+
+	LoadedModelData output;
+	output.use_node_transforms_by_default = use_node_transforms_by_default;
+	output.materials.reserve(scene->mNumMaterials);
+	std::vector<MaterialBindings> bindings;
+	bindings.reserve(scene->mNumMaterials);
+	TextureIndices indices;
+	const std::filesystem::path directory = std::filesystem::path(utility::translateStringToWString(file_path)).parent_path();
+	for (uint32_t i = 0; i < scene->mNumMaterials; ++i)
+	{
+		bindings.push_back(loadMaterial(*scene, i, directory, indices, output));
+	}
+
+	output.primitives.reserve(scene->mNumMeshes);
+	for (uint32_t i = 0; i < scene->mNumMeshes; ++i)
+	{
+		const aiMesh& mesh = *scene->mMeshes[i];
+		const bool has_material = mesh.mMaterialIndex < bindings.size();
+		LoadedMeshData mesh_data = loadMesh(mesh, has_material ? bindings[mesh.mMaterialIndex] : MaterialBindings{});
+		if (!mesh_data.indices.empty())
+		{
+			const int32_t material = has_material ? static_cast<int32_t>(mesh.mMaterialIndex) : -1;
+			output.primitives.push_back({ i, 0, material, std::move(mesh_data) });
+		}
+	}
+	if (output.primitives.empty())
+	{
+		LOG_WARNING("Assimp", "Model '{}' has no triangle meshes.", file_path);
+		return {};
+	}
+
+	collectMeshInstances(*scene->mRootNode, math::Matrix4x4::identity(), output);
+	return output;
+}
+
+}  // namespace
+#endif
+
+
+LoadedModelData loadModel(const std::string& file_path)
+{
+	std::string extension = std::filesystem::path(utility::translateStringToWString(file_path)).extension().string();
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+	const bool is_gltf = extension == ".gltf" || extension == ".glb";
+#if BOREAL_USE_ASSIMP
+	if (is_gltf || extension == ".obj" || extension == ".fbx")
+	{
+		return loadModelFromAssimp(file_path, !is_gltf);
+	}
+#else
+	if (is_gltf)
+	{
+		return loadModelFromGltf(file_path);
+	}
+#endif
+	LOG_WARNING("Assets", "Unsupported model format: '{}'.", file_path);
+	return {};
+}
+
+}  // namespace asset

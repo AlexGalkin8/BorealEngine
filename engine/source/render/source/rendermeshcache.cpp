@@ -2,6 +2,8 @@
 
 #include "interface/gpuresourcemanager.h"
 
+#include <engine/core/asset/modelloader.h>
+
 #include <engine/core/utility/assert.h>
 #include <engine/scene/actor.h>
 
@@ -282,7 +284,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 
 RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 {
-	asset::LoadedModelData loaded_model = asset::loadModelFromGltf(path);
+	asset::LoadedModelData loaded_model = asset::loadModel(path);
 
 	std::vector<MaterialTextures> loaded_textures(loaded_model.textures.size());
 	for (const asset::LoadedMaterialData& material : loaded_model.materials)

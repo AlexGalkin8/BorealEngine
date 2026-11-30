@@ -35,6 +35,9 @@
     <ClInclude Include="..\..\include\engine\core\time\time.h">
       <Filter>include\time</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\asset\modelloader.h">
+      <Filter>include\asset</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h">
       <Filter>include\asset</Filter>
     </ClInclude>
@@ -51,6 +54,9 @@
   <ItemGroup>
     <ClCompile Include="source\utility.cpp">
       <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="source\modelloader.cpp">
+      <Filter>source\asset</Filter>
     </ClCompile>
     <ClCompile Include="source\gltfloader.cpp">
       <Filter>source\asset</Filter>

@@ -1,3 +1,6 @@
 [submodule "engine/third_party/tinygltf/source"]
 	path = engine/third_party/tinygltf/source
 	url = https://github.com/syoyo/tinygltf.git
+[submodule "engine/third_party/assimp/source"]
+	path = engine/third_party/assimp/source
+	url = https://github.com/assimp/assimp.git

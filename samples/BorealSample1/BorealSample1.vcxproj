@@ -33,6 +33,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="..\..\engine\winpixeventruntime.props" />
+  <Import Project="..\..\engine\assimp.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
   <ImportGroup Label="Shared">
@@ -94,6 +95,11 @@
       <DelayLoadDLLs>d3d12.dll</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(BorealUseAssimp)' == 'true'">
+    <Link>
+      <AdditionalDependencies>$(BorealAssimpRoot)\lib\assimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
   </ItemGroup>
@@ -115,6 +121,9 @@
   </Target>
   <Target Name="CopyWinPixEventRuntime" AfterTargets="Build">
     <Copy SourceFiles="$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyAssimpRuntime" AfterTargets="Build" Condition="'$(BorealUseAssimp)' == 'true'">
+    <Copy SourceFiles="$(BorealAssimpRoot)\bin\assimp.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

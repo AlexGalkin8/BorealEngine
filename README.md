@@ -50,13 +50,23 @@ git clone --recurse-submodules https://github.com/AlexGalkin8/BorealEngine.git
 cd BorealEngine
 ```
 
-For an existing checkout, initialize the tinygltf submodule:
+For an existing checkout, initialize the Assimp and TinyGLTF submodules:
 
 ```powershell
 git submodule update --init --recursive
 ```
 
 ### Build the solution
+
+Install CMake and the Visual Studio **C++ CMake tools for Windows** component,
+then build Assimp from the pinned `engine/third_party/assimp/source` submodule:
+
+```powershell
+.\scripts\build_assimp.ps1
+```
+
+The script builds the x64 Debug and Release variants. Use `-Configuration Debug` or
+`-Configuration Release` for a single variant.
 
 Open `engine/BorealEngine.slnx` in Visual Studio, restore the solution's NuGet packages,
 and select **Debug | x64** or **Release | x64**.
@@ -68,6 +78,10 @@ msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Co
 msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
 ```
 
+Assimp is the default model importer for `.gltf`, `.glb`, `.obj` and `.fbx`.
+To build with the TinyGLTF importer, add `/p:BorealUseAssimp=false` to the
+MSBuild command. This defines `BOREAL_USE_ASSIMP=0` and enables glTF/GLB import.
+
 Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the repository currently has no CMake configuration.
 
 ## Run the sample
@@ -75,7 +89,8 @@ Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the r
 1. Set **BorealSample1** as the startup project.
 2. Set its debugger **Working Directory** to `$(ProjectDir)` (the `samples/BorealSample1` directory).
 3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK and
-   `WinPixEventRuntime.dll` from the restored NuGet package into the executable's output directory.
+   `WinPixEventRuntime.dll` from the restored NuGet package, plus the Assimp runtime
+   in the default configuration, into the executable's output directory.
    Shader compilation happens at runtime.
 4. Check the shader source path before launching. It is currently hardcoded to `C:/Projects/BorealEngine/engine/shaders` in [d3d12shadercompiler.cpp](engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp). A checkout elsewhere requires adjusting that constant and rebuilding.
 5. Launch the sample with the selected configuration.
@@ -130,7 +145,7 @@ BorealEngine/
 │   ├── include/engine/         Public headers
 │   ├── source/                 Engine modules
 │   ├── shaders/                HLSL sources
-│   └── third_party/            Dependencies, including the tinygltf submodule
+│   └── third_party/            Dependencies, including the Assimp and TinyGLTF submodules
 ├── samples/BorealSample1/
 │   ├── BorealSample1.vcxproj   Sample application project
 │   ├── source/                 Sample entry point

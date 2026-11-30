@@ -8,7 +8,7 @@
 #include "actor.hpp"
 
 #include <engine/math/math_utils.h>
-#include <engine/core/asset/gltfloader.h>
+#include <engine/core/asset/modelloader.h>
 
 #include <algorithm>
 #include <cctype>
@@ -479,7 +479,7 @@ static void addActorsFromLoadedModel(
 		}
 	};
 
-	if (entry.use_gltf_node_transforms && !loaded_model.mesh_instances.empty())
+	if ((entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) && !loaded_model.mesh_instances.empty())
 	{
 		for (const asset::LoadedMeshInstance& instance : loaded_model.mesh_instances)
 		{
