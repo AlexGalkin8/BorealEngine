@@ -26,9 +26,10 @@ struct PostprocessConstants
 	float exposure;
 	EDebugRenderView debug_view;
 	ETaaDebugView taa_debug_view;
+	uint32_t auto_exposure_enabled;
 };
 
-static_assert(sizeof(PostprocessConstants) == 3 * sizeof(uint32_t));
+static_assert(sizeof(PostprocessConstants) == 4 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -38,7 +39,7 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 {
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
+	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
 	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PostprocessConstants) / sizeof(uint32_t));
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -47,7 +48,9 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 
 	std::unique_ptr<ITaaPass> taa_pass = ITaaPass::create(render_device, pipeline_state_manager, implementation);
 	ASSERT_MSG_RETURN_NULL(taa_pass, "Failed to create the initial TAA pass");
-	return std::unique_ptr<PostprocessPass>(new PostprocessPass(render_device, pipeline_state, std::move(taa_pass)));
+	std::unique_ptr<ExposurePass> exposure_pass = ExposurePass::create(render_device, pipeline_state_manager);
+	ASSERT_MSG_RETURN_NULL(exposure_pass, "Failed to initialize exposure metering");
+	return std::unique_ptr<PostprocessPass>(new PostprocessPass(render_device, pipeline_state, std::move(taa_pass), std::move(exposure_pass)));
 }
 
 
@@ -120,14 +123,16 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		return;
 	}
 
-	const float exposure = passes.exposure ? exposure_pass_.execute(temporal_color_hdr) * std::exp2(passes.exposure_ev) : 1.0f;
+	const float exposure = passes.exposure ? std::exp2(passes.exposure_ev) : 1.0f;
+	const ITexture* auto_exposure = passes.exposure && passes.auto_exposure && passes.tone_mapping
+		? &exposure_pass_->execute(temporal_color_hdr) : nullptr;
 	const ITexture& motion_blurred_hdr = passes.motion_blur ? motion_blur_pass_.execute(temporal_color_hdr, inputs.depth) : temporal_color_hdr;
 	const ITexture& focused_color_hdr = passes.depth_of_field ? depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth) : motion_blurred_hdr;
 	const ITexture& bloom_composited_hdr = passes.bloom ? bloom_pass_->execute(focused_color_hdr) : focused_color_hdr;
 	const ITexture& flare_composited_hdr = passes.lens_flare
 		? lens_flare_pass_.execute(focused_color_hdr, bloom_composited_hdr) : bloom_composited_hdr;
 	toneMap(inputs, flare_composited_hdr, exposure, output,
-		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff);
+		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, auto_exposure);
 
 	if (passes.fxaa)
 	{
@@ -140,20 +145,22 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 PostprocessPass::~PostprocessPass() = default;
 
 
-PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass)
+PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass,
+	std::unique_ptr<ExposurePass> exposure_pass)
 	: render_device_(render_device)
 	, pipeline_state_(pipeline_state)
 	, taa_pass_(std::move(taa_pass))
 	, bloom_pass_(IBloomPass::create<EBloomImplementation::kRaster>())
+	, exposure_pass_(std::move(exposure_pass))
 	, fxaa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>())
 {}
 
 
 void PostprocessPass::toneMap(
 	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-	EDebugRenderView debug_view, ETaaDebugView taa_debug_view) const
+	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure) const
 {
-	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view };
+	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view, auto_exposure != nullptr };
 	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap && isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Postprocess");
 	if (show_shadow_map)
@@ -167,7 +174,8 @@ void PostprocessPass::toneMap(
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&color_hdr),
 		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
-		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors) });
+		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors),
+		DescriptorResource::textureSRV(auto_exposure ? auto_exposure : &color_hdr) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(PostprocessConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kPresent);

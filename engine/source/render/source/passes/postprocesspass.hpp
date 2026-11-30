@@ -60,10 +60,11 @@ public:
 	~PostprocessPass();
 
 private:
-	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass);
+	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass,
+		std::unique_ptr<ExposurePass> exposure_pass);
 
 	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-		EDebugRenderView debug_view, ETaaDebugView taa_debug_view) const;
+		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure = nullptr) const;
 
 private:
 	IRenderDevice& render_device_;
@@ -73,7 +74,7 @@ private:
 	DepthOfFieldPass depth_of_field_pass_;
 	std::unique_ptr<IBloomPass> bloom_pass_;
 	LensFlarePass lens_flare_pass_;
-	ExposurePass exposure_pass_;
+	std::unique_ptr<ExposurePass> exposure_pass_;
 	std::unique_ptr<IAntiAliasingPass> fxaa_pass_;
 };
 

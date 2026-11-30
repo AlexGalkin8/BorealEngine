@@ -51,6 +51,9 @@
     <File Path="shaders/taa_common.hlsli" />
     <File Path="shaders/taa_raster.hlsl" />
     <File Path="shaders/taa_compute.hlsl" />
+    <File Path="shaders/exposure_histogram.hlsl" />
+    <File Path="shaders/exposure_resolve.hlsl" />
+    <File Path="shaders/exposure_common.hlsli" />
     <File Path="shaders/mesh_transform.hlsli" />
     <File Path="shaders/mesh_material.hlsli" />
     <File Path="shaders/masked_mesh_depth.hlsli" />

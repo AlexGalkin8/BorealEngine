@@ -84,6 +84,7 @@ struct RenderPassSettings
 	bool taa_jitter = true;
 	ETaaDebugView taa_debug_view = ETaaDebugView::kOff;
 	bool exposure = true;
+	bool auto_exposure = false;
 	bool motion_blur = true;
 	bool depth_of_field = true;
 	bool bloom = true;

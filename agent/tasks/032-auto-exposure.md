@@ -1,7 +1,9 @@
 # 032. Add auto exposure and eye adaptation
 
-Status: Planned. The exposure scaffold receives the HDR metering source and
-still supplies a neutral exposure multiplier.
+Status: In progress. GPU metering supplies a target EV to tone mapping.
+Manual exposure remains the default. Auto exposure uses the 10th through
+90th percentiles and applies the target immediately. Temporal adaptation,
+configurable metering and diagnostics are pending.
 
 ## Scope
 
