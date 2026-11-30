@@ -598,6 +598,21 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		{
 			light.shadow_width = shadow_width;
 		}
+		float cascade_distance = light.cascade_shadow_distance;
+		if (extractNumberValue(light_object, "cascade_shadow_distance", cascade_distance) && std::isfinite(cascade_distance) && cascade_distance >= 0.0f)
+		{
+			light.cascade_shadow_distance = cascade_distance;
+		}
+		float depth_bias = light.shadow_depth_bias;
+		if (extractNumberValue(light_object, "shadow_depth_bias", depth_bias) && std::isfinite(depth_bias) && depth_bias >= 0.0f)
+		{
+			light.shadow_depth_bias = depth_bias;
+		}
+		float normal_bias = light.shadow_normal_bias;
+		if (extractNumberValue(light_object, "shadow_normal_bias", normal_bias) && std::isfinite(normal_bias) && normal_bias >= 0.0f)
+		{
+			light.shadow_normal_bias = normal_bias;
+		}
 	}
 
 	const std::vector<std::string> point_light_objects = extractObjectsArray(json_text, "point_lights");

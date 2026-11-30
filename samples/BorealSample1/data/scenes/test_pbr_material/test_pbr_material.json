@@ -13,7 +13,11 @@
   "directional_light": {
     "direction_to_light": [-0.638, 0.761, -0.114],
     "color": [1.0, 1.0, 1.0],
-    "intensity": 3.0
+    "intensity": 3.0,
+    "shadow_center": [0.0, 0.15, -0.75],
+    "shadow_width": 4.5,
+    "shadow_depth_bias": 0.007,
+    "shadow_normal_bias": 0.005
   },
   "camera": {
     "type": "fps",

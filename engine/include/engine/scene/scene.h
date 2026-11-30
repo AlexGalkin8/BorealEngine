@@ -23,6 +23,9 @@ struct DirectionalLight
 	bool enabled = true;
 	math::Vector3 shadow_center = { 0.0f, 0.0f, 0.0f };
 	float shadow_width = 16.0f;
+	float shadow_depth_bias = 0.0256f;
+	float shadow_normal_bias = 0.018f;
+	float cascade_shadow_distance = 0.0f;
 };
 
 

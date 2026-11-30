@@ -22,6 +22,7 @@ class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
+struct ShadowResolveConstants;
 
 
 class DirectionalShadowPass
@@ -38,8 +39,7 @@ public:
 
 private:
 	math::Matrix4x4 buildLightViewProjection(const scene::DirectionalLight& light) const;
-	void recordResolve(ICommandList& commands, const scene::Camera& camera, const math::Matrix4x4& light_view_projection,
-		const ITexture& depth, const ITexture& world_normal, float depth_bias) const;
+	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 
 	DirectionalShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
 		const StaticMeshPipelines& masked_depth_pipelines,

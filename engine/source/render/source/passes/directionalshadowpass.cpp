@@ -14,23 +14,75 @@
 #include <engine/math/projection.h>
 #include <engine/scene/scene.h>
 
+#include <algorithm>
+#include <cmath>
+
 
 namespace render {
 
-struct DepthProjectionConstants
+static constexpr uint32_t kShadowMapSize = 2048;
+static constexpr uint32_t kCascadeCount = 3;
+static constexpr uint32_t kCascadeSize = kShadowMapSize / 2;
+static constexpr float kCascadeBlend = 0.10f;
+static constexpr float kCascadeSplitWeight = 0.65f;
+static constexpr float kCasterPadding = 30.0f;
+
+
+struct ShadowResolveConstants
 {
 	math::Matrix4x4 inverse_view_projection;
-	math::Matrix4x4 view_projection;
-	float depth_bias;
+	math::Vector4 light_projection_rows[kCascadeCount][3];
+	math::Vector4 split_depths_and_blend;
+	math::Vector4 depth_biases_and_normal_bias;
+	float camera_near;
+	float camera_far;
+	uint32_t cascade_count;
 };
 
-static_assert(sizeof(DepthProjectionConstants) == 33 * sizeof(uint32_t));
+// The descriptor table consumes the remaining DWORD of the D3D12 root signature.
+static_assert(sizeof(ShadowResolveConstants) == 63 * sizeof(uint32_t));
+
+
+static void storeProjection(ShadowResolveConstants& constants, uint32_t cascade, const math::Matrix4x4& projection)
+{
+	// Orthographic clip W is always 1, so the resolve only needs three rows.
+	math::Vector4 (&rows)[3] = constants.light_projection_rows[cascade];
+	rows[0] = { projection.m00, projection.m01, projection.m02, projection.m03 };
+	rows[1] = { projection.m10, projection.m11, projection.m12, projection.m13 };
+	rows[2] = { projection.m20, projection.m21, projection.m22, projection.m23 };
+}
+
+
+static math::Matrix4x4 buildCascadeProjection(const scene::Camera& camera, const math::Vector3& direction,
+	float near_depth, float far_depth, float& depth_range)
+{
+	const math::Vector3 forward = (camera.getTarget() - camera.getPosition()).normalize();
+	const math::Vector3 up = std::abs(direction.y) < 0.99f ? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(0.0f, 0.0f, 1.0f);
+	const math::Vector3 light_right = up.cross(direction * -1.0f).normalize();
+	const math::Vector3 light_up = (direction * -1.0f).cross(light_right);
+	const float half_depth = (far_depth - near_depth) * 0.5f;
+	const float half_height = far_depth * std::tan(camera.getFovY() * 0.5f);
+	const float half_width = half_height * camera.getAspect();
+	const float sphere_radius = std::sqrt(half_width * half_width + half_height * half_height + half_depth * half_depth);
+	// Leave room for texel snapping and the 3x3 filter around the frustum bounds.
+	const float radius = sphere_radius * static_cast<float>(kCascadeSize) / static_cast<float>(kCascadeSize - 4);
+	const float texel_size = 2.0f * radius / static_cast<float>(kCascadeSize);
+	math::Vector3 center = camera.getPosition() + forward * ((near_depth + far_depth) * 0.5f);
+	const float light_x = light_right.dot(center);
+	const float light_y = light_up.dot(center);
+	center += light_right * (std::round(light_x / texel_size) * texel_size - light_x);
+	center += light_up * (std::round(light_y / texel_size) * texel_size - light_y);
+
+	depth_range = 2.0f * radius + kCasterPadding;
+	return math::orthographicLH(2.0f * radius, 2.0f * radius, 0.0f, depth_range) *
+		math::lookAtLH(center + direction * (radius + kCasterPadding), center, up);
+}
 
 
 std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ITexture::Desc desc = {};
-	desc.width = 2048;
+	desc.width = kShadowMapSize;
 	desc.height = desc.width;
 	desc.format = kDirectionalShadowMapFormat;
 	ITexture* shadow_map = render_device.getResourceManager().createTexture(desc);
@@ -49,7 +101,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	GraphicsPipelineDesc shadow_resolve_desc = {};
 	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
 	shadow_resolve_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
-	shadow_resolve_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(DepthProjectionConstants) / sizeof(uint32_t));
+	shadow_resolve_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ShadowResolveConstants) / sizeof(uint32_t));
 	shadow_resolve_desc.output_merger_state.addRenderTarget(kDirectionalShadowVisibilityFormat);
 	shadow_resolve_desc.output_merger_state.depth_stencil.depth_enable = false;
 	shadow_resolve_desc.output_merger_state.depth_stencil.depth_write = false;
@@ -86,17 +138,56 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 	commands.clearDepthStencil(shadow_map);
 	if (has_shadow)
 	{
-		const math::Matrix4x4 view_projection = buildLightViewProjection(light);
-		commands.setFullscreenViewport(shadow_map);
-		drawStaticMeshDepth(commands, draws, view_projection, depth_pipelines_, masked_depth_pipelines_);
+		ShadowResolveConstants constants = {};
+		constants.inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
+		constants.camera_near = camera.getNearPlane();
+		constants.camera_far = camera.getFarPlane();
+		constants.depth_biases_and_normal_bias.w = light.shadow_normal_bias;
+		const float cascade_far = std::min(light.cascade_shadow_distance, constants.camera_far);
+		if (cascade_far > constants.camera_near)
+		{
+			constants.cascade_count = kCascadeCount;
+			commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
+			constants.split_depths_and_blend.w = kCascadeBlend;
+			const math::Vector3 direction = light.direction_to_light.normalize();
+			float split_near = constants.camera_near;
+			float overlap_near = split_near;
+			for (uint32_t cascade = 0; cascade < kCascadeCount; ++cascade)
+			{
+				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kCascadeCount);
+				const float uniform = std::lerp(constants.camera_near, cascade_far, fraction);
+				const float logarithmic = constants.camera_near * std::pow(cascade_far / constants.camera_near, fraction);
+				const float split_far = cascade + 1 == kCascadeCount ? cascade_far : std::lerp(uniform, logarithmic, kCascadeSplitWeight);
+				constants.split_depths_and_blend[cascade] = split_far;
+				float depth_range;
+				const math::Matrix4x4 projection = buildCascadeProjection(camera, direction, overlap_near, split_far, depth_range);
+				storeProjection(constants, cascade, projection);
+				constants.depth_biases_and_normal_bias[cascade] = light.shadow_depth_bias / depth_range;
+
+				const int32_t x = static_cast<int32_t>((cascade % 2) * kCascadeSize);
+				const int32_t y = static_cast<int32_t>((cascade / 2) * kCascadeSize);
+				commands.setViewport(static_cast<float>(x), static_cast<float>(y), kCascadeSize, kCascadeSize);
+				commands.setScissorRect(x, y, x + static_cast<int32_t>(kCascadeSize), y + static_cast<int32_t>(kCascadeSize));
+				drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_);
+				overlap_near = std::lerp(split_far, split_near, kCascadeBlend);
+				split_near = split_far;
+			}
+		}
+		else
+		{
+			constants.cascade_count = 1;
+			const math::Matrix4x4 projection = buildLightViewProjection(light);
+			storeProjection(constants, 0, projection);
+			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);
+			commands.setFullscreenViewport(shadow_map);
+			drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_);
+		}
 		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 
 		ITexture& visibility = getOutput();
 		commands.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 		commands.transitionTexture(visibility, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		constexpr float kWorldDepthBias = 0.0256f;
-		const float depth_bias = kWorldDepthBias / (2.0f * light.shadow_width);
-		recordResolve(commands, camera, view_projection, depth_texture, world_normal, depth_bias);
+		recordResolve(commands, depth_texture, world_normal, constants);
 		commands.transitionTexture(visibility, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 		commands.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		commands.transitionTexture(shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
@@ -116,19 +207,16 @@ math::Matrix4x4 DirectionalShadowPass::buildLightViewProjection(const scene::Dir
 }
 
 
-void DirectionalShadowPass::recordResolve(ICommandList& commands, const scene::Camera& camera,
-	const math::Matrix4x4& light_view_projection, const ITexture& depth, const ITexture& world_normal, float depth_bias) const
+void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal,
+	const ShadowResolveConstants& constants) const
 {
 	ITexture& output = getOutput();
-	const DepthProjectionConstants constants = {
-		camera.buildInverseViewProjection(camera.getPosition()), light_view_projection, depth_bias
-	};
 	commands.setRenderTarget(output);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&shadow_map_),
 		DescriptorResource::textureSRV(&world_normal) });
-	commands.setGraphicsRoot32BitConstants(1, sizeof(DepthProjectionConstants) / sizeof(uint32_t), &constants);
+	commands.setGraphicsRoot32BitConstants(1, sizeof(ShadowResolveConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 }
 
