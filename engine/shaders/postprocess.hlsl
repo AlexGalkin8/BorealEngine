@@ -10,6 +10,7 @@ Texture2D<float> gAmbientOcclusion : register(t4);
 Texture2D<float> gShadowMap : register(t5);
 Texture2D<float2> gMotionVectors : register(t6);
 Texture2D<float> gAutoExposure : register(t7);
+Texture2D<float4> gReflectionHits : register(t8);
 
 cbuffer Postprocess : register(b0)
 {
@@ -100,7 +101,26 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         return float4(saturate(float3(0.5 + motion, length(motion))) * coverage, 1.0);
     }
 
-    const float3 hdr = max(gSceneLighting.Load(coordinates).rgb, 0.0);
+    if (gDebugView == 9)
+    {
+        const float4 hit = gReflectionHits.Load(coordinates);
+        return float4(float3(hit.xy, 1.0) * saturate(hit.a), 1.0);
+    }
+
+    float3 color;
+    if (gDebugView == 10)
+    {
+        const float4 hit = gReflectionHits.Load(coordinates);
+        if (hit.a <= 0.0)
+            return float4(0.0, 0.0, 0.0, 1.0);
+        color = gSceneLighting.SampleLevel(gLinearClampSampler, hit.xy, 0.0).rgb;
+    }
+    else
+    {
+        color = gSceneLighting.Load(coordinates).rgb;
+    }
+
+    const float3 hdr = max(color, 0.0);
     const float target_ev = gAutoExposureEnabled != 0 ? gAutoExposure.Load(int3(0, 0, 0)) : 0.0;
     const float3 exposed = hdr * (gExposure * exp2(target_ev));
     const float3 linear_color = gDebugView == 3 ? saturate(hdr) : exposed / (1.0 + exposed);

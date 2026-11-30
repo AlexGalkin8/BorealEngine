@@ -68,8 +68,10 @@ float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir
     }
 }
 
-float4 shadeDeferred(float4 position, uint lighting_model)
+float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response)
 {
+    specular_ibl = 0.0;
+    specular_response = 0.0;
     const int3 pixel_position = int3(int2(position.xy), 0);
     const float4 albedo = gAlbedo.Load(pixel_position);
     const float4 normal_data = gWorldNormal.Load(pixel_position);
@@ -115,17 +117,28 @@ float4 shadeDeferred(float4 position, uint lighting_model)
         lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
     }
 
+#ifdef SSR_COMPOSITION
+    if (lighting_model == kLightingPBR)
+#else
     if (lighting_model == kLightingPBR && gSpecularMipCount > 0)
+#endif
     {
         const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
         const float3 specular_normal = correctSpecularNormal(unit_normal, face_normal, view_dir);
         // Use the same corrected normal for the BRDF lookup and the environment direction.
         const float n_dot_v = saturate(dot(specular_normal, view_dir));
         const float3 reflection_dir = reflect(-view_dir, specular_normal);
-        const float lod = material.r * (gSpecularMipCount - 1);
-        const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
-        lighting += calculateSpecularIBL(filtered_radiance, integrated_brdf, albedo.rgb, material.g);
+        const float3 response = calculateSpecularIBL(1.0, integrated_brdf, albedo.rgb, material.g);
+        specular_response = response * emissive_and_occlusion.a;
+        if (gSpecularMipCount > 0)
+        {
+            const float lod = material.r * (gSpecularMipCount - 1);
+            const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
+            const float3 environment_specular = filtered_radiance * response;
+            lighting += environment_specular;
+            specular_ibl = environment_specular * emissive_and_occlusion.a;
+        }
     }
 
     // Material occlusion applies to indirect lighting only.
@@ -151,20 +164,30 @@ float4 shadeDeferred(float4 position, uint lighting_model)
 
         const float3 light_dir = to_light * rsqrt(distance_squared);
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
-        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir,albedo.rgb, material, light.light_gain * attenuation);
+        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, material, light.light_gain * attenuation);
     }
     return float4(lighting + emissive, albedo.a);
 }
 
+#ifdef SSR_COMPOSITION
+struct LightingOutput
+{
+    float4 lighting : SV_Target0;
+    float4 specular_ibl : SV_Target1;
+    float4 specular_response : SV_Target2;
+};
+
+LightingOutput pixelShader(float4 position : SV_POSITION)
+{
+    float3 specular_ibl, specular_response;
+    const float4 color = shadeDeferred(position, gLightingModel, specular_ibl, specular_response);
+    const LightingOutput output = { color, float4(specular_ibl, 0.0), float4(specular_response, 0.0) };
+    return output;
+}
+#else
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 {
-    switch (gLightingModel)
-    {
-    case kLightingBlinnPhong:
-        return shadeDeferred(position, kLightingBlinnPhong);
-    case kLightingPBR:
-        return shadeDeferred(position, kLightingPBR);
-    default:
-        return shadeDeferred(position, kLightingDiffuse);
-    }
+    float3 specular_ibl, specular_response;
+    return shadeDeferred(position, gLightingModel, specular_ibl, specular_response);
 }
+#endif

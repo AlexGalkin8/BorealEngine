@@ -12,6 +12,7 @@ class Scene;
 
 namespace render {
 
+class FrameTargetResize;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -42,15 +43,22 @@ class DeferredLightingPass
 public:
 	static std::unique_ptr<DeferredLightingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
+	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
+	const ITexture& getSpecularResponse() const { return *specular_response_; }
+
+	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing) const;
+		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular) const;
 
 private:
-	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state);
+	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& reflection_pipeline_state);
 
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
+	IPipelineState& reflection_pipeline_state_;
+	ITexture* specular_ibl_ = nullptr;
+	ITexture* specular_response_ = nullptr;
 };
 
 }  // namespace render

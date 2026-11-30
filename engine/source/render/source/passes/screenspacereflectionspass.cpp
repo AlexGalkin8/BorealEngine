@@ -1,12 +1,120 @@
 #include "screenspacereflectionspass.hpp"
 
+#include "deferredrenderformats.hpp"
+#include "frametargetresize.hpp"
+#include "interface/commandlist.h"
+#include "interface/renderdevice.h"
+#include "pipelinestatemanager.hpp"
+
+#include <engine/core/utility/profiler.h>
+#include <engine/scene/camera.h>
+
 
 namespace render {
 
-ITexture& ScreenSpaceReflectionsPass::execute(const scene::Camera&, const ScreenSpaceReflectionsInputs& inputs)
+namespace {
+
+struct ReflectionConstants
 {
-	// TODO: Trace the opaque depth buffer and resolve hits with a confidence weight for composition with specular IBL.
-	return inputs.scene_color_hdr;
+	math::Matrix4x4 inverse_view_projection;
+	math::Matrix4x4 view_projection;
+	math::Vector3 camera_position;
+	float near_plane;
+	float far_plane;
+};
+
+static_assert(sizeof(ReflectionConstants) == 37 * sizeof(uint32_t));
+
+}  // namespace
+
+
+std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+{
+	GraphicsPipelineDesc desc = {};
+	desc.shader_state.shader_name = "screen_space_reflections";
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ReflectionConstants) / sizeof(uint32_t));
+	desc.output_merger_state.addRenderTarget(kScreenSpaceReflectionHitFormat);
+	desc.output_merger_state.depth_stencil.depth_enable = false;
+	desc.output_merger_state.depth_stencil.depth_write = false;
+	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	desc.shader_state.shader_name = "ssr_composite";
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
+	desc.resource_layout_state[1] = {};
+	desc.output_merger_state = {};
+	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	desc.output_merger_state.depth_stencil.depth_enable = false;
+	desc.output_merger_state.depth_stencil.depth_write = false;
+	IPipelineState& composite_pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	return std::unique_ptr<ScreenSpaceReflectionsPass>(new ScreenSpaceReflectionsPass(render_device, pipeline_state, composite_pipeline_state));
 }
+
+
+void ScreenSpaceReflectionsPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+{
+	ITexture::Desc desc = {};
+	desc.width = width;
+	desc.height = height;
+	desc.render_target = true;
+	desc.format = kScreenSpaceReflectionHitFormat;
+	targets.allocate(hit_texture_, desc, "ScreenSpaceReflectionHits");
+	desc.format = kSceneLightingFormat;
+	targets.allocate(composited_color_, desc, "SsrCompositedColor");
+}
+
+
+void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs) const
+{
+	PROFILE_CPU("Screen-space reflections");
+	const ReflectionConstants constants = {
+		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getPosition(),
+		camera.getNearPlane(), camera.getFarPlane()
+	};
+
+	ITexture& hits = *hit_texture_;
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Screen-space reflections");
+	commands.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+	commands.transitionTexture(hits, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.setRenderTarget(hits);
+	commands.setPipelineState(pipeline_state_);
+	commands.setFullscreenViewport(hits);
+	commands.setDescriptorSet(0, {
+		DescriptorResource::textureSRV(&inputs.depth), DescriptorResource::textureSRV(&inputs.world_normal),
+		DescriptorResource::textureSRV(&inputs.material)
+	});
+	commands.setGraphicsRoot32BitConstants(1, sizeof(ReflectionConstants) / sizeof(uint32_t), &constants);
+	commands.draw(3, 0);
+	commands.transitionTexture(hits, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	render_device_.submitCommandList(commands);
+}
+
+
+ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response) const
+{
+	ITexture& output = *composited_color_;
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSR composite");
+	commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.setRenderTarget(output);
+	commands.setPipelineState(composite_pipeline_state_);
+	commands.setFullscreenViewport(output);
+	commands.setDescriptorSet(0, {
+		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(hit_texture_),
+		DescriptorResource::textureSRV(&specular_ibl), DescriptorResource::textureSRV(&specular_response)
+	});
+	commands.draw(3, 0);
+	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	render_device_.submitCommandList(commands);
+	return output;
+}
+
+
+ScreenSpaceReflectionsPass::ScreenSpaceReflectionsPass(
+	IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& composite_pipeline_state)
+	: render_device_(render_device)
+	, pipeline_state_(pipeline_state)
+	, composite_pipeline_state_(composite_pipeline_state)
+{}
 
 }  // namespace render

@@ -37,6 +37,7 @@ struct PostprocessInputs
 	const ITexture& ambient_occlusion;
 	const ITexture& motion_vectors;
 	ITexture& shadow_debug_source;
+	const ITexture& reflection_hits;
 	math::Vector2 jitter_pixels;
 	float near_plane;
 	float far_plane;

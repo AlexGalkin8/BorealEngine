@@ -1,6 +1,7 @@
 #include "deferredlightingpass.hpp"
 
 #include "deferredrenderformats.hpp"
+#include "frametargetresize.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
@@ -62,12 +63,28 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	lighting_desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
 
-	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, pipeline_state));
+	lighting_desc.shader_state.addDefine(L"SSR_COMPOSITION", L"1");
+	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	IPipelineState& reflection_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, pipeline_state, reflection_pipeline_state));
+}
+
+
+void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+{
+	ITexture::Desc desc = {};
+	desc.width = width;
+	desc.height = height;
+	desc.format = kSceneLightingFormat;
+	desc.render_target = true;
+	targets.allocate(specular_ibl_, desc, "SsrSpecularIbl");
+	targets.allocate(specular_response_, desc, "SsrSpecularResponse");
 }
 
 
 void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing) const
+	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular) const
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
@@ -116,8 +133,17 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
 	command_list.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.setRenderTarget(lighting_target);
-	command_list.setPipelineState(pipeline_state_);
+	if (output_specular)
+	{
+		command_list.transitionTexture(*specular_ibl_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
+	}
+	else
+	{
+		command_list.setRenderTarget(lighting_target);
+	}
+	command_list.setPipelineState(output_specular ? reflection_pipeline_state_ : pipeline_state_);
 	command_list.setFullscreenViewport(lighting_target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&inputs.albedo),
 		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
@@ -130,15 +156,21 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		DescriptorResource::textureSRV(&inputs.geometric_normal), DescriptorResource::textureSRV(&inputs.emissive) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
+	if (output_specular)
+	{
+		command_list.transitionTexture(*specular_ibl_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		command_list.transitionTexture(*specular_response_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	}
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 	render_device_.submitCommandList(command_list);
 }
 
 
-DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
+DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& reflection_pipeline_state)
 	: render_device_(render_device)
 	, pipeline_state_(pipeline_state)
+	, reflection_pipeline_state_(reflection_pipeline_state)
 {}
 
 

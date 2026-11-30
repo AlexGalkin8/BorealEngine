@@ -1,7 +1,6 @@
 #pragma once
 
 #include "passes/forwardtranslucencypass.hpp"
-#include "passes/screenspacereflectionspass.hpp"
 #include "renderer.h"
 #include "staticmeshdraw.hpp"
 
@@ -22,6 +21,7 @@ class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PostprocessPass;
 class DeferredLightingPass;
+class ScreenSpaceReflectionsPass;
 class ITexture;
 class RenderMeshCache;
 class EnvironmentLightingCache;
@@ -58,7 +58,7 @@ private:
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<ISkyPass> sky_pass_;
-	ScreenSpaceReflectionsPass screen_space_reflections_pass_;
+	std::unique_ptr<ScreenSpaceReflectionsPass> screen_space_reflections_pass_;
 	std::unique_ptr<IFogPass> fog_pass_;
 	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;

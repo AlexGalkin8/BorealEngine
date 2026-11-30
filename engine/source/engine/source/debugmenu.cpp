@@ -126,7 +126,7 @@ static constexpr PassControls kPasses[] = {
 	{ "SSAO", &RenderPassSettings::ambient_occlusion, PASS_TIMING_PATH("Raster SSAO") },
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, PASS_TIMING_PATH("DeferredLighting") },
 	{ "Sky", &RenderPassSettings::sky, PASS_TIMING_PATH("Sky") },
-	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections },
+	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections, PASS_TIMING_PATH("Screen-space reflections") },
 	{ "Fog", &RenderPassSettings::fog },
 	{ "Forward translucency", &RenderPassSettings::forward_translucency },
 	{ "Postprocess", &RenderPassSettings::postprocess, PASS_TIMING_PATH("Postprocess") },
@@ -475,6 +475,8 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 					{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
 					{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
 					{ "Motion vectors", EDebugRenderView::kMotionVectors },
+					{ "SSR hits", EDebugRenderView::kScreenSpaceReflectionHits },
+					{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
 				};
 				for (const View& view : kViews)
 				{

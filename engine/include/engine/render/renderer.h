@@ -38,6 +38,8 @@ enum class EDebugRenderView : uint32_t
 	kAmbientOcclusion = 6,
 	kShadowMap = 7,
 	kMotionVectors = 8,
+	kScreenSpaceReflectionHits = 9,
+	kScreenSpaceReflectionColor = 10,
 };
 
 enum class ELightingModel : uint32_t
@@ -76,7 +78,7 @@ struct RenderPassSettings
 	bool deferred_lighting = true;
 	bool specular_anti_aliasing = true;
 	bool sky = true;
-	bool screen_space_reflections = true;
+	bool screen_space_reflections = false;
 	bool fog = true;
 	bool forward_translucency = true;
 	bool postprocess = true;

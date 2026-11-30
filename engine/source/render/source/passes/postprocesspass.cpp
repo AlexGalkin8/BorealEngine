@@ -39,7 +39,7 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 {
 	GraphicsPipelineDesc postprocess_desc = {};
 	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
+	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
 	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PostprocessConstants) / sizeof(uint32_t));
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -108,7 +108,9 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	}
 	if (debug_view != EDebugRenderView::kFinal)
 	{
-		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, debug_view, ETaaDebugView::kOff);
+		const float exposure = debug_view == EDebugRenderView::kScreenSpaceReflectionColor && passes.exposure
+			? std::exp2(passes.exposure_ev) : 1.0f;
+		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff);
 		return;
 	}
 	if (!passes.postprocess)
@@ -179,7 +181,8 @@ void PostprocessPass::toneMap(
 		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
 		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors),
-		DescriptorResource::textureSRV(auto_exposure ? auto_exposure : &color_hdr) });
+		DescriptorResource::textureSRV(auto_exposure ? auto_exposure : &color_hdr),
+		DescriptorResource::textureSRV(&inputs.reflection_hits) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(PostprocessConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);

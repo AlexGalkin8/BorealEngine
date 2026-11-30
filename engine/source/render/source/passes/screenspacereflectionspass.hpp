@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <memory>
+
 
 namespace scene {
 class Camera;
@@ -8,13 +11,16 @@ class Camera;
 
 namespace render {
 
+class FrameTargetResize;
+class IPipelineState;
+class IPipelineStateManager;
+class IRenderDevice;
 class ITexture;
 
 
 struct ScreenSpaceReflectionsInputs
 {
-	ITexture& scene_color_hdr;
-	const ITexture& depth;
+	ITexture& depth;
 	const ITexture& world_normal;
 	const ITexture& material;
 };
@@ -23,8 +29,23 @@ struct ScreenSpaceReflectionsInputs
 class ScreenSpaceReflectionsPass
 {
 public:
-	// Returns opaque HDR scene color after resolving screen-space specular reflections.
-	ITexture& execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs);
+	static std::unique_ptr<ScreenSpaceReflectionsPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+
+	const ITexture& getHitTexture() const { return *hit_texture_; }
+
+	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs) const;
+	ITexture& composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response) const;
+
+private:
+	ScreenSpaceReflectionsPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& composite_pipeline_state);
+
+private:
+	IRenderDevice& render_device_;
+	IPipelineState& pipeline_state_;
+	IPipelineState& composite_pipeline_state_;
+	ITexture* composited_color_ = nullptr;
+	ITexture* hit_texture_ = nullptr;
 };
 
 }  // namespace render

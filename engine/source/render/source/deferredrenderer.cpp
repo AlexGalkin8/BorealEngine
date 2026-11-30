@@ -11,9 +11,9 @@
 #include "passes/skypass.hpp"
 #include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
+#include "passes/screenspacereflectionspass.hpp"
 
 #include "interface/gpuresourcemanager.h"
-
 
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
@@ -39,12 +39,14 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	deferred_renderer->initPipelineStates();
 
 	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->ambient_occlusion_pass_  = IAmbientOcclusionPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
-	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->fog_pass_                = IFogPass::create<EFogImplementation::kExponentialHeight>();
+	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
+	deferred_renderer->deferred_lighting_pass_ = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->sky_pass_ = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->screen_space_reflections_pass_ =
+		ScreenSpaceReflectionsPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	deferred_renderer->fog_pass_ = IFogPass::create<EFogImplementation::kExponentialHeight>();
 	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.taa_implementation);
+	deferred_renderer->postprocess_pass_ = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.taa_implementation);
 
 	deferred_renderer->initTextures();
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
@@ -74,11 +76,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		jittered_camera.setProjectionJitter({
 			2.0f * jitter_pixels.x / static_cast<float>(render_settings_.render_width),
 			-2.0f * jitter_pixels.y / static_cast<float>(render_settings_.render_height)
-		});
+			});
 	}
 	const scene::Camera& camera = use_jitter ? jittered_camera : scene_camera;
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
+	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
+	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
+		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 	ActorWorldTransforms current_actor_transforms;
 	const StaticMeshDrawLists draws =
 		buildStaticMeshDrawLists(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
@@ -105,21 +110,24 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		ambient_visibility = &ambient_occlusion_pass_->getOutput(passes.ambient_occlusion_blur);
 	}
 
-	const DeferredLightingInputs lighting_inputs = {
-		depth_texture, *gbuffer_base_color_,
-		*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_, *gbuffer_emissive_,
-		*ambient_visibility,
-		has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_,
-		*default_white_texture_,
-		*default_black_cube_,
-		environment.diffuse_irradiance,
-		environment.specular_radiance,
-		environment_lighting_cache_->getSpecularBrdfLut()
-	};
+
 	if (passes.deferred_lighting)
 	{
+		const DeferredLightingInputs lighting_inputs = {
+			depth_texture, *gbuffer_base_color_,
+			*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_, *gbuffer_emissive_,
+			*ambient_visibility,
+			has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_,
+			*default_white_texture_,
+			*default_black_cube_,
+			environment.diffuse_irradiance,
+			environment.specular_radiance,
+			specular_brdf_lut
+		};
+
 		deferred_lighting_pass_->execute(
-			scene, camera, render_settings_.lighting_model, lighting_inputs, *scene_lighting_hdr_, passes.specular_anti_aliasing);
+			scene, camera, render_settings_.lighting_model, lighting_inputs,
+			*scene_lighting_hdr_, passes.specular_anti_aliasing, composite_reflections);
 	}
 	else
 	{
@@ -137,14 +145,21 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
 	}
 
-	const ScreenSpaceReflectionsInputs reflection_inputs = {
-		*scene_lighting_hdr_, depth_texture, *gbuffer_normal_, *gbuffer_material_
-	};
-	ITexture& reflected_color_hdr = passes.screen_space_reflections
-		? screen_space_reflections_pass_.execute(camera, reflection_inputs) : *scene_lighting_hdr_;
-	ITexture& scene_color_hdr = passes.fog
-		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, reflected_color_hdr }) : reflected_color_hdr;
-	if (passes.forward_translucency)
+	const bool show_reflection_color = render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionColor;
+	const bool show_reflections = show_reflection_color || render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionHits;
+	const bool trace_reflections = show_reflections || composite_reflections;
+	if (trace_reflections)
+	{
+		screen_space_reflections_pass_->execute(camera, { depth_texture, *gbuffer_normal_, *gbuffer_material_ });
+	}
+	ITexture& opaque_color_hdr = composite_reflections
+		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, deferred_lighting_pass_->getSpecularIbl(),
+			deferred_lighting_pass_->getSpecularResponse())
+		: *scene_lighting_hdr_;
+	ITexture& scene_color_hdr = passes.fog && !show_reflection_color
+		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
+	// Reflection hits were traced against opaque depth, so their preview must sample opaque lighting.
+	if (passes.forward_translucency && !show_reflection_color)
 	{
 		const ITexture& irradiance = environment.diffuse_irradiance ? *environment.diffuse_irradiance : *default_white_texture_;
 		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), irradiance,
@@ -163,6 +178,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		*ambient_visibility,
 		*gbuffer_motion_,
 		shadow_debug_source,
+		show_reflections ? screen_space_reflections_pass_->getHitTexture() : *scene_lighting_hdr_,
 		jitter_pixels,
 		camera.getNearPlane(),
 		camera.getFarPlane()
@@ -210,7 +226,7 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 	{
 		if (postprocess_pass_->setTaaImplementation(pipeline_state_manager_, implementation, render_settings_.render_width, render_settings_.render_height))
 		{
-		render_settings_.taa_implementation = implementation;
+			render_settings_.taa_implementation = implementation;
 			invalidateMotionHistory();
 		}
 	}
@@ -313,6 +329,8 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 
 	directional_shadow_pass_->resize(width, height, targets);
 	ambient_occlusion_pass_->resize(width, height, targets);
+	deferred_lighting_pass_->resize(width, height, targets);
+	screen_space_reflections_pass_->resize(width, height, targets);
 	postprocess_pass_->resize(width, height, targets);
 
 	if (targets.apply())
