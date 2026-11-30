@@ -39,6 +39,14 @@ struct LoadedTextureData
 	std::vector<uint8_t> pixel_data;
 };
 
+enum class EAlphaMode : uint8_t
+{
+	kOpaque,
+	kMask,
+	kBlend,
+};
+
+
 struct LoadedMaterialData
 {
 	uint32_t material_index = 0;
@@ -52,6 +60,9 @@ struct LoadedMaterialData
 	float normal_scale = 1.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
+	EAlphaMode alpha_mode = EAlphaMode::kOpaque;
+	bool double_sided = false;
+	bool unlit = false;
 	float alpha_cutoff = -1.0f;
 	float emissive_factor[3] = {};
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };

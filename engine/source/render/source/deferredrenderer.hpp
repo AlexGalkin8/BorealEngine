@@ -60,7 +60,7 @@ private:
 	std::unique_ptr<ISkyPass> sky_pass_;
 	ScreenSpaceReflectionsPass screen_space_reflections_pass_;
 	std::unique_ptr<IFogPass> fog_pass_;
-	ForwardTranslucencyPass forward_translucency_pass_;
+	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
 	IPipelineState* depth_prepass_pipeline_state_ = nullptr;

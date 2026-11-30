@@ -189,7 +189,10 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 		gpu_data.material.roughness_factor = material.roughness_factor;
 		gpu_data.material.metallic_factor = material.metallic_factor;
 		gpu_data.material.alpha_cutoff = material.alpha_cutoff;
-		gpu_data.material.clamp_base_color_u = material.clamp_base_color_u ? 1u : 0u;
+		gpu_data.alpha_mode = material.alpha_mode;
+		gpu_data.double_sided = material.double_sided;
+		gpu_data.material.flags = (material.clamp_base_color_u ? kMaterialFlagClampBaseColorU : 0u)
+			| (material.unlit ? kMaterialFlagUnlit : 0u);
 		if (material.base_color_texture_index >= 0 && static_cast<uint32_t>(material.base_color_texture_index) < textures.size())
 		{
 			ITexture* texture = textures[material.base_color_texture_index].srgb;
@@ -228,6 +231,20 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 					? EMaterialTextureType::kSpecularGlossiness : EMaterialTextureType::kMetallicRoughness;
 			}
 		}
+	}
+
+	if (gpu_data.alpha_mode == asset::EAlphaMode::kBlend)
+	{
+		const float* first_position = loaded_mesh.vertices.front().position;
+		math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };
+		math::Vector3 max_position = min_position;
+		for (const asset::LoadedMeshData::Vertex& vertex : loaded_mesh.vertices)
+		{
+			const math::Vector3 position = { vertex.position[0], vertex.position[1], vertex.position[2] };
+			min_position = math::Vector3::min(min_position, position);
+			max_position = math::Vector3::max(max_position, position);
+		}
+		gpu_data.bounds_center = (min_position + max_position) * 0.5f;
 	}
 
 	IBuffer::Desc vertex_desc{};

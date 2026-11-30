@@ -28,6 +28,10 @@ enum class EMaterialTextureType : uint32_t
 };
 
 
+inline constexpr uint32_t kMaterialFlagClampBaseColorU = 1u << 0;
+inline constexpr uint32_t kMaterialFlagUnlit = 1u << 1;
+
+
 struct MaterialConstants
 {
 	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -37,7 +41,7 @@ struct MaterialConstants
 	float metallic_factor = 1.0f;
 	EMaterialTextureType material_texture_type = EMaterialTextureType::kNone;
 	float alpha_cutoff = -1.0f;
-	uint32_t clamp_base_color_u = 0;
+	uint32_t flags = 0;
 };
 
 static_assert(sizeof(MaterialConstants) == 13 * sizeof(uint32_t));
@@ -51,6 +55,9 @@ struct RenderMesh
 	ITexture* material_texture = nullptr;
 	ITexture* emissive_texture = nullptr;
 	MaterialConstants material;
+	math::Vector3 bounds_center{};
+	asset::EAlphaMode alpha_mode = asset::EAlphaMode::kOpaque;
+	bool double_sided = false;
 	uint32_t vertex_stride = 0;
 	uint32_t index_count = 0;
 };

@@ -1,6 +1,6 @@
 # 022. Add forward translucency
 
-Status: Open
+Status: Initial forward pass implemented and verified with GPU readback.
 
 ## Outcome and scope
 
@@ -21,3 +21,13 @@ Use the lamp glass in village_street as the visual reference.
 
 Refraction, order-independent transparency, and translucent shadows are outside
 the first implementation.
+
+## Verification
+
+- Verified both alpha-blend spheres in test_pbr_material with a frame capture.
+- Verified blending order and opaque occlusion with two overlapping translucent
+  layers and a foreground occluder.
+- Verified that the pass composites lamp glass in village_street. The opaque
+  depth and G-buffer targets were identical with the pass enabled and disabled.
+- The first pass uses directional diffuse, diffuse IBL, and material emission.
+  Translucent objects use opaque depth and motion during TAA.

@@ -43,6 +43,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	deferred_renderer->deferred_lighting_pass_  = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->sky_pass_                = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->fog_pass_                = IFogPass::create<EFogImplementation::kExponentialHeight>();
+	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
 	deferred_renderer->postprocess_pass_        = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.taa_implementation);
 
 	deferred_renderer->initTextures();
@@ -79,15 +80,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	ActorWorldTransforms current_actor_transforms;
-	const StaticMeshDrawList draws =
-		buildStaticMeshDrawList(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
+	const StaticMeshDrawLists draws =
+		buildStaticMeshDrawLists(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	if (passes.depth_prepass)
 	{
-		depthPrepass(draws, view_projection);
+		depthPrepass(draws.opaque, view_projection);
 	}
-	gBufferPass(draws, view_projection);
+	gBufferPass(draws.opaque, view_projection);
 
 	const bool has_shadow = passes.directional_shadows && directional_shadow_pass_->execute(
 		scene.getDirectionalLight(),
@@ -95,7 +96,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		depth_texture,
 		*gbuffer_normal_,
 		render_settings_.debug_view == EDebugRenderView::kShadowMap,
-		draws);
+		draws.opaque);
 
 	const ITexture* ambient_visibility = default_white_texture_;
 	if (passes.ambient_occlusion)
@@ -145,7 +146,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, reflected_color_hdr }) : reflected_color_hdr;
 	if (passes.forward_translucency)
 	{
-		forward_translucency_pass_.execute({}, camera, depth_texture, scene_color_hdr);
+		const ITexture& irradiance = environment.diffuse_irradiance ? *environment.diffuse_irradiance : *default_white_texture_;
+		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), irradiance,
+			environment.diffuse_irradiance != nullptr, depth_texture, scene_color_hdr);
 	}
 
 	ITexture& shadow_debug_source = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap

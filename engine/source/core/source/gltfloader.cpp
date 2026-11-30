@@ -7,6 +7,7 @@
 #include <limits>
 #include <filesystem>
 #include <cstring>
+#include <utility>
 
 #pragma warning(push)
 #pragma warning(disable: 4996)
@@ -208,12 +209,12 @@ static const tg3_value* findObjectValue(const tg3_value& object, const char* key
 }
 
 
-static const tg3_value* findSpecularGlossiness(const tg3_material& material)
+static const tg3_value* findMaterialExtension(const tg3_material& material, const char* name)
 {
 	for (uint32_t index = 0; index < material.ext.extensions_count; ++index)
 	{
 		const tg3_extension& extension = material.ext.extensions[index];
-		if (tg3_str_equals_cstr(extension.name, "KHR_materials_pbrSpecularGlossiness"))
+		if (tg3_str_equals_cstr(extension.name, name))
 		{
 			return &extension.value;
 		}
@@ -257,7 +258,7 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
             const std::string attribute_name = "TEXCOORD_" + std::to_string(metallic_roughness_texture.tex_coord);
             metallic_roughness_texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
         }
-        const tg3_value* legacy = findSpecularGlossiness(material);
+        const tg3_value* legacy = findMaterialExtension(material, "KHR_materials_pbrSpecularGlossiness");
         const tg3_value* legacy_texture = legacy ? findObjectValue(*legacy, "specularGlossinessTexture") : nullptr;
         if (legacy_texture)
         {
@@ -362,6 +363,13 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         }
     }
 
+    ASSERT_MSG_RETURN(loaded_mesh.indices.size() % 3 == 0, LoadedMeshData{}, "Triangle list index count must be divisible by three");
+    // Reflecting Z changes handedness, so reverse the triangle winding to preserve front faces.
+    for (size_t index = 0; index < loaded_mesh.indices.size(); index += 3)
+    {
+        std::swap(loaded_mesh.indices[index + 1], loaded_mesh.indices[index + 2]);
+    }
+
     return loaded_mesh;
 }
 
@@ -401,7 +409,7 @@ LoadedMeshData loadStaticMeshPrimitiveFromGltf(const std::string& file_path, uin
 
 static void applySpecularGlossinessFallback(const tg3_material& material, uint32_t texture_count, LoadedMaterialData& result)
 {
-	const tg3_value* legacy = findSpecularGlossiness(material);
+	const tg3_value* legacy = findMaterialExtension(material, "KHR_materials_pbrSpecularGlossiness");
 	if (!legacy)
 	{
 		return;
@@ -445,6 +453,7 @@ static void applySpecularGlossinessFallback(const tg3_material& material, uint32
 	if (tg3_str_equals_cstr(material.alpha_mode, "BLEND") && material.double_sided &&
 		result.base_color_texture_index >= 0 && result.base_color_factor[3] == 1.0f)
 	{
+		result.alpha_mode = EAlphaMode::kMask;
 		result.alpha_cutoff = 0.5f;
 	}
 
@@ -534,9 +543,16 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		material_data.base_color_factor[1] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[1]);
 		material_data.base_color_factor[2] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[2]);
 		material_data.base_color_factor[3] = static_cast<float>(material.pbr_metallic_roughness.base_color_factor[3]);
+		material_data.double_sided = material.double_sided;
+		material_data.unlit = findMaterialExtension(material, "KHR_materials_unlit") != nullptr;
 		if (tg3_str_equals_cstr(material.alpha_mode, "MASK"))
 		{
+			material_data.alpha_mode = EAlphaMode::kMask;
 			material_data.alpha_cutoff = static_cast<float>(material.alpha_cutoff);
+		}
+		else if (tg3_str_equals_cstr(material.alpha_mode, "BLEND"))
+		{
+			material_data.alpha_mode = EAlphaMode::kBlend;
 		}
 		applySpecularGlossinessFallback(material, model->textures_count, material_data);
 		const int32_t texture_index = material_data.base_color_texture_index;

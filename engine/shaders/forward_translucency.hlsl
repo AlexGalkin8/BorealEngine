@@ -1,0 +1,67 @@
+#include "diffuse_lighting.hlsli"
+#include "environment_sampling.hlsli"
+#include "mesh_material.hlsli"
+#include "mesh_transform.hlsli"
+
+Texture2D<float4> gEmissiveTexture : register(t1);
+Texture2D<float4> gDiffuseIrradiance : register(t2);
+
+cbuffer ForwardLighting : register(b2)
+{
+    float3 gDirectionToLight;
+    uint gHasDiffuseIrradiance;
+    float3 gLightGain;
+}
+
+struct VertexOutput
+{
+    float4 position : SV_POSITION;
+    float2 texcoord : TEXCOORD0;
+    float3 world_normal : TEXCOORD1;
+    float3 world_position : TEXCOORD2;
+    float2 emissive_texcoord : TEXCOORD3;
+    float4 color : COLOR0;
+};
+
+VertexOutput vertexShader(float3 position : POSITION, float2 texcoord : TEXCOORD0, float4 color : COLOR0,
+    float3 normal : NORMAL0, float2 emissive_texcoord : TEXCOORD3)
+{
+    VertexOutput output;
+    output.position = transformMeshPositionToClipSpace(position);
+    output.texcoord = texcoord;
+    output.emissive_texcoord = emissive_texcoord;
+    output.color = color;
+    output.world_position = mul(gWorld, float4(position, 1.0)).xyz;
+    const float3 axis_x = mul((float3x3)gWorld, float3(1.0, 0.0, 0.0));
+    const float3 axis_y = mul((float3x3)gWorld, float3(0.0, 1.0, 0.0));
+    const float3 axis_z = mul((float3x3)gWorld, float3(0.0, 0.0, 1.0));
+    const float3 cofactor_x = cross(axis_y, axis_z);
+    const float world_sign = sign(dot(axis_x, cofactor_x));
+    output.world_normal = world_sign * (normal.x * cofactor_x + normal.y * cross(axis_z, axis_x) + normal.z * cross(axis_x, axis_y));
+    return output;
+}
+
+float4 pixelShader(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target
+{
+    const float4 base_color = sampleBaseColor(input.texcoord) * gBaseColorFactor * input.color;
+    const float3 face_normal = cross(ddx(input.world_position), ddy(input.world_position));
+    if (isUnlitMaterial())
+    {
+        return float4(base_color.rgb, saturate(base_color.a));
+    }
+    const bool has_normal = dot(input.world_normal, input.world_normal) > 0.0;
+    const float3 normal = has_normal ? normalize(input.world_normal) * (front_face ? 1.0 : -1.0)
+        : face_normal * rsqrt(max(dot(face_normal, face_normal), kMinGeometricNormalLengthSquared));
+
+    float3 lighting = gLightGain * calculateDiffuseLighting(base_color.rgb, saturate(dot(normal, gDirectionToLight)));
+    if (gHasDiffuseIrradiance != 0)
+    {
+        lighting += base_color.rgb * sampleEquirectangular(gDiffuseIrradiance, normal);
+    }
+    if (any(gEmissiveFactor > 0.0))
+    {
+        lighting += gEmissiveTexture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * gEmissiveFactor;
+    }
+
+    return float4(lighting, saturate(base_color.a));
+}

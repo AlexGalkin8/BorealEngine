@@ -80,7 +80,12 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     {
         return 0.0;
     }
-    const float3 emissive = gEmissive.Load(pixel_position).rgb;
+    const float4 emissive_and_unlit = gEmissive.Load(pixel_position);
+    if (emissive_and_unlit.a != 0.0)
+    {
+        return albedo;
+    }
+    const float3 emissive = emissive_and_unlit.rgb;
     if (normal_length_squared <= 0.0)
     {
         return float4(emissive, albedo.a);

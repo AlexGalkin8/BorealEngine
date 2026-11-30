@@ -199,10 +199,12 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     output.world_normal = float4(world_normal, specular_roughness);
     output.geometric_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
     float3 emissive = 0.0;
-    if (any(gEmissiveFactor > 0.0))
+    const bool unlit = isUnlitMaterial();
+    if (!unlit && any(gEmissiveFactor > 0.0))
     {
         emissive = gEmissiveTexture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * gEmissiveFactor;
     }
-    output.emissive = float4(emissive, 0.0);
+    // Store the shading model in the spare emissive channel.
+    output.emissive = float4(emissive, unlit ? 1.0 : 0.0);
     return output;
 }

@@ -14,12 +14,21 @@ cbuffer MaterialCB : register(b1)
     float gMetallicFactor;
     uint gMaterialTextureType;
     float gAlphaCutoff;
-    uint gClampBaseColorU;
+    uint gMaterialFlags;
+}
+
+// Match the material flags in rendermeshcache.hpp.
+static const uint kMaterialFlagClampBaseColorU = 1u << 0;
+static const uint kMaterialFlagUnlit = 1u << 1;
+
+bool isUnlitMaterial()
+{
+    return (gMaterialFlags & kMaterialFlagUnlit) != 0;
 }
 
 float4 sampleBaseColor(float2 uv)
 {
-    if (gClampBaseColorU != 0)
+    if ((gMaterialFlags & kMaterialFlagClampBaseColorU) != 0)
     {
         return gBaseColorTexture.Sample(gLinearClampUSampler, uv);
     }

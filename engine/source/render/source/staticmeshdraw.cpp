@@ -39,12 +39,12 @@ void drawGeometry(ICommandList& commands, const RenderMesh& mesh)
 }  // namespace
 
 
-StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
+StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
 	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms)
 {
-	StaticMeshDrawList draws;
+	StaticMeshDrawLists draws;
 	const std::vector<std::shared_ptr<scene::StaticMeshActor>>& static_mesh_actors = scene.getStaticMeshActors();
-	draws.reserve(static_mesh_actors.size());
+	draws.opaque.reserve(static_mesh_actors.size());
 
 	for (const std::shared_ptr<scene::StaticMeshActor>& static_mesh_actor : static_mesh_actors)
 	{
@@ -58,22 +58,24 @@ StaticMeshDrawList buildStaticMeshDrawList(const scene::Scene& scene, RenderMesh
 		const bool has_history = previous != previous_transforms.end();
 		const math::Matrix4x4 previous_actor_world_view_projection = has_history
 			? previous_view_projection * previous->second : math::Matrix4x4{};
-		const size_t first_draw = draws.size();
+		const size_t first_opaque_draw = draws.opaque.size();
 		for (const scene::MeshSlot& slot : static_mesh_actor->getMeshRenderer().getMeshSlots())
 		{
 			const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh);
 			if (mesh)
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, draws, "Base color texture is not initialized");
-				StaticMeshDraw& draw = draws.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
-				if (has_history)
+				const bool translucent = mesh->alpha_mode == asset::EAlphaMode::kBlend;
+				StaticMeshDrawList& draw_list = translucent ? draws.translucent : draws.opaque;
+				StaticMeshDraw& draw = draw_list.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
+				if (!translucent && has_history)
 				{
 					draw.motion.previous_world_view_projection = previous_actor_world_view_projection * slot.local_transform;
 					draw.motion.has_history = 1;
 				}
 			}
 		}
-		if (draws.size() != first_draw)
+		if (draws.opaque.size() != first_opaque_draw)
 		{
 			current_transforms.emplace(static_mesh_actor, actor_world);
 		}
@@ -132,6 +134,16 @@ void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& dra
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		drawGeometry(commands, draw.mesh);
 	}
+}
+
+void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
+	const ITexture& diffuse_irradiance)
+{
+	bindTransform(commands, draw, view_projection);
+	commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
+		DescriptorResource::textureSRV(draw.mesh.emissive_texture), DescriptorResource::textureSRV(&diffuse_irradiance) });
+	commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
+	drawGeometry(commands, draw.mesh);
 }
 
 }  // namespace render
