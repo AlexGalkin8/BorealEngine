@@ -50,13 +50,15 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 	ASSERT_MSG_RETURN_NULL(taa_pass, "Failed to create the initial TAA pass");
 	std::unique_ptr<ExposurePass> exposure_pass = ExposurePass::create(render_device, pipeline_state_manager);
 	ASSERT_MSG_RETURN_NULL(exposure_pass, "Failed to initialize exposure metering");
-	return std::unique_ptr<PostprocessPass>(new PostprocessPass(render_device, pipeline_state, std::move(taa_pass), std::move(exposure_pass)));
+	std::unique_ptr<IAntiAliasingPass> fxaa_pass = IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>(render_device, pipeline_state_manager);
+	return std::unique_ptr<PostprocessPass>(
+		new PostprocessPass(render_device, pipeline_state, std::move(taa_pass), std::move(exposure_pass), std::move(fxaa_pass)));
 }
 
 
 bool PostprocessPass::isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes)
 {
-	return passes.taa && passes.gbuffer && passes.postprocess && debug_view == EDebugRenderView::kFinal;
+	return passes.taa && !passes.fxaa && passes.gbuffer && passes.postprocess && debug_view == EDebugRenderView::kFinal;
 }
 
 
@@ -69,6 +71,7 @@ math::Vector2 PostprocessPass::getTaaJitterPixels() const
 void PostprocessPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
 	taa_pass_->resize(width, height, targets);
+	fxaa_pass_->resize(width, height, targets);
 }
 
 
@@ -131,13 +134,13 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	const ITexture& bloom_composited_hdr = passes.bloom ? bloom_pass_->execute(focused_color_hdr) : focused_color_hdr;
 	const ITexture& flare_composited_hdr = passes.lens_flare
 		? lens_flare_pass_.execute(focused_color_hdr, bloom_composited_hdr) : bloom_composited_hdr;
-	toneMap(inputs, flare_composited_hdr, exposure, output,
-		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, auto_exposure);
-
-	if (passes.fxaa)
+	const bool use_fxaa = passes.fxaa && passes.tone_mapping;
+	ITexture& tone_mapped_output = use_fxaa ? fxaa_pass_->getInput() : output;
+	toneMap(inputs, flare_composited_hdr, exposure, tone_mapped_output,
+		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, auto_exposure, !use_fxaa);
+	if (use_fxaa)
 	{
-		// The FXAA scaffold forwards the back buffer. A real resolve needs a separate LDR input.
-		(void)fxaa_pass_->execute(output);
+		fxaa_pass_->execute(output);
 	}
 }
 
@@ -146,19 +149,19 @@ PostprocessPass::~PostprocessPass() = default;
 
 
 PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass,
-	std::unique_ptr<ExposurePass> exposure_pass)
+	std::unique_ptr<ExposurePass> exposure_pass, std::unique_ptr<IAntiAliasingPass> fxaa_pass)
 	: render_device_(render_device)
 	, pipeline_state_(pipeline_state)
 	, taa_pass_(std::move(taa_pass))
 	, bloom_pass_(IBloomPass::create<EBloomImplementation::kRaster>())
 	, exposure_pass_(std::move(exposure_pass))
-	, fxaa_pass_(IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>())
+	, fxaa_pass_(std::move(fxaa_pass))
 {}
 
 
 void PostprocessPass::toneMap(
 	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure) const
+	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure, bool output_is_back_buffer) const
 {
 	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view, auto_exposure != nullptr };
 	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap && isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
@@ -167,7 +170,8 @@ void PostprocessPass::toneMap(
 	{
 		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	}
-	commands.transitionTexture(output, EResourceState::kPresent, EResourceState::kRenderTarget);
+	const EResourceState output_state = output_is_back_buffer ? EResourceState::kPresent : EResourceState::kShaderResource;
+	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
@@ -178,7 +182,7 @@ void PostprocessPass::toneMap(
 		DescriptorResource::textureSRV(auto_exposure ? auto_exposure : &color_hdr) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(PostprocessConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kPresent);
+	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
 	if (show_shadow_map)
 	{
 		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kShaderResource, EResourceState::kDepthWrite);

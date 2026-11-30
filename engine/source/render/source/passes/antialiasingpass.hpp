@@ -1,10 +1,14 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 
 namespace render {
 
+class FrameTargetResize;
+class IPipelineStateManager;
+class IRenderDevice;
 class ITexture;
 
 
@@ -14,28 +18,22 @@ enum class EAntiAliasingMethod
 };
 
 
-enum class EAntiAliasingStage
-{
-	kAfterToneMapping,
-};
-
-
 class IAntiAliasingPass
 {
 public:
 	template<EAntiAliasingMethod method>
-	static std::unique_ptr<IAntiAliasingPass> create() = delete;
+	static std::unique_ptr<IAntiAliasingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager) = delete;
 
 	virtual ~IAntiAliasingPass() = default;
 
-	virtual EAntiAliasingStage getStage() const = 0;
-
-	// The input and returned texture must remain valid for the rest of the frame.
-	virtual const ITexture& execute(const ITexture& color) = 0;
+	virtual ITexture& getInput() const = 0;
+	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
+	virtual void execute(ITexture& output) const = 0;
 };
 
 
 template<>
-std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>();
+std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 }  // namespace render

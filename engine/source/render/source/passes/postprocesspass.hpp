@@ -61,10 +61,10 @@ public:
 
 private:
 	PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass,
-		std::unique_ptr<ExposurePass> exposure_pass);
+		std::unique_ptr<ExposurePass> exposure_pass, std::unique_ptr<IAntiAliasingPass> fxaa_pass);
 
 	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure = nullptr) const;
+		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure = nullptr, bool output_is_back_buffer = true) const;
 
 private:
 	IRenderDevice& render_device_;

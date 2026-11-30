@@ -48,6 +48,7 @@
     <File Path="shaders/gbuffer_base_color.hlsl" />
     <File Path="shaders/imgui.hlsl" />
     <File Path="shaders/postprocess.hlsl" />
+    <File Path="shaders/fxaa.hlsl" />
     <File Path="shaders/taa_common.hlsli" />
     <File Path="shaders/taa_raster.hlsl" />
     <File Path="shaders/taa_compute.hlsl" />

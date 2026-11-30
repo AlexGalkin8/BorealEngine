@@ -137,7 +137,7 @@ static constexpr PassControls kPasses[] = {
 	{ "Bloom", &RenderPassSettings::bloom },
 	{ "Lens flare", &RenderPassSettings::lens_flare },
 	{ "Tone mapping", &RenderPassSettings::tone_mapping },
-	{ "FXAA", &RenderPassSettings::fxaa },
+	{ "FXAA", &RenderPassSettings::fxaa, PASS_TIMING_PATH("Postprocess/FXAA") },
 };
 
 static constexpr const char* kComputeSsaoPath = PASS_TIMING_PATH("Compute SSAO");
@@ -259,6 +259,14 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 	{
 		RenderPassSettings settings = renderer.getRenderSettings().passes;
 		bool changed = ImGui::Checkbox("Enabled", &(settings.*pass.enabled));
+		if (changed && pass.enabled == &RenderPassSettings::taa && settings.taa)
+		{
+			settings.fxaa = false;
+		}
+		if (changed && pass.enabled == &RenderPassSettings::fxaa && settings.fxaa)
+		{
+			settings.taa = false;
+		}
 		ImGui::SeparatorText("Settings");
 		changed |= drawPassSettings(pass, scene, renderer, settings);
 		if (changed)
@@ -393,6 +401,22 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 					if (ImGui::MenuItem(kPasses[index].name, nullptr, selected_pass_ == index))
 					{
 						selected_pass_ = index;
+					}
+				}
+				ImGui::EndMenu();
+			}
+			if (ImGui::BeginMenu("Anti-aliasing"))
+			{
+				RenderPassSettings settings = renderer.getRenderSettings().passes;
+				const int current = settings.fxaa ? 1 : (settings.taa ? 2 : 0);
+				const char* modes[] = { "Off", "FXAA", "TAA" };
+				for (int mode = 0; mode < static_cast<int>(std::size(modes)); ++mode)
+				{
+					if (ImGui::MenuItem(modes[mode], nullptr, mode == current))
+					{
+						settings.fxaa = mode == 1;
+						settings.taa = mode == 2;
+						renderer.setPassSettings(settings);
 					}
 				}
 				ImGui::EndMenu();

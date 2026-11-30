@@ -80,7 +80,7 @@ struct RenderPassSettings
 	bool fog = true;
 	bool forward_translucency = true;
 	bool postprocess = true;
-	bool taa = true;
+	bool taa = false;
 	bool taa_jitter = true;
 	ETaaDebugView taa_debug_view = ETaaDebugView::kOff;
 	bool exposure = true;
