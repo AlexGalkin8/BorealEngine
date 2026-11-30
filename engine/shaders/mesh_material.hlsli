@@ -21,6 +21,8 @@ cbuffer MaterialCB : register(b1)
 // Match the material flags in rendermeshcache.hpp.
 static const uint kMaterialFlagClampBaseColorU = 1u << 0;
 static const uint kMaterialFlagUnlit = 1u << 1;
+static const uint kMaterialFlagSpecularGlossiness = 1u << 2;
+static const uint kMaterialSpecularFactorShift = 8;
 
 bool isUnlitMaterial()
 {

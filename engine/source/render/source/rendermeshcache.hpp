@@ -30,6 +30,8 @@ enum class EMaterialTextureType : uint32_t
 
 inline constexpr uint32_t kMaterialFlagClampBaseColorU = 1u << 0;
 inline constexpr uint32_t kMaterialFlagUnlit = 1u << 1;
+inline constexpr uint32_t kMaterialFlagSpecularGlossiness = 1u << 2;
+inline constexpr uint32_t kMaterialSpecularFactorShift = 8;
 
 
 struct MaterialConstants

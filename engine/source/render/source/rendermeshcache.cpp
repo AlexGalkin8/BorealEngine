@@ -196,6 +196,16 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 		gpu_data.double_sided = material.double_sided;
 		gpu_data.material.flags = (material.clamp_base_color_u ? kMaterialFlagClampBaseColorU : 0u)
 			| (material.unlit ? kMaterialFlagUnlit : 0u);
+		if (material.uses_specular_glossiness)
+		{
+			// The G-buffer root signature is full. Store the RGB factor in the upper three bytes of the flags.
+			gpu_data.material.flags |= kMaterialFlagSpecularGlossiness;
+			for (uint32_t channel = 0; channel < 3; ++channel)
+			{
+				const uint32_t factor = static_cast<uint32_t>(std::clamp(material.specular_factor[channel], 0.0f, 1.0f) * 255.0f + 0.5f);
+				gpu_data.material.flags |= factor << (kMaterialSpecularFactorShift + channel * 8);
+			}
+		}
 		if (material.base_color_texture_index >= 0 && static_cast<uint32_t>(material.base_color_texture_index) < textures.size())
 		{
 			ITexture* texture = textures[material.base_color_texture_index].srgb;
@@ -229,12 +239,13 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 				gpu_data.material.normal_scale = material.normal_scale;
 			}
 		}
-		const bool uses_specular_glossiness = material.specular_glossiness_texture_index >= 0;
+		const bool uses_specular_glossiness = material.uses_specular_glossiness;
 		const int32_t material_index = uses_specular_glossiness
 			? material.specular_glossiness_texture_index : material.metallic_roughness_texture_index;
 		if (material_index >= 0 && static_cast<size_t>(material_index) < textures.size())
 		{
-			ITexture* texture = textures[material_index].linear;
+			const MaterialTextures& views = textures[material_index];
+			ITexture* texture = uses_specular_glossiness ? views.srgb : views.linear;
 			if (texture)
 			{
 				gpu_data.material_texture = texture;
@@ -289,7 +300,9 @@ RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 	std::vector<MaterialTextures> loaded_textures(loaded_model.textures.size());
 	for (const asset::LoadedMaterialData& material : loaded_model.materials)
 	{
-		const int32_t srgb_texture_indices[] = { material.base_color_texture_index, material.emissive_texture_index };
+		const int32_t srgb_texture_indices[] = {
+			material.base_color_texture_index, material.emissive_texture_index, material.specular_glossiness_texture_index
+		};
 		for (const int32_t index : srgb_texture_indices)
 		{
 			if (index >= 0 && static_cast<size_t>(index) < loaded_textures.size())
@@ -302,8 +315,7 @@ RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 			}
 		}
 		const int32_t linear_texture_indices[] = {
-			material.normal_texture_index, material.metallic_roughness_texture_index,
-			material.specular_glossiness_texture_index, material.occlusion_texture_index
+			material.normal_texture_index, material.metallic_roughness_texture_index, material.occlusion_texture_index
 		};
 		for (const int32_t index : linear_texture_indices)
 		{

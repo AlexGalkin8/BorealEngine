@@ -51,7 +51,7 @@ float geometrySmithGGX(float n_dot_v, float n_dot_l, float alpha)
 
 // Directions are unit vectors pointing away from the surface in world space.
 // The caller applies incident radiance, attenuation, and N dot L.
-float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir, float3 albedo, float roughness, float metallic)
+float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0)
 {
     const float n_dot_v = saturate(dot(normal, view_dir));
     const float n_dot_l = saturate(dot(normal, light_dir));
@@ -65,15 +65,13 @@ float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir
     const float3 half_dir = half_sum * rsqrt(half_length_squared);
     const float clamped_roughness = max(saturate(roughness), kMinPbrRoughness);
     const float alpha = clamped_roughness * clamped_roughness;
-    const float metalness = saturate(metallic);
-    const float3 f0 = lerp(kDielectricF0, albedo, metalness);
 
     const float distribution = distributionGGX(dot(normal, half_dir), alpha);
     const float geometry = geometrySmithGGX(n_dot_v, n_dot_l, alpha);
     const float3 fresnel = fresnelSchlick(f0, dot(view_dir, half_dir));
     const float denominator = max(4.0 * n_dot_v * n_dot_l, kMinSpecularDenominator);
     const float3 specular = (distribution * geometry / denominator) * fresnel;
-    const float3 diffuse = (1.0 - fresnel) * (1.0 - metalness) * albedo / kPi;
+    const float3 diffuse = (1.0 - fresnel) * diffuse_color / kPi;
     return diffuse + specular;
 }
 

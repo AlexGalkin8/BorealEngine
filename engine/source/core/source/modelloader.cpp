@@ -194,6 +194,7 @@ MaterialBindings loadMaterial(const aiScene& scene, uint32_t index, const std::f
 	MaterialBindings bindings;
 	float glossiness = 0.0f;
 	const bool use_specular_glossiness = input.Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) == AI_SUCCESS;
+	material.uses_specular_glossiness = use_specular_glossiness;
 	const bool use_base_color = !use_specular_glossiness && input.GetTextureCount(aiTextureType_BASE_COLOR) > 0;
 	const aiTextureType color_type = use_base_color ? aiTextureType_BASE_COLOR : aiTextureType_DIFFUSE;
 	bindings.color = loadTexture(scene, input, directory, color_type, indices, output);
@@ -260,8 +261,22 @@ MaterialBindings loadMaterial(const aiScene& scene, uint32_t index, const std::f
 	material.double_sided = two_sided != 0;
 
 	material.metallic_factor = 0.0f;
-	input.Get(AI_MATKEY_METALLIC_FACTOR, material.metallic_factor);
-	input.Get(AI_MATKEY_ROUGHNESS_FACTOR, material.roughness_factor);
+	if (use_specular_glossiness)
+	{
+		material.roughness_factor = 1.0f - std::clamp(glossiness, 0.0f, 1.0f);
+		aiColor3D specular(1.0f, 1.0f, 1.0f);
+		if (input.Get(AI_MATKEY_COLOR_SPECULAR, specular) == AI_SUCCESS)
+		{
+			material.specular_factor[0] = specular.r;
+			material.specular_factor[1] = specular.g;
+			material.specular_factor[2] = specular.b;
+		}
+	}
+	else
+	{
+		input.Get(AI_MATKEY_METALLIC_FACTOR, material.metallic_factor);
+		input.Get(AI_MATKEY_ROUGHNESS_FACTOR, material.roughness_factor);
+	}
 	aiColor3D emissive;
 	if (input.Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS)
 	{

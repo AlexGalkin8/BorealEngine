@@ -56,6 +56,7 @@ struct GBUFFER_OUTPUT
     float2 motion : SV_Target3;
     float2 geometric_normal : SV_Target4;
     float4 emissive : SV_Target5;
+    float4 specular : SV_Target6;
 };
 
 VS_OUTPUT vertexShader(VS_INPUT input)
@@ -150,10 +151,16 @@ float2 calculateMotionVector(float4 current_clip_position, float4 previous_clip_
 }
 
 
-float2 calculateMaterial(float2 texcoord)
+float2 calculateMaterial(float2 texcoord, out float4 specular)
 {
     // The G-buffer stores roughness in R and metallic in G. Use the material factors when no texture is present.
     float2 material = float2(gRoughnessFactor, gMetallicFactor);
+    specular = 0.0;
+    if ((gMaterialFlags & kMaterialFlagSpecularGlossiness) != 0)
+    {
+        const uint3 shifts = kMaterialSpecularFactorShift + uint3(0, 8, 16);
+        specular = float4(float3((gMaterialFlags >> shifts) & 255u) / 255.0, 1.0);
+    }
     if (gMaterialTextureType != 0)
     {
         const float4 surface = gMaterialTexture.Sample(gLinearWrapSampler, texcoord);
@@ -166,6 +173,7 @@ float2 calculateMaterial(float2 texcoord)
         {
             // The factor is stored as roughness, so convert it to glossiness before applying the alpha channel.
             material.r = 1.0 - surface.a * (1.0 - gRoughnessFactor);
+            specular.rgb *= surface.rgb;
         }
     }
     return material;
@@ -194,7 +202,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     // Evaluate quad derivatives before alpha testing so masked pixels retain a valid normal footprint.
     float3 face_normal;
     const float3 world_normal = calculateWorldNormal(input, face_normal);
-    output.material = calculateMaterial(input.metallic_roughness_texcoord);
+    output.material = calculateMaterial(input.metallic_roughness_texcoord, output.specular);
     const float specular_roughness = calculateSpecularRoughness(output.material.r, world_normal);
     clipMaterialAlpha(base_color.a, input.color.a);
     output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);

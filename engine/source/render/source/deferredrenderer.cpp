@@ -115,7 +115,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		const DeferredLightingInputs lighting_inputs = {
 			depth_texture, *gbuffer_base_color_,
-			*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_, *gbuffer_emissive_,
+			*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_,
 			*ambient_visibility,
 			has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_,
 			*default_white_texture_,
@@ -324,6 +324,8 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	targets.allocate(gbuffer_geometric_normal_, desc, "GBufferGeometricNormal");
 	desc.format = kGBufferEmissiveFormat;
 	targets.allocate(gbuffer_emissive_, desc, "GBufferEmissive");
+	desc.format = kGBufferSpecularFormat;
+	targets.allocate(gbuffer_specular_, desc, "GBufferSpecular");
 	desc.format = kSceneLightingFormat;
 	targets.allocate(scene_lighting_hdr_, desc, "SceneLightingHDR");
 
@@ -374,6 +376,7 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMotionFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferGeometricNormalFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferEmissiveFormat);
+	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferSpecularFormat);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
@@ -408,14 +411,17 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_emissive_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.transitionTexture(*gbuffer_specular_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.setRenderTargets(
-		{ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_, gbuffer_geometric_normal_, gbuffer_emissive_ }, &depth_texture);
+		{ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_, gbuffer_geometric_normal_, gbuffer_emissive_, gbuffer_specular_ },
+		&depth_texture);
 	command_list.clearRenderTarget(*gbuffer_base_color_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_motion_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_geometric_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_emissive_, 0.0f, 0.0f, 0.0f, 0.0f);
+	command_list.clearRenderTarget(*gbuffer_specular_, 0.0f, 0.0f, 0.0f, 0.0f);
 	const RenderPassSettings& passes = render_settings_.passes;
 	if (!passes.depth_prepass)
 	{
@@ -433,6 +439,7 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_emissive_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	command_list.transitionTexture(*gbuffer_specular_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(command_list);
 }
 

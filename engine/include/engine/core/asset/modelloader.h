@@ -63,6 +63,8 @@ struct LoadedMaterialData
 	float occlusion_strength = 1.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
+	float specular_factor[3] = { 1.0f, 1.0f, 1.0f };
+	bool uses_specular_glossiness = false;
 	EAlphaMode alpha_mode = EAlphaMode::kOpaque;
 	bool double_sided = false;
 	bool unlit = false;

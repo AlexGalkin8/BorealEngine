@@ -10,6 +10,7 @@ inline constexpr ETextureFormat kGBufferBaseColorFormat = ETextureFormat::kRGBA8
 inline constexpr ETextureFormat kGBufferNormalFormat = ETextureFormat::kRGBA16_Float;
 inline constexpr ETextureFormat kGBufferMaterialFormat = ETextureFormat::kRG8_Unorm;
 inline constexpr ETextureFormat kGBufferGeometricNormalFormat = ETextureFormat::kRG16_Float;
+inline constexpr ETextureFormat kGBufferSpecularFormat = ETextureFormat::kRGBA8_Unorm;
 inline constexpr ETextureFormat kGBufferEmissiveFormat = ETextureFormat::kRGBA16_Float;
 inline constexpr ETextureFormat kGBufferMotionFormat = ETextureFormat::kRG16_Float;
 inline constexpr ETextureFormat kAmbientOcclusionFormat = ETextureFormat::kR32_Float;

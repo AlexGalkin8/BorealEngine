@@ -28,6 +28,7 @@ struct DeferredLightingInputs
 	const ITexture& material;
 	const ITexture& geometric_normal;
 	const ITexture& emissive;
+	const ITexture& specular;
 	const ITexture& ambient_occlusion;
 	const ITexture& shadow_visibility;
 	const ITexture& white_fallback;

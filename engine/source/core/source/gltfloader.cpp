@@ -505,7 +505,7 @@ static void applySpecularGlossinessFallback(const tg3_material& material, uint32
 		return;
 	}
 
-	// Preserve diffuse inputs when rendering a legacy material through metallic-roughness.
+	result.uses_specular_glossiness = true;
 	result.metallic_factor = 0.0f;
 	result.metallic_roughness_texture_index = -1;
 	result.roughness_factor = 0.0f;
@@ -545,6 +545,20 @@ static void applySpecularGlossinessFallback(const tg3_material& material, uint32
 	{
 		result.alpha_mode = EAlphaMode::kMask;
 		result.alpha_cutoff = 0.5f;
+	}
+
+	const tg3_value* specular_factor = findObjectValue(*legacy, "specularFactor");
+	if (specular_factor && specular_factor->array_count == 3)
+	{
+		for (uint32_t channel = 0; channel < 3; ++channel)
+		{
+			const tg3_value& value = specular_factor->array_data[channel];
+			if (value.type == TG3_VALUE_INT || value.type == TG3_VALUE_REAL)
+			{
+				result.specular_factor[channel] = value.type == TG3_VALUE_INT
+					? static_cast<float>(value.int_val) : static_cast<float>(value.real_val);
+			}
+		}
 	}
 
 	const tg3_value* glossiness = findObjectValue(*legacy, "glossinessFactor");

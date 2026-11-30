@@ -19,6 +19,7 @@ Texture2D<float> gAmbientOcclusion : register(t7);
 Texture2D<float> gShadowVisibility : register(t8);
 Texture2D<float2> gGeometricNormal : register(t9);
 Texture2D<float4> gEmissive : register(t10);
+Texture2D<float4> gSpecular : register(t11);
 
 struct PointLight
 {
@@ -49,7 +50,7 @@ static const uint kLightingBlinnPhong = 1;
 static const uint kLightingPBR = 2;
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
-    float3 albedo, float2 material, float3 incident_radiance)
+    float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance)
 {
     const float n_dot_l = saturate(dot(normal, light_dir));
     if (n_dot_l == 0.0)
@@ -62,7 +63,7 @@ float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir
     case kLightingBlinnPhong:
         return incident_radiance * calculateBlinnPhongLighting(normal, view_dir, light_dir, albedo, n_dot_l);
     case kLightingPBR:
-        return incident_radiance * calculatePBRLighting(normal, view_dir, light_dir, albedo, material, n_dot_l);
+        return incident_radiance * calculatePBRLighting(normal, view_dir, light_dir, diffuse_color, roughness, f0, n_dot_l);
     default:
         return incident_radiance * calculateDiffuseLighting(albedo, n_dot_l);
     }
@@ -109,12 +110,18 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         material.r = max(material.r, normal_data.w);
     }
 
+    const float4 specular = lighting_model == kLightingPBR ? gSpecular.Load(pixel_position) : float4(0.0, 0.0, 0.0, 0.0);
+    const bool use_specular_glossiness = specular.a > 0.0;
+    const float3 f0 = use_specular_glossiness ? specular.rgb : lerp(kDielectricF0, albedo.rgb, material.g);
+    const float diffuse_weight = use_specular_glossiness ? 1.0 - max(f0.r, max(f0.g, f0.b)) : 1.0 - material.g;
+    const float3 diffuse_color = albedo.rgb * diffuse_weight;
+
     float3 lighting = 0.0;
-    if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && material.g < 1.0)
+    if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && diffuse_weight > 0.0)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         const float ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
-        lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, material.g);
+        lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0));
     }
 
 #ifdef SSR_COMPOSITION
@@ -129,7 +136,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         const float n_dot_v = saturate(dot(specular_normal, view_dir));
         const float3 reflection_dir = reflect(-view_dir, specular_normal);
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
-        const float3 response = calculateSpecularIBL(1.0, integrated_brdf, albedo.rgb, material.g);
+        const float3 response = calculateSpecularIBL(1.0, integrated_brdf, f0);
         specular_response = response * emissive_and_occlusion.a;
         if (gSpecularMipCount > 0)
         {
@@ -147,7 +154,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     if (gHasDirectionalLight != 0)
     {
         lighting += gShadowVisibility.SampleLevel(gPointClampSampler, screen_uv, 0.0) *
-            evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, material, gLightGain);
+            evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, diffuse_color, material.r, f0, gLightGain);
     }
 
     for (uint index = 0; index < gPointLightCount; ++index)
@@ -164,7 +171,8 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
 
         const float3 light_dir = to_light * rsqrt(distance_squared);
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
-        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, material, light.light_gain * attenuation);
+        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
+            light.light_gain * attenuation);
     }
     return float4(lighting + emissive, albedo.a);
 }
