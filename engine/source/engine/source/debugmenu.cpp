@@ -13,7 +13,7 @@
 
 namespace engine {
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 
 struct TimingNode
 {
@@ -227,7 +227,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 }
 
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 
 static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings)
 {
@@ -262,7 +262,7 @@ static void drawPassProfile(const char* path, const core::Profiler::Snapshot& ti
 
 
 static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	, const core::Profiler::Snapshot& timings
 #endif
 )
@@ -289,7 +289,7 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 		}
 
 		ImGui::SeparatorText("Profile");
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 		const bool compute_ssao = pass.enabled == &RenderPassSettings::ambient_occlusion
 			&& renderer.getRenderSettings().ambient_occlusion == render::EAmbientOcclusion::kCompute;
 		const bool compute_taa = pass.enabled == &RenderPassSettings::taa
@@ -545,14 +545,14 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 	{
 		drawPointLights(scene, show_point_lights_);
 	}
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	const bool show_profiler = selected_pass_ >= 0 || show_rendering_stats_;
 	const core::Profiler::Snapshot timings = show_profiler ? core::Profiler::getSnapshot() : core::Profiler::Snapshot{};
 #endif
 	if (selected_pass_ >= 0)
 	{
 		const PassControls& pass = kPasses[selected_pass_];
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 		const bool open = drawPassWindow(pass, scene, renderer, timings);
 #else
 		const bool open = drawPassWindow(pass, scene, renderer);
@@ -572,7 +572,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 			ImGui::Text("Frame rate: %.1f FPS (avg %.1f)", frame_rates_.getLatest(), frame_rates_.getAverage());
 			ImGui::Separator();
 			ImGui::Text("Back buffer: %u x %u", render_settings.render_width, render_settings.render_height);
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 			if (ImGui::CollapsingHeader("CPU timings"))
 			{
 				ImGui::PushID("cpu_timings");

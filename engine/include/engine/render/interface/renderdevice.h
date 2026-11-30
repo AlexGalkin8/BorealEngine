@@ -4,7 +4,9 @@
 
 #include "texture.h"
 #include "buffer.h"
+#ifndef BOREAL_DEPLOY
 #include "gpuframecapturer.h"
+#endif
 
 #include <cstdint>
 #include <memory>
@@ -36,7 +38,9 @@ public:
 	struct CreationDesc
 	{
 		bool enable_debug_validation_layer = true;
+#ifndef BOREAL_DEPLOY
 		FrameCaptureSettings frame_capture;
+#endif
 	};
 
 public:
@@ -59,10 +63,12 @@ public:
 	virtual void waitForDirectQueue(FenceValue value) = 0;
 	virtual void waitGpuIdle() = 0;
 
+#ifndef BOREAL_DEPLOY
 	void requestFrameCapture();
 	bool hasFrameCapturer() const { return frame_capturer_ != nullptr; }
 	void beginFrameCapture();
 	void endFrameCapture();
+#endif
 
 	virtual ~IRenderDevice();
 
@@ -78,8 +84,10 @@ protected:
 	std::unique_ptr<GpuResourceManager> resource_manager_;
 	std::unique_ptr<IPipelineStateManager> pipeline_state_manager_;
 
+#ifndef BOREAL_DEPLOY
 private:
 	std::unique_ptr<IGpuFrameCapturer> frame_capturer_;
+#endif
 };
 
 }  // namespace render

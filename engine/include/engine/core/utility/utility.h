@@ -52,6 +52,7 @@ public:
 extern std::wstring translateStringToWString(std::string_view str);
 extern std::string translateWStringToString(std::wstring_view str);
 
+extern std::wstring getExecutableDirectory();
 extern std::wstring getWinApiLastErrorString();
 
 

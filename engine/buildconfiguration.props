@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(BorealUseDebugNames)' == ''">
+    <BorealUseDebugNames Condition="'$(Configuration)' == 'Debug'">true</BorealUseDebugNames>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>BOREAL_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' Or '$(Configuration)' == 'Deploy'">
+    <ClCompile>
+      <PreprocessorDefinitions>BOREAL_RELEASE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(BorealUseDebugNames)' == 'true' And '$(Configuration)' != 'Deploy'">
+    <ClCompile>
+      <PreprocessorDefinitions>USE_DEBUG_NAMES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

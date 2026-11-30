@@ -17,7 +17,7 @@
 
 namespace render {
 
-#if _DEBUG
+#ifdef BOREAL_DEBUG
 static void initDebugLayer(bool enable_validation)
 {
 	Microsoft::WRL::ComPtr<ID3D12Debug> debug_layer;
@@ -82,7 +82,7 @@ static bool isWindowsDeveloperModeEnabled()
 	}
 	return false;
 }
-#endif // _DEBUG
+#endif // BOREAL_DEBUG
 
 
 static HRESULT initBestGpuAdapter(IDXGIFactory6* dxgi_factory, Microsoft::WRL::ComPtr<IDXGIAdapter4>& out_adapter)
@@ -105,12 +105,14 @@ static HRESULT initBestGpuAdapter(IDXGIFactory6* dxgi_factory, Microsoft::WRL::C
 }
 
 
+#ifndef BOREAL_DEPLOY
 static void printAdapterInfo(IDXGIAdapter4* adapter)
 {
 	DXGI_ADAPTER_DESC3 desc = {};
 	D3D12_ASSERT_RETURN_VOID(adapter->GetDesc3(&desc));
 	LOG_INFO("D3D12", "Selected GPU: {}", utility::translateWStringToString(desc.Description));
 }
+#endif
 
 
 static bool isDirectXRaytracingSupport(ID3D12Device* device)
@@ -126,7 +128,7 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 {
 	DWORD dxgi_factory_flags = 0;
 
-#if _DEBUG
+#ifdef BOREAL_DEBUG
 	initDebugLayer(creation_desc.enable_debug_validation_layer);
 	initDxgiDebug(dxgi_factory_flags);
 #endif
@@ -137,13 +139,15 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	Microsoft::WRL::ComPtr<IDXGIAdapter4> adapter;
 	D3D12_ASSERT_RETURN_NULL(initBestGpuAdapter(dxgi_factory.Get(), adapter));
 
+#ifndef BOREAL_DEPLOY
 	printAdapterInfo(adapter.Get());
+#endif
 
 	Microsoft::WRL::ComPtr<ID3D12Device9> device;
 	D3D12_ASSERT_RETURN_NULL(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)));
 	SET_D3D12_RESOURCE_DEBUG_NAME(device.Get(), "D3D12RenderDevice::device_");
 
-#if _DEBUG
+#ifdef BOREAL_DEBUG
 	if (isWindowsDeveloperModeEnabled())
 	{
 		device->SetStablePowerState(TRUE);
@@ -328,7 +332,7 @@ D3D12RenderDevice::~D3D12RenderDevice()
 	D3D12_SAFE_RELEASE(adapter_);
 	D3D12_SAFE_RELEASE(dxgi_factory_);
 
-#if defined(_DEBUG)
+#if defined(BOREAL_DEBUG)
 	// A device-scoped report would keep the device alive through its debug interface.
 	// Report through DXGI after releasing all application-owned graphics objects.
 	Microsoft::WRL::ComPtr<IDXGIDebug1> debug_layer;

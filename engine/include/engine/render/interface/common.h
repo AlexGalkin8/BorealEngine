@@ -111,7 +111,7 @@ public:
 	void setName(const std::string& name)
 	{
 		name_ = name;
-#ifdef _DEBUG
+#ifdef USE_DEBUG_NAMES
 		setGpuDebugName();
 #endif
 	}
@@ -140,7 +140,7 @@ protected:
 	virtual ~IResource() = default;
 };
 
-#ifdef _DEBUG
+#ifdef USE_DEBUG_NAMES
 
 template<typename TObject>
 inline void setRenderObjectDebugNameImpl(TObject& obj, std::string_view name)
@@ -155,11 +155,11 @@ inline void setRenderObjectDebugNameImpl(TObject& obj, std::format_string<TArgs.
 	obj.setName(std::format(fmt, std::forward<TArgs>(args)...));
 }
 
-#endif // _DEBUG
+#endif // USE_DEBUG_NAMES
 
 }  // namespace internal
 
-#ifdef _DEBUG
+#ifdef USE_DEBUG_NAMES
 
 #define SET_RENDER_OBJECT_DEBUG_NAME(obj, ...) \
 	do { ::render::internal::setRenderObjectDebugNameImpl((obj), __VA_ARGS__); } while (0)
@@ -169,7 +169,7 @@ inline void setRenderObjectDebugNameImpl(TObject& obj, std::format_string<TArgs.
 #define SET_RENDER_OBJECT_DEBUG_NAME(obj, ...) \
 	do { (void)(obj); } while (0)
 
-#endif // _DEBUG
+#endif // USE_DEBUG_NAMES
 
 
 

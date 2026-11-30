@@ -11,7 +11,15 @@
 #include <fstream>
 
 
+#ifdef BOREAL_DEPLOY
+static const std::filesystem::path& getShaderDirectory()
+{
+	static const std::filesystem::path directory = std::filesystem::path(utility::getExecutableDirectory()) / L"shaders";
+	return directory;
+}
+#else
 static constexpr const char* kShaderDirectory = "C:/Projects/BorealEngine/engine/shaders";
+#endif
 
 
 namespace render {
@@ -51,7 +59,16 @@ static std::string getDxcDiagnostics(IDxcResult* result)
 
 static std::string loadShaderSourceFromFile(const std::string& source)
 {
-	const std::filesystem::path shader_path = std::filesystem::path(kShaderDirectory) / (source + ".hlsl");
+	std::filesystem::path shader_name(source);
+	if (!shader_name.has_extension())
+	{
+		shader_name += ".hlsl";
+	}
+#ifdef BOREAL_DEPLOY
+	const std::filesystem::path shader_path = getShaderDirectory() / shader_name;
+#else
+	const std::filesystem::path shader_path = std::filesystem::path(kShaderDirectory) / shader_name;
+#endif
 	std::ifstream shader_file(shader_path, std::ios::binary | std::ios::ate);
 	ASSERT_MSG_RETURN_EMPTY(shader_file.is_open(), L"Failed to open shader source file: %s", shader_path.c_str());
 
@@ -90,13 +107,7 @@ public:
 
 	HRESULT STDMETHODCALLTYPE LoadSource(_In_ LPCWSTR pFilename, _COM_Outptr_ IDxcBlob** ppIncludeSource) override
 	{
-		size_t file_name_len = wcslen(pFilename);
-		size_t dummy = 0;
-		std::string file_name;
-		size_t file_name_capacity = file_name_len * 4;
-		file_name.resize(file_name_capacity);
-
-		wcstombs_s(&dummy, (char*)file_name.c_str(), file_name_capacity, pFilename, file_name_len);
+		const std::string file_name = utility::translateWStringToString(pFilename);
 
 		std::string shader_source = loadShaderSourceFromFile(file_name);
 		if (shader_source.empty())
@@ -115,7 +126,12 @@ private:
 
 std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_debug_info)
 {
+#ifdef BOREAL_DEPLOY
+	const std::filesystem::path library = std::filesystem::path(utility::getExecutableDirectory()) / L"dxcompiler.dll";
+	HMODULE lib = LoadLibraryExW(library.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
 	HMODULE lib = LoadLibraryW(L"dxcompiler.dll");
+#endif
 	ASSERT_MSG_RETURN_NULL(lib, L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
 
 	struct LibGuard
@@ -169,12 +185,13 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 	{
 		arguments.push_back(DXC_ARG_DEBUG);  // Enable debug information
 		arguments.push_back(L"-Qembed_debug");  // Embed debug information in the shader bytecode
-		arguments.push_back(L"-Od");  // Disable optimizations for better debugging experience
 	}
-	else
-	{
-		arguments.push_back(L"-O3");
-	}
+
+#if defined(BOREAL_RELEASE)
+	arguments.push_back(L"-O3");
+#elif defined(BOREAL_DEBUG)
+	arguments.push_back(L"-Od");
+#endif
 
 	// Defines
 	wide_strings.reserve(defines.size());

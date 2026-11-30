@@ -25,14 +25,18 @@ std::unique_ptr<IRenderDevice> IRenderDevice::create(const CreationDesc&) = dele
 template<>
 std::unique_ptr<IRenderDevice> IRenderDevice::create<ERenderAPI::kD3D12>(const CreationDesc& creation_desc)
 {
+#ifndef BOREAL_DEPLOY
     std::unique_ptr<IGpuFrameCapturer> frame_capturer = IGpuFrameCapturer::create(creation_desc.frame_capture);
+#endif
 
     std::unique_ptr<IRenderDevice> render_device = D3D12RenderDevice::create(creation_desc);
     if (!render_device) return nullptr;
     render_device->resource_manager_.reset(new GpuResourceManager(*render_device));
     render_device->pipeline_state_manager_ = IPipelineStateManager::create<ERenderAPI::kD3D12>(*render_device);
     ASSERT_MSG_RETURN_NULL(render_device->pipeline_state_manager_, "Failed to initialize the pipeline state manager");
+#ifndef BOREAL_DEPLOY
     render_device->frame_capturer_ = std::move(frame_capturer);
+#endif
     return render_device;
 }
 
@@ -48,6 +52,7 @@ GpuResourceManager& IRenderDevice::getResourceManager()
     return *resource_manager_;
 }
 
+#ifndef BOREAL_DEPLOY
 void IRenderDevice::requestFrameCapture()
 {
     if (!frame_capturer_)
@@ -75,6 +80,7 @@ void IRenderDevice::endFrameCapture()
         frame_capturer_->endFrameCapture();
     }
 }
+#endif
 
 
 IRenderDevice::~IRenderDevice() = default;

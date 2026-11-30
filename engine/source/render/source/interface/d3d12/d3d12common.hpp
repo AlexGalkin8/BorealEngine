@@ -9,7 +9,7 @@
 #include <dxcapi.h>
 #include <wrl/client.h>
 
-#if defined(_DEBUG)
+#if defined(BOREAL_DEBUG)
 #include <engine/core/utility/log.h>
 #include <dxgidebug.h>
 #endif
@@ -162,7 +162,7 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 
 }  // namespace internal
 
-#if _DEBUG
+#ifdef BOREAL_DEBUG
 
 namespace {
 inline void checkD3D12CallImpl(HRESULT result, const char* expression,
@@ -174,6 +174,32 @@ inline void checkD3D12CallImpl(HRESULT result, const char* expression,
 	DebugBreak();
 }
 
+}  // namespace
+
+#define D3D12_ASSERT(expr) \
+	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); } } while (0)
+
+#define D3D12_ASSERT_RETURN(expr, retValue) \
+	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return (retValue); } } while (0)
+
+#define D3D12_ASSERT_RETURN_VOID(expr) \
+	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return; } } while (0)
+
+#define D3D12_ASSERT_RETURN_NULL(expr) \
+	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return nullptr; } } while (0)
+
+#else
+
+#define D3D12_ASSERT(expr) ((void)(expr))
+#define D3D12_ASSERT_RETURN(expr, retValue) do { if (FAILED(expr)) { return (retValue); } } while (0)
+#define D3D12_ASSERT_RETURN_VOID(expr) do { if (FAILED(expr)) { return; } } while (0)
+#define D3D12_ASSERT_RETURN_NULL(expr) do { if (FAILED(expr)) { return nullptr; } } while (0)
+
+#endif // BOREAL_DEBUG
+
+#ifdef USE_DEBUG_NAMES
+
+namespace {
 template<class DxObject>
 inline void setD3D12ResourceDebugNameImpl(DxObject* resource, const char* fmt, ...)
 {
@@ -200,36 +226,14 @@ inline void setD3D12ResourceDebugNameImpl(DxObject* resource, std::string_view n
 	}
 }
 
-}
+}  // namespace
 
-#define D3D12_ASSERT(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); } } while (0)
-
-#define D3D12_ASSERT_RETURN(expr, retValue) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return (retValue); } } while (0)
-
-#define D3D12_ASSERT_RETURN_VOID(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return; } } while (0)
-
-#define D3D12_ASSERT_RETURN_NULL(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return nullptr; } } while (0)
-
-#define SET_D3D12_RESOURCE_DEBUG_NAME(obj, fmt, ...) setD3D12ResourceDebugNameImpl((obj), (fmt), ##__VA_ARGS__);
+#define SET_D3D12_RESOURCE_DEBUG_NAME(obj, ...) ::render::setD3D12ResourceDebugNameImpl((obj), __VA_ARGS__)
 
 #else
 
-namespace {
-template<typename... Args>
-inline void ignoreRelease(Args&&...) noexcept {}
-}
+#define SET_D3D12_RESOURCE_DEBUG_NAME(obj, ...) ((void)(obj))
 
-#define D3D12_ASSERT(expr) (void)ignoreRelease((expr))
-#define D3D12_ASSERT_RETURN(expr, retValue) do { if (FAILED(expr)) { return (retValue); } } while (0)
-#define D3D12_ASSERT_RETURN_VOID(expr) do { if (FAILED(expr)) { return; } } while (0)
-#define D3D12_ASSERT_RETURN_NULL(expr) do { if (FAILED(expr)) { return nullptr; } } while (0)
-
-#define SET_D3D12_RESOURCE_DEBUG_NAME(obj, fmt, ...) (void)ignoreRelease((obj), (fmt), ##__VA_ARGS__)
-
-#endif // _DEBUG
+#endif // USE_DEBUG_NAMES
 
 }  // namespace render

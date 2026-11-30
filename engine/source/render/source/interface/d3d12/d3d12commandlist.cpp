@@ -13,7 +13,9 @@
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 
+#ifdef USE_PIX
 #include <pix3.h>
+#endif
 
 
 namespace render {
@@ -65,7 +67,7 @@ std::unique_ptr<D3D12CommandList> D3D12CommandList::create(IRenderDevice& render
 	D3D12_ASSERT_RETURN_NULL(command_list->Close());
 
 	std::unique_ptr<D3D12CommandList> result(new D3D12CommandList(render_device, type, command_list.Detach(), command_allocator.Detach()));
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	if (type == ECommandListType::kDirect)
 	{
 		result->initGpuTimestamps();
@@ -99,12 +101,16 @@ void D3D12CommandList::beginRecording()
 		command_list_->SetDescriptorHeaps(_countof(descriptor_heaps), descriptor_heaps);
 	}
 
+#if defined(USE_PIX) || defined(BOREAL_DEBUG)
 	const std::string& name = getName();
+#endif
+#ifdef USE_PIX
 	if (!name.empty())
 	{
 		PIXBeginEvent(command_list_, PIX_COLOR_DEFAULT, "%s", name.c_str());
 	}
-#ifdef _DEBUG
+#endif
+#ifdef BOREAL_DEBUG
 	if (timestamp_heap_ && !name.empty())
 	{
 		gpu_timing_path_ = core::CpuProfileScope::makeGpuPath(name);
@@ -118,7 +124,7 @@ void D3D12CommandList::beginRecording()
 void D3D12CommandList::endRecording()
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "CommandList: end() called without begin()");
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	if (timestamp_heap_ && !getName().empty())
 	{
 		command_list_->EndQuery(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 1);
@@ -126,10 +132,12 @@ void D3D12CommandList::endRecording()
 		has_timestamp_result_ = true;
 	}
 #endif
+#ifdef USE_PIX
 	if (!getName().empty())
 	{
 		PIXEndEvent(command_list_);
 	}
+#endif
 	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
 	is_recording_ = false;
 }
@@ -498,7 +506,7 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 
 D3D12CommandList::~D3D12CommandList()
 {
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	D3D12_SAFE_RELEASE(timestamp_readback_);
 	D3D12_SAFE_RELEASE(timestamp_heap_);
 #endif
@@ -534,7 +542,7 @@ void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 }
 
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 void D3D12CommandList::initGpuTimestamps()
 {
 	D3D12RenderDevice& device = getRenderDevice();

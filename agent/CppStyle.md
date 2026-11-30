@@ -24,6 +24,15 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 
 - Name references of type `IPipelineStateManager&` `pipeline_state_manager`.
 
+## Build defines
+
+- Use `BOREAL_DEBUG` for engine assertions, validation, and profiling in Debug.
+- Use `BOREAL_RELEASE` for optimized engine code in Release and Deploy. Use
+  `BOREAL_DEPLOY` for the packaged build's feature exclusions.
+- Use `USE_DEBUG_NAMES` for GPU object naming. It is enabled by default in
+  Debug and can be enabled in Release with `/p:BorealUseDebugNames=true`.
+  Deploy keeps it disabled.
+
 ## Formatting
 
 - Limit each source line to 150 characters, including indentation and comments.

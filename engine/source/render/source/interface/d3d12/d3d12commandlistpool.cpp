@@ -14,7 +14,7 @@ D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
 		if (executing_command_lists_.front().get().fence_value_ <= completed_value)
 		{
 			D3D12CommandList& command_list = executing_command_lists_.front().get();
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 			// Read all completed timings before recycling a list so one submission appears together in the profiler.
 			while (collected_timing_count_ < executing_command_lists_.size())
 			{

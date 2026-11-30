@@ -43,7 +43,7 @@ private:
 
 	std::vector<std::unique_ptr<D3D12CommandList>> command_lists_;
 	std::deque<std::reference_wrapper<D3D12CommandList>> executing_command_lists_;
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	size_t collected_timing_count_ = 0;
 #endif
 };

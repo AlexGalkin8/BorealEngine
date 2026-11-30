@@ -56,7 +56,7 @@ See the [documentation index](docs/README.md) for sample guides, developer refer
 - Windows SDK with DirectX 12 headers and libraries, including `dxcapi.h`; Shader Model 6.6 support is required by the current shaders.
 - Git with submodule support.
 
-The current Visual Studio projects specify C++20 and provide Debug and Release configurations for x64.
+The Visual Studio projects use C++20 and provide Debug, Release, and Deploy configurations for x64.
 
 ### Get the sources
 
@@ -99,7 +99,28 @@ MSBuild command. This defines `BOREAL_USE_ASSIMP=0` and enables glTF/GLB import.
 
 Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the repository currently has no CMake configuration.
 
-## Run the sample
+### Build a Deploy package
+
+Build Release Assimp with `scripts/build_assimp.ps1 -Configuration Release`, then select
+**Deploy | x64** in Visual Studio and choose **Build Solution**. From Developer PowerShell:
+
+```powershell
+msbuild engine/BorealEngine.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64
+```
+
+The package is staged in `samples/BorealSample1/build/bin/x64/Deploy/`. Copy the entire
+directory to run it on another compatible machine. It requires the
+[Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+and a D3D12 driver with Shader Model 6.6. Launch `BorealSample1.exe` from any working
+directory, or use `BorealSample1.exe --settings data/motion_vectors_settings.json` to boot
+the second packaged scene. Relative paths resolve from the executable directory.
+
+Deploy uses MSVC speed optimization and link-time code generation. It excludes the
+developer UI, PIX and RenderDoc integration, profiling instrumentation, and debug
+validation. DXC compiles the packaged shaders at startup with optimizations enabled.
+The package contains `test_pbr_material`, `motion_vectors`, runtime DLLs, and third-party notices.
+
+## Run the sample in Debug or Release
 
 1. Set **BorealSample1** as the startup project.
 2. Set its debugger **Working Directory** to `$(ProjectDir)` (the `samples/BorealSample1` directory).

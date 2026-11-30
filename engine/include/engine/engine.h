@@ -36,8 +36,10 @@ class Engine : public utility::NonCopyable
 public:
 	static std::unique_ptr<Engine> create();
 	static std::unique_ptr<Engine> create(const std::string& settings_file_name);
+#ifndef BOREAL_DEPLOY
 	static std::unique_ptr<Engine> create(const std::string& settings_file_name,
 		const render::FrameCaptureSettings& frame_capture);
+#endif
 
 	void run();
 
@@ -67,9 +69,11 @@ private:
 	std::unique_ptr<render::IRenderDevice> render_device_;
 	std::unique_ptr<render::ISwapChain> swap_chain_;
 	std::unique_ptr<render::IRenderer> renderer_;
+#ifndef BOREAL_DEPLOY
 	std::unique_ptr<render::ImGuiBackend> imgui_backend_;
 	std::string active_scene_name_;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
+#endif
 
 	std::unique_ptr<scene::Scene> current_scene_;
 

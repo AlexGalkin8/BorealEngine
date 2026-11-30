@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cmath>
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -58,7 +58,7 @@ private:
 };
 
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 
 class Profiler
 {
@@ -190,7 +190,7 @@ private:
 
 }  // namespace core
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 #define PROFILE_CPU(name) const core::CpuProfileScope cpu_profile_scope(name)
 #define PROFILE_CPU_FUNCTION() PROFILE_CPU(__func__)
 

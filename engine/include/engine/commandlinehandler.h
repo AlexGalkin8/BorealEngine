@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef BOREAL_DEPLOY
 #include <engine/render/interface/gpuframecapturer.h>
+#endif
 
 #include <string>
 #include <string_view>
@@ -24,7 +26,9 @@ public:
 	struct StartupOptions
 	{
 		std::wstring settings_file_path = L"data/settings.json";
+#ifndef BOREAL_DEPLOY
 		render::FrameCaptureSettings frame_capture;
+#endif
 	};
 
 

@@ -101,7 +101,7 @@ private:
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	void initGpuTimestamps();
 	void collectGpuTiming();
 #endif
@@ -120,7 +120,7 @@ private:
 	bool compute_pipeline_bound_ = false;
 	bool descriptor_exhaustion_logged_ = false;
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 	ID3D12QueryHeap* timestamp_heap_ = nullptr;
 	ID3D12Resource* timestamp_readback_ = nullptr;
 	uint64_t timestamp_frequency_ = 0;

@@ -1,7 +1,7 @@
 # 037 — Add the Deploy configuration to Visual Studio
 
 - Date: 2026-12-01
-- Status: planned
+- Status: implemented; local verification complete
 - Related roadmap milestone: M6. Integrated demo
 
 ## Outcome and scope
@@ -20,10 +20,10 @@ Studio's normal Build Solution command.
 2. Resolve Deploy shader and data paths from the sample output directory
    so the build can run from any working directory. Stage the
    runtime HLSL sources and includes, settings and the assets needed by the
-   included scenes. Check that the scene selector only exposes packaged scenes.
+   included scenes. Check that the runtime accepts the alternate packaged scene through its settings file.
 3. Audit the Release executable and its dependencies. Include redistributable
-   runtime files required by the selected configuration, including DXC,
-   WinPixEventRuntime and Assimp where applicable. Document any system
+   runtime files required by the selected configuration, including DXC
+   and Assimp where applicable. Document any system
    prerequisites, including the MSVC runtime if required. Check asset and
    dependency redistribution terms and include the required notices.
 4. Document how to select Deploy in Visual Studio and find its output.
@@ -39,5 +39,34 @@ Studio's normal Build Solution command.
   when launched from a different working directory.
 - The default scene and one other packaged scene render correctly. Verify
   asset loading, runtime shader compilation, resize and clean shutdown.
-- Record the revision, build command, output directory and contents, test
-  environment and smoke-test results in this task.
+
+## Implementation
+
+Deploy builds its own objects and libraries, reuses the Release Assimp
+dependency, and stages the sample under
+`samples/BorealSample1/build/bin/x64/Deploy/`. MSVC uses `/O2`, `/GL`, and
+`/LTCG`, with dead-code elimination and identical COMDAT folding. DXC uses
+`-O3` at runtime. The build omits developer UI, capture backends, PIX event
+instrumentation, debug-layer code, profiling, and debug symbols in the
+package. It retains startup and runtime error reporting.
+
+The package includes `test_pbr_material` and `motion_vectors`, data files,
+HLSL, the Assimp and DXC runtimes, and third-party notices. Runtime paths
+resolve relative to the executable. Use `--settings data/motion_vectors_settings.json`
+to launch the second scene.
+
+## Verification
+
+- Baseline revision `e94a162` plus the Deploy changes.
+- Build command: `msbuild engine/BorealEngine.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64`.
+- Debug and Release x64 also built through the solution.
+- Local environment: Windows x64 build 26300.9974, MSVC v145, Direct3D 12,
+  NVIDIA GeForce RTX 3070 Ti Laptop GPU.
+- Both packaged scenes launched from a copied directory with spaces and an
+  unrelated working directory. Both processes accepted a window resize
+  and exited cleanly. A separate GPU readback linked against the Deploy
+  engine confirmed both scenes render from the isolated package.
+- The executable rejects capture arguments and reports missing settings.
+  The package and import table contain no PIX, RenderDoc, or debug-layer
+  dependencies. No PDB or developer UI shaders are staged.
+- Validation on a separate machine without Visual Studio remains pending.

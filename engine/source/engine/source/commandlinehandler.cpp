@@ -45,6 +45,7 @@ CommandLineHandler::CommandLineHandler(std::vector<std::wstring> argv)
 }
 
 
+#ifndef BOREAL_DEPLOY
 static bool parseCaptureToolOptions(const std::vector<std::wstring>& arguments, render::FrameCaptureSettings& options)
 {
 	const auto tool = std::find(arguments.begin(), arguments.end(), L"--tool");
@@ -83,6 +84,7 @@ static bool parseCaptureToolOptions(const std::vector<std::wstring>& arguments, 
 	}
 	return true;
 }
+#endif
 
 
 bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
@@ -100,6 +102,13 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 		return false;
 	}
 
+#ifdef BOREAL_DEPLOY
+	if (!command_line.getRemainingArguments().empty())
+	{
+		LOG_ERROR("Startup", "Unsupported argument in Deploy. Use --settings to select a runtime configuration.");
+		return false;
+	}
+#else
 	std::wstring tool_name;
 	const ECommandLineOptionResult tool_option = command_line.consumeOption(L"--tool", tool_name);
 	if (tool_option != ECommandLineOptionResult::kAbsent &&
@@ -124,6 +133,7 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 		LOG_ERROR("Startup", "PIX supports open-capture-tool capture. Attach to a running sample from the PIX UI.");
 		return false;
 	}
+#endif
 	return true;
 }
 

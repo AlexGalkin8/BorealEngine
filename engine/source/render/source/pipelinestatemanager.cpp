@@ -63,7 +63,11 @@ std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create(IRenderDevi
 template<>
 std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create<ERenderAPI::kD3D12>(IRenderDevice& render_device)
 {
+#ifdef BOREAL_DEPLOY
+	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(false);
+#else
 	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(true);
+#endif
 	ASSERT_MSG_RETURN_NULL(shader_compiler, "Failed to initialize the D3D12 shader compiler");
 	return std::unique_ptr<D3D12PipelineStateManager>(new D3D12PipelineStateManager(render_device, std::move(shader_compiler)));
 }

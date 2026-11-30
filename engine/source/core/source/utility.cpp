@@ -1,5 +1,6 @@
 #include "utility/utility.h"
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -94,6 +95,21 @@ std::string translateWStringToString(std::wstring_view str)
 	}
 
 	return result;
+}
+
+
+std::wstring getExecutableDirectory()
+{
+	std::wstring path(32768, L'\0');
+	const DWORD capacity = static_cast<DWORD>(path.size());
+	const DWORD length = GetModuleFileNameW(nullptr, path.data(), capacity);
+	if (length == 0 || length >= capacity)
+	{
+		return {};
+	}
+
+	path.resize(length);
+	return std::filesystem::path(path).parent_path().wstring();
 }
 
 

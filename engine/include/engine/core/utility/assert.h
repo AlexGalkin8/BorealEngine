@@ -71,7 +71,7 @@ static inline void assertImpl(const char* expr, const char* file, int line, cons
     DebugBreak();
 }
 
-#ifdef _DEBUG
+#ifdef BOREAL_DEBUG
 
 #define ASSERT(cond) \
     do { if (!(cond)) { assertImpl(#cond, __FILE__, __LINE__, __func__, (const char*)nullptr); } } while (0)
@@ -94,7 +94,7 @@ static inline void assertImpl(const char* expr, const char* file, int line, cons
 #define ASSERT_MSG_RETURN_EMPTY(cond, msg, ...) \
     do { if (!(cond)) { assertImpl(#cond, __FILE__, __LINE__, __func__, (msg), ##__VA_ARGS__); return {}; } } while (0)
 
-#else // !_DEBUG
+#else // !BOREAL_DEBUG
 
 #define ASSERT(cond) (void(0))
 #define ASSERT_FAIL(msg, ...) (void(0))
@@ -107,4 +107,4 @@ static inline void assertImpl(const char* expr, const char* file, int line, cons
     do { if (!(cond)) { return nullptr; } } while (0)
 #define ASSERT_MSG_RETURN_EMPTY(cond, msg, ...) \
     do { if (!(cond)) { return {}; } } while (0)
-#endif // _DEBUG
+#endif // BOREAL_DEBUG

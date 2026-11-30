@@ -1,7 +1,9 @@
 #include "engine.h"
 
 #include "commandlinehandler.h"
+#ifndef BOREAL_DEPLOY
 #include "debugmenu.h"
+#endif
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
@@ -15,10 +17,15 @@
 #include <engine/scene/sceneloader.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/swapchain.h>
+#ifndef BOREAL_DEPLOY
 #include <engine/render/imguibackend.h>
+#endif
 #include <engine/render/renderer.h>
 #include <engine/scene/common.h>
 
+#ifdef BOREAL_DEPLOY
+#include <filesystem>
+#endif
 #include <utility>
 
 
@@ -31,10 +38,17 @@ std::unique_ptr<Engine> Engine::create()
 		return nullptr;
 	}
 
+#ifdef BOREAL_DEPLOY
+	return create(utility::translateWStringToString(options.settings_file_path));
+#else
 	return create(utility::translateWStringToString(options.settings_file_path), options.frame_capture);
+#endif
 }
 
 
+#ifdef BOREAL_DEPLOY
+std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name)
+#else
 std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name)
 {
 	return create(settings_file_name, {});
@@ -43,15 +57,40 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name)
 
 std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	const render::FrameCaptureSettings& frame_capture)
+#endif
 {
 	std::unique_ptr<Engine> engine = std::unique_ptr<Engine>(new Engine());
 
+#ifdef BOREAL_DEPLOY
+	const std::filesystem::path executable_dir(utility::getExecutableDirectory());
+	if (executable_dir.empty())
+	{
+		LOG_ERROR("Startup", "Failed to resolve the executable directory.");
+		return nullptr;
+	}
+	const std::filesystem::path settings_path = executable_dir / utility::translateStringToWString(settings_file_name);
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(settings_path, error))
+	{
+		LOG_ERROR("Startup", "Settings file was not found: {}", utility::translateWStringToString(settings_path.wstring()));
+		return nullptr;
+	}
+	engine->settings_ = engine::loadSettingsFromFile(utility::translateWStringToString(settings_path.wstring()));
+#else
 	engine->settings_ = engine::loadSettingsFromFile(settings_file_name);
+#endif
 	ASSERT_MSG_RETURN_NULL(engine->settings_ != nullptr, "Failed to load settings file: %s", settings_file_name.c_str());
+
+#ifdef BOREAL_DEPLOY
+	const std::filesystem::path data_path = executable_dir / utility::translateStringToWString(engine->settings_->engine_settings.data_root_path);
+	engine->settings_->engine_settings.data_root_path = utility::translateWStringToString(data_path.wstring());
+#endif
 
 	render::IRenderDevice::CreationDesc render_device_desc = {};
 	render_device_desc.enable_debug_validation_layer = false;
+#ifndef BOREAL_DEPLOY
 	render_device_desc.frame_capture = frame_capture;
+#endif
 
 	engine->render_device_ = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(render_device_desc);
 	ASSERT_MSG_RETURN_NULL(engine->render_device_ != nullptr, "Failed to create render device");
@@ -79,11 +118,13 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	engine->renderer_ = render::IRenderer::create<render::EShadingTechnique::kDeferred>(*engine->render_device_, render_settings);
 	ASSERT_MSG_RETURN_NULL(engine->renderer_ != nullptr, "Failed to create renderer");
 
+#ifndef BOREAL_DEPLOY
 	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_);
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
 
 	engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_,
 		scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path), engine->active_scene_name_);
+#endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
 
@@ -114,6 +155,7 @@ void Engine::run()
 			}
 		}
 
+#ifndef BOREAL_DEPLOY
 		if (debug_menu_->shouldPauseOnFocusLost() && window_)
 		{
 			bool active = window_->isActive();
@@ -126,6 +168,7 @@ void Engine::run()
 				resume();
 			}
 		}
+#endif
 
 		frame();
 	}
@@ -161,7 +204,9 @@ bool Engine::loadScene(const std::string& scene_name)
 
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
+#ifndef BOREAL_DEPLOY
 	active_scene_name_ = scene_name;
+#endif
 	current_scene_ = std::move(next_scene);
 	render::RenderPassSettings passes = settings.passes;
 	passes.exposure_ev = current_scene_->getExposureEv();
@@ -250,10 +295,12 @@ void Engine::frame()
 		window_->toggleFullscreen();
 		return;
 	}
+#ifndef BOREAL_DEPLOY
 	if (input_->isKeyPressed(platform::EKey::kF1))
 	{
 		debug_menu_->toggle();
 	}
+#endif
 
 	const render::RenderSettings& render_settings = renderer_->getRenderSettings();
 	if (swap_chain_->getWidth() != render_settings.render_width || swap_chain_->getHeight() != render_settings.render_height)
@@ -261,6 +308,7 @@ void Engine::frame()
 		return;
 	}
 
+#ifndef BOREAL_DEPLOY
 	const uint32_t width = swap_chain_->getWidth();
 	const uint32_t height = swap_chain_->getHeight();
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
@@ -277,14 +325,23 @@ void Engine::frame()
 	input_->setMouseLookEnabled(!mouse_captured);
 	const bool keyboard_captured = debug_menu_->isVisible() && imgui_backend_->wantsKeyboard();
 	current_scene_->update(dt, !mouse_captured && !keyboard_captured);
+#else
+	current_scene_->update(dt, true);
+#endif
 
 	render::ITexture& back_buffer = swap_chain_->getCurrentBackBuffer();
+#ifndef BOREAL_DEPLOY
 	render_device_->beginFrameCapture();
+#endif
 	{
 		PROFILE_CPU("Render frame");
 		renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
 	}
+#ifndef BOREAL_DEPLOY
 	imgui_backend_->draw(back_buffer);
+#endif
 	swap_chain_->present();
+#ifndef BOREAL_DEPLOY
 	render_device_->endFrameCapture();
+#endif
 }

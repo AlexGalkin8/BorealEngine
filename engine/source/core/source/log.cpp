@@ -33,7 +33,7 @@ void write(ELogLevel level, std::string_view category, std::string_view message,
 	std::fputs(line.c_str(), stderr);
 	std::fflush(stderr);
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(BOREAL_DEPLOY)
 	const std::wstring debug_line = utility::translateStringToWString(line);
 	OutputDebugStringW(debug_line.c_str());
 #endif

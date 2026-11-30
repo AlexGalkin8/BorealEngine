@@ -9,6 +9,10 @@
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="Deploy|x64">
+      <Configuration>Deploy</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
@@ -24,7 +28,7 @@
     <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <PlatformToolset>v145</PlatformToolset>
@@ -32,7 +36,7 @@
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <Import Project="..\..\engine\winpixeventruntime.props" />
+  <Import Project="..\..\engine\winpixeventruntime.props" Condition="'$(Configuration)' != 'Deploy'" />
   <Import Project="..\..\engine\assimp.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
@@ -41,15 +45,18 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)' != 'Deploy'">
+    <BorealPixEventLibrary>$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib</BorealPixEventLibrary>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutDir>$(ProjectDir)\build\bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)\build\obj\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'">
     <OutDir>$(ProjectDir)\build\bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)\build\obj\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
@@ -57,7 +64,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -68,14 +75,14 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
 
       <AdditionalLibraryDirectories>$(SolutionDir)build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(BorealPixEventLibrary);%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>d3d12.dll</DelayLoadDLLs>
     </Link>
     <ProjectReference>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -91,7 +98,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(BorealPixEventLibrary);%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>d3d12.dll</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
@@ -111,6 +118,8 @@
     <None Include="data\scenes\test_pbr_material\test_pbr_material.json" />
     <None Include="data\settings.json" />
   </ItemGroup>
+  <Import Project="..\..\engine\buildconfiguration.props" />
+  <Import Project="..\..\engine\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CopyDxcRuntime" AfterTargets="Build" Condition="'$(Platform)' == 'x64'">
     <ItemGroup>
@@ -119,11 +128,37 @@
     </ItemGroup>
     <Copy SourceFiles="@(DxcRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyWinPixEventRuntime" AfterTargets="Build">
+  <Target Name="CopyWinPixEventRuntime" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
     <Copy SourceFiles="$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="CopyAssimpRuntime" AfterTargets="Build" Condition="'$(BorealUseAssimp)' == 'true'">
     <Copy SourceFiles="$(BorealAssimpRoot)\bin\assimp.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="StageDeploySample" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime"
+          Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
+    <PropertyGroup>
+      <BorealShaderRoot>$(ProjectDir)..\..\engine\shaders\</BorealShaderRoot>
+      <BorealSdkLicenses>$(WindowsSdkDir)Licenses\$(TargetPlatformVersion)\</BorealSdkLicenses>
+    </PropertyGroup>
+    <ItemGroup>
+      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli" Exclude="$(BorealShaderRoot)imgui.hlsl" />
+      <DeployData Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />
+      <DeployData Include="scenes\motion_vectors\motion_vectors.json;scenes\motion_vectors\models\box.gltf" />
+      <DeployData Include="scenes\test_pbr_material\test_pbr_material.json" />
+      <DeployData Include="scenes\test_pbr_material\models\gltf-test-pbr-material\source\gltfTest_PBRMaterial.glb" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
+    <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(DeployData->'$(ProjectDir)data\%(Identity)')"
+          DestinationFiles="@(DeployData->'$(OutDir)data\%(Identity)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)deploy\motion_vectors_settings.json" DestinationFolder="$(OutDir)data" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)deploy\third-party-notices.md" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(BorealSdkLicenses)sdk_license.rtf;$(BorealSdkLicenses)sdk_third_party_notices.rtf"
+          DestinationFolder="$(OutDir)licenses" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\engine\third_party\assimp\source\LICENSE"
+          DestinationFiles="$(OutDir)licenses\assimp.txt" Condition="'$(BorealUseAssimp)' == 'true'" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\engine\third_party\tinygltf\source\LICENSE"
+          DestinationFiles="$(OutDir)licenses\tinygltf.txt" SkipUnchangedFiles="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
