@@ -1,4 +1,5 @@
 #include "fullscreen_triangle.hlsli"
+#include "static_samplers.hlsli"
 
 Texture2D<float> gSceneDepth : register(t0);
 Texture2D<float> gShadowDepth : register(t1);
@@ -27,26 +28,34 @@ float sampleShadow(float3 receiver, uint cascade)
 
     uint shadow_width, shadow_height;
     gShadowDepth.GetDimensions(shadow_width, shadow_height);
-    const int2 dimensions = gCascadeCount > 1 ? int2(shadow_width, shadow_height) / 2 : int2(shadow_width, shadow_height);
-    const int2 tile = int2(cascade % 2, cascade / 2) * dimensions;
-    const int2 center = int2(uv * dimensions);
+    const float2 atlas_dimensions = float2(shadow_width, shadow_height);
+    const float2 tile_dimensions = atlas_dimensions / (gCascadeCount > 1 ? 2.0 : 1.0);
+    const float2 tile_origin = float2(cascade % 2, cascade / 2) * tile_dimensions;
+    const float2 tile_position = uv * tile_dimensions;
+    const float2 texel_position = tile_position - 0.5;
+    const float2 fraction = frac(texel_position);
+    const float2 base_center = floor(texel_position) + 0.5;
+
+    // Pair the four weights (1-f, 1, 1, f) on each axis into two bilinear comparison taps.
+    const float2 low_weight = 2.0 - fraction;
+    const float2 high_weight = 1.0 + fraction;
+    const float2 low_position = base_center - 1.0 + rcp(low_weight);
+    const float2 high_position = base_center + 1.0 + fraction / high_weight;
+
+    // Restrict each hardware filter footprint to the current cascade tile.
+    const float2 low_uv = (tile_origin + clamp(low_position, 0.5, tile_dimensions - 0.5)) / atlas_dimensions;
+    const float2 high_uv = (tile_origin + clamp(high_position, 0.5, tile_dimensions - 0.5)) / atlas_dimensions;
     const float comparison_depth = ndc.z - gDepthBiasesAndNormalBias[cascade];
-    float visibility = 0.0;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
-        {
-            // Keep PCF taps inside this tile when using the atlas.
-            const int2 pixel = center + int2(x, y);
-            if (any(pixel < 0) || any(pixel >= dimensions))
-                visibility += 1.0;
-            else
-                visibility += step(comparison_depth, gShadowDepth.Load(int3(tile + pixel, 0)));
-        }
-    }
-    return visibility / 9.0;
+    const float low_low = gShadowDepth.SampleCmpLevelZero(gShadowSampler, low_uv, comparison_depth) * low_weight.x * low_weight.y;
+    const float high_low = gShadowDepth.SampleCmpLevelZero(gShadowSampler, float2(high_uv.x, low_uv.y), comparison_depth)
+        * high_weight.x * low_weight.y;
+    const float low_high = gShadowDepth.SampleCmpLevelZero(gShadowSampler, float2(low_uv.x, high_uv.y), comparison_depth)
+        * low_weight.x * high_weight.y;
+    const float high_high = gShadowDepth.SampleCmpLevelZero(gShadowSampler, high_uv, comparison_depth) * high_weight.x * high_weight.y;
+
+    const float2 edge_distance = min(tile_position, tile_dimensions - tile_position);
+    const float tile_weight = saturate(min(edge_distance.x, edge_distance.y) / 1.5);
+    return lerp(1.0, (low_low + high_low + low_high + high_high) / 9.0, tile_weight);
 }
 
 float pixelShader(float4 position : SV_POSITION) : SV_Target
