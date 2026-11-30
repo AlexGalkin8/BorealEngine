@@ -58,13 +58,14 @@ git submodule update --init --recursive
 
 ### Build the solution
 
-Open `engine/BorealEngine.slnx` in Visual Studio and select **Debug | x64** or **Release | x64**.
+Open `engine/BorealEngine.slnx` in Visual Studio, restore the solution's NuGet packages,
+and select **Debug | x64** or **Release | x64**.
 
 Alternatively, run these commands from **Developer PowerShell for Visual Studio 2026** at the repository root:
 
 ```powershell
-msbuild engine/BorealEngine.slnx /m /p:Configuration=Debug /p:Platform=x64
-msbuild engine/BorealEngine.slnx /m /p:Configuration=Release /p:Platform=x64
+msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Debug /p:Platform=x64
+msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
 ```
 
 Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the repository currently has no CMake configuration.
@@ -73,7 +74,8 @@ Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the r
 
 1. Set **BorealSample1** as the startup project.
 2. Set its debugger **Working Directory** to `$(ProjectDir)` (the `samples/BorealSample1` directory).
-3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK into the executable's output directory.
+3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK and
+   `WinPixEventRuntime.dll` from the restored NuGet package into the executable's output directory.
    Shader compilation happens at runtime.
 4. Check the shader source path before launching. It is currently hardcoded to `C:/Projects/BorealEngine/engine/shaders` in [d3d12shadercompiler.cpp](engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp). A checkout elsewhere requires adjusting that constant and rebuilding.
 5. Launch the sample with the selected configuration.

@@ -36,6 +36,7 @@
     </MSVCPreviewEnabled>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\..\winpixeventruntime.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
   <ImportGroup Label="Shared">
@@ -184,7 +185,10 @@
     <ClCompile Include="source\interface\buffer.cpp" />
     <ClCompile Include="source\interface\commandlist.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12buffer.cpp" />
-    <ClCompile Include="source\interface\d3d12\d3d12commandlist.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12commandlist.cpp">
+      <AdditionalIncludeDirectories>$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>USE_PIX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12commandlistpool.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandqueue.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp" />
@@ -207,7 +211,14 @@
     <ClCompile Include="source\renderer.cpp" />
     <ClCompile Include="source\shadercompiler.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="EnsureWinPixEventRuntimePackage" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime\pix3.h')"
+      Text="Restore the WinPixEventRuntime NuGet package before building BorealEngine." />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

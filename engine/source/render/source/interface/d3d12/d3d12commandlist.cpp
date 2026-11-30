@@ -13,6 +13,8 @@
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 
+#include <pix3.h>
+
 
 namespace render {
 
@@ -100,9 +102,7 @@ void D3D12CommandList::beginRecording()
 	const std::string& name = getName();
 	if (!name.empty())
 	{
-		// RenderDoc expects a null-terminated ANSI string for metadata value 1.
-		constexpr uint32_t kAnsiEventMetadata = 1;
-		command_list_->BeginEvent(kAnsiEventMetadata, name.c_str(), static_cast<uint32_t>(name.size() + 1));
+		PIXBeginEvent(command_list_, PIX_COLOR_DEFAULT, "%s", name.c_str());
 	}
 #ifdef _DEBUG
 	if (timestamp_heap_ && !name.empty())
@@ -128,7 +128,7 @@ void D3D12CommandList::endRecording()
 #endif
 	if (!getName().empty())
 	{
-		command_list_->EndEvent();
+		PIXEndEvent(command_list_);
 	}
 	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
 	is_recording_ = false;

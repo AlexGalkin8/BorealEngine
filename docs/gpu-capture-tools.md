@@ -46,6 +46,10 @@ Press **F1**, then select **Tools > Capture frame**. The engine saves a
 for `.wpix`. To attach to a running sample, use the PIX UI with the matching
 installed version.
 
+The D3D12 backend uses [WinPixEventRuntime](https://www.nuget.org/packages/WinPixEventRuntime/1.0.240308001)
+for named GPU events. The sample build copies the runtime DLL from the restored
+NuGet package. PIX installation is required for GPU capture.
+
 ```powershell
 .\build\bin\x64\Debug\BorealSample1.exe --tool pix
 .\build\bin\x64\Debug\BorealSample1.exe --tool pix open-capture-tool capture
