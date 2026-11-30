@@ -1,0 +1,89 @@
+{
+  "captures": [
+    {
+      "format": "glb",
+      "primitives": 52,
+      "instances": 52,
+      "materials": 41,
+      "textures": 13,
+      "vertices": 4777,
+      "triangles": 8134,
+      "bounds_min": [
+        -0.3,
+        0.0,
+        -0.4488
+      ],
+      "bounds_max": [
+        0.315808,
+        0.085945,
+        0.15
+      ],
+      "source": "samples\\BorealSample1\\data\\scenes\\test_pbr_material\\models\\gltf-test-pbr-material\\source\\gltfTest_PBRMaterial.glb",
+      "source_sha256": "a08733c3a79cbdd3a3b88e7313bcd8353da27ecd2706c09c516cef5edfe7a190",
+      "readback_sha256": "1b360d9a088ac0276eae55a5526b334271fabc0ff3c606e021b461cf8e0505b7",
+      "output": "07a-assimp-glb-fresh.png"
+    },
+    {
+      "format": "obj",
+      "primitives": 1,
+      "instances": 1,
+      "materials": 2,
+      "textures": 1,
+      "vertices": 1625,
+      "triangles": 3072,
+      "bounds_min": [
+        -1.34,
+        -0.34,
+        -1.34
+      ],
+      "bounds_max": [
+        1.34,
+        0.34,
+        1.34
+      ],
+      "source": "engine\\build\\checks\\media-import-data\\models\\torus.obj",
+      "source_sha256": "b357a0e23398c90c3f323d8306738e674b821536a65974b11a49255dd119eed5",
+      "readback_sha256": "d00687b318b317c2f855ebe8911ee12c69ef943b9c75be06dfb09a8562b658b3",
+      "output": "07b-assimp-obj-fresh.png"
+    },
+    {
+      "format": "fbx",
+      "primitives": 1,
+      "instances": 1,
+      "materials": 1,
+      "textures": 0,
+      "vertices": 24,
+      "triangles": 12,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "source": "engine\\third_party\\assimp\\source\\test\\models\\FBX\\phong_cube.fbx",
+      "source_sha256": "49bb59603b077c726ced3c3250b8ea88caf447442ec4c371288987ab3dc4a0ca",
+      "readback_sha256": "e0dff72ca30587ae038bc6121c2a85493254f66f1b6655b0972de6aeafc68b2b",
+      "output": "07c-assimp-fbx-fresh.png"
+    }
+  ],
+  "native_resolution": [
+    1920,
+    1080
+  ],
+  "settings": {
+    "warmup_frames": 16,
+    "fxaa": true,
+    "taa": false,
+    "ssr": false,
+    "directional_shadows": false,
+    "auto_exposure": false,
+    "manual_ev": 0,
+    "fov_degrees": 40
+  },
+  "engine_library_sha256": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448",
+  "scope": "Three static asset smoke tests; no full format, animation or material compatibility claim."
+}

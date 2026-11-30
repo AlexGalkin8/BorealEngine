@@ -1,0 +1,67 @@
+{
+  "captures": [
+    {
+      "mode": "minus2",
+      "rgba_sha256": "c100c211329328a182318b566db593a69458597a866ac4472ef9e56eb3b15f8a"
+    },
+    {
+      "mode": "zero",
+      "rgba_sha256": "93e11b9b986c3efbc77675235689992c5d8d608c130e10df0f0ec8619b4e5121"
+    },
+    {
+      "mode": "plus2",
+      "rgba_sha256": "d840b23b3d3f58226a4c3d4220187a573515f0d25f777c7448f9759a00d095f4"
+    },
+    {
+      "mode": "auto",
+      "rgba_sha256": "62793c8877f0481548e8410739d9530624bf0d280ecb8e47de06c1a9a86f8b65"
+    }
+  ],
+  "native_size": [
+    1920,
+    1080
+  ],
+  "scene": "test_pbr_material",
+  "isolated_materials": [
+    "ground",
+    "mat_brown",
+    "mat_green",
+    "mat_blue"
+  ],
+  "eye": [
+    -0.925,
+    0.65,
+    -0.75
+  ],
+  "target": [
+    -0.925,
+    0.15,
+    0.4
+  ],
+  "fov_degrees": 36,
+  "frames": 16,
+  "FXAA": true,
+  "TAA": false,
+  "SSR": false,
+  "exposure_settings": {
+    "minus2": -2,
+    "zero": 0,
+    "plus2": 2,
+    "auto": "manual base EV 0 + GPU target EV"
+  },
+  "gpu_target_ev": -0.11435944586992264,
+  "cpu_reference_ev": -0.11435970787571836,
+  "histogram_total": 2073600.0,
+  "retained_samples": 1658880.0,
+  "gpu_histogram_layout": [
+    256,
+    64
+  ],
+  "histogram_log2_range": [
+    -12,
+    8
+  ],
+  "verification": "GPU target agrees with a CPU resolve of the actual histogram within 1e-4 EV. No temporal-adaptation or performance test.",
+  "engine_lib_sha256": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448",
+  "credit": "PBR Material Test. by ft-lab; CC0 per glTF asset.extras"
+}

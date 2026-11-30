@@ -1,0 +1,41 @@
+[
+  {
+    "file": "03a-alpha-blending.png",
+    "source": "pbr-alpha-gradient.png",
+    "source_sha256": "8aacc9be7de3ce6f7474dce62e478250090e88ea2c56966cc469eeada34dcc2d",
+    "crop": [
+      380,
+      360,
+      550,
+      445
+    ],
+    "scale": 4,
+    "resize": "nearest-neighbor"
+  },
+  {
+    "file": "03b-vertex-colors.png",
+    "source": "assimp-test-pbr-material.png",
+    "source_sha256": "7a746af6809ab5187bdde743426d47beef664914e7a10a847cfec6d41e8a6842",
+    "crop": [
+      765,
+      375,
+      945,
+      490
+    ],
+    "scale": 4,
+    "resize": "nearest-neighbor"
+  },
+  {
+    "file": "03c-texture-transforms.png",
+    "source": "pbr-texture-transform.png",
+    "source_sha256": "89a1f3237e92d2e17ff5c98458d299f0a43432f2a41dc9d9aaa3ad26791adae3",
+    "crop": [
+      490,
+      485,
+      800,
+      605
+    ],
+    "scale": 2,
+    "resize": "nearest-neighbor"
+  }
+]

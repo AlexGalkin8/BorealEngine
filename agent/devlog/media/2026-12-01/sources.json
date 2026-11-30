@@ -1,0 +1,204 @@
+{
+  "source_root": "C:\\Projects\\BorealEngine\\engine\\build\\checks",
+  "capture_revision": "not established",
+  "sources": {
+    "csm-village.png": {
+      "sha256": "edfdf2cfccd5155f9b11fdca51654a603203dcde3a6ba3da486cc031c89b7a1b",
+      "bytes": 1714794
+    },
+    "pbr-alpha-gradient.png": {
+      "sha256": "8aacc9be7de3ce6f7474dce62e478250090e88ea2c56966cc469eeada34dcc2d",
+      "bytes": 394433
+    },
+    "pbr-emissive.png": {
+      "sha256": "c6aa2c11ff59711d7fc99fd48aa831d6bf60238d593953331185d4d28d5643b7",
+      "bytes": 464062
+    },
+    "pbr-unlit.png": {
+      "sha256": "74c3cf26d5a27154e009de0f2c3fc84e49ebc9a4a23cee6deb980131eeb92892",
+      "bytes": 392114
+    },
+    "pbr-texture-transform.png": {
+      "sha256": "89a1f3237e92d2e17ff5c98458d299f0a43432f2a41dc9d9aaa3ad26791adae3",
+      "bytes": 518502
+    },
+    "pcss-test_pbr_material-pcf.rgba": {
+      "sha256": "4aa993638fbf8f8b42bbb4fe4c99d7755236103017babd41feab1b6c1f347388",
+      "bytes": 3686400
+    },
+    "pcss-test_pbr_material-pcss.rgba": {
+      "sha256": "f3541a2a1c630ed88626307534c49d4f9be45d2a1655fe784a3eec091b4636ba",
+      "bytes": 3686400
+    },
+    "csm-village-single.png": {
+      "sha256": "c2b7ee77367f47416a03844fef4d1fc1ff23a866d2f690c0047ceb0d6aea7424",
+      "bytes": 1711507
+    },
+    "raster-ssao-before-filter.rgba": {
+      "sha256": "4fe42c84a9366ae9b101befaa4d75c936686faeeb0bf189271dcd380573a47a4",
+      "bytes": 3686400
+    },
+    "raster-ssao-after-filter.rgba": {
+      "sha256": "20e8d8c597e6660d89b54cd36bfd02571266d9516073e0f1b7efa6e73fffad34",
+      "bytes": 3686400
+    },
+    "assimp-test-pbr-material.png": {
+      "sha256": "7a746af6809ab5187bdde743426d47beef664914e7a10a847cfec6d41e8a6842",
+      "bytes": 519500
+    },
+    "village-taa-before/00.rgba": {
+      "sha256": "250bc442c103332c565b71cf4f73a62fe57a204dd06fb2ee9d09f8eeca88091f",
+      "bytes": 3686400
+    },
+    "village-taa-after/00.rgba": {
+      "sha256": "250bc442c103332c565b71cf4f73a62fe57a204dd06fb2ee9d09f8eeca88091f",
+      "bytes": 3686400
+    },
+    "village-taa-before/01.rgba": {
+      "sha256": "b2ec56b33a01c40a5de7557bf1f3dafbb0fbc32b25909e36debb9c7766b48cb1",
+      "bytes": 3686400
+    },
+    "village-taa-after/01.rgba": {
+      "sha256": "b2ec56b33a01c40a5de7557bf1f3dafbb0fbc32b25909e36debb9c7766b48cb1",
+      "bytes": 3686400
+    },
+    "village-taa-before/02.rgba": {
+      "sha256": "a05542a4be7fc2950dc5ad12b232aa9aff161c186f0d4f913c0607860054dee2",
+      "bytes": 3686400
+    },
+    "village-taa-after/02.rgba": {
+      "sha256": "a05542a4be7fc2950dc5ad12b232aa9aff161c186f0d4f913c0607860054dee2",
+      "bytes": 3686400
+    },
+    "village-taa-before/03.rgba": {
+      "sha256": "081e7f7659be39344f7d1761adf2e15c610045cdb0f463bcd433b36070b55f6d",
+      "bytes": 3686400
+    },
+    "village-taa-after/03.rgba": {
+      "sha256": "6d611f2689aac83bfd259cabb10811c235f486da971bfa2a568e7cada6753547",
+      "bytes": 3686400
+    },
+    "village-taa-before/04.rgba": {
+      "sha256": "adce5fd80c5d90a7ee40e77a68c5aae62614ae569e14a076a4e886ac3bb0fc56",
+      "bytes": 3686400
+    },
+    "village-taa-after/04.rgba": {
+      "sha256": "e0d2853e6871d93b5213aeca663ea0ca795bf497b522652aa00a6b8c0598afc2",
+      "bytes": 3686400
+    },
+    "village-taa-before/05.rgba": {
+      "sha256": "63a887285f1ccb122f65d6cced83747142257b4cffbeb98fe9d6064ba63bac43",
+      "bytes": 3686400
+    },
+    "village-taa-after/05.rgba": {
+      "sha256": "28233ccb29c43dc99c7e4aaa6bf925107f815bcc6cd85c52213b9e0b66a1e2e9",
+      "bytes": 3686400
+    },
+    "village-taa-before/06.rgba": {
+      "sha256": "0f9a9cc8904b96153c1045d62710892ea8f2be89ee2649e0d7710eddbf68d6b8",
+      "bytes": 3686400
+    },
+    "village-taa-after/06.rgba": {
+      "sha256": "f4e1c2589dba7830a7668958faaf4a550c83b31830b38f9113f83cf2f7e2edbc",
+      "bytes": 3686400
+    },
+    "village-taa-before/07.rgba": {
+      "sha256": "1c622adce805b9c83e80daf10500fae4029ea8a2c1fd1110b665a278fe63aadf",
+      "bytes": 3686400
+    },
+    "village-taa-after/07.rgba": {
+      "sha256": "a77894c7249926bc1b1a85379d317676904c62606ff3fd27921dbc88455fd462",
+      "bytes": 3686400
+    },
+    "village-taa-before/08.rgba": {
+      "sha256": "ce62a75b6de36ebfbbcbe9d0aa687557f8466bf63d160ed417f33e52b0f00b42",
+      "bytes": 3686400
+    },
+    "village-taa-after/08.rgba": {
+      "sha256": "085a3f1456664a0e1ab602665f29e59d71b54e87920486b5d22942f6ed36eb49",
+      "bytes": 3686400
+    },
+    "village-taa-before/09.rgba": {
+      "sha256": "1bc5d8d82caf403c9a5e6660a92b34ec82b59028646d96651bf61081ff2c5d47",
+      "bytes": 3686400
+    },
+    "village-taa-after/09.rgba": {
+      "sha256": "c7b3ae75520b1adcbd4b93151b80ca6af570e2ed1f31ae1cf256940326a9bf6f",
+      "bytes": 3686400
+    }
+  },
+  "outputs": [
+    {
+      "file": "01-overview.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "03-materials.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "04-pcf-pcss.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "04b-cascaded-shadows.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "05-ssao-filter.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "02-taa-pipeline.png",
+      "kind": "implementation diagram",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "06-exposure-pipeline.png",
+      "kind": "implementation diagram",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "07-assimp-import.png",
+      "kind": "capture figure",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    },
+    {
+      "file": "08-tooling-overview.png",
+      "kind": "implementation diagram",
+      "dimensions": [
+        1600,
+        1000
+      ]
+    }
+  ]
+}

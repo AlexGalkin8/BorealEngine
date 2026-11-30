@@ -1,0 +1,12 @@
+{
+  "native_resolution": [
+    1920,
+    1080
+  ],
+  "frames": 40,
+  "readback_sha256": "8e177ecc6e3a497c363903e06ed3897e72559e5aaed410baa9a2411d60997ca7",
+  "engine_library_sha256": "d74be9304ecc450aab3f6e4a7a4e759366340da21b2bd1a453b3eb096fcf58ff",
+  "capture_notes": "Actual ImGuiBackend and DebugMenu draw code. Capture-only DebugMenu copy forces timing trees open; window layout and font scale set in harness. Timings measured live, include startup and synchronization, not a benchmark. Frame delta supplied to ImGui is fixed; recorded frame time is harness wall time. Production code and scene files unchanged. Material test artwork ft-lab CC0.",
+  "pix_notes": "Figure composed from saved real pix-runtime-validation-events.csv; not a UI screenshot or current runtime snapshot. Original capture revision not established. Selected child commands shown, repeated calls omitted.",
+  "pix_csv_sha256": "894d399a959c2be231e155ed40833aaaeacd9970ec068d2c6ab6c2daf8f61253"
+}

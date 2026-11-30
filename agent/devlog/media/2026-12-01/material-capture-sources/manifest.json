@@ -1,0 +1,76 @@
+{
+  "captures": [
+    {
+      "mode": "alpha",
+      "file": "03d-alpha-fresh.png",
+      "render_size": [
+        1920,
+        1080
+      ],
+      "export_size": [
+        1920,
+        1200
+      ],
+      "rgba_sha256": "c1e6a0dfb4a7299c64667aee40fc14437a9a1068f49b6350a6149aeb119ca244",
+      "resampling": "none; caption appended below native render"
+    },
+    {
+      "mode": "vertex",
+      "file": "03e-vertex-colors-fresh.png",
+      "render_size": [
+        1920,
+        1080
+      ],
+      "export_size": [
+        1920,
+        1200
+      ],
+      "rgba_sha256": "928fd20a719aa734193003a9625c849fd891abecad70d144fafcfb94d61f94a3",
+      "resampling": "none; caption appended below native render"
+    },
+    {
+      "mode": "unlit",
+      "file": "03f-lit-unlit-fresh.png",
+      "render_size": [
+        1920,
+        1080
+      ],
+      "export_size": [
+        1920,
+        1200
+      ],
+      "rgba_sha256": "90876363a97ddd5d3d2c8f3677537f7702f41ad9543fce2abc825050d6196371",
+      "resampling": "none; caption appended below native render"
+    },
+    {
+      "mode": "emissive",
+      "file": "03g-emissive-fresh.png",
+      "render_size": [
+        1920,
+        1080
+      ],
+      "export_size": [
+        1920,
+        1200
+      ],
+      "rgba_sha256": "1c3f293b2eb13bfa259a74336b849697797bcc42e885d1e3b9d39039095c58e9",
+      "resampling": "none; caption appended below native render"
+    }
+  ],
+  "scene": "test_pbr_material",
+  "importer": "Assimp",
+  "frames_per_capture": 16,
+  "FXAA": true,
+  "TAA": false,
+  "SSR": false,
+  "exposure_ev": 1.0,
+  "scene_isolation": "Per-shot mesh slots filtered in memory to the target materials and ground. No scene files modified.",
+  "capture_setup": "Each final shot used a fresh process; existing Debug engine library and current shaders.",
+  "engine_lib_sha256": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448",
+  "asset_credit": {
+    "title": "PBR Material Test.",
+    "author": "ft-lab",
+    "license": "CC0 (Public domain)",
+    "evidence": "asset.extras in the imported glTF JSON chunk"
+  }
+}

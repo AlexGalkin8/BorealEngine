@@ -1,0 +1,54 @@
+{
+  "captures": [
+    {
+      "mode": "off",
+      "rgba_sha256": "4ec1b8e1892e6e790ca52e57bf9468dc21d3ebd129e38fa309afe1629a3ae985"
+    },
+    {
+      "mode": "on",
+      "rgba_sha256": "dddf91db6c27fa4fb835ac235a7af51f9d8d9b9664d5b1646b77b7052bdb6f12"
+    },
+    {
+      "mode": "raw",
+      "rgba_sha256": "9fcd2cfb13fcc838c46b368b2d5ef1372635d924495b96628888c8667c31dc84"
+    },
+    {
+      "mode": "filtered",
+      "rgba_sha256": "500a3316db65dc6e2c7beb4f44f6bcf1caf57aee09c12c90dc06827aa157bc78"
+    }
+  ],
+  "native_size": [
+    1920,
+    1080
+  ],
+  "scene": "test_pbr_material",
+  "isolated_materials": [
+    "ground",
+    "mat_torus"
+  ],
+  "eye": [
+    -0.2,
+    0.5,
+    -2.5
+  ],
+  "target": [
+    -0.2,
+    0.075,
+    -1.875
+  ],
+  "fov_degrees": 38,
+  "frames": 16,
+  "AO": "Compute",
+  "radius": 0.22,
+  "power": 1,
+  "exposure_ev": 1,
+  "auto_exposure": false,
+  "TAA": false,
+  "directional_shadows": false,
+  "SSR": false,
+  "FXAA": "on for both final-color frames; off for both AO debug frames",
+  "directional_light_enabled": false,
+  "comparison": "raw/filtered differ only in AO filtering. off/on differ only in AO enable.",
+  "engine_lib_sha256": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448",
+  "credit": "PBR Material Test. by ft-lab; CC0 per glTF asset.extras"
+}

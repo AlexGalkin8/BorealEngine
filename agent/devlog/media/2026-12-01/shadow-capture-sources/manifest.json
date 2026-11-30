@@ -1,0 +1,44 @@
+{
+  "captures": [
+    {
+      "mode": "pcf",
+      "rgba_sha256": "012fc5cf16e60bb274b4e770aba73937e4d1bda6901f64c3d472776b5e7fc5a2"
+    },
+    {
+      "mode": "pcss",
+      "rgba_sha256": "9fe075819f896abd7ff4f1a54d888e860dd59ef833ec4a23bbc1e78dfcbab46b"
+    },
+    {
+      "mode": "cascades",
+      "rgba_sha256": "67287c433da7e7a65548d539bc62e8b000e9300cabc545361b46faca1b3724ce"
+    }
+  ],
+  "scene": "directional_shadows",
+  "native_size": [
+    1920,
+    1080
+  ],
+  "frames": 16,
+  "FXAA": true,
+  "TAA": false,
+  "SSAO": false,
+  "SSR": false,
+  "auto_exposure": false,
+  "eye": [
+    2.7,
+    2.8,
+    -4.2
+  ],
+  "target": [
+    0,
+    0.25,
+    0
+  ],
+  "light_angular_radius_degrees": 5,
+  "shadow_width": 5,
+  "shadow_depth_bias": 0.005,
+  "shadow_normal_bias": 0.005,
+  "filter_comparison": "Only PCF/PCSS mode differs between the two color captures; cascade distance is zero in both.",
+  "atlas_capture": "Separate depth debug view with cascade distance 20, not a PCF/PCSS comparison.",
+  "engine_lib_sha256": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448"
+}

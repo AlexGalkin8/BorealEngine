@@ -1,0 +1,27 @@
+{
+  "media-aa-off.rgba": "622e320ac17dbd3c5f1934cd89ca445b18f32991c5d65257236ba49fda49ff32",
+  "media-aa-on.rgba": "d558ba64f85141b65ef10268c96db12a993f9bc57cdd92df685a33835efbff3f",
+  "engine.lib": "23a7be215f25b37430464bf2bbc5ffd876149901c2d0a33ac40b0ba8d71e2448",
+  "settings": {
+    "scene": "motion_vectors",
+    "width": 1280,
+    "height": 720,
+    "camera_eye": [
+      2.4,
+      1.7,
+      -4.0
+    ],
+    "camera_target": [
+      0,
+      0.6,
+      -0.8
+    ],
+    "frames_per_mode": 40,
+    "fxaa": false,
+    "auto_exposure": false,
+    "ssao": false,
+    "directional_shadows": false,
+    "ssr": false,
+    "difference": "TAA enable only; TAA projection jitter follows its enable state"
+  }
+}
