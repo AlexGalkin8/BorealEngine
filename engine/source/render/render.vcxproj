@@ -121,6 +121,7 @@
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
     <ClInclude Include="source\passes\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
+    <ClInclude Include="source\gpuframecapturebackends.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
@@ -175,6 +176,8 @@
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="source\gpuframecapturer.cpp" />
+    <ClCompile Include="source\pixcapturer.cpp" />
     <ClCompile Include="source\renderdoccapturer.cpp">
       <AdditionalIncludeDirectories>..\..\third_party\renderdoc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>

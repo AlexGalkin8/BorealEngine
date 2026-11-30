@@ -10,6 +10,7 @@ enum class ECaptureTool
 {
 	kNone,
 	kRenderDoc,
+	kPix,
 };
 
 
@@ -42,7 +43,7 @@ public:
 	void endFrameCapture();
 
 private:
-	virtual void startCapture() = 0;
+	virtual bool startCapture() = 0;
 	virtual void finishCapture() = 0;
 
 	enum class EFrameCaptureState

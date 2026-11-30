@@ -8,7 +8,7 @@
   scene selection. See [Controls](../README.md#controls) for input bindings.
 - [Tools](tools.md) is the entry point for the
   [command-line reference](command-line.md) and
-  [RenderDoc capture guide](gpu-capture-tools.md).
+  [GPU capture guide](gpu-capture-tools.md).
 
 ## Develop the engine
 

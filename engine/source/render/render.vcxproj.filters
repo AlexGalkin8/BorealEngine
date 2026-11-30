@@ -48,6 +48,9 @@
     <ClInclude Include="..\..\include\engine\render\interface\texture.h">
       <Filter>include\interface</Filter>
     </ClInclude>
+    <ClInclude Include="source\gpuframecapturebackends.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\environmentlighting.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -286,6 +289,12 @@
     </ClCompile>
     <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp">
       <Filter>third_party\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="source\gpuframecapturer.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\pixcapturer.cpp">
+      <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\renderdoccapturer.cpp">
       <Filter>source</Filter>

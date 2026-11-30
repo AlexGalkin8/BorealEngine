@@ -103,9 +103,9 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 	std::wstring tool_name;
 	const ECommandLineOptionResult tool_option = command_line.consumeOption(L"--tool", tool_name);
 	if (tool_option != ECommandLineOptionResult::kAbsent &&
-		(tool_option != ECommandLineOptionResult::kFound || tool_name != L"renderdoc"))
+		(tool_option != ECommandLineOptionResult::kFound || (tool_name != L"renderdoc" && tool_name != L"pix")))
 	{
-		LOG_ERROR("Startup", "--tool expects one supported capture tool: renderdoc.");
+		LOG_ERROR("Startup", "--tool expects one supported capture tool: renderdoc or pix.");
 		return false;
 	}
 
@@ -114,8 +114,17 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 		return true;
 	}
 
-	options.frame_capture.tool = render::ECaptureTool::kRenderDoc;
-	return parseCaptureToolOptions(arguments_, options.frame_capture);
+	options.frame_capture.tool = tool_name == L"pix" ? render::ECaptureTool::kPix : render::ECaptureTool::kRenderDoc;
+	if (!parseCaptureToolOptions(arguments_, options.frame_capture))
+	{
+		return false;
+	}
+	if (options.frame_capture.tool == render::ECaptureTool::kPix && options.frame_capture.open_mode == render::ECaptureToolOpenMode::kLive)
+	{
+		LOG_ERROR("Startup", "PIX supports open-capture-tool capture. Attach to a running sample from the PIX UI.");
+		return false;
+	}
+	return true;
 }
 
 

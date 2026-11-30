@@ -1,6 +1,5 @@
-#include "interface/gpuframecapturer.h"
+#include "gpuframecapturebackends.hpp"
 
-#include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 
 #include <filesystem>
@@ -35,9 +34,10 @@ public:
 		: api_(api), open_mode_(open_mode) {}
 
 private:
-	void startCapture() override
+	bool startCapture() override
 	{
 		api_.StartFrameCapture(nullptr, nullptr);
+		return true;
 	}
 
 	void finishCapture() override
@@ -94,12 +94,8 @@ std::filesystem::path getDefaultRenderDocPath()
 }  // namespace
 
 
-std::unique_ptr<IGpuFrameCapturer> IGpuFrameCapturer::create(const FrameCaptureSettings& settings)
+std::unique_ptr<IGpuFrameCapturer> createRenderDocCapturer(const FrameCaptureSettings& settings)
 {
-	if (settings.tool != ECaptureTool::kRenderDoc)
-	{
-		return nullptr;
-	}
 
 	// Keep installed hooks and their module alive until process exit.
 	HMODULE module = GetModuleHandleW(L"renderdoc.dll");
@@ -137,33 +133,6 @@ std::unique_ptr<IGpuFrameCapturer> IGpuFrameCapturer::create(const FrameCaptureS
 		openRenderDocUi(renderdoc_api, true, nullptr);
 	}
 	return std::make_unique<RenderDocCapturer>(renderdoc_api, settings.open_mode);
-}
-
-
-void IGpuFrameCapturer::requestFrameCapture()
-{
-	ASSERT_MSG_RETURN_VOID(frame_capture_state_ != EFrameCaptureState::kCapturing, "A GPU frame capture is already active");
-	frame_capture_state_ = EFrameCaptureState::kRequested;
-}
-
-
-void IGpuFrameCapturer::beginFrameCapture()
-{
-	if (frame_capture_state_ == EFrameCaptureState::kRequested)
-	{
-		frame_capture_state_ = EFrameCaptureState::kCapturing;
-		startCapture();
-	}
-}
-
-
-void IGpuFrameCapturer::endFrameCapture()
-{
-	if (frame_capture_state_ == EFrameCaptureState::kCapturing)
-	{
-		finishCapture();
-		frame_capture_state_ = EFrameCaptureState::kIdle;
-	}
 }
 
 }  // namespace render
