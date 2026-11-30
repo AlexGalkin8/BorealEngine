@@ -332,8 +332,8 @@ void DeferredRenderer::initPipelineStates()
 	depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
 	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
-	depth_prepass_pipeline_state_ = &pipeline_state_manager_.createPipelineState(depth_desc);
-	masked_depth_prepass_pipeline_state_ = &createMaskedDepthPipeline(pipeline_state_manager_, depth_desc);
+	depth_prepass_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, depth_desc);
+	masked_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc);
 
 	GraphicsPipelineDesc gbuffer_desc = depth_desc;
 	gbuffer_desc.shader_state.shader_name = "gbuffer";
@@ -357,10 +357,10 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferEmissiveFormat);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	gbuffer_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
+	gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = true;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLess;
-	gbuffer_depth_write_pipeline_state_ = &pipeline_state_manager_.createPipelineState(gbuffer_desc);
+	gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
 }
 
 
@@ -372,7 +372,7 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
 	command_list.setFullscreenViewport(depth_texture);
-	drawStaticMeshDepth(command_list, draws, view_projection, *depth_prepass_pipeline_state_, *masked_depth_prepass_pipeline_state_);
+	drawStaticMeshDepth(command_list, draws, view_projection, depth_prepass_pipelines_, masked_depth_prepass_pipelines_);
 
 	render_device_.submitCommandList(command_list);
 }
@@ -404,10 +404,9 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	}
 	if (passes.gbuffer)
 	{
-		IPipelineState& pipeline_state = passes.depth_prepass ? *gbuffer_pipeline_state_ : *gbuffer_depth_write_pipeline_state_;
-		command_list.setPipelineState(pipeline_state);
+		const StaticMeshPipelines& pipelines = passes.depth_prepass ? gbuffer_pipelines_ : gbuffer_depth_write_pipelines_;
 		command_list.setFullscreenViewport(depth_texture);
-		drawStaticMeshGBuffer(command_list, draws, view_projection);
+		drawStaticMeshGBuffer(command_list, draws, view_projection, pipelines);
 	}
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);

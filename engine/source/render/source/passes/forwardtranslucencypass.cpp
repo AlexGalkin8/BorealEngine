@@ -56,11 +56,8 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLessEqual;
-	desc.rasterizer_state.cull_mode = ECullMode::kBack;
-	IPipelineState& single_sided_pipeline = pipeline_state_manager.createPipelineState(desc);
-	desc.rasterizer_state.cull_mode = ECullMode::kNone;
-	IPipelineState& double_sided_pipeline = pipeline_state_manager.createPipelineState(desc);
-	return std::unique_ptr<ForwardTranslucencyPass>(new ForwardTranslucencyPass(render_device, single_sided_pipeline, double_sided_pipeline));
+	const StaticMeshPipelines pipelines = createStaticMeshPipelines(pipeline_state_manager, desc);
+	return std::unique_ptr<ForwardTranslucencyPass>(new ForwardTranslucencyPass(render_device, pipelines));
 }
 
 
@@ -105,7 +102,7 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 	for (const SortedDraw& sorted : sorted_draws)
 	{
 		const StaticMeshDraw& draw = *sorted.draw;
-		IPipelineState& pipeline = draw.mesh.double_sided ? double_sided_pipeline_ : single_sided_pipeline_;
+		IPipelineState& pipeline = pipelines_.getPipeline(draw);
 		if (current_pipeline != &pipeline)
 		{
 			commands.setPipelineState(pipeline);
@@ -120,10 +117,9 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 
 
 ForwardTranslucencyPass::ForwardTranslucencyPass(
-	IRenderDevice& render_device, IPipelineState& single_sided_pipeline, IPipelineState& double_sided_pipeline)
+	IRenderDevice& render_device, const StaticMeshPipelines& pipelines)
 	: render_device_(render_device)
-	, single_sided_pipeline_(single_sided_pipeline)
-	, double_sided_pipeline_(double_sided_pipeline)
+	, pipelines_(pipelines)
 {}
 
 }  // namespace render

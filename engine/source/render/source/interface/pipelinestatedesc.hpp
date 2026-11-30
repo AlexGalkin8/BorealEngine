@@ -256,6 +256,7 @@ struct RasterizerState
 	EFillMode fill_mode = EFillMode::kSolid;
 	ECullMode cull_mode = ECullMode::kNone;
 	bool depth_clip_enable = true;
+	bool front_counter_clockwise = false;
 };
 
 

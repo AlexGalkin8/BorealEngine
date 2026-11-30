@@ -41,13 +41,14 @@ private:
 	void recordResolve(ICommandList& commands, const scene::Camera& camera, const math::Matrix4x4& light_view_projection,
 		const ITexture& depth, const ITexture& world_normal, float depth_bias) const;
 
-	DirectionalShadowPass(IRenderDevice& render_device, IPipelineState& depth_pipeline, IPipelineState& masked_depth_pipeline,
+	DirectionalShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
+		const StaticMeshPipelines& masked_depth_pipelines,
 		IPipelineState& resolve_pipeline, ITexture& shadow_map);
 
 private:
 	IRenderDevice& render_device_;
-	IPipelineState& depth_pipeline_;
-	IPipelineState& masked_depth_pipeline_;
+	StaticMeshPipelines depth_pipelines_;
+	StaticMeshPipelines masked_depth_pipelines_;
 	IPipelineState& resolve_pipeline_;
 	ITexture& shadow_map_;
 	ITexture* output_ = nullptr;

@@ -26,12 +26,11 @@ public:
 		const ITexture& diffuse_irradiance, bool has_diffuse_irradiance, ITexture& opaque_depth, ITexture& scene_color_hdr) const;
 
 private:
-	ForwardTranslucencyPass(IRenderDevice& render_device, IPipelineState& single_sided_pipeline, IPipelineState& double_sided_pipeline);
+	ForwardTranslucencyPass(IRenderDevice& render_device, const StaticMeshPipelines& pipelines);
 
 private:
 	IRenderDevice& render_device_;
-	IPipelineState& single_sided_pipeline_;
-	IPipelineState& double_sided_pipeline_;
+	StaticMeshPipelines pipelines_;
 };
 
 }  // namespace render

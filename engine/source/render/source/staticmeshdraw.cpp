@@ -39,6 +39,12 @@ void drawGeometry(ICommandList& commands, const RenderMesh& mesh)
 }  // namespace
 
 
+IPipelineState& StaticMeshPipelines::getPipeline(const StaticMeshDraw& draw) const
+{
+	return *variants[(draw.mirrored ? 2 : 0) + (draw.mesh.double_sided ? 1 : 0)];
+}
+
+
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
 	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms)
 {
@@ -68,6 +74,11 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				const bool translucent = mesh->alpha_mode == asset::EAlphaMode::kBlend;
 				StaticMeshDrawList& draw_list = translucent ? draws.translucent : draws.opaque;
 				StaticMeshDraw& draw = draw_list.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
+				const math::Matrix4x4& world = draw.world;
+				const math::Vector3 axis_x{ world.at(0, 0), world.at(1, 0), world.at(2, 0) };
+				const math::Vector3 axis_y{ world.at(0, 1), world.at(1, 1), world.at(2, 1) };
+				const math::Vector3 axis_z{ world.at(0, 2), world.at(1, 2), world.at(2, 2) };
+				draw.mirrored = axis_x.dot(axis_y.cross(axis_z)) < 0.0f;
 				if (!translucent && has_history)
 				{
 					draw.motion.previous_world_view_projection = previous_actor_world_view_projection * slot.local_transform;
@@ -85,7 +96,22 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 }
 
 
-IPipelineState& createMaskedDepthPipeline(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc)
+StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc)
+{
+	GraphicsPipelineDesc desc = base_desc;
+	StaticMeshPipelines pipelines;
+	// A reflected object transform reverses the rasterized winding.
+	for (size_t index = 0; index < pipelines.variants.size(); ++index)
+	{
+		desc.rasterizer_state.cull_mode = (index & 1) != 0 ? ECullMode::kNone : ECullMode::kBack;
+		desc.rasterizer_state.front_counter_clockwise = (index & 2) != 0;
+		pipelines.variants[index] = &pipeline_state_manager.createPipelineState(desc);
+	}
+	return pipelines;
+}
+
+
+StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc)
 {
 	GraphicsPipelineDesc desc = opaque_desc;
 	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
@@ -94,18 +120,18 @@ IPipelineState& createMaskedDepthPipeline(IPipelineStateManager& pipeline_state_
 	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA32_Float);
 	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
-	return pipeline_state_manager.createPipelineState(desc);
+	return createStaticMeshPipelines(pipeline_state_manager, desc);
 }
 
 
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	IPipelineState& opaque_pipeline, IPipelineState& masked_pipeline)
+	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines)
 {
 	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
 	{
 		const bool masked = draw.mesh.material.alpha_cutoff >= 0.0f;
-		IPipelineState& pipeline = masked ? masked_pipeline : opaque_pipeline;
+		IPipelineState& pipeline = (masked ? masked_pipelines : opaque_pipelines).getPipeline(draw);
 		if (current_pipeline != &pipeline)
 		{
 			commands.setPipelineState(pipeline);
@@ -122,10 +148,18 @@ void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws
 }
 
 
-void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
+void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines)
 {
+	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
 	{
+		IPipelineState& pipeline = pipelines.getPipeline(draw);
+		if (current_pipeline != &pipeline)
+		{
+			commands.setPipelineState(pipeline);
+			current_pipeline = &pipeline;
+		}
 		bindTransform(commands, draw, view_projection);
 		commands.setGraphicsRoot32BitConstants(3, sizeof(MotionTransformConstants) / sizeof(uint32_t), &draw.motion);
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),

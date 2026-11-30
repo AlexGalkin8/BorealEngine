@@ -63,10 +63,10 @@ private:
 	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
-	IPipelineState* depth_prepass_pipeline_state_ = nullptr;
-	IPipelineState* masked_depth_prepass_pipeline_state_ = nullptr;
-	IPipelineState* gbuffer_pipeline_state_ = nullptr;
-	IPipelineState* gbuffer_depth_write_pipeline_state_ = nullptr;
+	StaticMeshPipelines depth_prepass_pipelines_;
+	StaticMeshPipelines masked_depth_prepass_pipelines_;
+	StaticMeshPipelines gbuffer_pipelines_;
+	StaticMeshPipelines gbuffer_depth_write_pipelines_;
 
 	ITexture* depth_texture_ = nullptr;
 	ITexture* gbuffer_base_color_ = nullptr;

@@ -43,8 +43,8 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	shadow_depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	shadow_depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
 	shadow_depth_desc.output_merger_state.depth_stencil.format = desc.format;
-	IPipelineState& depth_pipeline = pipeline_state_manager.createPipelineState(shadow_depth_desc);
-	IPipelineState& masked_depth_pipeline = createMaskedDepthPipeline(pipeline_state_manager, shadow_depth_desc);
+	const StaticMeshPipelines depth_pipelines = createStaticMeshPipelines(pipeline_state_manager, shadow_depth_desc);
+	const StaticMeshPipelines masked_depth_pipelines = createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc);
 
 	GraphicsPipelineDesc shadow_resolve_desc = {};
 	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
@@ -56,7 +56,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	IPipelineState& resolve_pipeline = pipeline_state_manager.createPipelineState(shadow_resolve_desc);
 
 	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
-		render_device, depth_pipeline, masked_depth_pipeline, resolve_pipeline, *shadow_map));
+		render_device, depth_pipelines, masked_depth_pipelines, resolve_pipeline, *shadow_map));
 }
 
 
@@ -88,7 +88,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 	{
 		const math::Matrix4x4 view_projection = buildLightViewProjection(light);
 		commands.setFullscreenViewport(shadow_map);
-		drawStaticMeshDepth(commands, draws, view_projection, depth_pipeline_, masked_depth_pipeline_);
+		drawStaticMeshDepth(commands, draws, view_projection, depth_pipelines_, masked_depth_pipelines_);
 		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 
 		ITexture& visibility = getOutput();
@@ -133,11 +133,11 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const scene::C
 }
 
 
-DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, IPipelineState& depth_pipeline,
-	IPipelineState& masked_depth_pipeline, IPipelineState& resolve_pipeline, ITexture& shadow_map)
+DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
+	const StaticMeshPipelines& masked_depth_pipelines, IPipelineState& resolve_pipeline, ITexture& shadow_map)
 	: render_device_(render_device)
-	, depth_pipeline_(depth_pipeline)
-	, masked_depth_pipeline_(masked_depth_pipeline)
+	, depth_pipelines_(depth_pipelines)
+	, masked_depth_pipelines_(masked_depth_pipelines)
 	, resolve_pipeline_(resolve_pipeline)
 	, shadow_map_(shadow_map)
 {}

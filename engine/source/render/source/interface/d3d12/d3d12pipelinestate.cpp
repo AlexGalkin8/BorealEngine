@@ -243,7 +243,7 @@ static constexpr D3D12_RASTERIZER_DESC translateRasterizerStateToD3D12Rasterizer
 	rasterizer_desc.FillMode = translateFillModeToD3D12FillMode(rasterizer_state.fill_mode);
 	rasterizer_desc.CullMode = translateCullModeToD3D12CullMode(rasterizer_state.cull_mode);
 	rasterizer_desc.DepthClipEnable = rasterizer_state.depth_clip_enable ? TRUE : FALSE;
-	rasterizer_desc.FrontCounterClockwise = FALSE;  // Assuming clockwise is front
+	rasterizer_desc.FrontCounterClockwise = rasterizer_state.front_counter_clockwise;
 	rasterizer_desc.DepthBias = 0;
 	rasterizer_desc.DepthBiasClamp = 0.0f;
 	rasterizer_desc.SlopeScaledDepthBias = 0.0f;

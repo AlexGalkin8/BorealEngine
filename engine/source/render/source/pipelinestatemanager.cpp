@@ -147,7 +147,8 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 
 	// Rasterizer
 	oss << static_cast<uint32_t>(desc.rasterizer_state.fill_mode) << ':' << static_cast<uint32_t>(desc.rasterizer_state.cull_mode)
-		<< ':' << (desc.rasterizer_state.depth_clip_enable ? '1' : '0') << '|';
+		<< ':' << (desc.rasterizer_state.depth_clip_enable ? '1' : '0')
+		<< ':' << (desc.rasterizer_state.front_counter_clockwise ? '1' : '0') << '|';
 
 	// Output merger / render targets
 	oss << desc.output_merger_state.render_target_count << '|';

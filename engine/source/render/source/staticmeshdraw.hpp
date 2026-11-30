@@ -2,6 +2,7 @@
 
 #include <engine/math/matrix.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -39,6 +40,7 @@ struct StaticMeshDraw
 	const RenderMesh& mesh;
 	math::Matrix4x4 world;
 	MotionTransformConstants motion;
+	bool mirrored = false;
 };
 
 using StaticMeshDrawList = std::vector<StaticMeshDraw>;
@@ -49,14 +51,23 @@ struct StaticMeshDrawLists
 	StaticMeshDrawList translucent;
 };
 
+struct StaticMeshPipelines
+{
+	IPipelineState& getPipeline(const StaticMeshDraw& draw) const;
+
+	std::array<IPipelineState*, 4> variants{};
+};
+
 using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, math::Matrix4x4, std::owner_less<>>;
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
 	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms);
-IPipelineState& createMaskedDepthPipeline(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc);
+StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc);
+StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc);
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	IPipelineState& opaque_pipeline, IPipelineState& masked_pipeline);
-void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines);
+void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines);
 
 void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
 	const ITexture& diffuse_irradiance);
