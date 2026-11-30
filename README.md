@@ -1,32 +1,47 @@
-# ❄️ BorealEngine
+# BorealEngine
 
-**BorealEngine** is a personal game engine project focused on real-time rendering. It is at an early stage of development, with a Windows/DirectX 12 backend, glTF model loading, JSON scene descriptions, and an FPS camera.
+A personal C++20 game engine focused on real-time rendering with DirectX 12.
+Built to explore rendering techniques, GPU resource management, and the tools used to inspect a frame.
 
-<p align="center">
-  <img src="docs/images/rabbit.png" width="800" alt="Wireframe rendering of a rabbit model in BorealEngine">
-</p>
-<p align="center"><em>A saved BorealEngine screenshot showing a rabbit model in wireframe. The default sample scene may differ.</em></p>
+[Build](#build) · [Run the sample](#run-the-sample) · [Documentation](docs/README.md) · [GPU capture](docs/gpu-capture-tools.md) · [Development updates](https://x.com/alexandgalkin)
 
-> **Status: under active development.** APIs and asset formats may change. The screenshot records an earlier result; it does not establish the runtime state of the current revision.
+![PBR material test rendered in BorealEngine](docs/images/pbr-materials.png)
 
-## Current scope
+*PBR material test rendered in BorealEngine. Artwork: ft-lab, CC0. [Capture details and credits](docs/images/README.md).*
 
-- Windows and DirectX 12.
-- Static model import through tinygltf.
-- JSON scene descriptions with model placement and camera settings.
-- FPS camera movement and mouse look.
+## Rendering
 
-These describe the current source structure, not a claim that all glTF features or rendering scenarios are supported. Current baseline verification is tracked in [the rendering baseline task](agent/tasks/001-render-baseline.md).
+| Area | Implemented features |
+|---|---|
+| Pipeline | Depth prepass, G-buffer, deferred PBR lighting, and forward translucency |
+| Materials | Metallic-roughness materials, normal and occlusion maps, emissive, vertex colors, alpha blending, double-sided and unlit shading, texture transforms, and mip chains |
+| Shadows | Directional shadow maps, three cascades with blended transitions, PCF and PCSS filtering |
+| Anti-aliasing | FXAA and TAA; raster and compute TAA implementations, motion vectors, jitter, and history reprojection |
+| Ambient occlusion | Raster and compute SSAO with depth/normal-aware filtering |
+| Exposure | GPU log-luminance histogram metering and manual EV control |
+| Assets | Assimp import paths for glTF/GLB, OBJ, and FBX; optional TinyGLTF backend for glTF/GLB |
+| Debugging | Dear ImGui pass controls, ordered CPU/GPU timing trees, debug views, PIX and RenderDoc frame capture, and named GPU events |
 
-## Direction
+### A closer look
 
-The selected baseline is:
+![Alpha blending and material close-up](docs/images/alpha-blending.png)
 
-**Depth prepass → G-buffer → deferred lighting → postprocessing**
+*Fresh close-up of alpha-blended materials; native render with a caption appended.*
 
-A minimal Dear ImGui editor is also planned for level creation and object placement. These are development goals, not completed features. The proposed stages and acceptance criteria are in [the roadmap](agent/Roadmap.md).
+![PCF and PCSS directional shadow comparison](docs/images/shadow-filtering.png)
 
-Vulkan and additional platforms remain open directions; they are not committed milestones. See [the project brief](agent/ProjectBrief.md) for goals and open questions.
+*Matched PCF/PCSS captures with native-resolution detail crops. The 5-degree light source setting is used to make the filtering difference visible.*
+
+## Project status
+
+Under active development. APIs and asset formats may change. The screenshots are recorded development results, not a compatibility suite or performance benchmark.
+
+- Model import is currently demonstrated with static assets; format-specific material coverage varies.
+- Auto exposure applies the target EV immediately; gradual eye adaptation is pending.
+- TAA and SSAO still need broader camera-motion and scene coverage.
+- Windows/DirectX 12 is the implemented backend. A scene editor and additional platforms are future directions.
+
+See the [roadmap](agent/Roadmap.md) and [project brief](agent/ProjectBrief.md) for planned work.
 
 ## Documentation
 
@@ -38,7 +53,7 @@ See the [documentation index](docs/README.md) for sample guides, developer refer
 
 - Windows 10/11, x64, with a DirectX 12-capable GPU and driver.
 - Visual Studio 2026 with **Desktop development with C++** and the **MSVC v145** toolset.
-- Windows SDK with DirectX 12 headers and libraries, including `dxcapi.h`.
+- Windows SDK with DirectX 12 headers and libraries, including `dxcapi.h`; Shader Model 6.6 support is required by the current shaders.
 - Git with submodule support.
 
 The current Visual Studio projects specify C++20 and provide Debug and Release configurations for x64.
