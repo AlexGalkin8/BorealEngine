@@ -15,6 +15,7 @@ cbuffer MaterialCB : register(b1)
     uint gMaterialTextureType;
     float gAlphaCutoff;
     uint gMaterialFlags;
+    float gOcclusionStrength;
 }
 
 // Match the material flags in rendermeshcache.hpp.
@@ -34,6 +35,11 @@ float4 sampleBaseColor(float2 uv)
     }
 
     return gBaseColorTexture.Sample(gLinearWrapSampler, uv);
+}
+
+float sampleMaterialOcclusion(Texture2D<float4> occlusion_texture, float2 uv)
+{
+    return gOcclusionStrength > 0.0 ? lerp(1.0, occlusion_texture.Sample(gLinearWrapSampler, uv).r, gOcclusionStrength) : 1.0;
 }
 
 void clipMaterialAlpha(float texture_alpha, float vertex_alpha)

@@ -229,6 +229,7 @@ struct TextureTransform
 	math::Vector2 scale{ 1.0f, 1.0f };
 	float sin_rotation = 0.0f;
 	float cos_rotation = 1.0f;
+	bool enabled = false;
 };
 
 
@@ -264,7 +265,33 @@ static TextureTransform readTextureTransform(const tg3_value& extension, int32_t
 	}
 	const float rotation = readTextureTransformNumber(findObjectValue(extension, "rotation"), 0.0f);
 	return { readTextureTransformVector(extension, "offset", {}), readTextureTransformVector(extension, "scale", { 1.0f, 1.0f }),
-		std::sin(rotation), std::cos(rotation) };
+		std::sin(rotation), std::cos(rotation), true };
+}
+
+
+static const tg3_accessor* findTextureTexcoord(const tinygltf3::Model& model, const tg3_primitive& primitive, int32_t texcoord_index,
+	const tg3_extras_ext& extensions, TextureTransform& transform)
+{
+	if (const tg3_value* extension = findExtension(extensions, "KHR_texture_transform"))
+	{
+		transform = readTextureTransform(*extension, texcoord_index);
+	}
+	const std::string attribute_name = "TEXCOORD_" + std::to_string(texcoord_index);
+	return findAttributeAccessor(model, primitive, attribute_name.c_str());
+}
+
+
+static void readTransformedTexcoord(const VertexAttributeData& attribute, uint64_t vertex_index, const TextureTransform& transform,
+	float (&texcoord)[2])
+{
+	readTexcoord(attribute, vertex_index, texcoord);
+	if (transform.enabled)
+	{
+		const float u = texcoord[0] * transform.scale.x;
+		const float v = texcoord[1] * transform.scale.y;
+		texcoord[0] = transform.offset.x + transform.cos_rotation * u - transform.sin_rotation * v;
+		texcoord[1] = transform.offset.y + transform.sin_rotation * u + transform.cos_rotation * v;
+	}
 }
 
 
@@ -279,7 +306,9 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
 
     const tg3_accessor* texcoord_accessor = findAttributeAccessor(model, primitive, "TEXCOORD_0");
     TextureTransform base_color_transform;
-    bool transform_base_color = false;
+    TextureTransform normal_transform;
+    TextureTransform occlusion_transform;
+    const tg3_accessor* occlusion_texcoord_accessor = nullptr;
     const tg3_accessor* normal_texcoord_accessor = nullptr;
     const tg3_accessor* metallic_roughness_texcoord_accessor = nullptr;
     const tg3_accessor* emissive_texcoord_accessor = nullptr;
@@ -289,15 +318,13 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         const tg3_texture_info& base_color_texture = material.pbr_metallic_roughness.base_color_texture;
         if (base_color_texture.index >= 0)
         {
-            int32_t texcoord_index = base_color_texture.tex_coord;
-            const tg3_value* extension = findExtension(base_color_texture.ext, "KHR_texture_transform");
-            if (extension)
-            {
-                base_color_transform = readTextureTransform(*extension, texcoord_index);
-                transform_base_color = true;
-            }
-            const std::string attribute_name = "TEXCOORD_" + std::to_string(texcoord_index);
-            texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
+            texcoord_accessor = findTextureTexcoord(model, primitive, base_color_texture.tex_coord, base_color_texture.ext, base_color_transform);
+        }
+        const tg3_occlusion_texture_info& occlusion_texture = material.occlusion_texture;
+        if (occlusion_texture.index >= 0)
+        {
+            occlusion_texcoord_accessor = findTextureTexcoord(
+                model, primitive, occlusion_texture.tex_coord, occlusion_texture.ext, occlusion_transform);
         }
 
         if (material.emissive_texture.index >= 0)
@@ -309,8 +336,7 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         const tg3_normal_texture_info& normal_texture = material.normal_texture;
         if (normal_texture.index >= 0)
         {
-            const std::string attribute_name = "TEXCOORD_" + std::to_string(normal_texture.tex_coord);
-            normal_texcoord_accessor = findAttributeAccessor(model, primitive, attribute_name.c_str());
+            normal_texcoord_accessor = findTextureTexcoord(model, primitive, normal_texture.tex_coord, normal_texture.ext, normal_transform);
         }
 
         const tg3_texture_info& metallic_roughness_texture = material.pbr_metallic_roughness.metallic_roughness_texture;
@@ -340,6 +366,8 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
     const VertexAttributeData metallic_roughness_texcoord = resolveVertexAttribute(
         model, metallic_roughness_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
     const VertexAttributeData emissive_texcoord = resolveVertexAttribute(model, emissive_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
+    const VertexAttributeData occlusion_texcoord = resolveVertexAttribute(
+        model, occlusion_texcoord_accessor, TG3_TYPE_VEC2, position_accessor->count);
     const VertexAttributeData normal = resolveVertexAttribute(
         model, findAttributeAccessor(model, primitive, "NORMAL"), TG3_TYPE_VEC3, position_accessor->count);
     const VertexAttributeData tangent = resolveVertexAttribute(
@@ -366,16 +394,9 @@ static LoadedMeshData loadPrimitiveFromModel(const tinygltf3::Model& model, cons
         dst_vertex.position[1] = src_position[1];
         dst_vertex.position[2] = -src_position[2];
 
-        readTexcoord(texcoord, i, dst_vertex.texcoord);
-        if (transform_base_color)
-        {
-            // Apply scale, rotation, and offset before any pass samples the base color or its alpha.
-            const float u = dst_vertex.texcoord[0] * base_color_transform.scale.x;
-            const float v = dst_vertex.texcoord[1] * base_color_transform.scale.y;
-            dst_vertex.texcoord[0] = base_color_transform.offset.x + base_color_transform.cos_rotation * u - base_color_transform.sin_rotation * v;
-            dst_vertex.texcoord[1] = base_color_transform.offset.y + base_color_transform.sin_rotation * u + base_color_transform.cos_rotation * v;
-        }
-        readTexcoord(normal_texcoord, i, dst_vertex.normal_texcoord);
+        readTransformedTexcoord(texcoord, i, base_color_transform, dst_vertex.texcoord);
+        readTransformedTexcoord(normal_texcoord, i, normal_transform, dst_vertex.normal_texcoord);
+        readTransformedTexcoord(occlusion_texcoord, i, occlusion_transform, dst_vertex.occlusion_texcoord);
         readTexcoord(metallic_roughness_texcoord, i, dst_vertex.metallic_roughness_texcoord);
         readTexcoord(emissive_texcoord, i, dst_vertex.emissive_texcoord);
         if (normal.data && normal.component_type == TG3_COMPONENT_TYPE_FLOAT)
@@ -599,6 +620,8 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		material_data.name = material.name.data ? material.name.data : "";
 		material_data.base_color_texture_index = material.pbr_metallic_roughness.base_color_texture.index;
 		material_data.emissive_texture_index = material.emissive_texture.index;
+		material_data.occlusion_texture_index = material.occlusion_texture.index;
+		material_data.occlusion_strength = static_cast<float>(material.occlusion_texture.strength);
 		for (uint32_t channel = 0; channel < 3; ++channel)
 		{
 			material_data.emissive_factor[channel] = static_cast<float>(material.emissive_factor[channel]);

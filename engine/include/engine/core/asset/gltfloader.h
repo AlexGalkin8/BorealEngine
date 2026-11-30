@@ -21,6 +21,7 @@ struct LoadedMeshData
 		float normal_texcoord[2];
 		float metallic_roughness_texcoord[2];
 		float emissive_texcoord[2];
+		float occlusion_texcoord[2];
 	};
 
 	std::vector<Vertex> vertices;
@@ -54,10 +55,12 @@ struct LoadedMaterialData
 	int32_t base_color_texture_index = -1;
 	bool clamp_base_color_u = false;
 	int32_t emissive_texture_index = -1;
+	int32_t occlusion_texture_index = -1;
 	int32_t normal_texture_index = -1;
 	int32_t metallic_roughness_texture_index = -1;
 	int32_t specular_glossiness_texture_index = -1;
 	float normal_scale = 1.0f;
+	float occlusion_strength = 1.0f;
 	float roughness_factor = 1.0f;
 	float metallic_factor = 1.0f;
 	EAlphaMode alpha_mode = EAlphaMode::kOpaque;

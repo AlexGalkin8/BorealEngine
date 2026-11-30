@@ -178,6 +178,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	gpu_data.normal_texture = &default_white_texture_;
 	gpu_data.material_texture = &default_white_texture_;
 	gpu_data.emissive_texture = &default_white_texture_;
+	gpu_data.occlusion_texture = &default_white_texture_;
 
 	const std::vector<asset::LoadedMaterialData>& materials = file.materials;
 	const std::vector<MaterialTextures>& textures = file.textures;
@@ -207,6 +208,14 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 			if (texture)
 			{
 				gpu_data.emissive_texture = texture;
+			}
+		}
+		if (material.occlusion_texture_index >= 0 && static_cast<size_t>(material.occlusion_texture_index) < textures.size())
+		{
+			if (ITexture* texture = textures[material.occlusion_texture_index].linear)
+			{
+				gpu_data.occlusion_texture = texture;
+				gpu_data.material.occlusion_strength = material.occlusion_strength;
 			}
 		}
 		if (material.normal_texture_index >= 0 && static_cast<size_t>(material.normal_texture_index) < textures.size())
@@ -291,7 +300,8 @@ RenderMeshCache::FileEntry RenderMeshCache::loadFile(const std::string& path)
 			}
 		}
 		const int32_t linear_texture_indices[] = {
-			material.normal_texture_index, material.metallic_roughness_texture_index, material.specular_glossiness_texture_index
+			material.normal_texture_index, material.metallic_roughness_texture_index,
+			material.specular_glossiness_texture_index, material.occlusion_texture_index
 		};
 		for (const int32_t index : linear_texture_indices)
 		{

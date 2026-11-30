@@ -80,12 +80,12 @@ float4 shadeDeferred(float4 position, uint lighting_model)
     {
         return 0.0;
     }
-    const float4 emissive_and_unlit = gEmissive.Load(pixel_position);
-    if (emissive_and_unlit.a != 0.0)
+    const float4 emissive_and_occlusion = gEmissive.Load(pixel_position);
+    if (emissive_and_occlusion.a < 0.0)
     {
         return albedo;
     }
-    const float3 emissive = emissive_and_unlit.rgb;
+    const float3 emissive = emissive_and_occlusion.rgb;
     if (normal_length_squared <= 0.0)
     {
         return float4(emissive, albedo.a);
@@ -127,6 +127,9 @@ float4 shadeDeferred(float4 position, uint lighting_model)
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
         lighting += calculateSpecularIBL(filtered_radiance, integrated_brdf, albedo.rgb, material.g);
     }
+
+    // Material occlusion applies to indirect lighting only.
+    lighting *= emissive_and_occlusion.a;
 
     if (gHasDirectionalLight != 0)
     {

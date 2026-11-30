@@ -42,9 +42,10 @@ struct MaterialConstants
 	EMaterialTextureType material_texture_type = EMaterialTextureType::kNone;
 	float alpha_cutoff = -1.0f;
 	uint32_t flags = 0;
+	float occlusion_strength = 0.0f;
 };
 
-static_assert(sizeof(MaterialConstants) == 13 * sizeof(uint32_t));
+static_assert(sizeof(MaterialConstants) == 14 * sizeof(uint32_t));
 
 struct RenderMesh
 {
@@ -54,6 +55,7 @@ struct RenderMesh
 	ITexture* normal_texture = nullptr;
 	ITexture* material_texture = nullptr;
 	ITexture* emissive_texture = nullptr;
+	ITexture* occlusion_texture = nullptr;
 	MaterialConstants material;
 	math::Vector3 bounds_center{};
 	asset::EAlphaMode alpha_mode = asset::EAlphaMode::kOpaque;

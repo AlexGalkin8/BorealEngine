@@ -164,7 +164,8 @@ void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& dra
 		commands.setGraphicsRoot32BitConstants(3, sizeof(MotionTransformConstants) / sizeof(uint32_t), &draw.motion);
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
 			DescriptorResource::textureSRV(draw.mesh.normal_texture),
-			DescriptorResource::textureSRV(draw.mesh.material_texture), DescriptorResource::textureSRV(draw.mesh.emissive_texture) });
+			DescriptorResource::textureSRV(draw.mesh.material_texture), DescriptorResource::textureSRV(draw.mesh.emissive_texture),
+			DescriptorResource::textureSRV(draw.mesh.occlusion_texture) });
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		drawGeometry(commands, draw.mesh);
 	}
@@ -175,7 +176,8 @@ void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, c
 {
 	bindTransform(commands, draw, view_projection);
 	commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
-		DescriptorResource::textureSRV(draw.mesh.emissive_texture), DescriptorResource::textureSRV(&diffuse_irradiance) });
+		DescriptorResource::textureSRV(draw.mesh.emissive_texture), DescriptorResource::textureSRV(&diffuse_irradiance),
+		DescriptorResource::textureSRV(draw.mesh.occlusion_texture) });
 	commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 	drawGeometry(commands, draw.mesh);
 }

@@ -7,6 +7,7 @@
 Texture2D<float4> gNormalTexture : register(t1);
 Texture2D<float4> gMaterialTexture : register(t2);
 Texture2D<float4> gEmissiveTexture : register(t3);
+Texture2D<float4> gOcclusionTexture : register(t4);
 
 cbuffer MotionHistory : register(b2)
 {
@@ -28,6 +29,7 @@ struct VS_INPUT
     float2 normal_texcoord : TEXCOORD1;
     float2 metallic_roughness_texcoord : TEXCOORD2;
     float2 emissive_texcoord : TEXCOORD3;
+    float2 occlusion_texcoord : TEXCOORD4;
 };
 
 struct VS_OUTPUT
@@ -42,6 +44,7 @@ struct VS_OUTPUT
     float4 current_clip_position : TEXCOORD6;
     float4 previous_clip_position : TEXCOORD7;
     float2 emissive_texcoord : TEXCOORD8;
+    float2 occlusion_texcoord : TEXCOORD9;
     float4 color : COLOR0;
 };
 
@@ -69,6 +72,7 @@ VS_OUTPUT vertexShader(VS_INPUT input)
     output.normal_texcoord = input.normal_texcoord;
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
     output.emissive_texcoord = input.emissive_texcoord;
+    output.occlusion_texcoord = input.occlusion_texcoord;
     const float3 world_x = mul(gWorld, float4(1.0, 0.0, 0.0, 0.0)).xyz;
     const float3 world_y = mul(gWorld, float4(0.0, 1.0, 0.0, 0.0)).xyz;
     const float3 world_z = mul(gWorld, float4(0.0, 0.0, 1.0, 0.0)).xyz;
@@ -204,7 +208,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     {
         emissive = gEmissiveTexture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * gEmissiveFactor;
     }
-    // Store the shading model in the spare emissive channel.
-    output.emissive = float4(emissive, unlit ? 1.0 : 0.0);
+    // Negative alpha identifies unlit materials. Lit materials store occlusion in [0, 1].
+    output.emissive = float4(emissive, unlit ? -1.0 : sampleMaterialOcclusion(gOcclusionTexture, input.occlusion_texcoord));
     return output;
 }

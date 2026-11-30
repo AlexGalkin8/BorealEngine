@@ -5,6 +5,7 @@
 
 Texture2D<float4> gEmissiveTexture : register(t1);
 Texture2D<float4> gDiffuseIrradiance : register(t2);
+Texture2D<float4> gOcclusionTexture : register(t3);
 
 cbuffer ForwardLighting : register(b2)
 {
@@ -20,16 +21,18 @@ struct VertexOutput
     float3 world_normal : TEXCOORD1;
     float3 world_position : TEXCOORD2;
     float2 emissive_texcoord : TEXCOORD3;
+    float2 occlusion_texcoord : TEXCOORD4;
     float4 color : COLOR0;
 };
 
 VertexOutput vertexShader(float3 position : POSITION, float2 texcoord : TEXCOORD0, float4 color : COLOR0,
-    float3 normal : NORMAL0, float2 emissive_texcoord : TEXCOORD3)
+    float3 normal : NORMAL0, float2 emissive_texcoord : TEXCOORD3, float2 occlusion_texcoord : TEXCOORD4)
 {
     VertexOutput output;
     output.position = transformMeshPositionToClipSpace(position);
     output.texcoord = texcoord;
     output.emissive_texcoord = emissive_texcoord;
+    output.occlusion_texcoord = occlusion_texcoord;
     output.color = color;
     output.world_position = mul(gWorld, float4(position, 1.0)).xyz;
     const float3 axis_x = mul((float3x3)gWorld, float3(1.0, 0.0, 0.0));
@@ -56,7 +59,8 @@ float4 pixelShader(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Ta
     float3 lighting = gLightGain * calculateDiffuseLighting(base_color.rgb, saturate(dot(normal, gDirectionToLight)));
     if (gHasDiffuseIrradiance != 0)
     {
-        lighting += base_color.rgb * sampleEquirectangular(gDiffuseIrradiance, normal);
+        const float occlusion = sampleMaterialOcclusion(gOcclusionTexture, input.occlusion_texcoord);
+        lighting += occlusion * base_color.rgb * sampleEquirectangular(gDiffuseIrradiance, normal);
     }
     if (any(gEmissiveFactor > 0.0))
     {
