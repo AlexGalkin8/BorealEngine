@@ -24,4 +24,11 @@
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
     </ClCompile>
   </ItemDefinitionGroup>
+  <!-- Avoid reusing LTCG intermediates when linking Release PDBs. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' And '$(ConfigurationType)' == 'Application'">
+    <Link>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <LinkTimeCodeGenerationObjectFile></LinkTimeCodeGenerationObjectFile>
+    </Link>
+  </ItemDefinitionGroup>
 </Project>
