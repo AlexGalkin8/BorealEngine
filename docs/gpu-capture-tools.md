@@ -1,7 +1,7 @@
 # GPU capture tools
 
-BorealSample1 selects RenderDoc or PIX on Windows with `--tool <name>`. Run the
-examples from `samples/BorealSample1` or add the
+BorealShowcase selects RenderDoc or PIX on Windows with `--tool <name>`. Run the
+examples from `samples/borealshowcase` or add the
 flags to the sample project's **Debugging > Command Arguments** in Visual Studio.
 See [Run the sample](../README.md#run-the-sample) for the working directory and
 runtime dependencies.
@@ -26,10 +26,10 @@ capture API is unavailable, the sample logs a warning and starts normally.
 Press **F1** in the sample, then select **Tools > Capture frame**. The sample logs the saved `.rdc` path.
 
 ```powershell
-.\build\bin\x64\Debug\BorealSample1.exe --tool renderdoc
-.\build\bin\x64\Debug\BorealSample1.exe --tool renderdoc open-capture-tool live
-.\build\bin\x64\Debug\BorealSample1.exe --tool renderdoc open-capture-tool capture
-.\build\bin\x64\Debug\BorealSample1.exe --tool renderdoc tool-path 'C:\Tools\RenderDoc\renderdoc.dll'
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc open-capture-tool live
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc open-capture-tool capture
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc tool-path 'C:\Tools\RenderDoc\renderdoc.dll'
 ```
 
 ## PIX on Windows
@@ -51,7 +51,7 @@ for named GPU events. The sample build copies the runtime DLL from the restored
 NuGet package. PIX installation is required for GPU capture.
 
 ```powershell
-.\build\bin\x64\Debug\BorealSample1.exe --tool pix
-.\build\bin\x64\Debug\BorealSample1.exe --tool pix open-capture-tool capture
-.\build\bin\x64\Debug\BorealSample1.exe --tool pix tool-path 'C:\Tools\PIX\WinPixGpuCapturer.dll'
+.\build\bin\x64\Debug\BorealShowcase.exe --tool pix
+.\build\bin\x64\Debug\BorealShowcase.exe --tool pix open-capture-tool capture
+.\build\bin\x64\Debug\BorealShowcase.exe --tool pix tool-path 'C:\Tools\PIX\WinPixGpuCapturer.dll'
 ```

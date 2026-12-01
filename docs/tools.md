@@ -1,6 +1,6 @@
 # Tools
 
-Run BorealSample1 with arguments from PowerShell or set **Debugging > Command
+Run BorealShowcase with arguments from PowerShell or set **Debugging > Command
 Arguments** in its Visual Studio project properties. See [Run the sample](../README.md#run-the-sample)
 for the working directory and runtime dependencies.
 

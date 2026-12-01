@@ -1,4 +1,4 @@
-# BorealSample1 third-party notices
+# BorealShowcase third-party notices
 
 - **PBR Material Test.** by ft-lab, CC0. Source: https://sketchfab.com/3d-models/gltf-test-pbr-material-2fe88c82edf24a9f8b608c11a0eb6920
 - **Assimp** is included when enabled at build time. See `licenses/assimp.txt`.

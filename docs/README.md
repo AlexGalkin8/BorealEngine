@@ -4,7 +4,7 @@
 
 - [Build BorealEngine](../README.md#build) covers prerequisites, submodules,
   and the Visual Studio solution.
-- [Run BorealSample1](../README.md#run-the-sample) covers launch setup and
+- [Run BorealShowcase](../README.md#run-the-sample-in-debug-or-release) covers launch setup and
   scene selection. See [Controls](../README.md#controls) for input bindings.
 - [Tools](tools.md) is the entry point for the
   [command-line reference](command-line.md) and

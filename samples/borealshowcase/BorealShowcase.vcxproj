@@ -18,7 +18,7 @@
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{cc02ac99-ab90-4f95-979b-661b4b18be1a}</ProjectGuid>
-    <RootNamespace>BorealSample1</RootNamespace>
+    <RootNamespace>BorealShowcase</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -49,16 +49,19 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' != 'Deploy'">
     <BorealPixEventLibrary>$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib</BorealPixEventLibrary>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutDir>$(ProjectDir)\build\bin\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(ProjectDir)\build\obj\$(Platform)\$(Configuration)\</IntDir>
+    <IntDir>$(ProjectDir)\build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'">
     <OutDir>$(ProjectDir)\build\bin\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(ProjectDir)\build\obj\$(Platform)\$(Configuration)\</IntDir>
+    <IntDir>$(ProjectDir)\build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -68,13 +71,13 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(SolutionDir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\engine\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
 
-      <AdditionalLibraryDirectories>$(SolutionDir)build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\..\engine\build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(BorealPixEventLibrary);%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>d3d12.dll</DelayLoadDLLs>
     </Link>
@@ -92,12 +95,12 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(SolutionDir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\engine\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(SolutionDir)build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\..\engine\build\lib\engine\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(BorealPixEventLibrary);%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>d3d12.dll</DelayLoadDLLs>
     </Link>
@@ -112,6 +115,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include=".gitignore" />
+    <None Include="BorealShowcase.borealproject" />
     <None Include="data\input.json" />
     <None Include="data\scenes\pbr_materials_test\pbr_materials_test.json" />
     <None Include="data\scenes\pudge_lighting\pudge_lighting.json" />
@@ -121,19 +125,7 @@
   <Import Project="..\..\engine\buildconfiguration.props" />
   <Import Project="..\..\engine\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Target Name="CopyDxcRuntime" AfterTargets="Build" Condition="'$(Platform)' == 'x64'">
-    <ItemGroup>
-      <DxcRuntime Include="$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxcompiler.dll" />
-      <DxcRuntime Include="$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" />
-    </ItemGroup>
-    <Copy SourceFiles="@(DxcRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
-  <Target Name="CopyWinPixEventRuntime" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
-    <Copy SourceFiles="$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
-  <Target Name="CopyAssimpRuntime" AfterTargets="Build" Condition="'$(BorealUseAssimp)' == 'true'">
-    <Copy SourceFiles="$(BorealAssimpRoot)\bin\assimp.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
+  <Import Project="..\..\engine\applicationruntime.targets" />
   <Target Name="StageDeploySample" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime"
           Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
     <PropertyGroup>

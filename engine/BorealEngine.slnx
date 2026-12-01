@@ -32,11 +32,6 @@
       <BuildDependency Project="third_party/tinygltf/tinygltf.vcxproj" />
     </Project>
   </Folder>
-  <Folder Name="/samples/">
-    <Project Path="../samples/BorealSample1/BorealSample1.vcxproj" Id="cc02ac99-ab90-4f95-979b-661b4b18be1a">
-      <BuildDependency Project="source/engine/engine.vcxproj" />
-    </Project>
-  </Folder>
   <Folder Name="/shaders/">
     <File Path="shaders/base.hlsl" />
     <File Path="shaders/depth_prepass.hlsl" />

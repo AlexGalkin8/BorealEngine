@@ -12,8 +12,8 @@ A tool's parameters end at the next startup command or at the end of the
 argument list. Quote paths that contain spaces. A standalone `--` ends startup
 command parsing.
 
-Run from `samples/BorealSample1`.
+Run from `samples/borealshowcase`.
 
 ```powershell
-.\build\bin\x64\Debug\BorealSample1.exe --tool renderdoc --settings 'data/settings.json'
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc --settings 'data/settings.json'
 ```
