@@ -229,9 +229,9 @@ bool drawTransformRow(const char* label, float (&values)[3], const char* format)
 } // namespace
 
 
-EditorWorkspace::EditorWorkspace(const std::filesystem::path& settings_path, const std::filesystem::path& project_directory)
+EditorWorkspace::EditorWorkspace(const std::filesystem::path& settings_path, const std::filesystem::path& project)
 	: settings_path_(settings_path)
-	, level_packager_(project_directory)
+	, level_packager_(project)
 {
 }
 
@@ -388,7 +388,7 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 	Frame frame = {};
 	drawMenuBar(playing, levels, scene, frame);
 	drawLevelDialogs(levels, scene, frame);
-	drawPackageDialogs(scene);
+	drawPackageDialogs(levels, scene);
 
 	const float workspace_width = ImGui::GetContentRegionAvail().x;
 	const float min_sidebar_width = std::min(220.0f * dpi_scale_, workspace_width * 0.35f);
@@ -777,6 +777,7 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 		ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal));
 	bool save_requested = !playing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
 	bool package_level_requested = false;
+	bool package_project_requested = false;
 	bool open_new_level_dialog = false;
 	bool open_delete_level_dialog = false;
 	std::string level_to_open;
@@ -817,8 +818,9 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 		if (!can_package && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 		{
 			ImGui::SetTooltip("%s", level_packager_.isAvailable() ? "Select a level with a valid name." :
-				"Level packaging is available in Boreal Showcase.");
+				"This project does not have Deploy packaging configured.");
 		}
+		package_project_requested = ImGui::MenuItem("Package Project...", nullptr, false, level_packager_.isAvailable() && !levels.names.empty());
 		if (ImGui::BeginMenu("Delete Level", !levels.names.empty()))
 		{
 			for (const std::string& name : levels.names)
@@ -899,9 +901,26 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 		}
 		else
 		{
-			package_level_name_ = active_scene_name_;
-			level_packager_.start(package_level_name_);
+			startPackaging(active_scene_name_);
+		}
+	}
+	if (package_project_requested)
+	{
+		if (level_packager_.isRunning())
+		{
 			package_status_visible_ = true;
+		}
+		else
+		{
+			package_levels_.clear();
+			package_startup_level_.clear();
+			const std::string_view initial_level = isLevelNameValid(levels.active) ? levels.active : levels.startup;
+			if (isLevelNameValid(initial_level))
+			{
+				package_levels_.emplace_back(initial_level);
+				package_startup_level_ = initial_level;
+			}
+			ImGui::OpenPopup("Package Project");
 		}
 	}
 	if (open_new_level_dialog)
@@ -1031,7 +1050,7 @@ void EditorWorkspace::drawLevelDialogs(const Levels& levels, const scene::Scene&
 }
 
 
-void EditorWorkspace::drawPackageDialogs(const scene::Scene& scene)
+void EditorWorkspace::drawPackageDialogs(const Levels& levels, const scene::Scene& scene)
 {
 	if (ImGui::BeginPopupModal("Save and Package Level", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
@@ -1044,11 +1063,74 @@ void EditorWorkspace::drawPackageDialogs(const scene::Scene& scene)
 		ImGui::SameLine();
 		if (ImGui::Button("Save and Package") && saveActiveLevel(scene))
 		{
-			package_level_name_ = active_scene_name_;
-			level_packager_.start(package_level_name_);
-			package_status_visible_ = true;
+			startPackaging(active_scene_name_);
 			ImGui::CloseCurrentPopup();
 		}
+		ImGui::EndPopup();
+	}
+
+	if (ImGui::BeginPopupModal("Package Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::SeparatorText("Levels");
+		const float list_width = 270.0f * dpi_scale_;
+		const float list_height = 8.0f * ImGui::GetFrameHeightWithSpacing();
+		ImGui::BeginChild("Package Levels", ImVec2(list_width, list_height), ImGuiChildFlags_Borders);
+		for (const std::string& level : levels.names)
+		{
+			const bool valid = isLevelNameValid(level);
+			bool selected = std::find(package_levels_.begin(), package_levels_.end(), level) != package_levels_.end();
+			ImGui::BeginDisabled(!valid);
+			if (ImGui::Checkbox(level.c_str(), &selected))
+			{
+				if (selected)
+				{
+					package_levels_.push_back(level);
+					if (package_startup_level_.empty())
+					{
+						package_startup_level_ = level;
+					}
+				}
+				else
+				{
+					std::erase(package_levels_, level);
+					if (package_startup_level_ == level)
+					{
+						package_startup_level_ = package_levels_.empty() ? std::string{} : package_levels_.front();
+					}
+				}
+			}
+			ImGui::EndDisabled();
+		}
+		ImGui::EndChild();
+
+		ImGui::BeginDisabled(package_levels_.empty());
+		if (ImGui::BeginCombo("Startup Level", package_startup_level_.c_str()))
+		{
+			for (const std::string& level : package_levels_)
+			{
+				if (ImGui::Selectable(level.c_str(), level == package_startup_level_))
+				{
+					package_startup_level_ = level;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::EndDisabled();
+
+		const bool save_required = hasUnsavedChanges() &&
+			std::find(package_levels_.begin(), package_levels_.end(), levels.active) != package_levels_.end();
+		if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		ImGui::BeginDisabled(package_levels_.empty());
+		if (ImGui::Button(save_required ? "Save and Package" : "Package") && (!save_required || saveActiveLevel(scene)))
+		{
+			startPackaging(package_startup_level_, package_levels_);
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndDisabled();
 		ImGui::EndPopup();
 	}
 
@@ -1059,7 +1141,7 @@ void EditorWorkspace::drawPackageDialogs(const scene::Scene& scene)
 
 	if (ImGui::Begin("Deploy Package", &package_status_visible_, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
 	{
-		ImGui::Text("Level: %s", package_level_name_.c_str());
+		ImGui::Text(packaging_project_ ? "Startup level: %s" : "Level: %s", package_level_name_.c_str());
 		ImGui::TextUnformatted(level_packager_.getStatus().c_str());
 		if (level_packager_.hasPackage())
 		{
@@ -1086,6 +1168,15 @@ void EditorWorkspace::drawPackageDialogs(const scene::Scene& scene)
 		}
 	}
 	ImGui::End();
+}
+
+
+void EditorWorkspace::startPackaging(const std::string& startup_level, std::span<const std::string> levels)
+{
+	package_level_name_ = startup_level;
+	packaging_project_ = !levels.empty();
+	level_packager_.start(startup_level, levels);
+	package_status_visible_ = true;
 }
 
 

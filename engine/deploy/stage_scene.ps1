@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProjectRoot,
     [Parameter(Mandatory = $true)][string]$OutputRoot,
-    [Parameter(Mandatory = $true)][string]$SceneName
+    [string]$SceneName,
+    [string]$SceneList
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,40 +81,12 @@ function Write-PackageJson([string]$Path, $Document) {
     [IO.File]::WriteAllText($Path, $json + [Environment]::NewLine)
 }
 
-try {
-    if ($SceneName -notmatch '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*\z' -or $SceneName.EndsWith(' ')) {
-        throw "Invalid Deploy scene name: '$SceneName'"
-    }
-
-    $project_dir = [IO.Path]::GetFullPath($ProjectRoot)
-    $output_data = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'data'
-    $settings_path = Join-Path $project_dir 'data/settings.json'
-    Require-File $settings_path 'settings file'
-    $settings = Read-JsonFile $settings_path
-    $engine_settings = [ordered]@{}
-    foreach ($entry in $settings.engine) {
-        foreach ($property in $entry.PSObject.Properties) {
-            $engine_settings[$property.Name] = $property.Value
-        }
-    }
-    $source_data = Join-Path $project_dir $engine_settings.data_root_path
+function Get-LevelForPackage([string]$SceneName) {
     $scene_folder = "scenes/$SceneName"
     $scene_path = Join-Path $source_data "$scene_folder/$SceneName.json"
     Require-File $scene_path 'level file'
     $scene = Read-JsonFile $scene_path
-
-    $files = @{}
     $model_names = @{}
-    $input_name = $engine_settings.input_config_name
-    if (-not $input_name) {
-        $input_name = 'input'
-    }
-    if ($input_name -ne [IO.Path]::GetFileName($input_name)) {
-        throw "Invalid input configuration name: '$input_name'"
-    }
-    $input_path = Join-Path $source_data "$input_name.json"
-    Require-File $input_path 'input configuration'
-    $files["$input_name.json"] = $input_path
 
     $source_models = Join-Path $source_data 'scenes'
     if ($scene.scene_path) {
@@ -131,6 +104,7 @@ try {
             $scene.PSObject.Properties.Remove($property)
         }
     }
+
     foreach ($model in $models) {
         if ($model.path) {
             $model_path = [string]$model.path
@@ -150,25 +124,125 @@ try {
     if ($scene.environment) {
         $environment = Join-Path $source_data $scene.environment
         Require-File $environment 'environment'
-        $scene.environment = "environments/$([IO.Path]::GetFileName($environment))"
+        $scene.environment = "$scene_folder/environment/$([IO.Path]::GetFileName($environment))"
         $files[$scene.environment] = $environment
     }
+    return $scene
+}
 
+function Write-PackageData([string]$Destination) {
     foreach ($file in $files.GetEnumerator()) {
-        $destination = Join-Path $output_data $file.Key
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
-        if (-not [string]::Equals($file.Value, [IO.Path]::GetFullPath($destination), [StringComparison]::OrdinalIgnoreCase)) {
-            Copy-Item -LiteralPath $file.Value -Destination $destination -Force
+        $destination_file = Join-Path $Destination $file.Key
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination_file)) | Out-Null
+        if (-not [string]::Equals($file.Value, [IO.Path]::GetFullPath($destination_file), [StringComparison]::OrdinalIgnoreCase)) {
+            Copy-Item -LiteralPath $file.Value -Destination $destination_file -Force
         }
     }
+
+    foreach ($name in $scenes.Keys) {
+        Write-PackageJson (Join-Path $Destination "scenes/$name/$name.json") $scenes[$name]
+    }
+    Write-PackageJson (Join-Path $Destination 'settings.json') $settings
+}
+
+function Replace-PackageData {
+    $source_root = [IO.Path]::GetFullPath($source_data).TrimEnd('\', '/')
+    $destination_root = [IO.Path]::GetFullPath($output_data).TrimEnd('\', '/')
+    if (($source_root + '\').StartsWith($destination_root + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        ($destination_root + '\').StartsWith($source_root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Deploy data must be staged outside the source data directory: $output_data"
+    }
+    $marker = '.boreal-deploy-project'
+    if ([IO.Directory]::Exists($output_data) -and -not [IO.File]::Exists((Join-Path $output_data $marker))) {
+        throw "Cannot replace data without a Deploy project marker: $output_data"
+    }
+
+    # Stage the full selection before publishing it, including when a level was removed from the selection.
+    $output_dir = [IO.Path]::GetDirectoryName($output_data)
+    $scratch = Join-Path $output_dir ('.deploy-data-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($scratch) | Out-Null
+    $staging = Join-Path $scratch 'data'
+    $previous = Join-Path $scratch 'previous'
+    $can_remove_scratch = $true
+    try {
+        Write-PackageData $staging
+        [IO.File]::WriteAllText((Join-Path $staging $marker), "Boreal Deploy Project")
+        if ([IO.Directory]::Exists($output_data)) {
+            [IO.Directory]::Move($output_data, $previous)
+            $can_remove_scratch = $false
+        }
+        try {
+            [IO.Directory]::Move($staging, $output_data)
+            $can_remove_scratch = $true
+        } catch {
+            if ([IO.Directory]::Exists($previous)) {
+                [IO.Directory]::Move($previous, $output_data)
+                $can_remove_scratch = $true
+            }
+            throw
+        }
+    } finally {
+        if ($can_remove_scratch) {
+            Remove-Item -LiteralPath $scratch -Recurse -Force
+        }
+    }
+}
+
+try {
+    $project_dir = [IO.Path]::GetFullPath($ProjectRoot)
+    $output_data = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'data'
+    $settings_path = Join-Path $project_dir 'data/settings.json'
+    Require-File $settings_path 'settings file'
+    $settings = Read-JsonFile $settings_path
+    $engine_settings = [ordered]@{}
+    foreach ($entry in $settings.engine) {
+        foreach ($property in $entry.PSObject.Properties) {
+            $engine_settings[$property.Name] = $property.Value
+        }
+    }
+    if (-not $SceneName) {
+        $SceneName = $engine_settings.default_scene_name
+    }
+    if (-not $SceneName -or $SceneName -notmatch '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*\z' -or $SceneName.EndsWith(' ')) {
+        throw "Invalid Deploy scene name: '$SceneName'"
+    }
+
+    $level_names = if ($SceneList) { $SceneList.Split('|') | Select-Object -Unique } else { $SceneName }
+    if ($SceneName -notin $level_names) {
+        throw "Startup level '$SceneName' is missing from the Deploy selection."
+    }
+
+    $source_data = Join-Path $project_dir $engine_settings.data_root_path
+    $files = @{}
+    $scenes = @{}
+    foreach ($name in $level_names) {
+        if ($name -notmatch '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*\z' -or $name.EndsWith(' ')) {
+            throw "Invalid Deploy level name: '$name'"
+        }
+        $scenes[$name] = Get-LevelForPackage $name
+    }
+
+    $input_name = $engine_settings.input_config_name
+    if (-not $input_name) {
+        $input_name = 'input'
+    }
+    if ($input_name -ne [IO.Path]::GetFileName($input_name)) {
+        throw "Invalid input configuration name: '$input_name'"
+    }
+    $input_path = Join-Path $source_data "$input_name.json"
+    Require-File $input_path 'input configuration'
+    $files["$input_name.json"] = $input_path
 
     $engine_settings.data_root_path = 'data'
     $engine_settings.default_scene_name = $SceneName
     $engine_settings.input_config_name = $input_name
     $settings | Add-Member -NotePropertyName engine -NotePropertyValue $engine_settings -Force
-    Write-PackageJson (Join-Path $output_data "$scene_folder/$SceneName.json") $scene
-    Write-PackageJson (Join-Path $output_data 'settings.json') $settings
-    Write-Output "Staged Deploy startup scene '$SceneName' in '$output_data'."
+    if ($SceneList) {
+        Replace-PackageData
+    } else {
+        Write-PackageData $output_data
+    }
+    Write-Output "Staged Deploy levels '$($level_names -join ', ')' in '$output_data'. Startup level: '$SceneName'."
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

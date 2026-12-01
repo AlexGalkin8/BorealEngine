@@ -63,14 +63,6 @@
     <OutDir>$(ProjectDir)\build\bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)\build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' != ''">
-    <OutDir>$(ProjectDir)build\bin\$(Platform)\Deploy-$(BorealDeployScene)\</OutDir>
-  </PropertyGroup>
-  <Target Name="ValidateDeployScene" BeforeTargets="PrepareForBuild"
-          Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' != ''">
-    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(BorealDeployScene)', '\A[\p{L}\p{N}_-]([\p{L}\p{N} _-]*[\p{L}\p{N}_-])?\z')) != 'true'"
-           Text="BorealDeployScene must be a level name containing only letters, numbers, spaces, underscores, or hyphens." />
-  </Target>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -132,36 +124,24 @@
   </ItemGroup>
   <Import Project="..\..\engine\buildconfiguration.props" />
   <Import Project="..\..\engine\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
+  <PropertyGroup>
+    <BorealStageDefaultScene>false</BorealStageDefaultScene>
+  </PropertyGroup>
+  <Import Project="..\..\engine\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\..\engine\applicationruntime.targets" />
-  <Target Name="StageDeploySample" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime"
-          Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
-    <PropertyGroup>
-      <BorealShaderRoot>$(ProjectDir)..\..\engine\shaders\</BorealShaderRoot>
-      <BorealSdkLicenses>$(WindowsSdkDir)Licenses\$(TargetPlatformVersion)\</BorealSdkLicenses>
-    </PropertyGroup>
+  <Target Name="StageDeploySample" AfterTargets="StageDeployApplication">
     <ItemGroup>
-      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli" Exclude="$(BorealShaderRoot)imgui.hlsl" />
-      <DeployData Condition="'$(BorealDeployScene)' == ''" Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />
-      <DeployData Condition="'$(BorealDeployScene)' == ''" Include="scenes\motion_vectors\motion_vectors.json;scenes\motion_vectors\models\box.gltf" />
-      <DeployData Condition="'$(BorealDeployScene)' == ''" Include="scenes\test_pbr_material\test_pbr_material.json" />
-      <DeployData Condition="'$(BorealDeployScene)' == ''" Include="scenes\test_pbr_material\models\gltf-test-pbr-material\source\gltfTest_PBRMaterial.glb" />
+      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />
+      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\motion_vectors\motion_vectors.json;scenes\motion_vectors\models\box.gltf" />
+      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\test_pbr_material\test_pbr_material.json" />
+      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\test_pbr_material\models\gltf-test-pbr-material\source\gltfTest_PBRMaterial.glb" />
     </ItemGroup>
-    <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
-    <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(DeployData->'$(ProjectDir)data\%(Identity)')"
           DestinationFiles="@(DeployData->'$(OutDir)data\%(Identity)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)deploy\motion_vectors_settings.json" DestinationFolder="$(OutDir)data"
-          Condition="'$(BorealDeployScene)' == ''" SkipUnchangedFiles="true" />
-    <Exec Condition="'$(BorealDeployScene)' != ''"
-          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(ProjectDir)deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; -SceneName &quot;$(BorealDeployScene)&quot;" />
+          Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)deploy\third-party-notices.md" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(BorealSdkLicenses)sdk_license.rtf;$(BorealSdkLicenses)sdk_third_party_notices.rtf"
-          DestinationFolder="$(OutDir)licenses" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(ProjectDir)..\..\engine\third_party\assimp\source\LICENSE"
-          DestinationFiles="$(OutDir)licenses\assimp.txt" Condition="'$(BorealUseAssimp)' == 'true'" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(ProjectDir)..\..\engine\third_party\tinygltf\source\LICENSE"
-          DestinationFiles="$(OutDir)licenses\tinygltf.txt" SkipUnchangedFiles="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

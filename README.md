@@ -128,7 +128,7 @@ msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy 
 The selected level is staged in `samples/borealshowcase/build/bin/x64/Deploy-606/`.
 Copy the entire directory and run `BorealShowcase.exe`. The staging step rewrites the packaged
 level to use local model references and copies its environment and input configuration.
-In the Showcase editor, use **Scene → Package Level...** to build the open level in the background.
+Use **Scene → Package Level...** in Showcase or a project created with **New Project** to build the open level in the background.
 The **Deploy Package** window provides the build log and opens or runs the finished package.
 Selected-level packaging supports GLB and glTF models, including local buffers and images
 within each model directory. A missing level, model, environment, or model resource fails the build.
@@ -136,7 +136,7 @@ within each model directory. A missing level, model, environment, or model resou
 Deploy uses MSVC speed optimization and link-time code generation. It excludes the
 developer UI, PIX and RenderDoc integration, profiling instrumentation, and debug
 validation. DXC compiles the packaged shaders at startup with optimizations enabled.
-The default package contains `test_pbr_material` and `motion_vectors`. Both packaging modes include runtime DLLs and third-party notices.
+The default Showcase package contains `test_pbr_material` and `motion_vectors`. Deploy packages include runtime DLLs and dependency licenses.
 
 ## Run the editor
 
@@ -146,10 +146,16 @@ The build stages the editor settings, input bindings, and an empty startup scene
 reopen a recent project, or create one from the empty scene template.
 
 **New Project** creates the project descriptor, scene data, and a C++ starter solution
-with Debug and Release x64 configurations. Open the generated `.slnx` in Visual Studio,
+with Debug, Release, and Deploy x64 configurations. Open the generated `.slnx` in Visual Studio,
 select the generated game as the startup project, and press F5. The solution builds
 against the same engine checkout that the editor uses. Build the engine dependencies
-listed above before building the game.
+listed above before building the game. A Deploy build packages the startup level unless
+`/p:BorealDeployScene=<level>` selects another level. **Package Level...** uses the selected-level build
+and places the game under the project folder in `build/bin/x64/Deploy-<level>/`.
+Use **Scene → Package Project...** to choose multiple levels and select their startup level.
+The output is staged in `build/bin/x64/DeployProject/`. The equivalent command accepts a
+pipe-separated selection as `/p:BorealDeployLevels=level_a|level_b` and the startup
+level as `/p:BorealDeployScene=level_a`. Quote the selection argument in PowerShell.
 Drag the divider beside the Viewport to resize it. Hold the right mouse button over
 its image to look around and move with the project's camera bindings.
 Select a static mesh in Outliner to edit its position, rotation, and scale in Details.

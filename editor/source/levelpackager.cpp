@@ -3,6 +3,7 @@
 #include <engine/core/utility/utility.h>
 
 #include <array>
+#include <fstream>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -11,9 +12,6 @@
 
 namespace editor {
 namespace {
-
-const wchar_t* const kPackageExecutable = L"BorealShowcase.exe";
-
 
 std::filesystem::path findVswhere()
 {
@@ -60,15 +58,29 @@ bool openWithShell(const std::filesystem::path& path, const std::filesystem::pat
 } // namespace
 
 
-LevelPackager::LevelPackager(const std::filesystem::path& project_directory)
-	: project_directory_(project_directory)
+LevelPackager::LevelPackager(const std::filesystem::path& project)
+	: project_directory_(project.parent_path())
 {
-	const std::filesystem::path solution = project_directory_ / L"BorealShowcase.slnx";
+	std::filesystem::path solution = project;
+	solution.replace_extension(L".slnx");
 	std::error_code error;
-	if (std::filesystem::is_regular_file(solution, error) &&
-		std::filesystem::is_regular_file(project_directory_ / L"deploy/stage_scene.ps1", error))
+	if (!std::filesystem::is_regular_file(solution, error))
 	{
-		solution_ = solution;
+		return;
+	}
+
+	std::filesystem::path build_project = project;
+	build_project.replace_extension(L".vcxproj");
+	std::ifstream input(build_project);
+	std::string line;
+	while (std::getline(input, line))
+	{
+		if (line.find("applicationdeploy.targets") != std::string::npos)
+		{
+			executable_name_ = project.filename().replace_extension(L".exe");
+			solution_ = std::move(solution);
+			break;
+		}
 	}
 }
 
@@ -117,7 +129,7 @@ const std::string& LevelPackager::getStatus() const
 }
 
 
-void LevelPackager::start(std::string_view level_name)
+void LevelPackager::start(std::string_view startup_level, std::span<const std::string> levels)
 {
 	if (isRunning())
 	{
@@ -126,8 +138,18 @@ void LevelPackager::start(std::string_view level_name)
 
 	succeeded_ = false;
 	relative_log_path_.clear();
-	level_name_ = utility::translateStringToWString(std::string(level_name));
-	package_directory_ = project_directory_ / L"build/bin/x64" / (L"Deploy-" + level_name_);
+	level_name_ = utility::translateStringToWString(std::string(startup_level));
+	scene_list_.clear();
+	for (const std::string& level : levels)
+	{
+		if (!scene_list_.empty())
+		{
+			scene_list_ += L'|';
+		}
+		scene_list_ += utility::translateStringToWString(level);
+	}
+	const std::wstring package_name = scene_list_.empty() ? L"Deploy-" + level_name_ : L"DeployProject";
+	package_directory_ = project_directory_ / L"build/bin/x64" / package_name;
 	const std::filesystem::path vswhere = findVswhere();
 	std::error_code error;
 	if (vswhere.empty() || !std::filesystem::is_regular_file(vswhere, error))
@@ -202,7 +224,7 @@ void LevelPackager::update()
 	}
 
 	std::error_code error;
-	succeeded_ = exit_code == EXIT_SUCCESS && std::filesystem::is_regular_file(package_directory_ / kPackageExecutable, error);
+	succeeded_ = exit_code == EXIT_SUCCESS && std::filesystem::is_regular_file(package_directory_ / executable_name_, error);
 	if (succeeded_)
 	{
 		status_ = "Deploy package is ready.";
@@ -235,7 +257,7 @@ void LevelPackager::openLog()
 
 void LevelPackager::runPackage()
 {
-	if (!openWithShell(package_directory_ / kPackageExecutable, package_directory_))
+	if (!openWithShell(package_directory_ / executable_name_, package_directory_))
 	{
 		status_ = "Could not start the packaged game.";
 	}
@@ -253,9 +275,13 @@ void LevelPackager::launchBuild(const std::filesystem::path& msbuild)
 		return;
 	}
 
-	const std::filesystem::path relative_log = log_directory / (L"Deploy-" + level_name_ + L".log");
-	const std::wstring arguments = L"\"" + solution_.wstring() + L"\" /m:1 /nr:false /p:Configuration=Deploy /p:Platform=x64 "
+	const std::filesystem::path relative_log = log_directory / (package_directory_.filename().wstring() + L".log");
+	std::wstring arguments = L"\"" + solution_.wstring() + L"\" /m:1 /nr:false /p:Configuration=Deploy /p:Platform=x64 "
 		L"\"/p:BorealDeployScene=" + level_name_ + L"\" /fl \"/flp:LogFile=" + relative_log.wstring() + L";Encoding=UTF-8\"";
+	if (!scene_list_.empty())
+	{
+		arguments += L" \"/p:BorealDeployLevels=" + scene_list_ + L"\"";
+	}
 	process_ = launchHidden(msbuild, project_directory_, arguments);
 	if (!process_)
 	{

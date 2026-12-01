@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' != ''">
+    <OutDir Condition="'$(BorealDeployLevels)' == ''">$(ProjectDir)build\bin\$(Platform)\Deploy-$(BorealDeployScene)\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployLevels)' != ''">
+    <OutDir>$(ProjectDir)build\bin\$(Platform)\DeployProject\</OutDir>
+  </PropertyGroup>
+  <Target Name="ValidateDeployScene" BeforeTargets="PrepareForBuild"
+          Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And ('$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '')">
+    <Error Condition="'$(BorealDeployScene)' != '' And $([System.Text.RegularExpressions.Regex]::IsMatch('$(BorealDeployScene)', '\A[\p{L}\p{N}_-]([\p{L}\p{N} _-]*[\p{L}\p{N}_-])?\z')) != 'true'"
+           Text="BorealDeployScene must be a level name containing only letters, numbers, spaces, underscores, or hyphens." />
+    <Error Condition="'$(BorealDeployLevels)' != '' And $([System.Text.RegularExpressions.Regex]::IsMatch('$(BorealDeployLevels)', '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*(\|[\p{L}\p{N}_-][\p{L}\p{N} _-]*)*\z')) != 'true'"
+           Text="BorealDeployLevels must contain level names separated by |." />
+  </Target>
+  <Target Name="StageDeployApplication" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime"
+          Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
+    <PropertyGroup>
+      <BorealShaderRoot>$(MSBuildThisFileDirectory)shaders\</BorealShaderRoot>
+      <BorealSdkLicenses>$(WindowsSdkDir)Licenses\$(TargetPlatformVersion)\</BorealSdkLicenses>
+      <BorealDeploySceneArgument Condition="'$(BorealDeployScene)' != ''">-SceneName &quot;$(BorealDeployScene)&quot;</BorealDeploySceneArgument>
+      <BorealDeployLevelsArgument Condition="'$(BorealDeployLevels)' != ''">-SceneList &quot;$(BorealDeployLevels)&quot;</BorealDeployLevelsArgument>
+    </PropertyGroup>
+    <ItemGroup>
+      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli" Exclude="$(BorealShaderRoot)imgui.hlsl" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
+    <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
+    <Exec Condition="'$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '' Or '$(BorealStageDefaultScene)' != 'false'"
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildThisFileDirectory)deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; $(BorealDeploySceneArgument) $(BorealDeployLevelsArgument)" />
+    <Copy SourceFiles="$(BorealSdkLicenses)sdk_license.rtf;$(BorealSdkLicenses)sdk_third_party_notices.rtf"
+          DestinationFolder="$(OutDir)licenses" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\assimp\source\LICENSE"
+          DestinationFiles="$(OutDir)licenses\assimp.txt" Condition="'$(BorealUseAssimp)' == 'true'" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\tinygltf\source\LICENSE"
+          DestinationFiles="$(OutDir)licenses\tinygltf.txt" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

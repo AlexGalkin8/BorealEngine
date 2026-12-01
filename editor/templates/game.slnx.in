@@ -2,6 +2,7 @@
   <Configurations>
     <BuildType Name="Debug" />
     <BuildType Name="Release" />
+    <BuildType Name="Deploy" />
     <Platform Name="x64" />
   </Configurations>
   <Folder Name="/engine/">

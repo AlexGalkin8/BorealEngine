@@ -37,7 +37,7 @@ namespace editor
 class EditorWorkspace final : public engine::IViewportHost
 {
 public:
-	EditorWorkspace(const std::filesystem::path& settings_path, const std::filesystem::path& project_directory);
+	EditorWorkspace(const std::filesystem::path& settings_path, const std::filesystem::path& project);
 	bool confirmClose(const scene::Scene& scene, std::string_view level_name) override;
 	void configureWindow(const platform::IWindow& window) override;
 	void configureGui(float dpi_scale) override;
@@ -87,7 +87,8 @@ private:
 
 	void drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame);
 	void drawLevelDialogs(const Levels& levels, const scene::Scene& scene, Frame& frame);
-	void drawPackageDialogs(const scene::Scene& scene);
+	void drawPackageDialogs(const Levels& levels, const scene::Scene& scene);
+	void startPackaging(const std::string& startup_level, std::span<const std::string> levels = {});
 	bool saveActiveLevel(const scene::Scene& scene);
 	void requestOpenLevel(const std::string& name, Frame& frame);
 	EPlayRequest drawViewportToolbar(bool playing);
@@ -114,6 +115,9 @@ private:
 	std::filesystem::path settings_path_;
 	LevelPackager level_packager_;
 	std::string package_level_name_;
+	std::string package_startup_level_;
+	std::vector<std::string> package_levels_;
+	bool packaging_project_ = false;
 	bool package_status_visible_ = false;
 	std::filesystem::path active_level_path_;
 	std::weak_ptr<scene::StaticMeshActor> selection_;

@@ -9,6 +9,10 @@
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="Deploy|x64">
+      <Configuration>Deploy</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
@@ -21,19 +25,19 @@
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
-    <UseDebugLibraries Condition="'$(Configuration)' == 'Release'">false</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)' != 'Debug'">false</UseDebugLibraries>
     <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
-    <WholeProgramOptimization Condition="'$(Configuration)' == 'Release'">true</WholeProgramOptimization>
+    <WholeProgramOptimization Condition="'$(Configuration)' != 'Debug'">true</WholeProgramOptimization>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <Import Project="$(BorealEngineDirectory)\winpixeventruntime.props" />
+  <Import Project="$(BorealEngineDirectory)\winpixeventruntime.props" Condition="'$(Configuration)' != 'Deploy'" />
   <Import Project="$(BorealEngineDirectory)\assimp.props" />
   <PropertyGroup>
     <OutDir>$(ProjectDir)build\bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)build\obj\$(Platform)\$(Configuration)\</IntDir>
     <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
-    <BorealPixEventLibrary>$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib</BorealPixEventLibrary>
+    <BorealPixEventLibrary Condition="'$(Configuration)' != 'Deploy'">$(WinPixEventRuntimeRoot)\bin\$(Platform)\WinPixEventRuntime.lib</BorealPixEventLibrary>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -50,7 +54,7 @@
       <AdditionalDependencies>engine.lib;d3d12.lib;dxgi.lib;dxguid.lib;$(BorealPixEventLibrary);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release'">
+  <ItemDefinitionGroup Condition="'$(Configuration)' != 'Debug'">
     <ClCompile>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
@@ -66,9 +70,11 @@
     <None Include="data\**\*.json" />
   </ItemGroup>
   <Import Project="$(BorealEngineDirectory)\buildconfiguration.props" />
+  <Import Project="$(BorealEngineDirectory)\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
+  <Import Project="$(BorealEngineDirectory)\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="$(BorealEngineDirectory)\applicationruntime.targets" />
-  <Target Name="StageGameShaders" AfterTargets="Build">
+  <Target Name="StageGameShaders" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
     <ItemGroup>
       <GameShaders Include="$(BorealEngineDirectory)\shaders\*.hlsl;$(BorealEngineDirectory)\shaders\*.hlsli" />
     </ItemGroup>
