@@ -561,7 +561,7 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		focusSelection(scene, camera);
 	}
 	focus_requested_ = false;
-	if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing())
+	if (gesture_gizmo_ ? !ImGui::IsMouseDown(ImGuiMouseButton_Left) : !ImGui::IsAnyItemActive())
 	{
 		gesture_open_ = false;
 	}
@@ -722,7 +722,8 @@ bool EditorWorkspace::canMergeTransform(bool gizmo)
 	gesture_actor_ = actor;
 	gesture_node_ = selected_node_index_;
 	gesture_gizmo_ = gizmo;
-	gesture_open_ = gizmo ? ImGuizmo::IsUsing() : ImGui::IsAnyItemActive();
+	// The drawing scope has already popped the gizmo ID when the edit is recorded.
+	gesture_open_ = gizmo ? ImGuizmo::IsUsingAny() : ImGui::IsAnyItemActive();
 	return merge;
 }
 
@@ -771,7 +772,8 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 {
 	add_model_requested_ = false;
 	remove_requested_ = false;
-	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGuizmo::IsUsing();
+	const bool dragging_gizmo = ImGuizmo::IsUsingAny() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || dragging_gizmo;
 	undo_requested_ = !playing && !editing_text && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal);
 	redo_requested_ = !playing && !editing_text && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal) ||
 		ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal));
@@ -1368,7 +1370,7 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 
 bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera)
 {
-	if (!actor.usesModelNodeTransforms() || gizmo_operation_ != EGizmoOperation::kMove)
+	if (!actor.usesModelNodeTransforms())
 	{
 		return false;
 	}
@@ -1394,7 +1396,49 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 
 	const math::Matrix4x4 node_to_world = parent_to_world * node.local_transform;
 	const math::Vector3 world_position = { node_to_world.at(0, 3), node_to_world.at(1, 3), node_to_world.at(2, 3) };
-	math::Matrix4x4 gizmo = math::Matrix4x4::identity();
+	const scene::ModelNodeTransformOverride before = actor.getModelNodeTransform(selected_node_index_);
+	const auto read_axis = [](const math::Matrix4x4& matrix, uint32_t axis)
+	{
+		return math::Vector3(matrix.at(0, axis), matrix.at(1, axis), matrix.at(2, axis));
+	};
+	const math::Vector3& scale = before.scale_multiplier;
+	math::Matrix4x4 basis = math::Matrix4x4::identity();
+	bool mirrored = false;
+	ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
+	if (gizmo_operation_ != EGizmoOperation::kMove)
+	{
+		// Build a rotation frame for ImGuizmo while the imported affine transform stays intact.
+		const math::Vector3 x = read_axis(node_to_world, 0).normalize() * std::copysign(1.0f, scale.x);
+		const math::Vector3 world_y = read_axis(node_to_world, 1).normalize() * std::copysign(1.0f, scale.y);
+		const math::Vector3 y = (world_y - x * x.dot(world_y)).normalize();
+		const math::Vector3 z = x.cross(y);
+		const float handedness = z.dot(read_axis(node_to_world, 2).normalize()) * std::copysign(1.0f, scale.z);
+		if (!std::isfinite(handedness) || handedness == 0.0f)
+		{
+			return false;
+		}
+		mirrored = handedness < 0.0f;
+		const math::Vector3 axes[] = { x, y, z };
+		for (uint32_t axis = 0; axis < 3; ++axis)
+		{
+			basis.at(0, axis) = axes[axis].x;
+			basis.at(1, axis) = axes[axis].y;
+			basis.at(2, axis) = axes[axis].z;
+		}
+		operation = gizmo_operation_ == EGizmoOperation::kRotate ? ImGuizmo::ROTATE : ImGuizmo::SCALE;
+	}
+
+	math::Matrix4x4 gizmo = basis;
+	if (operation == ImGuizmo::SCALE)
+	{
+		const float magnitudes[] = { std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) };
+		for (uint32_t axis = 0; axis < 3; ++axis)
+		{
+			gizmo.at(0, axis) *= magnitudes[axis];
+			gizmo.at(1, axis) *= magnitudes[axis];
+			gizmo.at(2, axis) *= magnitudes[axis];
+		}
+	}
 	gizmo.at(0, 3) = world_position.x;
 	gizmo.at(1, 3) = world_position.y;
 	gizmo.at(2, 3) = world_position.z;
@@ -1408,7 +1452,7 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 	ImGuizmo::PushID(&actor);
 	ImGuizmo::PushID(static_cast<int>(selected_node_index_));
 	const bool changed = ImGuizmo::Manipulate(camera.getViewMatrix().flat, camera.getProjectionMatrix().flat,
-		ImGuizmo::TRANSLATE, ImGuizmo::WORLD, gizmo.flat);
+		operation, operation == ImGuizmo::TRANSLATE ? ImGuizmo::WORLD : ImGuizmo::LOCAL, gizmo.flat);
 	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 	ImGuizmo::PopID();
 	ImGuizmo::PopID();
@@ -1416,19 +1460,46 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 
 	if (changed)
 	{
-		// Convert the world displacement through the parent's full linear transform, including mirrored scale.
-		const math::Vector3 delta = math::Vector3(gizmo.at(0, 3), gizmo.at(1, 3), gizmo.at(2, 3)) - world_position;
-		const math::Matrix4x4& local = node.local_transform;
-		const float position[] = {
-			local.at(0, 3) + delta.dot(yz_normal) / determinant,
-			local.at(1, 3) + delta.dot(z_axis.cross(x_axis)) / determinant,
-			local.at(2, 3) + delta.dot(x_axis.cross(y_axis)) / determinant
-		};
-		if (isFinite(position))
+		scene::ModelNodeTransformOverride after = before;
+		if (operation == ImGuizmo::TRANSLATE)
 		{
-			const scene::ModelNodeTransformOverride before = actor.getModelNodeTransform(selected_node_index_);
-			actor.setModelNodePosition(selected_node_index_, { position[0], position[1], position[2] });
-			recordNodeTransform(before, actor.getModelNodeTransform(selected_node_index_), true);
+			// Convert the world displacement through the parent's full linear transform.
+			const math::Vector3 delta = read_axis(gizmo, 3) - world_position;
+			after.position = before.position + math::Vector3{
+				delta.dot(yz_normal) / determinant,
+				delta.dot(z_axis.cross(x_axis)) / determinant,
+				delta.dot(x_axis.cross(y_axis)) / determinant
+			};
+		}
+		else if (operation == ImGuizmo::ROTATE)
+		{
+			math::Matrix4x4 delta = basis.transpose() * gizmo;
+			if (mirrored)
+			{
+				// Convert the delta from the gizmo's right-handed frame into the imported frame.
+				delta.at(0, 2) *= -1.0f;
+				delta.at(1, 2) *= -1.0f;
+				delta.at(2, 0) *= -1.0f;
+				delta.at(2, 1) *= -1.0f;
+			}
+			const math::Vector3& angles = before.rotation_offset_degrees;
+			const math::Quaternion offset = math::Quaternion::fromEuler(math::radians(angles.x), math::radians(angles.y), math::radians(angles.z));
+			after.rotation_offset_degrees = translateRotationToEulerDegrees(offset.toMatrix4x4() * delta);
+		}
+		else
+		{
+			after.scale_multiplier = {
+				std::copysign(std::max(read_axis(gizmo, 0).length(), kMinScaleMagnitude), scale.x),
+				std::copysign(std::max(read_axis(gizmo, 1).length(), kMinScaleMagnitude), scale.y),
+				std::copysign(std::max(read_axis(gizmo, 2).length(), kMinScaleMagnitude), scale.z)
+			};
+		}
+		if (isFinite({ after.position.x, after.position.y, after.position.z }) &&
+			isFinite({ after.rotation_offset_degrees.x, after.rotation_offset_degrees.y, after.rotation_offset_degrees.z }) &&
+			isFinite({ after.scale_multiplier.x, after.scale_multiplier.y, after.scale_multiplier.z }))
+		{
+			actor.setModelNodeTransform(selected_node_index_, after);
+			recordNodeTransform(before, after, true);
 		}
 	}
 	return active;

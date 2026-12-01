@@ -19,7 +19,7 @@ Drag the divider beside Viewport to resize it. Hold the right mouse button over 
 
 1. Choose **Scene > New Level** or **Open Level**.
 2. Use **Add Model** for GLB, glTF, OBJ or FBX assets. Select an instance in Outliner or click it in the viewport. Imported model hierarchy is retained for inspection.
-3. Edit position, rotation and scale in Details or use the Move, Rotate and Scale gizmos. Move/Rotate use world axes; Scale uses local axes.
+3. Edit position, rotation and scale in Details or use the Move, Rotate and Scale gizmos. Move uses world axes. Actor rotation uses world axes, while imported node rotation and scaling use local axes.
 4. Use **Ctrl+Z** to undo and **Ctrl+Y** or **Ctrl+Shift+Z** to redo edits.
 5. Use **Remove** to remove a selected instance. Use **Save Level** / **Ctrl+S**. Set the open level as the startup level when appropriate.
 
