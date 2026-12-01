@@ -178,9 +178,13 @@ The Deploy solution configuration skips the editor.
 
 Pass a game-update callback to `Engine::run` to receive the engine and frame delta in seconds.
 Call `requestSceneChange("next_level")` on the engine thread from the callback or game code.
-The engine applies the latest valid request before the following frame. A failed load leaves
-the current level active and reports the error through the engine log. Use `getActiveSceneName()`
-to query the active level. In Deploy, include each destination level in the package.
+A request returns `kPending` when accepted or `kInvalidName` when rejected. A rejected request
+leaves the latest accepted request intact. The engine processes the latest accepted request before
+the following frame. Use `getLastSceneChangeResult()` to read its level name and status
+(`kPending`, `kSucceeded`, or `kLoadFailed`). The initial status is `kNone`.
+Requesting the active level succeeds without a reload. A failed load keeps the current level active
+and reports the cause through the engine log. Use `getActiveSceneName()` to read the active level.
+In Deploy, include each destination level in the package.
 
 ## Run the sample in Debug or Release
 

@@ -50,15 +50,31 @@ public:
 
 	using GameUpdate = std::function<void(Engine&, double)>;
 
+	enum class ESceneChangeStatus
+	{
+		kNone,
+		kPending,
+		kSucceeded,
+		kInvalidName,
+		kLoadFailed,
+	};
+
+	struct SceneChangeResult
+	{
+		std::string scene_name;
+		ESceneChangeStatus status = ESceneChangeStatus::kNone;
+	};
+
 	void run(const GameUpdate& game_update = {});
 #ifndef BOREAL_DEPLOY
 	void run(engine::IViewportHost& viewport_host);
 #endif
 
-	// Main-thread only. The latest valid request is applied before the next frame.
-	void requestSceneChange(std::string_view scene_name);
+	// Main-thread only. An invalid name leaves the latest accepted request intact.
+	ESceneChangeStatus requestSceneChange(std::string_view scene_name);
 
 	std::string_view getActiveSceneName() const { return active_scene_name_; }
+	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
 	platform::IInput* getInput() const { return input_.get(); }
 
 	~Engine();
@@ -105,7 +121,7 @@ private:
 
 	std::unique_ptr<scene::Scene> current_scene_;
 	std::string active_scene_name_;
-	std::string pending_scene_name_;
+	SceneChangeResult scene_change_result_;
 
 	bool is_running_ = false;
 	core::Time time_;

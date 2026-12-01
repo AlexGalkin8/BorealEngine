@@ -215,17 +215,19 @@ void Engine::run(engine::IViewportHost& viewport_host)
 #endif
 
 
-void Engine::requestSceneChange(std::string_view scene_name)
+Engine::ESceneChangeStatus Engine::requestSceneChange(std::string_view scene_name)
 {
 	if (scene_name.empty() || scene_name == "." || scene_name == ".." || scene_name.back() == '.' || scene_name.back() == ' ' ||
 		scene_name.find_first_of("/\\:<>\"|?*") != std::string_view::npos ||
 		std::ranges::any_of(scene_name, [](unsigned char character) { return character < ' '; }))
 	{
 		LOG_ERROR("Scene", "Invalid scene name '{}'.", scene_name);
-		return;
+		return ESceneChangeStatus::kInvalidName;
 	}
 
-	pending_scene_name_ = scene_name;
+	scene_change_result_.scene_name = scene_name;
+	scene_change_result_.status = ESceneChangeStatus::kPending;
+	return ESceneChangeStatus::kPending;
 }
 
 
@@ -448,13 +450,11 @@ void Engine::frame(const GameUpdate& game_update)
 		return;
 	}
 
-	if (!pending_scene_name_.empty())
+	if (scene_change_result_.status == ESceneChangeStatus::kPending)
 	{
-		const std::string requested_scene = std::exchange(pending_scene_name_, {});
-		if (requested_scene != active_scene_name_)
-		{
-			loadScene(requested_scene);
-		}
+		const std::string& requested_scene = scene_change_result_.scene_name;
+		const bool succeeded = requested_scene == active_scene_name_ || loadScene(requested_scene);
+		scene_change_result_.status = succeeded ? ESceneChangeStatus::kSucceeded : ESceneChangeStatus::kLoadFailed;
 	}
 
 	input_->update();
