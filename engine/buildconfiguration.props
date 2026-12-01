@@ -18,4 +18,10 @@
       <PreprocessorDefinitions>USE_DEBUG_NAMES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <!-- Keep Release symbols in library objects so final links do not depend on compiler PDBs. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' And '$(ConfigurationType)' == 'StaticLibrary'">
+    <ClCompile>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
 </Project>
