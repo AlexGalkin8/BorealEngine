@@ -2,6 +2,7 @@
 #include "modeluploadtimings.hpp"
 
 #include "interface/gpuresourcemanager.h"
+#include "interface/renderdevice.h"
 
 #include <engine/core/asset/modelloader.h>
 #include <engine/core/asset/texturemips.h>
@@ -21,7 +22,7 @@ namespace render {
 static ITexture* createTextureFromLoadedTextureData(
 	GpuResourceManager& resources,
 	const asset::LoadedTextureData& loaded_texture,
-	ETextureFormat format)
+	ETextureFormat format, ICommandList* commands)
 {
 	const bool srgb = format == ETextureFormat::kRGBA8_Unorm_Srgb;
 	const std::vector<uint8_t>& prepared_mips = srgb ? loaded_texture.srgb_mips : loaded_texture.linear_mips;
@@ -54,7 +55,7 @@ static ITexture* createTextureFromLoadedTextureData(
 	ITexture* texture = resources.createTexture(texture_desc);
 	creation_timer.finish();
 	ASSERT_MSG_RETURN_NULL(texture != nullptr, "Failed to create material texture");
-	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()));
+	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()), commands);
 	return texture;
 }
 
@@ -65,19 +66,29 @@ RenderMeshCache::RenderMeshCache(GpuResourceManager& resources, ITexture& defaul
 {}
 
 
-bool RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources)
+FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device)
 {
 	scene::ResourceManager::LoadedModels models = scene_resources.takeLoadedModels();
-	bool prepared = false;
+	ICommandList* commands = nullptr;
 	for (auto& [path, model] : models)
 	{
-		if (!files_.contains(path) && !model.primitives.empty())
+		if (files_.contains(path) || model.primitives.empty())
 		{
-			files_.emplace(path, prepareFile(std::move(model)));
-			prepared = true;
+			continue;
 		}
+		if (!commands)
+		{
+			commands = &render_device.acquireCommandList(ECommandListType::kDirect, "Model texture upload batch");
+		}
+		files_.emplace(path, prepareFile(std::move(model), commands));
 	}
-	return prepared;
+	if (!commands)
+	{
+		return 0;
+	}
+	const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
+	render_device.submitCommandList(*commands);
+	return render_device.executeCommandLists(ECommandListType::kDirect);
 }
 
 
@@ -97,7 +108,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 
 	const auto file_cache_it = files_.find(mesh.resource_path);
 	const FileEntry& file = file_cache_it != files_.end() ? file_cache_it->second
-		: files_.emplace(mesh.resource_path, prepareFile(asset::loadModel(mesh.resource_path))).first->second;
+		: files_.emplace(mesh.resource_path, prepareFile(asset::loadModel(mesh.resource_path), nullptr)).first->second;
 	const std::vector<asset::LoadedPrimitiveData>& cached_primitives = file.primitives;
 	auto primitive_it = std::find_if(cached_primitives.begin(), cached_primitives.end(), [&mesh](const asset::LoadedPrimitiveData& entry)
 	{
@@ -232,7 +243,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 }
 
 
-RenderMeshCache::FileEntry RenderMeshCache::prepareFile(asset::LoadedModelData loaded_model)
+RenderMeshCache::FileEntry RenderMeshCache::prepareFile(asset::LoadedModelData loaded_model, ICommandList* commands)
 {
 	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(loaded_model);
 	std::vector<MaterialTextures> loaded_textures(loaded_model.textures.size());
@@ -241,11 +252,11 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(asset::LoadedModelData l
 		const asset::LoadedTextureData& texture = loaded_model.textures[index];
 		if (usage[index].srgb)
 		{
-			loaded_textures[index].srgb = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm_Srgb);
+			loaded_textures[index].srgb = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm_Srgb, commands);
 		}
 		if (usage[index].linear)
 		{
-			loaded_textures[index].linear = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm);
+			loaded_textures[index].linear = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm, commands);
 		}
 	}
 

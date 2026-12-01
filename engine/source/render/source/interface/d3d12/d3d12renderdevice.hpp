@@ -33,6 +33,7 @@ public:
 	FenceValue executeCommandLists(ECommandListType type) override;
 
 	// GPU synchronization
+	bool isDirectQueueComplete(FenceValue value) const override;
 	void waitForDirectQueue(FenceValue value) override;
 	void waitGpuIdle() override;
 #ifndef BOREAL_DEPLOY

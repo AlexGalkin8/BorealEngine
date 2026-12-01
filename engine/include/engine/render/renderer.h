@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/utility/utility.h>
+#include <engine/render/interface/common.h>
 
 #ifndef BOREAL_DEPLOY
 #include <engine/math/matrix.h>
@@ -185,6 +186,8 @@ public:
 	void setLightingModel(ELightingModel model) { render_settings_.lighting_model = model; }
 	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
 
+	// Returns the graphics queue fence, or zero when no model resources need uploading.
+	virtual FenceValue prepareSceneResources(const scene::Scene& scene) = 0;
 	virtual bool hasModelResources(const std::string& path) const = 0;
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
 	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;

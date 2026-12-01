@@ -35,7 +35,7 @@ public:
 	bool hasDsv() const { return dsv_descriptor_.has_value() && dsv_descriptor_->isValid(); }
 
 	~D3D12Texture() override;
-	void uploadPixels(const void* data, uint32_t size) override;
+	void uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands) override;
 
 private:
 	D3D12Texture(

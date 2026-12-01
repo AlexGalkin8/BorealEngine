@@ -84,6 +84,7 @@ void D3D12CommandList::beginRecording()
 	ASSERT_MSG_RETURN_VOID(!is_recording_, "CommandList: begin() called while already recording");
 	ASSERT_MSG_RETURN_VOID(descriptor_tables_.empty(), "CommandList: descriptor tables were not retired");
 
+	releaseUploadResources();
 	D3D12_ASSERT_RETURN_VOID(command_allocator_->Reset());
 	D3D12_ASSERT_RETURN_VOID(command_list_->Reset(command_allocator_, nullptr));
 
@@ -140,6 +141,13 @@ void D3D12CommandList::endRecording()
 #endif
 	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
 	is_recording_ = false;
+}
+
+
+void D3D12CommandList::retainUploadResource(ID3D12Resource& resource)
+{
+	upload_resources_.push_back(&resource);
+	resource.AddRef();
 }
 
 
@@ -506,6 +514,7 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 
 D3D12CommandList::~D3D12CommandList()
 {
+	releaseUploadResources();
 #ifdef BOREAL_DEBUG
 	D3D12_SAFE_RELEASE(timestamp_readback_);
 	D3D12_SAFE_RELEASE(timestamp_heap_);
@@ -539,6 +548,16 @@ void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 {
 	getRenderDevice().getCbvSrvUavDescriptorHeap()->retire(descriptor_tables_, type_, fence_value);
 	descriptor_tables_.clear();
+}
+
+
+void D3D12CommandList::releaseUploadResources()
+{
+	for (ID3D12Resource* resource : upload_resources_)
+	{
+		resource->Release();
+	}
+	upload_resources_.clear();
 }
 
 

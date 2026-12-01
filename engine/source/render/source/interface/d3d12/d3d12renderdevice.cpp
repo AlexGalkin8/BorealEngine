@@ -276,6 +276,13 @@ FenceValue D3D12RenderDevice::executeCommandLists(ECommandListType type)
 }
 
 
+bool D3D12RenderDevice::isDirectQueueComplete(FenceValue value) const
+{
+	const FenceValue completed = direct_queue_->getD3D12Fence().getCompletedValue();
+	return completed != kInvalidFenceValue && completed >= value;
+}
+
+
 void D3D12RenderDevice::waitForDirectQueue(FenceValue value)
 {
 	direct_queue_->waitValue(value);

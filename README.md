@@ -181,8 +181,9 @@ Call `requestSceneChange("next_level")` on the engine thread from the callback o
 A request returns `kPending` when accepted or `kInvalidName` when rejected. A rejected request
 leaves the latest accepted request intact. The engine processes requests between frames. The job manager
 imports one scene at a time on its worker pool while the current level remains active.
-Texture packing and mip generation run as separate jobs before the transition completes. Only the latest
-accepted request can activate a scene. On shutdown the engine waits for an in-progress import.
+Texture packing and mip generation run as separate jobs. The renderer submits the model texture uploads
+as one graphics-queue batch and keeps the current scene active until the batch fence completes. Only the
+latest accepted request can activate a scene. On shutdown the engine waits for an in-progress import.
 Use `getLastSceneChangeResult()` to read the level name and status
 (`kPending`, `kSucceeded`, or `kLoadFailed`). The initial status is `kNone`.
 Requesting the active level succeeds without a reload. A failed load keeps the current level active

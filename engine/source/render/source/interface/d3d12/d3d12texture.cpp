@@ -1,5 +1,6 @@
 #include "d3d12texture.hpp"
 #include "d3d12common.hpp"
+#include "d3d12commandlist.hpp"
 #include "d3d12renderdevice.hpp"
 #include "modeluploadtimings.hpp"
 
@@ -274,7 +275,7 @@ D3D12Texture::~D3D12Texture()
 }
 
 
-void D3D12Texture::uploadPixels(const void* data, uint32_t size)
+void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands)
 {
 	ModelUploadTimer staging_timer(&ModelUploadTimings::texture_staging_ms);
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
@@ -328,11 +329,13 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	staging_timer.finish();
 
 	ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
-	Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
-	Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commands;
-	D3D12_ASSERT_RETURN_VOID(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
-	D3D12_ASSERT_RETURN_VOID(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-		allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+	D3D12CommandList& command_list = static_cast<D3D12CommandList&>(upload_commands ? *upload_commands
+		: render_device_->acquireCommandList(ECommandListType::kDirect, "Texture upload"));
+	ASSERT_MSG_RETURN_VOID(command_list.getType() == ECommandListType::kDirect, "Texture upload requires a direct command list");
+	ID3D12GraphicsCommandList* commands = command_list.getD3D12CommandList();
+	// The command list pool retains both resources until the submission fence completes.
+	command_list.retainUploadResource(*upload.Get());
+	command_list.retainUploadResource(*resource_);
 	D3D12_TEXTURE_COPY_LOCATION source = {};
 	source.pResource = upload.Get();
 	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -352,14 +355,13 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
 	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	commands->ResourceBarrier(1, &barrier);
-	D3D12_ASSERT_RETURN_VOID(commands->Close());
-	ID3D12CommandList* lists[] = {commands.Get()};
-	render_device_->getDirectCommandQueue()->ExecuteCommandLists(1, lists);
-	submit_timer.finish();
-	// Keep staging resources alive until this synchronous initialization finishes.
+	if (!upload_commands)
 	{
+		render_device_->submitCommandList(command_list);
+		const FenceValue fence = render_device_->executeCommandLists(ECommandListType::kDirect);
+		submit_timer.finish();
 		const ModelUploadTimer wait_timer(&ModelUploadTimings::texture_wait_ms);
-		render_device_->waitGpuIdle();
+		render_device_->waitForDirectQueue(fence);
 	}
 	uploaded_ = true;
 }

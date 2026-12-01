@@ -93,7 +93,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ModelUploadTimings::current = &upload_timings;
 	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
 #endif
-	[[maybe_unused]] const bool prepared_models = render_mesh_cache_->prepareModels(scene.getResourceManager());
+	[[maybe_unused]] const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 	ActorWorldTransforms current_actor_transforms;
 	const StaticMeshDrawLists draws = buildStaticMeshDrawLists(
 		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
@@ -103,13 +103,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	);
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings::current = previous_timings;
-	if (prepared_models)
+	if (upload_fence != 0)
 	{
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepare_start).count();
 		LOG_INFO("Render", "Prepared model resources and draw lists for '{}' in {:.2f} ms.", scene.getName(), milliseconds);
 		LOG_INFO("Render", "Model upload for '{}': pixel packing {:.2f} ms, mips {:.2f} ms, texture creation {:.2f} ms, "
 			"buffer creation {:.2f} ms, buffer upload {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms, "
-			"texture queue idle {:.2f} ms (fence wait {:.2f} ms).", scene.getName(), upload_timings.pixel_packing_ms,
+			"synchronous texture wait {:.2f} ms (fence wait {:.2f} ms).", scene.getName(), upload_timings.pixel_packing_ms,
 			upload_timings.mip_generation_ms, upload_timings.texture_creation_ms, upload_timings.buffer_creation_ms,
 			upload_timings.buffer_upload_ms, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms,
 			upload_timings.texture_wait_ms, upload_timings.fence_wait_ms);
@@ -229,6 +229,28 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		invalidateMotionHistory();
 	}
+}
+
+
+FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
+{
+#ifndef BOREAL_DEPLOY
+	ModelUploadTimings upload_timings;
+	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
+	ModelUploadTimings::current = &upload_timings;
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+#endif
+	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+#ifndef BOREAL_DEPLOY
+	ModelUploadTimings::current = previous_timings;
+	if (fence != 0)
+	{
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		LOG_INFO("Render", "Upload batch for '{}': CPU {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms.",
+			scene.getName(), milliseconds, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms);
+	}
+#endif
+	return fence;
 }
 
 

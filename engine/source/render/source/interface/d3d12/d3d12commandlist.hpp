@@ -38,6 +38,7 @@ public:
 
 	void beginRecording();
 	void endRecording();
+	void retainUploadResource(ID3D12Resource& resource);
 
 	ECommandListType getType() const { return type_; }
 	ID3D12GraphicsCommandList* getD3D12CommandList() const { return command_list_; }
@@ -100,6 +101,7 @@ private:
 	D3D12RenderDevice& getRenderDevice();
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
+	void releaseUploadResources();
 
 #ifdef BOREAL_DEBUG
 	void initGpuTimestamps();
@@ -112,6 +114,7 @@ private:
 	ID3D12GraphicsCommandList* command_list_;
 	ID3D12CommandAllocator* command_allocator_;
 	FenceValue fence_value_;
+	std::vector<ID3D12Resource*> upload_resources_;
 	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;

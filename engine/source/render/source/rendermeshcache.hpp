@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/asset/gltfloader.h>
+#include <engine/render/interface/common.h>
 
 #include <cstdint>
 #include <string>
@@ -18,6 +19,8 @@ namespace render {
 
 class GpuResourceManager;
 class IBuffer;
+class ICommandList;
+class IRenderDevice;
 class ITexture;
 
 
@@ -73,7 +76,7 @@ public:
 	RenderMeshCache(GpuResourceManager& resources, ITexture& default_white_texture);
 
 	bool hasFile(const std::string& path) const { return files_.contains(path); }
-	bool prepareModels(const scene::ResourceManager& scene_resources);
+	FenceValue prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device);
 	const RenderMesh* getOrCreate(const scene::MeshHandle& mesh);
 
 private:
@@ -90,7 +93,7 @@ private:
 		std::vector<MaterialTextures> textures;
 	};
 
-	FileEntry prepareFile(asset::LoadedModelData model);
+	FileEntry prepareFile(asset::LoadedModelData model, ICommandList* commands);
 
 private:
 	GpuResourceManager& resources_;

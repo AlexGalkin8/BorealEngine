@@ -338,14 +338,26 @@ void Engine::updateSceneChange()
 	{
 		if (scene_change_result_.status == ESceneChangeStatus::kPending && loading_scene_name_ == scene_change_result_.scene_name)
 		{
-			scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
 			if (loaded_scene_)
 			{
+				if (scene_upload_fence_ == 0)
+				{
+					scene_upload_fence_ = renderer_->prepareSceneResources(*loaded_scene_);
+				}
+				if (scene_upload_fence_ != 0 && !render_device_->isDirectQueueComplete(scene_upload_fence_))
+				{
+					return;
+				}
 				activateScene(loading_scene_name_, std::move(loaded_scene_));
 				scene_change_result_.status = ESceneChangeStatus::kSucceeded;
 			}
+			else
+			{
+				scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
+			}
 		}
 		loaded_scene_.reset();
+		scene_upload_fence_ = 0;
 		loading_scene_name_.clear();
 	}
 

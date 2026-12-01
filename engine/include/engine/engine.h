@@ -4,6 +4,7 @@
 #include <engine/core/time/time.h>
 #include <engine/core/jobs/jobmanager.h>
 #include <engine/settings.h>
+#include <engine/render/interface/common.h>
 
 #include <functional>
 #include <memory>
@@ -130,6 +131,7 @@ private:
 	std::unique_ptr<scene::Scene> loaded_scene_;
 	core::JobHandle scene_load_job_;
 	core::JobHandle scene_texture_job_;
+	render::FenceValue scene_upload_fence_ = 0;
 	std::unique_ptr<core::JobManager> job_manager_;
 
 	bool is_running_ = false;

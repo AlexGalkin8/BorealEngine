@@ -60,6 +60,7 @@ public:
 	virtual FenceValue executeCommandLists(ECommandListType type) = 0;
 
 	// GPU synchronization
+	virtual bool isDirectQueueComplete(FenceValue value) const = 0;
 	virtual void waitForDirectQueue(FenceValue value) = 0;
 	virtual void waitGpuIdle() = 0;
 
