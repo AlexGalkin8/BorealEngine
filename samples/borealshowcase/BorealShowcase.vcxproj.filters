@@ -11,12 +11,37 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <None Include=".gitignore" />
-    <None Include="BorealShowcase.borealproject" />
-    <None Include="data\settings.json" />
-    <None Include="data\input.json" />
-    <None Include="data\scenes\pbr_materials_test\pbr_materials_test.json" />
-    <None Include="data\scenes\pudge_lighting\pudge_lighting.json" />
-    <None Include="data\scenes\test_pbr_material\test_pbr_material.json" />
+    <None Include=".gitignore">
+      <Filter>project</Filter>
+    </None>
+    <None Include="BorealShowcase.borealproject">
+      <Filter>project</Filter>
+    </None>
+    <None Include="data\settings.json">
+      <Filter>data</Filter>
+    </None>
+    <None Include="data\input.json">
+      <Filter>data</Filter>
+    </None>
+    <None Include="data\scenes\pbr_materials_test\pbr_materials_test.json">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\pudge_lighting\pudge_lighting.json">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\test_pbr_material\test_pbr_material.json">
+      <Filter>data\scenes</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="project">
+      <UniqueIdentifier>{3a5ab37d-d3c3-4b91-910b-2e4f67279b6a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data">
+      <UniqueIdentifier>{54adb81f-8204-49fb-82f5-1508d787f896}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data\scenes">
+      <UniqueIdentifier>{d8c00f2f-c9ad-4384-9b24-45e3bfc70c5d}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
 </Project>

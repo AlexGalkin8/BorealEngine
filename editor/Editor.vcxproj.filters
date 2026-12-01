@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="source">
+      <UniqueIdentifier>{3e2209a5-33e5-4c90-8a95-f74e7defd14a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party">
+      <UniqueIdentifier>{27b2dc64-15e0-4593-931b-85787bed3c64}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party\imguizmo">
+      <UniqueIdentifier>{f81291cd-6966-44b7-b051-80e6a7e45a48}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="templates">
+      <UniqueIdentifier>{f3b4a750-f50a-4a16-a0e2-f39086b0823f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="assets">
+      <UniqueIdentifier>{535970bb-fe6c-47f9-a899-53826a94c468}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="assets\fonts">
+      <UniqueIdentifier>{874ec43e-438a-4f9f-a466-66fae981937e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="project">
+      <UniqueIdentifier>{3467c31a-2434-41b1-8169-c0f692176b87}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data">
+      <UniqueIdentifier>{50c29c66-9a0c-4107-84de-f8de5f72cf3b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data\scenes">
+      <UniqueIdentifier>{cd74afd2-39d9-4334-9946-64c3a90a5569}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="source\main.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\levelpackager.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\levelstorage.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\editorworkspace.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp">
+      <Filter>third_party\imguizmo</Filter>
+    </ClCompile>
+    <ClCompile Include="source\projectbrowser.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\projectgenerator.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClInclude Include="source\editorworkspace.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\levelpackager.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\levelstorage.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\imguizmo\ImGuizmo.h">
+      <Filter>third_party\imguizmo</Filter>
+    </ClInclude>
+    <ClInclude Include="source\projectbrowser.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\projectgenerator.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <None Include="templates\game.slnx.in">
+      <Filter>templates</Filter>
+    </None>
+    <None Include="templates\game.vcxproj.in">
+      <Filter>templates</Filter>
+    </None>
+    <None Include="templates\gitignore.in">
+      <Filter>templates</Filter>
+    </None>
+    <None Include="templates\main.cpp.in">
+      <Filter>templates</Filter>
+    </None>
+    <None Include="templates\NuGet.Config.in">
+      <Filter>templates</Filter>
+    </None>
+    <None Include="assets\fonts\LICENSE-source-sans.md">
+      <Filter>assets\fonts</Filter>
+    </None>
+    <None Include="assets\fonts\SourceSans3-Regular.ttf">
+      <Filter>assets\fonts</Filter>
+    </None>
+    <None Include=".gitignore">
+      <Filter>project</Filter>
+    </None>
+    <None Include="data\settings.json">
+      <Filter>data</Filter>
+    </None>
+    <None Include="data\input.json">
+      <Filter>data</Filter>
+    </None>
+    <None Include="data\scenes\empty\empty.json">
+      <Filter>data\scenes</Filter>
+    </None>
+  </ItemGroup>
+</Project>

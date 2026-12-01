@@ -122,8 +122,13 @@
     <ClInclude Include="third_party\imguizmo\ImGuizmo.h" />
     <ClInclude Include="source\projectbrowser.h" />
     <ClInclude Include="source\projectgenerator.h" />
-    <None Include="templates\*.in" />
-    <None Include="assets\fonts\*" />
+    <None Include="templates\game.slnx.in" />
+    <None Include="templates\game.vcxproj.in" />
+    <None Include="templates\gitignore.in" />
+    <None Include="templates\main.cpp.in" />
+    <None Include="templates\NuGet.Config.in" />
+    <None Include="assets\fonts\LICENSE-source-sans.md" />
+    <None Include="assets\fonts\SourceSans3-Regular.ttf" />
     <None Include=".gitignore" />
     <None Include="data\settings.json" />
     <None Include="data\input.json" />
