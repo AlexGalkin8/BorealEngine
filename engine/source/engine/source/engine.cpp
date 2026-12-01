@@ -112,6 +112,12 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 
 	engine->window_ = platform::IWindow::create(window_desc);
 	ASSERT_MSG_RETURN_NULL(engine->window_ != nullptr, "Failed to create window");
+#ifndef BOREAL_DEPLOY
+	if (viewport_host)
+	{
+		viewport_host->configureWindow(*engine->window_);
+	}
+#endif
 
 	engine->input_ = platform::IInput::create(engine->settings_->engine_settings.data_root_path,
 		engine->settings_->engine_settings.input_config_name,
@@ -138,7 +144,10 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
 
 	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
-	engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
+	if (!viewport_host)
+	{
+		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
+	}
 #endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
@@ -171,7 +180,7 @@ void Engine::run()
 		}
 
 #ifndef BOREAL_DEPLOY
-		if (debug_menu_->shouldPauseOnFocusLost() && window_)
+		if (!viewport_host_ && debug_menu_ && debug_menu_->shouldPauseOnFocusLost() && window_)
 		{
 			bool active = window_->isActive();
 			if (!active && !isPaused())
@@ -305,7 +314,7 @@ void Engine::handleResize(uint32_t width, uint32_t height)
 
 
 #ifndef BOREAL_DEPLOY
-void Engine::startPlaySession()
+void Engine::startPlaySession(bool fullscreen)
 {
 	if (play_scene_)
 	{
@@ -316,6 +325,12 @@ void Engine::startPlaySession()
 	if (play_scene_)
 	{
 		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
+		if (fullscreen && !window_->isFullscreen())
+		{
+			window_->toggleFullscreen();
+			restore_window_after_play_ = window_->isFullscreen();
+		}
+		fullscreen_play_ = fullscreen && window_->isFullscreen();
 		renderer_->invalidateMotionHistory();
 	}
 }
@@ -326,6 +341,12 @@ void Engine::stopPlaySession()
 	if (play_scene_)
 	{
 		play_scene_.reset();
+		if (restore_window_after_play_)
+		{
+			window_->toggleFullscreen();
+			restore_window_after_play_ = false;
+		}
+		fullscreen_play_ = false;
 		input_->setMouseLookEnabled(false);
 		renderer_->invalidateMotionHistory();
 	}
@@ -417,11 +438,18 @@ void Engine::frame()
 	input_->update();
 	if (input_->isKeyPressed(platform::EKey::kF11))
 	{
-		window_->toggleFullscreen();
-		return;
+		bool toggle_fullscreen = true;
+#ifndef BOREAL_DEPLOY
+		toggle_fullscreen = !fullscreen_play_;
+#endif
+		if (toggle_fullscreen)
+		{
+			window_->toggleFullscreen();
+			return;
+		}
 	}
 #ifndef BOREAL_DEPLOY
-	if (input_->isKeyPressed(platform::EKey::kF1))
+	if (!viewport_host_ && debug_menu_ && input_->isKeyPressed(platform::EKey::kF1))
 	{
 		debug_menu_->toggle();
 	}
@@ -443,19 +471,22 @@ void Engine::frame()
 	const uint32_t width = swap_chain_->getWidth();
 	const uint32_t height = swap_chain_->getHeight();
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
-	debug_menu_->recordFrameTime(static_cast<float>(dt));
-	if (debug_menu_->isVisible() && !play_scene_)
+	if (!viewport_host_ && debug_menu_)
 	{
-		const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_, viewport_host_ == nullptr);
-		if (!selected_scene.empty())
+		debug_menu_->recordFrameTime(static_cast<float>(dt));
+		if (debug_menu_->isVisible())
 		{
-			loadScene(selected_scene);
+			const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_, true);
+			if (!selected_scene.empty())
+			{
+				loadScene(selected_scene);
+			}
 		}
 	}
 	bool viewport_visible = false;
 	if (viewport_host_)
 	{
-		const engine::IViewportHost::Frame viewport_frame = viewport_host_->beginViewport(play_scene_ != nullptr, {
+		const engine::IViewportHost::Frame viewport_frame = viewport_host_->beginViewport(play_scene_ != nullptr, fullscreen_play_, {
 			scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path
 		}, *current_scene_);
 		if (!viewport_frame.startup_scene_name.empty())
@@ -479,9 +510,10 @@ void Engine::frame()
 		{
 			stopPlaySession();
 		}
-		else if (viewport_frame.play_request == IViewportHost::EPlayRequest::kPlay)
+		else if (viewport_frame.play_request == IViewportHost::EPlayRequest::kPlay ||
+			viewport_frame.play_request == IViewportHost::EPlayRequest::kPlayFullscreen)
 		{
-			startPlaySession();
+			startPlaySession(viewport_frame.play_request == IViewportHost::EPlayRequest::kPlayFullscreen);
 		}
 
 		scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
@@ -499,9 +531,10 @@ void Engine::frame()
 	}
 	else
 	{
-		const bool mouse_captured = debug_menu_->isVisible() && imgui_backend_->wantsMouse();
+		const bool debug_menu_visible = debug_menu_ && debug_menu_->isVisible();
+		const bool mouse_captured = debug_menu_visible && imgui_backend_->wantsMouse();
 		input_->setMouseLookEnabled(!mouse_captured);
-		const bool keyboard_captured = debug_menu_->isVisible() && imgui_backend_->wantsKeyboard();
+		const bool keyboard_captured = debug_menu_visible && imgui_backend_->wantsKeyboard();
 		current_scene_->update(dt, !mouse_captured && !keyboard_captured);
 	}
 #else
@@ -525,7 +558,11 @@ void Engine::frame()
 			const scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
 			const render::ViewportRenderSettings viewport_settings = play_scene_
 				? render::ViewportRenderSettings{} : viewport_host_->getViewportRenderSettings();
-			renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings);
+			const render::ViewportPick pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings);
+			if (!play_scene_ && viewport_settings.pick_x != UINT32_MAX)
+			{
+				viewport_host_->applyViewportPick(pick);
+			}
 			if (!play_scene_)
 			{
 				viewport_host_->drawShadowCoverage(renderer_->getDirectionalShadowVolumes(), camera);

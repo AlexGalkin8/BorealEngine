@@ -42,7 +42,7 @@ public:
 	void resize(uint32_t width, uint32_t height) override;
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
-	void renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings) override;
 #endif
 
@@ -57,6 +57,9 @@ private:
 
 	void depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
 	void gBufferPass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+#ifndef BOREAL_DEPLOY
+	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+#endif
 
 private:
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
@@ -89,6 +92,11 @@ private:
 	ActorWorldTransforms previous_actor_transforms_;
 	bool used_taa_jitter_ = false;
 #ifndef BOREAL_DEPLOY
+	StaticMeshPipelines picking_pipelines_;
+	ITexture* picking_target_ = nullptr;
+	ViewportPick pick_result_;
+	uint32_t pick_x_ = UINT32_MAX;
+	uint32_t pick_y_ = UINT32_MAX;
 	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
 	uint32_t isolated_node_ = UINT32_MAX;
 	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;

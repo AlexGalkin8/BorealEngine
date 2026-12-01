@@ -61,7 +61,7 @@ private:
 	bool loadScene(const std::string& scene_name);
 	void handleResize(uint32_t width, uint32_t height);
 #ifndef BOREAL_DEPLOY
-	void startPlaySession();
+	void startPlaySession(bool fullscreen);
 	void stopPlaySession();
 	void resetViewportCamera();
 	void resizeViewport(uint32_t width, uint32_t height);
@@ -89,6 +89,8 @@ private:
 	render::ITexture* viewport_texture_ = nullptr;
 	std::unique_ptr<scene::FpsCamera> viewport_camera_;
 	std::unique_ptr<scene::Scene> play_scene_;
+	bool fullscreen_play_ = false;
+	bool restore_window_after_play_ = false;
 	std::string active_scene_name_;
 	std::vector<std::string> scene_names_;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;

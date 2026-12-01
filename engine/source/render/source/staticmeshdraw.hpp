@@ -41,6 +41,10 @@ struct StaticMeshDraw
 	math::Matrix4x4 world;
 	MotionTransformConstants motion;
 	bool mirrored = false;
+#ifndef BOREAL_DEPLOY
+	size_t actor_index = 0;
+	uint32_t node_index = UINT32_MAX;
+#endif
 };
 
 using StaticMeshDrawList = std::vector<StaticMeshDraw>;
@@ -70,6 +74,10 @@ StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_st
 StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc);
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines);
+#ifndef BOREAL_DEPLOY
+void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines);
+#endif
 void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines);
 

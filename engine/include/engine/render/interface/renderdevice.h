@@ -64,6 +64,7 @@ public:
 	virtual void waitGpuIdle() = 0;
 
 #ifndef BOREAL_DEPLOY
+	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;
 	void requestFrameCapture();
 	bool hasFrameCapturer() const { return frame_capturer_ != nullptr; }
 	void beginFrameCapture();

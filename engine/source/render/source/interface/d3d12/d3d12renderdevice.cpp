@@ -344,4 +344,51 @@ D3D12RenderDevice::~D3D12RenderDevice()
 #endif
 }
 
+#ifndef BOREAL_DEPLOY
+float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y)
+{
+	ASSERT_MSG_RETURN(texture.getDesc().format == ETextureFormat::kR32_Float && x < texture.getWidth() && y < texture.getHeight(),
+		0.0f, "Readback requires a valid R32_FLOAT texel");
+
+	D3D12_HEAP_PROPERTIES heap = {};
+	heap.Type = D3D12_HEAP_TYPE_READBACK;
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	desc.Width = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+	desc.Height = 1;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.SampleDesc.Count = 1;
+	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+	D3D12_ASSERT_RETURN(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)), 0.0f);
+
+	ICommandList& commands = acquireCommandList(ECommandListType::kDirect, "Read viewport object ID");
+	D3D12CommandList& d3d12_commands = static_cast<D3D12CommandList&>(commands);
+	D3D12_TEXTURE_COPY_LOCATION source = {};
+	source.pResource = static_cast<D3D12Texture&>(texture).getResource();
+	source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	D3D12_TEXTURE_COPY_LOCATION destination = {};
+	destination.pResource = readback.Get();
+	destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	destination.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_FLOAT, 1, 1, 1, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT };
+	const D3D12_BOX box = { x, y, 0, x + 1, y + 1, 1 };
+	commands.transitionTexture(texture, EResourceState::kShaderResource, EResourceState::kCopySrc);
+	d3d12_commands.getD3D12CommandList()->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
+	commands.transitionTexture(texture, EResourceState::kCopySrc, EResourceState::kShaderResource);
+	submitCommandList(commands);
+	waitForDirectQueue(executeCommandLists(ECommandListType::kDirect));
+
+	const D3D12_RANGE read_range = { 0, sizeof(float) };
+	void* mapped = nullptr;
+	D3D12_ASSERT_RETURN(readback->Map(0, &read_range, &mapped), 0.0f);
+	const float value = *static_cast<const float*>(mapped);
+	const D3D12_RANGE written_range = {};
+	readback->Unmap(0, &written_range);
+	return value;
+}
+#endif
+
+
 }  // namespace render

@@ -35,6 +35,9 @@ public:
 	// GPU synchronization
 	void waitForDirectQueue(FenceValue value) override;
 	void waitGpuIdle() override;
+#ifndef BOREAL_DEPLOY
+	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
+#endif
 
 	// D3D12-specific getters
 	ID3D12Device9* const getD3D12Device() const { return device_; }

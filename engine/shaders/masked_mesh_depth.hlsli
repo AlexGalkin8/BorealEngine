@@ -20,11 +20,24 @@ DepthVertex vertexShader(float3 position : POSITION, float2 uv : TEXCOORD0, floa
     return output;
 }
 
+#ifdef OBJECT_PICKING
+cbuffer ObjectPickCB : register(b2)
+{
+    uint gObjectId;
+}
+
+float pixelShader(DepthVertex input) : SV_TARGET
+{
+    clipMaterialAlpha(sampleBaseColor(input.uv).a, input.alpha);
+    return float(gObjectId);
+}
+#else
 void pixelShader(DepthVertex input)
 {
     const float alpha = sampleBaseColor(input.uv).a;
     clipMaterialAlpha(alpha, input.alpha);
 }
+#endif
 
 #else
 

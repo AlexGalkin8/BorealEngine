@@ -111,6 +111,19 @@ void Scene::addActor(const std::shared_ptr<Actor>& actor)
 }
 
 
+void Scene::insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor, size_t index)
+{
+	if (index >= static_mesh_actors_.size())
+	{
+		addActor(actor);
+		return;
+	}
+	const auto actor_position = std::find(actors_.begin(), actors_.end(), static_mesh_actors_[index]);
+	actors_.insert(actor_position, actor);
+	static_mesh_actors_.insert(static_mesh_actors_.begin() + static_cast<std::ptrdiff_t>(index), actor);
+}
+
+
 void Scene::removeActor(const std::shared_ptr<Actor>& actor)
 {
 	auto actor_it = std::remove(actors_.begin(), actors_.end(), actor);

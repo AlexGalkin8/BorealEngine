@@ -98,6 +98,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		depthPrepass(draws.opaque, view_projection);
 	}
 	gBufferPass(draws.opaque, view_projection);
+#ifndef BOREAL_DEPLOY
+	if (pick_x_ != UINT32_MAX && passes.gbuffer)
+	{
+		pickMesh(scene, draws.opaque, view_projection);
+	}
+#endif
 
 	const bool has_shadow = passes.directional_shadows && directional_shadow_pass_->execute(
 		scene.getDirectionalLight(),
@@ -268,7 +274,7 @@ std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowV
 }
 
 
-void DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 	const ViewportRenderSettings& settings)
 {
 	const uint32_t isolated_node = settings.isolated_actor ? settings.isolated_node : UINT32_MAX;
@@ -283,8 +289,14 @@ void DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Ca
 
 	const EDebugRenderView saved_view = render_settings_.debug_view;
 	render_settings_.debug_view = settings.debug_view;
+	pick_x_ = settings.pick_x;
+	pick_y_ = settings.pick_y;
+	pick_result_ = {};
 	render(scene, camera, output_target, ERenderOutput::kTexture);
+	pick_x_ = UINT32_MAX;
+	pick_y_ = UINT32_MAX;
 	render_settings_.debug_view = saved_view;
+	return std::move(pick_result_);
 }
 #endif
 
@@ -386,6 +398,15 @@ void DeferredRenderer::initPipelineStates()
 	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	depth_prepass_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, depth_desc);
 	masked_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc);
+#ifndef BOREAL_DEPLOY
+	GraphicsPipelineDesc picking_desc = depth_desc;
+	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
+	picking_desc.output_merger_state.addRenderTarget(ETextureFormat::kR32_Float);
+	picking_desc.output_merger_state.depth_stencil.depth_write = false;
+	picking_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
+	picking_desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(2, 1, 0);
+	picking_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, picking_desc);
+#endif
 
 	GraphicsPipelineDesc gbuffer_desc = depth_desc;
 	gbuffer_desc.shader_state.shader_name = "gbuffer";
@@ -474,6 +495,56 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	command_list.transitionTexture(*gbuffer_specular_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(command_list);
 }
+
+
+#ifndef BOREAL_DEPLOY
+void DeferredRenderer::pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
+{
+	ITexture& depth = *depth_texture_;
+	if (draws.empty() || pick_x_ >= depth.getWidth() || pick_y_ >= depth.getHeight())
+	{
+		return;
+	}
+	ASSERT_MSG_RETURN_VOID(draws.size() < (1u << 24), "Too many draws for exact float picking IDs");
+
+	if (!picking_target_ || picking_target_->getWidth() != depth.getWidth() || picking_target_->getHeight() != depth.getHeight())
+	{
+		GpuResourceManager& resources = render_device_.getResourceManager();
+		ITexture::Desc desc = {};
+		desc.width = depth.getWidth();
+		desc.height = depth.getHeight();
+		desc.format = ETextureFormat::kR32_Float;
+		desc.render_target = true;
+		ITexture* target = resources.createTexture(desc);
+		ASSERT_MSG_RETURN_VOID(target, "Failed to allocate the object ID target");
+		if (picking_target_)
+		{
+			resources.releaseTexture(*picking_target_);
+		}
+		picking_target_ = target;
+	}
+
+	ITexture& target = *picking_target_;
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Viewport object IDs");
+	commands.transitionTexture(target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.setRenderTarget(target, &depth);
+	commands.clearRenderTarget(target, 0.0f, 0.0f, 0.0f, 0.0f);
+	commands.setFullscreenViewport(target);
+	const int32_t x = static_cast<int32_t>(pick_x_);
+	const int32_t y = static_cast<int32_t>(pick_y_);
+	commands.setScissorRect(x, y, x + 1, y + 1);
+	drawStaticMeshIds(commands, draws, view_projection, picking_pipelines_);
+	commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	render_device_.submitCommandList(commands);
+
+	const float id = render_device_.readFloatTexturePixel(target, pick_x_, pick_y_);
+	if (id >= 1.0f && id <= static_cast<float>(draws.size()))
+	{
+		const StaticMeshDraw& draw = draws[static_cast<size_t>(id) - 1];
+		pick_result_ = { scene.getStaticMeshActors()[draw.actor_index], draw.node_index };
+	}
+}
+#endif
 
 
 }  // namespace render

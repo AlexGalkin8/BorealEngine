@@ -42,6 +42,7 @@ public:
 
 	// True when window is foreground and not minimized.
 	bool isActive() const;
+	bool isFullscreen() const;
 
 	bool consumeResize(uint32_t& out_width, uint32_t& out_height);
 

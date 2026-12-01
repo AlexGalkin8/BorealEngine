@@ -91,6 +91,10 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				StaticMeshDrawList& draw_list = translucent ? draws.translucent : draws.opaque;
 				StaticMeshDraw& draw = draw_list.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
 				const math::Matrix4x4& world = draw.world;
+#ifndef BOREAL_DEPLOY
+				draw.actor_index = static_cast<size_t>(&static_mesh_actor - static_mesh_actors.data());
+				draw.node_index = slot.model_node_index;
+#endif
 				const math::Vector3 axis_x{ world.at(0, 0), world.at(1, 0), world.at(2, 0) };
 				const math::Vector3 axis_y{ world.at(0, 1), world.at(1, 1), world.at(2, 1) };
 				const math::Vector3 axis_z{ world.at(0, 2), world.at(1, 2), world.at(2, 2) };
@@ -162,6 +166,31 @@ void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws
 		drawGeometry(commands, draw.mesh);
 	}
 }
+
+
+#ifndef BOREAL_DEPLOY
+void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines)
+{
+	IPipelineState* current_pipeline = nullptr;
+	uint32_t id = 1;
+	for (const StaticMeshDraw& draw : draws)
+	{
+		IPipelineState& pipeline = pipelines.getPipeline(draw);
+		if (current_pipeline != &pipeline)
+		{
+			commands.setPipelineState(pipeline);
+			current_pipeline = &pipeline;
+		}
+		bindTransform(commands, draw, view_projection);
+		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture) });
+		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
+		commands.setGraphicsRoot32BitConstants(3, 1, &id);
+		drawGeometry(commands, draw.mesh);
+		++id;
+	}
+}
+#endif
 
 
 void drawStaticMeshGBuffer(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,

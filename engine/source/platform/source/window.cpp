@@ -133,6 +133,12 @@ bool IWindow::isActive() const
 }
 
 
+bool IWindow::isFullscreen() const
+{
+	return windowed_placement_ != nullptr;
+}
+
+
 void* IWindow::getHandle() const
 {
 	return handle_;

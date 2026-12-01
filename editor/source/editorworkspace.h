@@ -9,6 +9,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -16,9 +17,15 @@
 struct ImDrawList;
 
 
+namespace math {
+struct Transform;
+}
+
+
 namespace scene {
 class StaticMeshActor;
 struct DirectionalLight;
+struct ModelNodeTransformOverride;
 struct PointLight;
 }
 
@@ -29,12 +36,14 @@ namespace editor
 class EditorWorkspace final : public engine::IViewportHost
 {
 public:
-	explicit EditorWorkspace(const std::filesystem::path& settings_path);
+	EditorWorkspace(const std::filesystem::path& settings_path);
 	bool confirmClose(const scene::Scene& scene, std::string_view level_name) override;
+	void configureWindow(const platform::IWindow& window) override;
 	void configureGui(float dpi_scale) override;
-	Frame beginViewport(bool playing, const Levels& levels, const scene::Scene& scene) override;
+	Frame beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene) override;
 	bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) override;
 	render::ViewportRenderSettings getViewportRenderSettings() const override;
+	void applyViewportPick(const render::ViewportPick& pick) override;
 	void drawShadowCoverage(std::span<const render::DirectionalShadowVolume> volumes, const scene::Camera& camera) override;
 
 private:
@@ -56,6 +65,25 @@ private:
 	};
 
 private:
+	using EditAction = std::function<void(scene::Scene&)>;
+
+	struct Edit
+	{
+		const char* label;
+		EditAction undo;
+		EditAction redo;
+		uint64_t revision = 0;
+	};
+
+	void recordEdit(const char* label, EditAction undo, EditAction redo, bool merge = false);
+	void recordActorTransform(const math::Transform& before, const math::Transform& after, bool gizmo);
+	void recordNodeTransform(const scene::ModelNodeTransformOverride& before, const scene::ModelNodeTransformOverride& after, bool gizmo);
+	bool canMergeTransform(bool gizmo);
+	bool hasUnsavedChanges() const;
+	uint64_t getEditRevision() const;
+	void applyEditHistory(scene::Scene& scene);
+	void setActorFolder(const std::shared_ptr<scene::StaticMeshActor>& actor, size_t folder_id);
+
 	void drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame);
 	void drawLevelDialogs(const Levels& levels, const scene::Scene& scene, Frame& frame);
 	bool saveActiveLevel(const scene::Scene& scene);
@@ -109,8 +137,12 @@ private:
 	float dpi_scale_ = 1.0f;
 	float sidebar_width_ = 340.0f;
 	Size viewport_size_;
+	bool fullscreen_viewport_ = false;
 	bool camera_active_ = false;
 	bool focus_requested_ = false;
+	bool reveal_selection_ = false;
+	uint32_t pick_x_ = UINT32_MAX;
+	uint32_t pick_y_ = UINT32_MAX;
 	render::EDebugRenderView debug_view_ = render::EDebugRenderView::kFinal;
 	bool isolate_selected_mesh_ = false;
 	bool show_light_guides_ = true;
@@ -118,6 +150,16 @@ private:
 	ImDrawList* viewport_draw_list_ = nullptr;
 	math::Vector2 viewport_min_;
 	math::Vector2 viewport_max_;
+	std::vector<Edit> edits_;
+	size_t edit_cursor_ = 0;
+	uint64_t next_edit_revision_ = 1;
+	uint64_t saved_edit_revision_ = 0;
+	std::weak_ptr<scene::StaticMeshActor> gesture_actor_;
+	uint32_t gesture_node_ = asset::ModelNode::kNoParent;
+	bool gesture_open_ = false;
+	bool gesture_gizmo_ = false;
+	bool undo_requested_ = false;
+	bool redo_requested_ = false;
 	bool scene_modified_ = false;
 };
 

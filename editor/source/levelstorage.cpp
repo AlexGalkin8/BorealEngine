@@ -105,6 +105,7 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 			const size_t index = actor->getSourceModelIndex();
 			if (index < models.size() && models[index].is_object())
 			{
+				layout.model_entries.emplace(actor, models[index].dump());
 				const Json folder = models[index].value("editor_model_folder", Json(0u));
 				if (folder.is_number_unsigned() && folder.get<size_t>() > 0 && folder.get<size_t>() <= layout.folders.size())
 				{
@@ -125,14 +126,16 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		return false;
 	}
 
-	const Json previous = document.value("models", Json::array());
 	Json models = Json::array();
 	for (const std::shared_ptr<scene::StaticMeshActor>& actor : scene.getStaticMeshActors())
 	{
 		const scene::StaticMeshActor& instance = *actor;
-		const size_t index = instance.getSourceModelIndex();
-		Json entry = previous.is_array() && index < previous.size() && previous[index].is_object()
-			? previous[index] : Json::object();
+		const auto original = outliner.model_entries.find(actor);
+		Json entry = original == outliner.model_entries.end() ? Json::object() : Json::parse(original->second, nullptr, false);
+		if (!entry.is_object())
+		{
+			return false;
+		}
 		if (entry.empty())
 		{
 			const std::string& asset_path = instance.getMesh().resource_path;

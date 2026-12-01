@@ -74,6 +74,14 @@ struct ViewportRenderSettings
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	std::shared_ptr<scene::StaticMeshActor> isolated_actor;
 	uint32_t isolated_node = UINT32_MAX;
+	uint32_t pick_x = UINT32_MAX;
+	uint32_t pick_y = UINT32_MAX;
+};
+
+struct ViewportPick
+{
+	std::shared_ptr<scene::StaticMeshActor> actor;
+	uint32_t node = UINT32_MAX;
 };
 #endif
 
@@ -114,7 +122,7 @@ struct RenderPassSettings
 	bool deferred_lighting = true;
 	bool specular_anti_aliasing = true;
 	bool sky = true;
-	bool screen_space_reflections = false;
+	bool screen_space_reflections = true;
 	bool fog = true;
 	bool forward_translucency = true;
 	bool postprocess = true;
@@ -182,7 +190,7 @@ public:
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 #ifndef BOREAL_DEPLOY
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
-	virtual void renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings) = 0;
 #endif
 

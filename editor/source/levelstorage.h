@@ -30,6 +30,7 @@ struct OutlinerLayout
 {
 	std::vector<OutlinerFolder> folders;
 	std::map<std::weak_ptr<scene::StaticMeshActor>, size_t, std::owner_less<>> actor_folders;
+	std::map<std::weak_ptr<scene::StaticMeshActor>, std::string, std::owner_less<>> model_entries;
 };
 
 

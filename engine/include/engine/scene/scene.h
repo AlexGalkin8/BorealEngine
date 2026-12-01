@@ -94,6 +94,7 @@ public:
 	const std::vector<PointLight>& getPointLights() const { return point_lights_; }
 
 	void addActor(const std::shared_ptr<Actor>& actor);
+	void insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor, size_t index);
 	void removeActor(const std::shared_ptr<Actor>& actor);
 
 	const std::vector<std::shared_ptr<StaticMeshActor>>& getStaticMeshActors() const;

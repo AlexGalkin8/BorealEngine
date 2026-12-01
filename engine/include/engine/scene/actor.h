@@ -212,13 +212,24 @@ public:
 	void setModelNodeTransform(uint32_t node_index, const ModelNodeTransformOverride& transform)
 	{
 		ASSERT_MSG_RETURN_VOID(uses_model_node_transforms_ && node_index < model_nodes_.size(), "Invalid editable model node");
-		model_node_transform_overrides_[node_index] = transform;
+		const math::Matrix4x4& imported = imported_node_transforms_[node_index];
+		const math::Vector3 imported_position = { imported.at(0, 3), imported.at(1, 3), imported.at(2, 3) };
+		const bool use_imported = transform.position == imported_position && transform.rotation_offset_degrees == math::Vector3{} &&
+			transform.scale_multiplier == math::Vector3(1.0f, 1.0f, 1.0f);
+		if (use_imported)
+		{
+			model_node_transform_overrides_.erase(node_index);
+		}
+		else
+		{
+			model_node_transform_overrides_[node_index] = transform;
+		}
 		const math::Vector3& rotation = transform.rotation_offset_degrees;
 		const math::Transform offset({}, math::Quaternion::fromEuler(math::radians(rotation.x), math::radians(rotation.y), math::radians(rotation.z)),
 			transform.scale_multiplier);
 
 		// Apply the offset to the original basis so repeated edits preserve imported shear and mirrored axes.
-		math::Matrix4x4 local = imported_node_transforms_[node_index] * offset.toMatrix4x4();
+		math::Matrix4x4 local = use_imported ? imported : imported * offset.toMatrix4x4();
 		local.at(0, 3) = transform.position.x;
 		local.at(1, 3) = transform.position.y;
 		local.at(2, 3) = transform.position.z;
