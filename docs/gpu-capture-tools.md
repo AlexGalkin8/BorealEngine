@@ -3,7 +3,7 @@
 BorealShowcase selects RenderDoc or PIX on Windows with `--tool <name>`. Run the
 examples from `samples/borealshowcase` or add the
 flags to the sample project's **Debugging > Command Arguments** in Visual Studio.
-See [Run the sample](../README.md#run-the-sample) for the working directory and
+See [Run the sample](running-showcase.md) for the working directory and
 runtime dependencies.
 
 ## Launch options

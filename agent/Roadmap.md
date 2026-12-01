@@ -1,5 +1,16 @@
 # BorealEngine roadmap
 
+## Current implementation snapshot
+
+As of December 1, 2026 (`353e0e3`), deferred PBR, postprocessing, a level editor,
+project generation, Deploy packaging and runtime level transitions are implemented.
+See [current state](../docs/current-state.md) for source evidence and verification limits.
+The historical milestone table below is retained as planning context; its old
+"Proposed" labels are not a current inventory. Acceptance and target hardware
+performance still require evidence separate from feature implementation.
+
+## Historical milestone plan
+
 Updated 2026-11-22. Baseline checked against `73f912a` and the repository's
 task reports. The milestones follow the accepted [deferred pipeline](decisions/001-deferred-pipeline.md)
 and [ImGui editor](decisions/002-imgui-editor.md) decisions. The sequence and

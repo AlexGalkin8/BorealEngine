@@ -3,11 +3,23 @@
 A personal C++20 game engine focused on real-time rendering with DirectX 12.
 Built to explore rendering techniques, GPU resource management, and the tools used to inspect a frame.
 
-[Build](#build) · [Run the sample](#run-the-sample) · [Documentation](docs/README.md) · [GPU capture](docs/gpu-capture-tools.md) · [Development updates](https://x.com/alexandgalkin)
+[Build](#build) · [Run the editor](#run-the-editor) · [Run the sample](#run-the-sample-in-debug-or-release) · [Documentation](docs/README.md) · [GPU capture](docs/gpu-capture-tools.md) · [Development updates](https://x.com/alexandgalkin)
 
-![PBR material test rendered in BorealEngine](docs/images/pbr-materials.png)
+![BorealEngine editor with viewport, Outliner, transform gizmo and object properties](docs/images/editor-workspace.png)
 
-*PBR material test rendered in BorealEngine. Artwork: ft-lab, CC0. [Capture details and credits](docs/images/README.md).*
+*BorealEngine editor: material-test scene, model hierarchy, transform gizmo and object properties. Artwork: ft-lab, CC0. [Capture details and credits](docs/images/README.md).*
+
+## Editor and runtime
+
+BorealEngine now includes a Dear ImGui level editor and a separate BorealShowcase sample.
+
+- Create or reopen projects, generate a C++ game solution, and author multiple levels.
+- Select objects in the viewport or Outliner, inspect imported model hierarchy, and edit transforms with ImGuizmo.
+- Save levels, undo/redo edits, and play a copy of the scene in the viewport or fullscreen.
+- Package one level or a multi-level project into a Windows x64 Deploy build.
+- Request level changes from game code. Worker jobs import the next scene and prepare material textures; activation waits for the graphics upload fence.
+
+[Editor workflow](docs/editor.md) · [Level transitions](docs/level-transitions.md) · [Current state and verification scope](docs/current-state.md)
 
 ## Rendering
 
@@ -39,7 +51,8 @@ Under active development. APIs and asset formats may change. The screenshots are
 - Model import is currently demonstrated with static assets; format-specific material coverage varies.
 - Auto exposure applies the target EV immediately; gradual eye adaptation is pending.
 - TAA and SSAO still need broader camera-motion and scene coverage.
-- Windows/DirectX 12 is the implemented backend. A scene editor and additional platforms are future directions.
+- Windows/DirectX 12 is the implemented backend. The editor supports static level authoring; additional platforms remain future directions.
+- Background level preparation does not guarantee hitch-free transitions: GPU resource creation and activation still run on the engine thread.
 
 See the [roadmap](agent/Roadmap.md) and [project brief](agent/ProjectBrief.md) for planned work.
 
@@ -140,99 +153,29 @@ The default Showcase package contains `test_pbr_material` and `motion_vectors`. 
 
 ## Run the editor
 
-Select **Editor** as the startup project in **Debug | x64** or **Release | x64**.
-The build stages the editor settings, input bindings, and an empty startup scene next to Editor.exe.
-`Editor.exe` opens a project browser. Choose the showcase, open a project from disk,
-reopen a recent project, or create one from the empty scene template.
+Build `engine/BorealEngine.slnx` in Debug or Release x64 and run **Editor**.
+Open BorealShowcase or create a project, then author levels and enter Play.
+See the [editor guide](docs/editor.md) for project setup, controls, level editing and packaging.
 
-**New Project** creates the project descriptor, scene data, and a C++ starter solution
-with Debug, Release, and Deploy x64 configurations. Open the generated `.slnx` in Visual Studio,
-select the generated game as the startup project, and press F5. The solution builds
-against the same engine checkout that the editor uses. Build the engine dependencies
-listed above before building the game. A Deploy build packages the startup level unless
-`/p:BorealDeployScene=<level>` selects another level. **Package Level...** uses the selected-level build
-and places the game under the project folder in `build/bin/x64/Deploy-<level>/`.
-Use **Scene → Package Project...** to choose multiple levels and select their startup level.
-The output is staged in `build/bin/x64/DeployProject/`. The equivalent command accepts a
-pipe-separated selection as `/p:BorealDeployLevels=level_a|level_b` and the startup
-level as `/p:BorealDeployScene=level_a`. Quote the selection argument in PowerShell.
-Drag the divider beside the Viewport to resize it. Hold the right mouse button over
-its image to look around and move with the project's camera bindings.
-Select a static mesh in Outliner to edit its position, rotation, and scale in Details.
-Use **Add Model** to reference a GLB, glTF, OBJ, or FBX file from disk, and **Remove** to remove the selected instance.
-Use the **Move**, **Rotate**, and **Scale** icons in the viewport toolbar to edit the selected object with ImGuizmo.
-The editor uses [Source Sans 3](https://github.com/adobe-fonts/source-sans/releases/tag/3.052R) under the included SIL Open Font License.
-Move and Rotate use world axes. Scale uses the object's local axes.
-Use **Scene > New Level** to create an empty level and **Open Level** to switch levels.
-**Delete Level** moves an unused level file to a `.json.deleted` backup. The startup and open levels are protected.
-Use **Save Level** (Ctrl+S) to persist model instances and transforms. When switching
-levels or closing the editor with unsaved changes, choose whether to save, discard,
-or cancel. **Set as Startup Level** makes the current level the game's default.
+## Change levels from game code
 
-Choose **Play in Viewport** from the top menu or select **Play** in the viewport toolbar to simulate a copy of the open scene from
-its game camera. Focus the viewport to use the game's input bindings. Select
-**Stop** or press **Esc** to return to the edit camera and scene.
-The Deploy solution configuration skips the editor.
-
-### Change levels from game code
-
-Pass a game-update callback to `Engine::run` to receive the engine and frame delta in seconds.
-Call `requestSceneChange("next_level")` on the engine thread from the callback or game code.
-A request returns `kPending` when accepted or `kInvalidName` when rejected. A rejected request
-leaves the latest accepted request intact. The engine processes requests between frames. The job manager
-imports one scene at a time on its worker pool while the current level remains active.
-Texture packing and mip generation run as separate jobs. The renderer submits the model texture uploads
-as one graphics-queue batch and keeps the current scene active until the batch fence completes. Only the
-latest accepted request can activate a scene. On shutdown the engine waits for an in-progress import.
-Use `getLastSceneChangeResult()` to read the level name and status
-(`kPending`, `kSucceeded`, or `kLoadFailed`). The initial status is `kNone`.
-Requesting the active level succeeds without a reload. A failed load keeps the current level active
-and reports the cause through the engine log. Use `getActiveSceneName()` to read the active level.
-In Deploy, include each destination level in the package.
+Use `Engine::requestSceneChange` to request a level change and query its status.
+See [runtime level transitions](docs/level-transitions.md) for the API, worker preparation and GPU upload synchronization.
 
 ## Run the sample in Debug or Release
 
-1. Open the sample solution and set **BorealShowcase** as the startup project.
-2. The debugger uses `$(ProjectDir)` (the `samples/borealshowcase` directory) as its working directory.
-3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK and
-   `WinPixEventRuntime.dll` from the restored NuGet package, plus the Assimp runtime
-   in the default configuration, into the executable's output directory.
-   Shader compilation happens at runtime.
-4. Launch the sample with the selected configuration. Development builds locate the
-   engine shader directory from the sample executable's location in the checkout.
-
-The executable is built under `samples/borealshowcase/build/bin/x64/<Configuration>/`. Launching it directly still requires `samples/borealshowcase` as the working directory.
-
-The sample reads `data/settings.json` and starts in `test_pbr_material`, a
-glTF material test scene, with PBR lighting enabled by default. Press **F1 → Scene** to switch to `pbr_materials_test`
-for the metallic sphere grid or `pudge_lighting` for a textured character
-under directional and point lights. Scene definitions live in
-`data/scenes/<scene>/<scene>.json` and resolve model paths from the scene's
-`models` directory when `scene_path` names that scene.
-
-### Tools
-
-See the [tools guide](docs/tools.md) for command-line commands and GPU capture.
+Open `samples/borealshowcase/BorealShowcase.slnx` and run **BorealShowcase**.
+See the [Showcase guide](docs/running-showcase.md) for launch setup, scene selection and tools.
 
 ### Controls
 
-| Action | Default input |
-|---|---|
-| Move forward / backward | W / S |
-| Move left / right | A / D |
-| Move up / down | E / Q |
-| Move faster | Hold Left Shift |
-| Look around | Hold right mouse button and move the mouse |
-| Toggle the debug menu and panels | F1 |
-| Toggle borderless fullscreen | F11 |
-
-Movement bindings, speed, sprint multiplier, and mouse sensitivity are configured in `samples/borealshowcase/data/input.json`. Mouse look is currently gated directly by the right mouse button in the Windows input implementation.
+See [Showcase controls](docs/running-showcase.md#controls) for camera bindings and shortcuts.
 
 ## Architecture
 
 | Module | Purpose |
 |---|---|
-| core | Fundamental types, utilities, and CPU asset import |
+| core | Fundamental types, utilities, CPU asset import, and worker jobs |
 | math | Vectors, matrices, and transforms |
 | geometry | Geometry code |
 | platform | Windows windowing and input |
@@ -246,6 +189,7 @@ Movement bindings, speed, sprint multiplier, and mouse sensitivity are configure
 BorealEngine/
 ├── agent/                      Project goals, decisions, tasks, and devlog
 ├── docs/                       Usage guides and saved screenshots
+├── editor/                     Project browser, level authoring, and packaging UI
 ├── engine/
 │   ├── BorealEngine.slnx       Main Visual Studio solution
 │   ├── include/engine/         Public headers

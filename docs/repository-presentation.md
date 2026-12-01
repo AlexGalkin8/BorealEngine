@@ -4,7 +4,7 @@ Prepared copy for the repository About panel. These settings have not been appli
 
 ## Description
 
-Personal C++20 game engine focused on real-time rendering: DirectX 12, deferred PBR, TAA, cascaded soft shadows, SSAO, and GPU debugging tools.
+A personal C++20 game engine exploring real-time rendering with DirectX 12.
 
 ## Website
 
@@ -12,7 +12,7 @@ https://x.com/alexandgalkin
 
 ## Topics
 
-`game-engine`, `real-time-rendering`, `graphics-programming`, `directx12`, `cpp20`, `hlsl`, `pbr`, `deferred-rendering`, `temporal-antialiasing`, `ssao`
+`game-engine`, `cpp`, `cpp20`, `directx12`, `hlsl`, `real-time-rendering`, `graphics-programming`, `gamedev`
 
 ## Social preview
 

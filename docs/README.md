@@ -1,11 +1,17 @@
 # BorealEngine documentation
 
+## Current capabilities
+
+- [Current state](current-state.md): implemented scope, source revisions and verification limits.
+- [Editor workflow](editor.md): projects, level authoring, Play and packaging.
+- [Runtime level transitions](level-transitions.md): game API, worker preparation and GPU upload completion.
+
 ## Run and inspect the sample
 
 - [Build BorealEngine](../README.md#build) covers prerequisites, submodules,
   and the Visual Studio solution.
-- [Run BorealShowcase](../README.md#run-the-sample-in-debug-or-release) covers launch setup and
-  scene selection. See [Controls](../README.md#controls) for input bindings.
+- [Run BorealShowcase](running-showcase.md) covers launch setup and
+  scene selection. See [Controls](running-showcase.md#controls) for input bindings.
 - [Tools](tools.md) is the entry point for the
   [command-line reference](command-line.md) and
   [GPU capture guide](gpu-capture-tools.md).
