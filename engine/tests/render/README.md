@@ -9,8 +9,13 @@ cl /nologo /std:c++20 /EHsc /MDd /Iengine/include engine/tests/render/gpuresourc
 ```
 
 Create `engine/build/checks` first if absent. If compilation succeeds, run the
-executable with `samples/BorealSample1/build/bin/x64/Debug` as its working directory
-so DXC is discoverable (or provide the matching DXC DLLs through PATH).
+executable with the Showcase Debug output directory on `PATH` so its matching
+runtime DLLs are discoverable:
+
+```powershell
+$env:PATH = "$(Resolve-Path samples/borealshowcase/build/bin/x64/Debug);$env:PATH"
+.\engine\build\checks\gpumanagercheck.exe
+```
 
 The check repeats device creation/destruction three times, creates 81 buffers and
 21 textures per device, uploads through the first pointers after storage growth,

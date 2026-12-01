@@ -8,3 +8,6 @@ build/
 # Logs
 *.log
 *.tlog
+
+# Local level used for packaging checks
+/data/scenes/606/
