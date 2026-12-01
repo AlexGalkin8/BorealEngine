@@ -33,6 +33,9 @@
     <ClInclude Include="..\..\include\engine\render\imguibackend.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\rmluibackend.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -279,6 +282,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\rmluibackend.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp">

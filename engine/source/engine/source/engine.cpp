@@ -154,6 +154,8 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	engine->renderer_ = render::IRenderer::create<render::EShadingTechnique::kDeferred>(*engine->render_device_, render_settings);
 	ASSERT_MSG_RETURN_NULL(engine->renderer_ != nullptr, "Failed to create renderer");
 
+	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
+
 #ifndef BOREAL_DEPLOY
 	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, viewport_host]()
 	{
@@ -164,7 +166,6 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
 
-	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
 	if (!viewport_host)
 	{
 		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
@@ -180,7 +181,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 }
 
 
-void Engine::run(const GameUpdate& game_update)
+void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
 	is_running_ = true;
 	time_.reset();
@@ -218,7 +219,7 @@ void Engine::run(const GameUpdate& game_update)
 		}
 #endif
 
-		frame(game_update);
+		frame(game_update, game_overlay);
 	}
 }
 
@@ -543,7 +544,7 @@ bool Engine::isPaused() const
 }
 
 
-void Engine::frame(const GameUpdate& game_update)
+void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
 	PROFILE_CPU_FUNCTION();
 	const double dt = time_.tick(0.0, 0.1);
@@ -603,7 +604,7 @@ void Engine::frame(const GameUpdate& game_update)
 			const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_, true);
 			if (!selected_scene.empty())
 			{
-				loadScene(selected_scene);
+				requestSceneChange(selected_scene);
 			}
 		}
 	}
@@ -693,6 +694,10 @@ void Engine::frame(const GameUpdate& game_update)
 			}
 		}
 #endif
+	}
+	if (use_back_buffer && game_overlay)
+	{
+		game_overlay(*this, back_buffer);
 	}
 #ifndef BOREAL_DEPLOY
 	imgui_backend_->draw(back_buffer, !use_back_buffer);

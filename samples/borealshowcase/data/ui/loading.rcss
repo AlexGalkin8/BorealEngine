@@ -1,0 +1,31 @@
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    font-family: "Source Sans 3";
+    font-size: 18dp;
+    color: #f0f4f8;
+}
+
+.panel {
+    position: absolute;
+    right: 28dp;
+    bottom: 28dp;
+    padding: 12dp 18dp;
+    background-color: #111923ee;
+    border-left-width: 3dp;
+    border-left-color: #69b8e7;
+    width: 240dp;
+    overflow: hidden;
+}
+
+#status,
+#level {
+    display: block;
+}
+
+#level {
+    margin-top: 3dp;
+    color: #acbed0;
+    font-size: 15dp;
+}

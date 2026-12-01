@@ -94,6 +94,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\render\imguibackend.h" />
+    <ClInclude Include="..\..\include\engine\render\rmluibackend.h" />
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h" />
     <ClInclude Include="..\..\include\engine\render\interface\common.h" />
@@ -177,6 +178,10 @@
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
     <ClCompile Include="source\environmentlighting.cpp" />
+    <ClCompile Include="source\rmluibackend.cpp">
+      <AdditionalIncludeDirectories>$(BorealRmlUiBuild)\RmlUi-6.2\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>RMLUI_STATIC_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="source\imguibackend.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" Condition="'$(Configuration)' != 'Deploy'" />
@@ -221,6 +226,7 @@
   </ItemGroup>
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
+  <Import Project="..\..\third_party\rmlui\rmlui.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="EnsureWinPixEventRuntimePackage" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' != 'Deploy'">
     <Error Condition="!Exists('$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime\pix3.h')"

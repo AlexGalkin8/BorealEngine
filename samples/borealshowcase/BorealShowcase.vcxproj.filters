@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="source\ui">
+      <UniqueIdentifier>{4b594602-cf3b-4322-9c2a-3a10d145765d}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source">
       <UniqueIdentifier>{31a1a7f2-3d95-4874-9e03-252d50523f29}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\ui\loadingscreen.cpp">
+      <Filter>source\ui</Filter>
+    </ClCompile>
+    <ClInclude Include="source\ui\loadingscreen.h">
+      <Filter>source\ui</Filter>
+    </ClInclude>
     <ClCompile Include="source\main.cpp">
       <Filter>source</Filter>
     </ClCompile>
@@ -16,6 +25,18 @@
     </None>
     <None Include="BorealShowcase.borealproject">
       <Filter>project</Filter>
+    </None>
+    <None Include="data\ui\fonts\SourceSans3-Regular.ttf">
+      <Filter>data\ui\fonts</Filter>
+    </None>
+    <None Include="data\ui\fonts\LICENSE-source-sans.md">
+      <Filter>data\ui\fonts</Filter>
+    </None>
+    <None Include="data\ui\loading.rml">
+      <Filter>data\ui</Filter>
+    </None>
+    <None Include="data\ui\loading.rcss">
+      <Filter>data\ui</Filter>
     </None>
     <None Include="data\settings.json">
       <Filter>data</Filter>
@@ -39,6 +60,12 @@
     </Filter>
     <Filter Include="data">
       <UniqueIdentifier>{54adb81f-8204-49fb-82f5-1508d787f896}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data\ui">
+      <UniqueIdentifier>{a0eefcdd-65f6-422d-a806-779201b5e602}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data\ui\fonts">
+      <UniqueIdentifier>{3d81e539-ba22-4ba8-ab6e-a21e6cb65d98}</UniqueIdentifier>
     </Filter>
     <Filter Include="data\scenes">
       <UniqueIdentifier>{d8c00f2f-c9ad-4384-9b24-45e3bfc70c5d}</UniqueIdentifier>

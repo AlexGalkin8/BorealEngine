@@ -26,6 +26,7 @@ class Scene;
 namespace render {
 struct FrameCaptureSettings;
 class IRenderDevice;
+class ITexture;
 class IRenderer;
 class ISwapChain;
 class ImGuiBackend;
@@ -51,6 +52,8 @@ public:
 #endif
 
 	using GameUpdate = std::function<void(Engine&, double)>;
+	// The overlay draws to the game back buffer after postprocessing and before presentation.
+	using GameOverlay = std::function<void(const Engine&, render::ITexture&)>;
 
 	enum class ESceneChangeStatus
 	{
@@ -67,7 +70,7 @@ public:
 		ESceneChangeStatus status = ESceneChangeStatus::kNone;
 	};
 
-	void run(const GameUpdate& game_update = {});
+	void run(const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {});
 #ifndef BOREAL_DEPLOY
 	void run(engine::IViewportHost& viewport_host);
 #endif
@@ -77,6 +80,8 @@ public:
 
 	std::string_view getActiveSceneName() const { return active_scene_name_; }
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
+	const std::vector<std::string>& getSceneNames() const { return scene_names_; }
+	render::IRenderDevice& getRenderDevice() const { return *render_device_; }
 	core::JobManager& getJobManager() const { return *job_manager_; }
 	platform::IInput* getInput() const { return input_.get(); }
 
@@ -101,7 +106,7 @@ private:
 	void resume();
 	bool isPaused() const;
 
-	void frame(const GameUpdate& game_update);
+	void frame(const GameUpdate& game_update, const GameOverlay& game_overlay);
 
 private:
 	std::unique_ptr<engine::Settings> settings_;
@@ -120,10 +125,10 @@ private:
 	std::unique_ptr<scene::Scene> play_scene_;
 	bool fullscreen_play_ = false;
 	bool restore_window_after_play_ = false;
-	std::vector<std::string> scene_names_;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
 #endif
 
+	std::vector<std::string> scene_names_;
 	std::unique_ptr<scene::Scene> current_scene_;
 	std::string active_scene_name_;
 	SceneChangeResult scene_change_result_;

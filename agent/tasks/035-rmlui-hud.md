@@ -1,6 +1,6 @@
 # 035. Prototype a game HUD with RmlUi
 
-Status: Planned. RmlUi is the selected runtime for the first prototype.
+Status: In progress. The Showcase level-transition overlay is the first RmlUi document.
 
 ## Scope
 
@@ -12,9 +12,10 @@ Status: Planned. RmlUi is the selected runtime for the first prototype.
   reclaiming resources.
 - Render the HUD after postprocessing and before debug ImGui. Use the existing
   input and window-size contracts where the HUD needs them.
-- Build one screen in RML and RCSS with a crosshair, a health bar and a numeric
-  counter. Use Figma for layout reference and exported assets. Bind dynamic HUD
-  values to a small C++ data model.
+- Start with the Showcase level-transition overlay. Show the destination while
+  the transition is pending, hide the indicator on success, and report failure.
+- Follow up with a crosshair, health bar, and numeric counter. Use Figma for
+  layout reference and exported assets, and bind dynamic values to a C++ data model.
 - Defer an automatic Figma exporter, world-space UI, menus and localization
   until the prototype has been evaluated.
 

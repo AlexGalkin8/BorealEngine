@@ -112,6 +112,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
+    <ClCompile Include="source\ui\loadingscreen.cpp" />
+    <ClInclude Include="source\ui\loadingscreen.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include=".gitignore" />
@@ -121,6 +123,10 @@
     <None Include="data\scenes\pudge_lighting\pudge_lighting.json" />
     <None Include="data\scenes\test_pbr_material\test_pbr_material.json" />
     <None Include="data\settings.json" />
+    <None Include="data\ui\loading.rml" />
+    <None Include="data\ui\loading.rcss" />
+    <None Include="data\ui\fonts\SourceSans3-Regular.ttf" />
+    <None Include="data\ui\fonts\LICENSE-source-sans.md" />
   </ItemGroup>
   <Import Project="..\..\engine\buildconfiguration.props" />
   <Import Project="..\..\engine\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
@@ -130,6 +136,17 @@
   <Import Project="..\..\engine\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\..\engine\applicationruntime.targets" />
+  <Target Name="StageShowcaseUi" AfterTargets="Build">
+    <ItemGroup>
+      <ShowcaseUi Include="$(ProjectDir)data\ui\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ShowcaseUi)" DestinationFiles="@(ShowcaseUi->'$(OutDir)data\ui\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\engine\build\rmlui\RmlUi-6.2\LICENSE.txt"
+          DestinationFiles="$(OutDir)licenses\RmlUi-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\engine\build\rmlui\freetype-VER-2-13-3\docs\FTL.TXT"
+          DestinationFiles="$(OutDir)licenses\FreeType-FTL.txt" SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="StageDeploySample" AfterTargets="StageDeployApplication">
     <ItemGroup>
       <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />

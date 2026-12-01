@@ -1,0 +1,12 @@
+<rml>
+<head>
+    <title>Level transition</title>
+    <link type="text/rcss" href="loading.rcss" />
+</head>
+<body>
+    <div class="panel">
+        <div id="status">Loading level</div>
+        <div id="level"></div>
+    </div>
+</body>
+</rml>
