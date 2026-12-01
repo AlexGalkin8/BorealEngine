@@ -117,12 +117,26 @@ directory to run it on another compatible machine. It requires the
 [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 and a D3D12 driver with Shader Model 6.6. Launch `BorealShowcase.exe` from any working
 directory, or use `BorealShowcase.exe --settings data/motion_vectors_settings.json` to boot
-the second packaged scene. Relative paths resolve from the executable directory.
+the second packaged scene.
+
+To package a saved Showcase level as the startup scene, pass its name from Developer PowerShell:
+
+```powershell
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=606
+```
+
+The selected level is staged in `samples/borealshowcase/build/bin/x64/Deploy-606/`.
+Copy the entire directory and run `BorealShowcase.exe`. The staging step rewrites the packaged
+level to use local model references and copies its environment and input configuration.
+In the Showcase editor, use **Scene → Package Level...** to build the open level in the background.
+The **Deploy Package** window provides the build log and opens or runs the finished package.
+Selected-level packaging supports GLB and glTF models, including local buffers and images
+within each model directory. A missing level, model, environment, or model resource fails the build.
 
 Deploy uses MSVC speed optimization and link-time code generation. It excludes the
 developer UI, PIX and RenderDoc integration, profiling instrumentation, and debug
 validation. DXC compiles the packaged shaders at startup with optimizations enabled.
-The package contains `test_pbr_material`, `motion_vectors`, runtime DLLs, and third-party notices.
+The default package contains `test_pbr_material` and `motion_vectors`. Both packaging modes include runtime DLLs and third-party notices.
 
 ## Run the editor
 

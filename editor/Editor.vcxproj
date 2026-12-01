@@ -108,6 +108,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
+    <ClCompile Include="source\levelpackager.cpp" />
     <ClCompile Include="source\levelstorage.cpp" />
     <ClCompile Include="source\editorworkspace.cpp" />
     <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp" />
@@ -116,6 +117,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\editorworkspace.h" />
+    <ClInclude Include="source\levelpackager.h" />
     <ClInclude Include="source\levelstorage.h" />
     <ClInclude Include="third_party\imguizmo\ImGuizmo.h" />
     <ClInclude Include="source\projectbrowser.h" />

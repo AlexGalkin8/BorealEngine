@@ -653,7 +653,7 @@ int runProjectBrowser(std::wstring_view command_line)
 			continue;
 		}
 
-		EditorWorkspace workspace(settings);
+		EditorWorkspace workspace(settings, project.parent_path());
 		std::unique_ptr<Engine> engine = Engine::create(utility::translateWStringToString(settings.wstring()), workspace);
 		if (!engine)
 		{
