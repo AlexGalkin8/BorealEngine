@@ -14,7 +14,9 @@
 
 #if BOREAL_USE_ASSIMP
 
+#include <assimp/BaseImporter.h>
 #include <assimp/Importer.hpp>
+#include <assimp/importerdesc.h>
 #include <assimp/GltfMaterial.h>
 #include <assimp/config.h>
 #include <assimp/postprocess.h>
@@ -25,6 +27,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #endif
@@ -383,9 +386,42 @@ void collectMeshInstances(const aiNode& node, const math::Matrix4x4& parent, uin
 }
 
 
+static bool isBinaryGltf2(const std::string& file_path)
+{
+	std::string extension = std::filesystem::path(file_path).extension().string();
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+	if (extension != ".glb")
+	{
+		return false;
+	}
+
+	constexpr char kGlb2Header[] = { 'g', 'l', 'T', 'F', 2, 0, 0, 0 };
+	char header[sizeof(kGlb2Header)] = {};
+	std::ifstream file(std::filesystem::path(utility::translateStringToWString(file_path)), std::ios::binary);
+	return file.read(header, sizeof(header)) && std::equal(std::begin(header), std::end(header), std::begin(kGlb2Header));
+}
+
 LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_transforms_by_default)
 {
 	Assimp::Importer importer;
+	if (isBinaryGltf2(file_path))
+	{
+		// Assimp probes glTF 1 before glTF 2 and throws on a valid version 2 binary header.
+		for (size_t index = 0; index < importer.GetImporterCount(); ++index)
+		{
+			const aiImporterDesc* description = importer.GetImporterInfo(index);
+			if (description && std::string_view(description->mName) == "glTF Importer")
+			{
+				Assimp::BaseImporter* legacy_importer = importer.GetImporter(index);
+				if (importer.UnregisterLoader(legacy_importer) == AI_SUCCESS)
+				{
+					delete legacy_importer;
+				}
+				break;
+			}
+		}
+	}
 	importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
 	constexpr uint32_t flags = aiProcess_Triangulate | aiProcess_SortByPType | aiProcess_JoinIdenticalVertices |
 		aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace | aiProcess_MakeLeftHanded | aiProcess_FlipWindingOrder |
