@@ -30,7 +30,7 @@ class ITexture;
 class IRenderer;
 class ISwapChain;
 class ImGuiBackend;
-class ITexture;
+enum class EResourceState;
 }  // namespace render
 
 
@@ -52,8 +52,8 @@ public:
 #endif
 
 	using GameUpdate = std::function<void(Engine&, double)>;
-	// The overlay draws to the game back buffer after postprocessing and before presentation.
-	using GameOverlay = std::function<void(const Engine&, render::ITexture&)>;
+	// The overlay draws after postprocessing and restores the target to its supplied state.
+	using GameOverlay = std::function<void(const Engine&, render::ITexture&, render::EResourceState)>;
 
 	enum class ESceneChangeStatus
 	{
@@ -72,13 +72,13 @@ public:
 
 	void run(const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {});
 #ifndef BOREAL_DEPLOY
-	void run(engine::IViewportHost& viewport_host);
+	void run(engine::IViewportHost& viewport_host, const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {});
 #endif
 
 	// Main-thread only. An invalid name leaves the latest accepted request intact.
 	ESceneChangeStatus requestSceneChange(std::string_view scene_name);
 
-	std::string_view getActiveSceneName() const { return active_scene_name_; }
+	std::string_view getActiveSceneName() const;
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
 	const std::vector<std::string>& getSceneNames() const { return scene_names_; }
 	render::IRenderDevice& getRenderDevice() const { return *render_device_; }
@@ -123,6 +123,8 @@ private:
 	render::ITexture* viewport_texture_ = nullptr;
 	std::unique_ptr<scene::FpsCamera> viewport_camera_;
 	std::unique_ptr<scene::Scene> play_scene_;
+	std::string play_scene_name_;
+	float editor_exposure_ev_ = 0.0f;
 	bool fullscreen_play_ = false;
 	bool restore_window_after_play_ = false;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
@@ -133,6 +135,7 @@ private:
 	std::string active_scene_name_;
 	SceneChangeResult scene_change_result_;
 	std::string loading_scene_name_;
+	bool discard_scene_load_ = false;
 	std::unique_ptr<scene::Scene> loaded_scene_;
 	core::JobHandle scene_load_job_;
 	core::JobHandle scene_texture_job_;

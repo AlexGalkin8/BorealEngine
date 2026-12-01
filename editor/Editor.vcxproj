@@ -112,6 +112,9 @@
     <ClCompile Include="source\levelstorage.cpp" />
     <ClCompile Include="source\editorworkspace.cpp" />
     <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp" />
+    <ClCompile Include="..\samples\borealshowcase\source\ui\loadingscreen.cpp" />
+    <ClInclude Include="..\samples\borealshowcase\source\ui\loadingscreen.h" />
+    <ClInclude Include="..\samples\borealshowcase\source\showcasegame.h" />
     <ClCompile Include="source\projectbrowser.cpp" />
     <ClCompile Include="source\projectgenerator.cpp" />
   </ItemGroup>

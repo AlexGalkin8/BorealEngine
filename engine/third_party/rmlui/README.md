@@ -12,6 +12,10 @@ the active level and any unavailable levels. The debug menu's scene selector
 also uses the async transition. The overlay shows the destination while the
 transition is pending and reports a failed load.
 
+In the editor, open the repository Showcase project, start Play, and press **F6**
+with the game viewport focused. The overlay is drawn into the viewport during
+Play, including fullscreen Play. Stop returns to the authored level.
+
 The render interface uses the engine RHI and the direct queue. It supports
 indexed geometry, image and font textures, rectangular clipping and
 premultiplied alpha blending. The prototype document has no interactive

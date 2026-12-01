@@ -18,6 +18,7 @@
 #include <engine/scene/camera.h>
 #include <engine/scene/sceneloader.h>
 #include <engine/scene/resourcemanager.h>
+#include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/swapchain.h>
 #ifndef BOREAL_DEPLOY
@@ -225,12 +226,12 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 
 
 #ifndef BOREAL_DEPLOY
-void Engine::run(engine::IViewportHost& viewport_host)
+void Engine::run(engine::IViewportHost& viewport_host, const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
 	viewport_host_ = &viewport_host;
 	window_->setCloseCallback([this, &viewport_host]() { return viewport_host.confirmClose(*current_scene_, active_scene_name_); });
 	resetViewportCamera();
-	run();
+	run(game_update, game_overlay);
 	stopPlaySession();
 	window_->setCloseCallback({});
 	viewport_camera_.reset();
@@ -252,6 +253,18 @@ Engine::ESceneChangeStatus Engine::requestSceneChange(std::string_view scene_nam
 	scene_change_result_.scene_name = scene_name;
 	scene_change_result_.status = ESceneChangeStatus::kPending;
 	return ESceneChangeStatus::kPending;
+}
+
+
+std::string_view Engine::getActiveSceneName() const
+{
+#ifndef BOREAL_DEPLOY
+	if (play_scene_)
+	{
+		return play_scene_name_;
+	}
+#endif
+	return active_scene_name_;
 }
 
 
@@ -287,16 +300,27 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 {
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
-	current_scene_ = std::move(next_scene);
-	active_scene_name_ = scene_name;
-#ifndef BOREAL_DEPLOY
-	if (viewport_host_)
-	{
-		resetViewportCamera();
-	}
-#endif
 	render::RenderPassSettings passes = settings.passes;
-	passes.exposure_ev = current_scene_->getExposureEv();
+	passes.exposure_ev = next_scene->getExposureEv();
+#ifndef BOREAL_DEPLOY
+	if (play_scene_)
+	{
+		next_scene->getCamera().setAspect(viewport_camera_->getAspect());
+		play_scene_ = std::move(next_scene);
+		play_scene_name_ = scene_name;
+	}
+	else
+#endif
+	{
+		current_scene_ = std::move(next_scene);
+		active_scene_name_ = scene_name;
+#ifndef BOREAL_DEPLOY
+		if (viewport_host_)
+		{
+			resetViewportCamera();
+		}
+#endif
+	}
 	renderer_->setPassSettings(passes);
 	renderer_->invalidateMotionHistory();
 }
@@ -304,7 +328,7 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 
 void Engine::updateSceneChange()
 {
-	if (scene_change_result_.status == ESceneChangeStatus::kPending && scene_change_result_.scene_name == active_scene_name_)
+	if (scene_change_result_.status == ESceneChangeStatus::kPending && scene_change_result_.scene_name == getActiveSceneName())
 	{
 		scene_change_result_.status = ESceneChangeStatus::kSucceeded;
 	}
@@ -316,7 +340,7 @@ void Engine::updateSceneChange()
 			return;
 		}
 		scene_load_job_ = {};
-		if (loaded_scene_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
+		if (!discard_scene_load_ && loaded_scene_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
 			loading_scene_name_ == scene_change_result_.scene_name)
 		{
 			scene_texture_job_ = loaded_scene_->getResourceManager().scheduleTexturePreparation(*job_manager_, [this](const std::string& path)
@@ -337,7 +361,8 @@ void Engine::updateSceneChange()
 
 	if (!loading_scene_name_.empty())
 	{
-		if (scene_change_result_.status == ESceneChangeStatus::kPending && loading_scene_name_ == scene_change_result_.scene_name)
+		if (!discard_scene_load_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
+			loading_scene_name_ == scene_change_result_.scene_name)
 		{
 			if (loaded_scene_)
 			{
@@ -360,6 +385,7 @@ void Engine::updateSceneChange()
 		loaded_scene_.reset();
 		scene_upload_fence_ = 0;
 		loading_scene_name_.clear();
+		discard_scene_load_ = false;
 	}
 
 	if (scene_change_result_.status != ESceneChangeStatus::kPending)
@@ -442,6 +468,9 @@ void Engine::startPlaySession(bool fullscreen)
 	play_scene_ = current_scene_->clone(*input_);
 	if (play_scene_)
 	{
+		play_scene_name_ = active_scene_name_;
+		editor_exposure_ev_ = renderer_->getRenderSettings().passes.exposure_ev;
+		scene_change_result_ = {};
 		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
 		if (fullscreen && !window_->isFullscreen())
 		{
@@ -459,6 +488,12 @@ void Engine::stopPlaySession()
 	if (play_scene_)
 	{
 		play_scene_.reset();
+		play_scene_name_.clear();
+		scene_change_result_ = {};
+		discard_scene_load_ = !loading_scene_name_.empty();
+		render::RenderPassSettings passes = renderer_->getRenderSettings().passes;
+		passes.exposure_ev = editor_exposure_ev_;
+		renderer_->setPassSettings(passes);
 		if (restore_window_after_play_)
 		{
 			window_->toggleFullscreen();
@@ -587,7 +622,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		return;
 	}
 
-	if (game_update)
+	if (use_back_buffer && game_update)
 	{
 		game_update(*this, dt);
 	}
@@ -647,6 +682,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		input_->setMouseLookEnabled(camera_active);
 		if (play_scene_)
 		{
+			if (camera_active && game_update)
+			{
+				game_update(*this, dt);
+			}
 			play_scene_->update(dt, camera_active);
 		}
 		else if (camera_active)
@@ -684,6 +723,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			const render::ViewportRenderSettings viewport_settings = play_scene_
 				? render::ViewportRenderSettings{} : viewport_host_->getViewportRenderSettings();
 			const render::ViewportPick pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings);
+			if (play_scene_ && game_overlay)
+			{
+				game_overlay(*this, *viewport_texture_, render::EResourceState::kShaderResource);
+			}
 			if (!play_scene_ && viewport_settings.pick_x != UINT32_MAX)
 			{
 				viewport_host_->applyViewportPick(pick);
@@ -697,7 +740,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 	if (use_back_buffer && game_overlay)
 	{
-		game_overlay(*this, back_buffer);
+		game_overlay(*this, back_buffer, render::EResourceState::kPresent);
 	}
 #ifndef BOREAL_DEPLOY
 	imgui_backend_->draw(back_buffer, !use_back_buffer);

@@ -2,6 +2,8 @@
 
 #include "editorworkspace.h"
 #include "projectgenerator.h"
+#include "../../samples/borealshowcase/source/showcasegame.h"
+#include "../../samples/borealshowcase/source/ui/loadingscreen.h"
 
 #include <engine/core/utility/utility.h>
 #include <engine/engine.h>
@@ -662,7 +664,23 @@ int runProjectBrowser(std::wstring_view command_line)
 		}
 
 		saveRecentProject(recent_list, recent, project);
-		engine->run(workspace);
+		std::unique_ptr<showcase::LoadingScreen> loading_screen;
+		if (!showcase.empty() && fs::equivalent(project, showcase, error))
+		{
+			loading_screen = showcase::LoadingScreen::create(engine->getRenderDevice(), project.parent_path() / L"data/ui");
+		}
+		if (loading_screen)
+		{
+			engine->run(workspace, showcase::updateGame,
+				[&loading_screen](const Engine& game, render::ITexture& target, render::EResourceState target_state)
+			{
+				loading_screen->draw(game.getLastSceneChangeResult(), target, target_state);
+			});
+		}
+		else
+		{
+			engine->run(workspace);
+		}
 		return EXIT_SUCCESS;
 	}
 }

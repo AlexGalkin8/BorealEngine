@@ -9,6 +9,7 @@ namespace render {
 
 class IRenderDevice;
 class ITexture;
+enum class EResourceState;
 
 class RmlUiBackend
 {
@@ -18,7 +19,7 @@ public:
 	bool loadDocument(const std::string& path);
 	void setVisible(bool visible);
 	void setText(std::string_view element_id, std::string_view text);
-	void draw(ITexture& target);
+	void draw(ITexture& target, EResourceState target_state);
 
 	~RmlUiBackend();
 

@@ -314,7 +314,7 @@ void RmlUiBackend::setText(std::string_view element_id, std::string_view text)
 }
 
 
-void RmlUiBackend::draw(ITexture& target)
+void RmlUiBackend::draw(ITexture& target, EResourceState target_state)
 {
 	Implementation& impl = *implementation_;
 	impl.collectResources();
@@ -337,7 +337,7 @@ void RmlUiBackend::draw(ITexture& target)
 	}
 
 	ICommandList& commands = impl.device.acquireCommandList(ECommandListType::kDirect, "RmlUiPass");
-	commands.transitionTexture(target, EResourceState::kPresent, EResourceState::kRenderTarget);
+	commands.transitionTexture(target, target_state, EResourceState::kRenderTarget);
 	commands.setRenderTarget(target);
 	commands.setViewport(0.0f, 0.0f, static_cast<float>(size.x), static_cast<float>(size.y));
 	commands.setPipelineState(*impl.pipeline_state);
@@ -347,7 +347,7 @@ void RmlUiBackend::draw(ITexture& target)
 	impl.scissor_enabled = false;
 	impl.context->Render();
 	impl.commands = nullptr;
-	commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kPresent);
+	commands.transitionTexture(target, EResourceState::kRenderTarget, target_state);
 	impl.device.submitCommandList(commands);
 	impl.last_fence = impl.device.executeCommandLists(ECommandListType::kDirect);
 }

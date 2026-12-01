@@ -2,6 +2,7 @@
 
 #include <engine/engine.h>
 
+#include <filesystem>
 #include <memory>
 
 
@@ -15,9 +16,9 @@ namespace showcase {
 class LoadingScreen
 {
 public:
-	static std::unique_ptr<LoadingScreen> create(render::IRenderDevice& render_device);
+	static std::unique_ptr<LoadingScreen> create(render::IRenderDevice& render_device, const std::filesystem::path& ui_path);
 
-	void draw(const Engine::SceneChangeResult& result, render::ITexture& target);
+	void draw(const Engine::SceneChangeResult& result, render::ITexture& target, render::EResourceState target_state);
 
 	~LoadingScreen();
 

@@ -12,6 +12,9 @@
     <ClCompile Include="source\ui\loadingscreen.cpp">
       <Filter>source\ui</Filter>
     </ClCompile>
+    <ClInclude Include="source\showcasegame.h">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\ui\loadingscreen.h">
       <Filter>source\ui</Filter>
     </ClInclude>

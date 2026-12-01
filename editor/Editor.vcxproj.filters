@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="samples\borealshowcase">
+      <UniqueIdentifier>{ec5ec25b-d9a3-4a10-a17b-603084e3d194}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source">
       <UniqueIdentifier>{3e2209a5-33e5-4c90-8a95-f74e7defd14a}</UniqueIdentifier>
     </Filter>
@@ -45,6 +48,15 @@
     <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp">
       <Filter>third_party\imguizmo</Filter>
     </ClCompile>
+    <ClCompile Include="..\samples\borealshowcase\source\ui\loadingscreen.cpp">
+      <Filter>samples\borealshowcase</Filter>
+    </ClCompile>
+    <ClInclude Include="..\samples\borealshowcase\source\ui\loadingscreen.h">
+      <Filter>samples\borealshowcase</Filter>
+    </ClInclude>
+    <ClInclude Include="..\samples\borealshowcase\source\showcasegame.h">
+      <Filter>samples\borealshowcase</Filter>
+    </ClInclude>
     <ClCompile Include="source\projectbrowser.cpp">
       <Filter>source</Filter>
     </ClCompile>
