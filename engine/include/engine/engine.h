@@ -2,6 +2,7 @@
 
 #include <engine/core/utility/utility.h>
 #include <engine/core/time/time.h>
+#include <engine/core/jobs/jobmanager.h>
 #include <engine/settings.h>
 
 #include <functional>
@@ -75,6 +76,7 @@ public:
 
 	std::string_view getActiveSceneName() const { return active_scene_name_; }
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
+	core::JobManager& getJobManager() const { return *job_manager_; }
 	platform::IInput* getInput() const { return input_.get(); }
 
 	~Engine();
@@ -83,6 +85,8 @@ private:
 	Engine();
 
 	bool loadScene(const std::string& scene_name);
+	void activateScene(const std::string& scene_name, std::unique_ptr<scene::Scene> scene);
+	void updateSceneChange();
 	void handleResize(uint32_t width, uint32_t height);
 #ifndef BOREAL_DEPLOY
 	void startPlaySession(bool fullscreen);
@@ -122,6 +126,11 @@ private:
 	std::unique_ptr<scene::Scene> current_scene_;
 	std::string active_scene_name_;
 	SceneChangeResult scene_change_result_;
+	std::string loading_scene_name_;
+	std::unique_ptr<scene::Scene> loaded_scene_;
+	core::JobHandle scene_load_job_;
+	core::JobHandle scene_texture_job_;
+	std::unique_ptr<core::JobManager> job_manager_;
 
 	bool is_running_ = false;
 	core::Time time_;

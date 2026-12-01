@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 
 namespace scene {
@@ -184,6 +185,7 @@ public:
 	void setLightingModel(ELightingModel model) { render_settings_.lighting_model = model; }
 	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
 
+	virtual bool hasModelResources(const std::string& path) const = 0;
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
 	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;
 	virtual void invalidateMotionHistory() = 0;

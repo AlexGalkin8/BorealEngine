@@ -6,6 +6,7 @@
 #include "engine/scene/fpscamera.h"
 
 #include "actor.hpp"
+#include "../../../third_party/tinygltf/source/json.hpp"
 
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
@@ -627,7 +628,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	std::string_view json_text,
 	const std::string& scene_file_path,
 	const std::string& data_root_path,
-	ResourceManager& resource_manager,
+	ResourceManager* external_resources,
 	platform::IInput* input)
 {
 	std::string scene_name = extractStringValue(json_text, "name");
@@ -636,7 +637,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene_name = "scene";
 	}
 
-	auto scene = std::make_unique<Scene>(scene_name);
+	std::unique_ptr<Scene> scene = std::make_unique<Scene>(scene_name);
+	ResourceManager& resource_manager = external_resources ? *external_resources : scene->getResourceManager();
 
 	math::Vector3 camera_eye(0.0f, 0.0f, -2.0f);
 	math::Vector3 camera_target(0.0f, 0.0f, 0.0f);
@@ -826,14 +828,8 @@ std::vector<std::string> SceneLoader::listSceneNames(const std::string& data_roo
 }
 
 
-std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, const std::string& data_root_path)
-{
-	auto resource_manager = ResourceManager::create();
-	return loadFromFile(scene_name, *resource_manager, data_root_path, nullptr);
-}
-
-
-std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, ResourceManager& resource_manager, const std::string& data_root_path, platform::IInput* input)
+static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const std::string& data_root_path,
+	ResourceManager* external_resources, platform::IInput* input)
 {
 	const std::string scene_file_path = resolveSceneFilePath(scene_name, data_root_path);
 	if (scene_file_path.empty())
@@ -847,13 +843,33 @@ std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, 
 		return nullptr;
 	}
 
-	return loadSceneFromJsonText(json_text, scene_file_path, data_root_path, resource_manager, input);
+	const nlohmann::json document = nlohmann::json::parse(json_text, nullptr, false);
+	if (!document.is_object())
+	{
+		LOG_ERROR("Scene", "Scene file '{}' must contain a valid JSON object.", scene_file_path);
+		return nullptr;
+	}
+
+	return loadSceneFromJsonText(json_text, scene_file_path, data_root_path, external_resources, input);
+}
+
+
+std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, const std::string& data_root_path, platform::IInput* input)
+{
+	return loadSceneFile(scene_name, data_root_path, nullptr, input);
+}
+
+
+std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, ResourceManager& resource_manager,
+	const std::string& data_root_path, platform::IInput* input)
+{
+	return loadSceneFile(scene_name, data_root_path, &resource_manager, input);
 }
 
 
 std::shared_ptr<StaticMeshActor> SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name)
 {
-	const asset::LoadedModelData loaded_model = asset::loadModel(model_path);
+	const asset::LoadedModelData& loaded_model = scene.getResourceManager().getOrLoadModel(actor_name, model_path);
 	if (loaded_model.primitives.empty())
 	{
 		return {};
@@ -867,8 +883,7 @@ std::shared_ptr<StaticMeshActor> SceneLoader::addModel(Scene& scene, const std::
 
 void SceneLoader::populateSceneActorsFromGltf(Scene& scene, const std::string& gltf_file_path)
 {
-	auto resource_manager = ResourceManager::create();
-	populateSceneActorsFromGltf(scene, gltf_file_path, *resource_manager);
+	populateSceneActorsFromGltf(scene, gltf_file_path, scene.getResourceManager());
 }
 
 

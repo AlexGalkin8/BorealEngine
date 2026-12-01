@@ -16,8 +16,8 @@
 #include <engine/platform/input.h>
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
-#include <engine/scene/resourcemanager.h>
 #include <engine/scene/sceneloader.h>
+#include <engine/scene/resourcemanager.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/swapchain.h>
 #ifndef BOREAL_DEPLOY
@@ -27,10 +27,30 @@
 #include <engine/scene/common.h>
 
 #include <algorithm>
+#include <chrono>
 #ifdef BOREAL_DEPLOY
 #include <filesystem>
 #endif
+#include <thread>
 #include <utility>
+
+
+static std::unique_ptr<scene::Scene> loadSceneData(const std::string& scene_name, const std::string& data_root, platform::IInput& input)
+{
+	PROFILE_CPU("Import scene");
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	std::unique_ptr<scene::Scene> scene = scene::SceneLoader::loadFromFile(scene_name, data_root, &input);
+	if (!scene)
+	{
+		LOG_ERROR("Scene", "Failed to load scene {}.", scene_name);
+	}
+	else
+	{
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		LOG_INFO("Scene", "Imported scene '{}' in {:.2f} ms.", scene_name, milliseconds);
+	}
+	return scene;
+}
 
 
 std::unique_ptr<Engine> Engine::create()
@@ -153,6 +173,9 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
 
+	const uint32_t worker_count = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1u;
+	engine->job_manager_ = core::JobManager::create(worker_count);
+	ASSERT_MSG_RETURN_NULL(engine->job_manager_, "Failed to create job manager");
 	return engine;
 }
 
@@ -233,6 +256,7 @@ Engine::ESceneChangeStatus Engine::requestSceneChange(std::string_view scene_nam
 
 Engine::~Engine()
 {
+	job_manager_.reset();
 	if (render_device_)
 	{
 		render_device_->waitGpuIdle();
@@ -248,16 +272,18 @@ Engine::Engine()
 
 bool Engine::loadScene(const std::string& scene_name)
 {
-	std::unique_ptr<scene::ResourceManager> resource_manager = scene::ResourceManager::create();
-	ASSERT_MSG_RETURN(resource_manager != nullptr, false, "Failed to create scene resource manager");
-	std::unique_ptr<scene::Scene> next_scene = scene::SceneLoader::loadFromFile(
-		scene_name, *resource_manager, settings_->engine_settings.data_root_path, input_.get());
+	std::unique_ptr<scene::Scene> next_scene = loadSceneData(scene_name, settings_->engine_settings.data_root_path, *input_);
 	if (!next_scene)
 	{
-		LOG_ERROR("Scene", "Failed to load scene {}.", scene_name);
 		return false;
 	}
+	activateScene(scene_name, std::move(next_scene));
+	return true;
+}
 
+
+void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene::Scene> next_scene)
+{
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
 	current_scene_ = std::move(next_scene);
@@ -272,7 +298,71 @@ bool Engine::loadScene(const std::string& scene_name)
 	passes.exposure_ev = current_scene_->getExposureEv();
 	renderer_->setPassSettings(passes);
 	renderer_->invalidateMotionHistory();
-	return true;
+}
+
+
+void Engine::updateSceneChange()
+{
+	if (scene_change_result_.status == ESceneChangeStatus::kPending && scene_change_result_.scene_name == active_scene_name_)
+	{
+		scene_change_result_.status = ESceneChangeStatus::kSucceeded;
+	}
+
+	if (scene_load_job_)
+	{
+		if (!scene_load_job_.isFinished())
+		{
+			return;
+		}
+		scene_load_job_ = {};
+		if (loaded_scene_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
+			loading_scene_name_ == scene_change_result_.scene_name)
+		{
+			scene_texture_job_ = loaded_scene_->getResourceManager().scheduleTexturePreparation(*job_manager_, [this](const std::string& path)
+			{
+				return renderer_->hasModelResources(path);
+			});
+		}
+	}
+
+	if (scene_texture_job_)
+	{
+		if (!scene_texture_job_.isFinished())
+		{
+			return;
+		}
+		scene_texture_job_ = {};
+	}
+
+	if (!loading_scene_name_.empty())
+	{
+		if (scene_change_result_.status == ESceneChangeStatus::kPending && loading_scene_name_ == scene_change_result_.scene_name)
+		{
+			scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
+			if (loaded_scene_)
+			{
+				activateScene(loading_scene_name_, std::move(loaded_scene_));
+				scene_change_result_.status = ESceneChangeStatus::kSucceeded;
+			}
+		}
+		loaded_scene_.reset();
+		loading_scene_name_.clear();
+	}
+
+	if (scene_change_result_.status != ESceneChangeStatus::kPending)
+	{
+		return;
+	}
+	loading_scene_name_ = scene_change_result_.scene_name;
+	scene_load_job_ = job_manager_->schedule("Load scene", [this, name = loading_scene_name_, data_root = settings_->engine_settings.data_root_path]()
+	{
+		loaded_scene_ = loadSceneData(name, data_root, *input_);
+	});
+	if (!scene_load_job_)
+	{
+		loading_scene_name_.clear();
+		scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
+	}
 }
 
 
@@ -450,12 +540,7 @@ void Engine::frame(const GameUpdate& game_update)
 		return;
 	}
 
-	if (scene_change_result_.status == ESceneChangeStatus::kPending)
-	{
-		const std::string& requested_scene = scene_change_result_.scene_name;
-		const bool succeeded = requested_scene == active_scene_name_ || loadScene(requested_scene);
-		scene_change_result_.status = succeeded ? ESceneChangeStatus::kSucceeded : ESceneChangeStatus::kLoadFailed;
-	}
+	updateSceneChange();
 
 	input_->update();
 	if (input_->isKeyPressed(platform::EKey::kF11))

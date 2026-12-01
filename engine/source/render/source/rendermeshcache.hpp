@@ -10,6 +10,7 @@
 
 namespace scene {
 struct MeshHandle;
+class ResourceManager;
 }  // namespace scene
 
 
@@ -71,6 +72,8 @@ class RenderMeshCache
 public:
 	RenderMeshCache(GpuResourceManager& resources, ITexture& default_white_texture);
 
+	bool hasFile(const std::string& path) const { return files_.contains(path); }
+	bool prepareModels(const scene::ResourceManager& scene_resources);
 	const RenderMesh* getOrCreate(const scene::MeshHandle& mesh);
 
 private:
@@ -87,7 +90,7 @@ private:
 		std::vector<MaterialTextures> textures;
 	};
 
-	FileEntry loadFile(const std::string& path);
+	FileEntry prepareFile(asset::LoadedModelData model);
 
 private:
 	GpuResourceManager& resources_;

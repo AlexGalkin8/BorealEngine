@@ -38,6 +38,8 @@ struct LoadedTextureData
 	int32_t height = 0;
 	int32_t component_count = 0;
 	std::vector<uint8_t> pixel_data;
+	std::vector<uint8_t> srgb_mips;
+	std::vector<uint8_t> linear_mips;
 };
 
 enum class EAlphaMode : uint8_t

@@ -79,6 +79,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
+      <DebugInformationFormat Condition="'$(Configuration)' == 'Release'">OldStyle</DebugInformationFormat>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -105,6 +106,7 @@
     <ClInclude Include="..\..\include\engine\render\renderer.h" />
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />
+    <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />

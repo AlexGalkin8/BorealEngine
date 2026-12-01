@@ -1,5 +1,6 @@
 #include "deferredrenderer.hpp"
 #include "rendermeshcache.hpp"
+#include "modeluploadtimings.hpp"
 #include "deferredrenderformats.hpp"
 
 #include "frametargetresize.hpp"
@@ -26,6 +27,8 @@
 #include "interface/commandlist.h"
 #include "interface/texture.h"
 #include "interface/buffer.h"
+
+#include <chrono>
 
 
 namespace render {
@@ -84,6 +87,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
+#ifndef BOREAL_DEPLOY
+	ModelUploadTimings upload_timings;
+	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
+	ModelUploadTimings::current = &upload_timings;
+	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
+#endif
+	[[maybe_unused]] const bool prepared_models = render_mesh_cache_->prepareModels(scene.getResourceManager());
 	ActorWorldTransforms current_actor_transforms;
 	const StaticMeshDrawLists draws = buildStaticMeshDrawLists(
 		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
@@ -91,6 +101,20 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		, isolated_actor_.lock(), isolated_node_
 #endif
 	);
+#ifndef BOREAL_DEPLOY
+	ModelUploadTimings::current = previous_timings;
+	if (prepared_models)
+	{
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepare_start).count();
+		LOG_INFO("Render", "Prepared model resources and draw lists for '{}' in {:.2f} ms.", scene.getName(), milliseconds);
+		LOG_INFO("Render", "Model upload for '{}': pixel packing {:.2f} ms, mips {:.2f} ms, texture creation {:.2f} ms, "
+			"buffer creation {:.2f} ms, buffer upload {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms, "
+			"texture queue idle {:.2f} ms (fence wait {:.2f} ms).", scene.getName(), upload_timings.pixel_packing_ms,
+			upload_timings.mip_generation_ms, upload_timings.texture_creation_ms, upload_timings.buffer_creation_ms,
+			upload_timings.buffer_upload_ms, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms,
+			upload_timings.texture_wait_ms, upload_timings.fence_wait_ms);
+	}
+#endif
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	if (passes.depth_prepass)
@@ -205,6 +229,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		invalidateMotionHistory();
 	}
+}
+
+
+bool DeferredRenderer::hasModelResources(const std::string& path) const
+{
+	return render_mesh_cache_->hasFile(path);
 }
 
 

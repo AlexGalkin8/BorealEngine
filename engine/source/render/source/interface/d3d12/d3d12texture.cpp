@@ -1,6 +1,8 @@
 #include "d3d12texture.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
+#include "modeluploadtimings.hpp"
+
 #include <cstring>
 #include <vector>
 
@@ -274,6 +276,7 @@ D3D12Texture::~D3D12Texture()
 
 void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 {
+	ModelUploadTimer staging_timer(&ModelUploadTimings::texture_staging_ms);
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
 		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
 	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
@@ -322,6 +325,9 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 		}
 	}
 	upload->Unmap(0, nullptr);
+	staging_timer.finish();
+
+	ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
 	Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
 	Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commands;
 	D3D12_ASSERT_RETURN_VOID(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
@@ -349,8 +355,12 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size)
 	D3D12_ASSERT_RETURN_VOID(commands->Close());
 	ID3D12CommandList* lists[] = {commands.Get()};
 	render_device_->getDirectCommandQueue()->ExecuteCommandLists(1, lists);
+	submit_timer.finish();
 	// Keep staging resources alive until this synchronous initialization finishes.
-	render_device_->waitGpuIdle();
+	{
+		const ModelUploadTimer wait_timer(&ModelUploadTimings::texture_wait_ms);
+		render_device_->waitGpuIdle();
+	}
 	uploaded_ = true;
 }
 

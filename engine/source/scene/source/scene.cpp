@@ -1,6 +1,7 @@
 #include "scene.h"
 #include "camera.h"
 #include "fpscamera.h"
+#include "resourcemanager.h"
 
 #include <engine/core/utility/log.h>
 
@@ -12,6 +13,7 @@ namespace scene {
 Scene::Scene(const std::string& name)
 	: name_(name)
 	, camera_(std::make_unique<Camera>())
+	, resource_manager_(ResourceManager::create())
 	, actors_{}
 	, static_mesh_actors_{}
 {
@@ -27,6 +29,7 @@ std::unique_ptr<Scene> Scene::clone(const platform::IInput& input) const
 {
 	std::unique_ptr<Scene> scene = std::make_unique<Scene>(name_);
 	scene->environment_path_ = environment_path_;
+	scene->resource_manager_ = resource_manager_;
 	scene->exposure_ev_ = exposure_ev_;
 	scene->use_directional_sky_sun_ = use_directional_sky_sun_;
 	scene->directional_light_ = directional_light_;

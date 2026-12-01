@@ -13,6 +13,7 @@ class IInput;
 
 namespace scene {
 class Camera;
+class ResourceManager;
 }  // namespace scene
 
 
@@ -73,6 +74,8 @@ public:
 	void update(double dt, bool update_camera = true);
 
 	const std::string& getName() const { return name_; }
+	ResourceManager& getResourceManager() { return *resource_manager_; }
+	const ResourceManager& getResourceManager() const { return *resource_manager_; }
 
 	Camera& getCamera();
 	const Camera& getCamera() const;
@@ -102,6 +105,7 @@ public:
 private:
 	const std::string name_;
 	std::unique_ptr<Camera> camera_;
+	std::shared_ptr<ResourceManager> resource_manager_;
 	std::string environment_path_;
 	float exposure_ev_ = 0.0f;
 	bool use_directional_sky_sun_ = false;

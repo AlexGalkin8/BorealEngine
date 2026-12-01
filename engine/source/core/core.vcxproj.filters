@@ -26,6 +26,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\assert.h">
       <Filter>include\utility</Filter>
     </ClInclude>
@@ -34,6 +37,9 @@
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\time\time.h">
       <Filter>include\time</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\asset\texturemips.h">
+      <Filter>include\asset</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\asset\modelloader.h">
       <Filter>include\asset</Filter>
@@ -55,8 +61,14 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\jobmanager.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\utility.cpp">
       <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="source\texturemips.cpp">
+      <Filter>source\asset</Filter>
     </ClCompile>
     <ClCompile Include="source\modelloader.cpp">
       <Filter>source\asset</Filter>
@@ -73,5 +85,10 @@
     <ClCompile Include="source\log.cpp">
       <Filter>source\utility</Filter>
     </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\include\engine\core\utility\profiler.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

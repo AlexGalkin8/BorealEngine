@@ -1,6 +1,7 @@
 #include "d3d12fence.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
+#include "modeluploadtimings.hpp"
 
 namespace render {
 
@@ -51,6 +52,7 @@ void D3D12Fence::waitValueOnCpu(FenceValue value)
 	if (fence_->GetCompletedValue() < value)
 	{
 		D3D12_ASSERT_RETURN_VOID(fence_->SetEventOnCompletion(value, event_handle_));
+		const ModelUploadTimer wait_timer(&ModelUploadTimings::fence_wait_ms);
 		WaitForSingleObject(event_handle_, INFINITE);
 	}
 }

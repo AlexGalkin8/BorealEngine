@@ -60,6 +60,9 @@
     <ClInclude Include="source\passes\skypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\modeluploadtimings.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\rendermeshcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -374,5 +377,15 @@
     <ClCompile Include="source\interface\gpuresourcemanager.cpp">
       <Filter>source\interface</Filter>
     </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="project">
+      <UniqueIdentifier>{4416ce09-fdd1-4d2a-a689-ae60161f9738}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config">
+      <Filter>project</Filter>
+    </None>
   </ItemGroup>
 </Project>

@@ -36,6 +36,7 @@ public:
 	static std::unique_ptr<DeferredRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output) override;
+	bool hasModelResources(const std::string& path) const override;
 	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
 	void setTaaImplementation(ETaaImplementation implementation) override;
 	void invalidateMotionHistory() override;

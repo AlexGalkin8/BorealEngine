@@ -37,9 +37,49 @@ function Read-GltfDocument([string]$Path) {
                 $reader.Dispose()
             }
         }
-        default { throw "Selected-scene Deploy supports GLB and glTF models. Unsupported model: $Path" }
+        default { throw "Selected-scene Deploy supports GLB, glTF, and OBJ models. Unsupported model: $Path" }
     }
 }
+
+function Add-ObjDependencies([string]$ModelPath, [string]$PackageDirectory) {
+    $root = [IO.Path]::GetDirectoryName($ModelPath)
+    $prefix = $root.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $addFile = {
+        param([string]$Directory, [string]$Reference)
+        $path = [IO.Path]::GetFullPath((Join-Path $Directory $Reference))
+        if (!$path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "OBJ resource '$Reference' must stay inside the model directory: $ModelPath"
+        }
+        Require-File $path "OBJ resource '$Reference'"
+        $files["$PackageDirectory/$($path.Substring($prefix.Length).Replace('\', '/'))"] = $path
+        return $path
+    }
+    foreach ($line in [IO.File]::ReadLines($ModelPath)) {
+        if ($line -notmatch '^\s*mtllib\s+([^#]+)') {
+            continue
+        }
+        $reference = $Matches[1].Trim().Trim('"')
+        $libraries = if (Test-Path -LiteralPath (Join-Path $root $reference) -PathType Leaf) {
+            $reference
+        } else {
+            [regex]::Matches($Matches[1].Trim(), '"[^"]+"|\S+') | ForEach-Object { $_.Value.Trim('"') }
+        }
+        foreach ($library in $libraries) {
+            $material = & $addFile $root $library
+            foreach ($entry in [IO.File]::ReadLines($material)) {
+                if ($entry -match '^\s*(?:map_\S+|bump|norm|disp|decal|refl)\s+([^#]+)') {
+                    $image = $Matches[1].Trim()
+                    if ($image.StartsWith('-')) {
+                        $tokens = [regex]::Matches($image, '"[^"]+"|\S+')
+                        $image = $tokens[$tokens.Count - 1].Value
+                    }
+                    $null = & $addFile ([IO.Path]::GetDirectoryName($material)) $image.Trim('"')
+                }
+            }
+        }
+    }
+}
+
 
 function Add-ModelToPackage([string]$ModelPath) {
     Require-File $ModelPath 'model'
@@ -47,13 +87,19 @@ function Add-ModelToPackage([string]$ModelPath) {
         return $model_names[$ModelPath]
     }
 
-    $document = Read-GltfDocument $ModelPath
     $model_dir = [IO.Path]::GetDirectoryName($ModelPath)
     $model_prefix = $model_dir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $package_dir = 'scenes/{0}/models/{1:D4}' -f $SceneName, $model_names.Count
     $model_name = '{0:D4}/{1}' -f $model_names.Count, [IO.Path]::GetFileName($ModelPath)
     $files["$package_dir/$([IO.Path]::GetFileName($ModelPath))"] = $ModelPath
 
+    if ([IO.Path]::GetExtension($ModelPath) -ieq '.obj') {
+        Add-ObjDependencies $ModelPath $package_dir
+        $model_names[$ModelPath] = $model_name
+        return $model_name
+    }
+
+    $document = Read-GltfDocument $ModelPath
     foreach ($resource in @($document.buffers) + @($document.images)) {
         $uri = [string]$resource.uri
         if (-not $uri -or $uri.StartsWith('data:', [StringComparison]::OrdinalIgnoreCase)) {

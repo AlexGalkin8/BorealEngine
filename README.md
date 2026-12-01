@@ -130,7 +130,7 @@ Copy the entire directory and run `BorealShowcase.exe`. The staging step rewrite
 level to use local model references and copies its environment and input configuration.
 Use **Scene → Package Level...** in Showcase or a project created with **New Project** to build the open level in the background.
 The **Deploy Package** window provides the build log and opens or runs the finished package.
-Selected-level packaging supports GLB and glTF models, including local buffers and images
+Selected-level packaging supports GLB, glTF, and OBJ models, including local buffers, material libraries, and images
 within each model directory. A missing level, model, environment, or model resource fails the build.
 
 Deploy uses MSVC speed optimization and link-time code generation. It excludes the
@@ -179,8 +179,11 @@ The Deploy solution configuration skips the editor.
 Pass a game-update callback to `Engine::run` to receive the engine and frame delta in seconds.
 Call `requestSceneChange("next_level")` on the engine thread from the callback or game code.
 A request returns `kPending` when accepted or `kInvalidName` when rejected. A rejected request
-leaves the latest accepted request intact. The engine processes the latest accepted request before
-the following frame. Use `getLastSceneChangeResult()` to read its level name and status
+leaves the latest accepted request intact. The engine processes requests between frames. The job manager
+imports one scene at a time on its worker pool while the current level remains active.
+Texture packing and mip generation run as separate jobs before the transition completes. Only the latest
+accepted request can activate a scene. On shutdown the engine waits for an in-progress import.
+Use `getLastSceneChangeResult()` to read the level name and status
 (`kPending`, `kSucceeded`, or `kLoadFailed`). The initial status is `kNone`.
 Requesting the active level succeeds without a reload. A failed load keeps the current level active
 and reports the cause through the engine log. Use `getActiveSceneName()` to read the active level.

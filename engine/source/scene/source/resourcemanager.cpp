@@ -1,11 +1,49 @@
 #include <engine/scene/resourcemanager.h>
 
 #include <engine/core/asset/modelloader.h>
+#include <engine/core/asset/texturemips.h>
+#include <engine/core/utility/log.h>
 
-#include <unordered_map>
+#include <chrono>
+#include <utility>
 
 
 namespace scene {
+
+static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTextureUsage usage)
+{
+	std::vector<uint8_t> pixels = asset::packTexturePixels(texture);
+	if (pixels.empty())
+	{
+		return;
+	}
+
+	if (usage.srgb && usage.linear)
+	{
+		texture.srgb_mips = pixels;
+	}
+	else if (usage.srgb)
+	{
+		texture.srgb_mips = std::move(pixels);
+	}
+	if (usage.linear)
+	{
+		texture.linear_mips = std::move(pixels);
+	}
+	std::vector<uint8_t>().swap(texture.pixel_data);
+
+	const uint32_t width = static_cast<uint32_t>(texture.width);
+	const uint32_t height = static_cast<uint32_t>(texture.height);
+	if (usage.srgb)
+	{
+		asset::appendTextureMips(texture.srgb_mips, width, height, true);
+	}
+	if (usage.linear)
+	{
+		asset::appendTextureMips(texture.linear_mips, width, height, false);
+	}
+}
+
 
 class ResourceManager::Impl
 {
@@ -23,8 +61,53 @@ public:
 		return inserted.first->second;
 	}
 
+	LoadedModels takeLoadedModels()
+	{
+		return std::exchange(models_by_path_, {});
+	}
+
+	core::JobHandle scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
+	{
+		std::vector<core::JobHandle> preparation;
+#ifndef BOREAL_DEPLOY
+		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+#endif
+		for (auto& [path, model] : models_by_path_)
+		{
+			if (has_gpu_model(path))
+			{
+				continue;
+			}
+			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model);
+			for (size_t index = 0; index < usage.size(); ++index)
+			{
+				if ((usage[index].srgb || usage[index].linear) && !model.textures[index].pixel_data.empty())
+				{
+					preparation.push_back(jobs.schedule("Prepare material texture", [&texture = model.textures[index], format = usage[index]]()
+					{
+						prepareTexture(texture, format);
+					}));
+				}
+			}
+		}
+		if (preparation.empty())
+		{
+			return {};
+		}
+
+#ifndef BOREAL_DEPLOY
+		return jobs.schedule("Finish material texture preparation", [start, count = preparation.size()]()
+		{
+			const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			LOG_INFO("Scene", "Prepared {} material textures in {:.2f} ms.", count, milliseconds);
+		}, preparation);
+#else
+		return jobs.schedule("Finish material texture preparation", []() {}, preparation);
+#endif
+	}
+
 private:
-	std::unordered_map<std::string, asset::LoadedModelData> models_by_path_;
+	LoadedModels models_by_path_;
 };
 
 std::unique_ptr<ResourceManager> ResourceManager::create()
@@ -36,6 +119,18 @@ const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string&
 {
 	return impl_->getOrLoadModel(model_name, model_path);
 }
+
+ResourceManager::LoadedModels ResourceManager::takeLoadedModels() const
+{
+	return impl_->takeLoadedModels();
+}
+
+
+core::JobHandle ResourceManager::scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
+{
+	return impl_->scheduleTexturePreparation(jobs, has_gpu_model);
+}
+
 
 ResourceManager::ResourceManager()
 	: impl_(std::make_unique<Impl>())
