@@ -98,9 +98,11 @@ void PostprocessPass::invalidateTaaHistory()
 }
 
 
-void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes)
+void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
+	ERenderOutput render_output)
 {
 	PROFILE_CPU("Postprocess");
+	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
 	const bool use_taa = isTaaActive(debug_view, passes);
 	if (!use_taa)
 	{
@@ -110,12 +112,12 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	{
 		const float exposure = debug_view == EDebugRenderView::kScreenSpaceReflectionColor && passes.exposure
 			? std::exp2(passes.exposure_ev) : 1.0f;
-		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff);
+		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff, output_state);
 		return;
 	}
 	if (!passes.postprocess)
 	{
-		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR, ETaaDebugView::kOff);
+		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, output_state);
 		return;
 	}
 
@@ -124,7 +126,7 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		: inputs.lighting_hdr;
 	if (use_taa && passes.taa_debug_view != ETaaDebugView::kOff)
 	{
-		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, passes.taa_debug_view);
+		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, passes.taa_debug_view, output_state);
 		return;
 	}
 
@@ -139,10 +141,11 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	const bool use_fxaa = passes.fxaa && passes.tone_mapping;
 	ITexture& tone_mapped_output = use_fxaa ? fxaa_pass_->getInput() : output;
 	toneMap(inputs, flare_composited_hdr, exposure, tone_mapped_output,
-		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, auto_exposure, !use_fxaa);
+		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff,
+		use_fxaa ? EResourceState::kShaderResource : output_state, auto_exposure);
 	if (use_fxaa)
 	{
-		fxaa_pass_->execute(output);
+		fxaa_pass_->execute(output, output_state);
 	}
 }
 
@@ -163,7 +166,7 @@ PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& p
 
 void PostprocessPass::toneMap(
 	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure, bool output_is_back_buffer) const
+	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, const ITexture* auto_exposure) const
 {
 	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view, auto_exposure != nullptr };
 	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap && isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
@@ -172,7 +175,6 @@ void PostprocessPass::toneMap(
 	{
 		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	}
-	const EResourceState output_state = output_is_back_buffer ? EResourceState::kPresent : EResourceState::kShaderResource;
 	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);

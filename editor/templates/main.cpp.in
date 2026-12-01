@@ -1,0 +1,21 @@
+#include <engine/engine.h>
+
+#include <cstdlib>
+#include <memory>
+
+#include <windows.h>
+
+
+_Use_decl_annotations_
+int WINAPI wWinMain(HINSTANCE /*instance*/, HINSTANCE /*previous_instance*/, LPWSTR /*command_line*/, int /*show_command*/)
+{
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	std::unique_ptr<Engine> engine = Engine::create();
+	if (!engine)
+	{
+		return EXIT_FAILURE;
+	}
+
+	engine->run();
+	return EXIT_SUCCESS;
+}

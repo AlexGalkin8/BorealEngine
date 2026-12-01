@@ -26,6 +26,7 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 
 ## Build defines
 
+- Use `EDITOR` for editor-only code. Define it in `Editor.vcxproj` only, so the editor and game share the same engine library.
 - Use `BOREAL_DEBUG` for engine assertions, validation, and profiling in Debug.
 - Use `BOREAL_RELEASE` for optimized engine code in Release and Deploy. Use
   `BOREAL_DEPLOY` for the packaged build's feature exclusions.

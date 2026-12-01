@@ -57,7 +57,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 }
 
 
-void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target)
+void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target, ERenderOutput output)
 {
 	PROFILE_CPU("Deferred renderer");
 	ITexture& depth_texture = *depth_texture_;
@@ -183,7 +183,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		camera.getNearPlane(),
 		camera.getFarPlane()
 	};
-	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes);
+	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output);
 
 	render_device_.executeCommandLists(ECommandListType::kDirect);
 	previous_view_projection_ = view_projection;

@@ -21,6 +21,8 @@ class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 class ITaaPass;
+enum class ERenderOutput;
+enum class EResourceState;
 enum class ETaaImplementation;
 enum class ETaaDebugView : uint32_t;
 enum class EDebugRenderView : uint32_t;
@@ -57,7 +59,8 @@ public:
 	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
 	void invalidateTaaHistory();
 
-	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes);
+	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
+		ERenderOutput render_output);
 	~PostprocessPass();
 
 private:
@@ -65,7 +68,7 @@ private:
 		std::unique_ptr<ExposurePass> exposure_pass, std::unique_ptr<IAntiAliasingPass> fxaa_pass);
 
 	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, const ITexture* auto_exposure = nullptr, bool output_is_back_buffer = true) const;
+		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, const ITexture* auto_exposure = nullptr) const;
 
 private:
 	IRenderDevice& render_device_;

@@ -14,6 +14,7 @@ class IInput;
 }  // namespace platform
 
 namespace scene {
+class FpsCamera;
 class Scene;
 }  // namespace scene
 
@@ -23,11 +24,13 @@ class IRenderDevice;
 class IRenderer;
 class ISwapChain;
 class ImGuiBackend;
+class ITexture;
 }  // namespace render
 
 
 namespace engine {
 class DebugMenu;
+class IViewportHost;
 }  // namespace engine
 
 
@@ -37,11 +40,15 @@ public:
 	static std::unique_ptr<Engine> create();
 	static std::unique_ptr<Engine> create(const std::string& settings_file_name);
 #ifndef BOREAL_DEPLOY
+	static std::unique_ptr<Engine> create(const std::string& settings_file_name, engine::IViewportHost& viewport_host);
 	static std::unique_ptr<Engine> create(const std::string& settings_file_name,
-		const render::FrameCaptureSettings& frame_capture);
+		const render::FrameCaptureSettings& frame_capture, engine::IViewportHost* viewport_host = nullptr);
 #endif
 
 	void run();
+#ifndef BOREAL_DEPLOY
+	void run(engine::IViewportHost& viewport_host);
+#endif
 
 	platform::IInput* getInput() const { return input_.get(); }
 
@@ -52,6 +59,10 @@ private:
 
 	bool loadScene(const std::string& scene_name);
 	void handleResize(uint32_t width, uint32_t height);
+#ifndef BOREAL_DEPLOY
+	void resetViewportCamera();
+	void resizeViewport(uint32_t width, uint32_t height);
+#endif
 
 	void stop();
 	void pause();
@@ -71,6 +82,9 @@ private:
 	std::unique_ptr<render::IRenderer> renderer_;
 #ifndef BOREAL_DEPLOY
 	std::unique_ptr<render::ImGuiBackend> imgui_backend_;
+	engine::IViewportHost* viewport_host_ = nullptr;
+	render::ITexture* viewport_texture_ = nullptr;
+	std::unique_ptr<scene::FpsCamera> viewport_camera_;
 	std::string active_scene_name_;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
 #endif

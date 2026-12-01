@@ -10,6 +10,7 @@ class FrameTargetResize;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
+enum class EResourceState;
 
 
 enum class EAntiAliasingMethod
@@ -28,7 +29,7 @@ public:
 
 	virtual ITexture& getInput() const = 0;
 	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
-	virtual void execute(ITexture& output) const = 0;
+	virtual void execute(ITexture& output, EResourceState output_state) const = 0;
 };
 
 

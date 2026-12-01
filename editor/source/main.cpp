@@ -1,0 +1,20 @@
+#include "projectbrowser.h"
+
+#include <windows.h>
+
+
+#ifndef EDITOR
+#error "The editor entry point requires the EDITOR build define."
+#endif
+
+
+#ifdef WIN32
+_Use_decl_annotations_
+int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR /*pCmdLine*/, int /*nCmdShow*/)
+{
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	return editor::runProjectBrowser();
+}
+#else
+#error "The main() function is not implemented for the current platform."
+#endif // WIN32

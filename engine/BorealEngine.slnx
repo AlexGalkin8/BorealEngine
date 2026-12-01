@@ -32,6 +32,13 @@
       <BuildDependency Project="third_party/tinygltf/tinygltf.vcxproj" />
     </Project>
   </Folder>
+  <Folder Name="/editor/">
+    <Project Path="../editor/Editor.vcxproj" Id="f7c86a23-15f0-4290-9eb7-e50423f0ed37">
+      <BuildType Solution="Deploy|*" Project="Release" />
+      <Build Solution="Deploy|*" Project="false" />
+      <BuildDependency Project="source/engine/engine.vcxproj" />
+    </Project>
+  </Folder>
   <Folder Name="/shaders/">
     <File Path="shaders/base.hlsl" />
     <File Path="shaders/depth_prepass.hlsl" />

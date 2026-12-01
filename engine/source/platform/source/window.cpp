@@ -165,6 +165,12 @@ bool IWindow::consumeResize(uint32_t& out_width, uint32_t& out_height)
 }
 
 
+float IWindow::getDpiScale() const
+{
+	return static_cast<float>(GetDpiForWindow(static_cast<HWND>(handle_))) / USER_DEFAULT_SCREEN_DPI;
+}
+
+
 void IWindow::resize(uint32_t new_width, uint32_t new_height)
 {
 	desc_.width = new_width;

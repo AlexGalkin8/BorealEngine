@@ -83,36 +83,40 @@ then build Assimp from the pinned `engine/third_party/assimp/source` submodule:
 The script builds the x64 Debug and Release variants. Use `-Configuration Debug` or
 `-Configuration Release` for a single variant.
 
-Open `engine/BorealEngine.slnx` in Visual Studio, restore the solution's NuGet packages,
+Open the solution for the application you want to build and restore its NuGet packages,
 and select **Debug | x64** or **Release | x64**.
+
+- [BorealEngine.slnx](engine/BorealEngine.slnx) builds the engine and editor.
+- [BorealShowcase.slnx](samples/borealshowcase/BorealShowcase.slnx) builds the sample and its engine dependencies.
 
 Alternatively, run these commands from **Developer PowerShell for Visual Studio 2026** at the repository root:
 
 ```powershell
 msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Debug /p:Platform=x64
 msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
+msbuild samples/borealshowcase/BorealShowcase.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
 ```
 
 Assimp is the default model importer for `.gltf`, `.glb`, `.obj` and `.fbx`.
 To build with the TinyGLTF importer, add `/p:BorealUseAssimp=false` to the
 MSBuild command. This defines `BOREAL_USE_ASSIMP=0` and enables glTF/GLB import.
 
-Use the checked-in solution. `scripts/generate_sln.bat` invokes CMake, but the repository currently has no CMake configuration.
+Use the checked-in solutions for BorealEngine and Showcase. Generate solutions for new games from the editor's project browser.
 
 ### Build a Deploy package
 
-Build Release Assimp with `scripts/build_assimp.ps1 -Configuration Release`, then select
+Build Release Assimp with `scripts/build_assimp.ps1 -Configuration Release`, then open the sample solution and select
 **Deploy | x64** in Visual Studio and choose **Build Solution**. From Developer PowerShell:
 
 ```powershell
-msbuild engine/BorealEngine.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64
 ```
 
-The package is staged in `samples/BorealSample1/build/bin/x64/Deploy/`. Copy the entire
+The package is staged in `samples/borealshowcase/build/bin/x64/Deploy/`. Copy the entire
 directory to run it on another compatible machine. It requires the
 [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
-and a D3D12 driver with Shader Model 6.6. Launch `BorealSample1.exe` from any working
-directory, or use `BorealSample1.exe --settings data/motion_vectors_settings.json` to boot
+and a D3D12 driver with Shader Model 6.6. Launch `BorealShowcase.exe` from any working
+directory, or use `BorealShowcase.exe --settings data/motion_vectors_settings.json` to boot
 the second packaged scene. Relative paths resolve from the executable directory.
 
 Deploy uses MSVC speed optimization and link-time code generation. It excludes the
@@ -120,18 +124,40 @@ developer UI, PIX and RenderDoc integration, profiling instrumentation, and debu
 validation. DXC compiles the packaged shaders at startup with optimizations enabled.
 The package contains `test_pbr_material`, `motion_vectors`, runtime DLLs, and third-party notices.
 
+## Run the editor
+
+Select **Editor** as the startup project in **Debug | x64** or **Release | x64**.
+The build stages the editor settings, input bindings, and an empty startup scene next to Editor.exe.
+`Editor.exe` opens a project browser. Choose the showcase, open a project from disk,
+reopen a recent project, or create one from the empty scene template.
+
+**New Project** creates the project descriptor, scene data, and a C++ starter solution
+with Debug and Release x64 configurations. Open the generated `.slnx` in Visual Studio,
+select the generated game as the startup project, and press F5. The solution builds
+against the same engine checkout that the editor uses. Build the engine dependencies
+listed above before building the game.
+Drag the divider beside the Viewport to resize it. Hold the right mouse button over
+its image to look around and move with the project's camera bindings.
+Select a static mesh in Outliner to edit its position, rotation, and scale in Details.
+Use **Add Model** to reference a GLB, glTF, OBJ, or FBX file from disk, and **Remove** to remove the selected instance.
+Use the **Move**, **Rotate**, and **Scale** icons in the viewport toolbar to edit the selected object with ImGuizmo.
+The editor uses [Source Sans 3](https://github.com/adobe-fonts/source-sans/releases/tag/3.052R) under the included SIL Open Font License.
+Move and Rotate use world axes. Scale uses the object's local axes.
+Object and transform edits apply to the open scene for the current session.
+The Deploy solution configuration skips the editor.
+
 ## Run the sample in Debug or Release
 
-1. Set **BorealSample1** as the startup project.
-2. Set its debugger **Working Directory** to `$(ProjectDir)` (the `samples/BorealSample1` directory).
+1. Open the sample solution and set **BorealShowcase** as the startup project.
+2. The debugger uses `$(ProjectDir)` (the `samples/borealshowcase` directory) as its working directory.
 3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK and
    `WinPixEventRuntime.dll` from the restored NuGet package, plus the Assimp runtime
    in the default configuration, into the executable's output directory.
    Shader compilation happens at runtime.
-4. Check the shader source path before launching. It is currently hardcoded to `C:/Projects/BorealEngine/engine/shaders` in [d3d12shadercompiler.cpp](engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp). A checkout elsewhere requires adjusting that constant and rebuilding.
-5. Launch the sample with the selected configuration.
+4. Launch the sample with the selected configuration. Development builds locate the
+   engine shader directory from the sample executable's location in the checkout.
 
-The executable is built under `samples/BorealSample1/build/bin/x64/<Configuration>/`. Launching it directly still requires `samples/BorealSample1` as the working directory.
+The executable is built under `samples/borealshowcase/build/bin/x64/<Configuration>/`. Launching it directly still requires `samples/borealshowcase` as the working directory.
 
 The sample reads `data/settings.json` and starts in `test_pbr_material`, a
 glTF material test scene, with PBR lighting enabled by default. Press **F1 → Scene** to switch to `pbr_materials_test`
@@ -156,7 +182,7 @@ See the [tools guide](docs/tools.md) for command-line commands and GPU capture.
 | Toggle the debug menu and panels | F1 |
 | Toggle borderless fullscreen | F11 |
 
-Movement bindings, speed, sprint multiplier, and mouse sensitivity are configured in `samples/BorealSample1/data/input.json`. Mouse look is currently gated directly by the right mouse button in the Windows input implementation.
+Movement bindings, speed, sprint multiplier, and mouse sensitivity are configured in `samples/borealshowcase/data/input.json`. Mouse look is currently gated directly by the right mouse button in the Windows input implementation.
 
 ## Architecture
 
@@ -182,8 +208,8 @@ BorealEngine/
 │   ├── source/                 Engine modules
 │   ├── shaders/                HLSL sources
 │   └── third_party/            Dependencies, including the Assimp and TinyGLTF submodules
-├── samples/BorealSample1/
-│   ├── BorealSample1.vcxproj   Sample application project
+├── samples/borealshowcase/
+│   ├── BorealShowcase.vcxproj   Sample application project
 │   ├── source/                 Sample entry point
 │   └── data/                   Settings, input bindings, scenes, and models
 └── scripts/                    Helper scripts

@@ -33,12 +33,13 @@ platform priorities remain open.
 
 ## Repository map
 
-- `engine/BorealEngine.slnx`: main Visual Studio solution.
+- `engine/BorealEngine.slnx`: engine and editor solution.
+- `samples/borealshowcase/BorealShowcase.slnx`: sample solution, including its engine dependencies.
 - `engine/include/engine`: public headers.
 - `engine/source`: core, math, platform, render, scene, engine and geometry code.
 - `engine/source/render/source/interface/d3d12`: D3D12 backend.
 - `engine/shaders`: HLSL.
-- `samples/BorealSample1`: sample and its data.
+- `samples/borealshowcase`: sample and its data.
 - `engine/third_party`: dependencies; tinygltf uses a submodule.
 
 Inspect current sources and git diff before changes. Historical reviews, README
@@ -128,7 +129,7 @@ Start with [agent/README.md](README.md).
 ## Build and verification
 
 Current vcxproj files specify C++20, x64 and toolset v145; verify when changing builds.
-Use the existing Visual Studio solution. Do not migrate the build in unrelated work.
+Use the Visual Studio solution for the target under test. The editor's **New Project** command generates a game solution from its staged templates. Do not migrate the build in unrelated work.
 `scripts/generate_sln.bat` invokes CMake; verify its configuration exists before use.
 
 From Developer PowerShell at the repository root:

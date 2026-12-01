@@ -110,13 +110,20 @@ struct RenderSettings
 };
 
 
+enum class ERenderOutput
+{
+	kBackBuffer,
+	kTexture,
+};
+
+
 class IRenderer : public utility::NonCopyable
 {
 public:
 	template<EShadingTechnique shading_technique>
 	static std::unique_ptr<IRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	virtual void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target) = 0;
+	virtual void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output = ERenderOutput::kBackBuffer) = 0;
 
 	const RenderSettings& getRenderSettings() const { return render_settings_; }
 	void setDebugView(EDebugRenderView view) { render_settings_.debug_view = view; }

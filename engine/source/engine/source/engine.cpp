@@ -3,6 +3,9 @@
 #include "commandlinehandler.h"
 #ifndef BOREAL_DEPLOY
 #include "debugmenu.h"
+#include <engine/viewporthost.h>
+#include <engine/scene/fpscamera.h>
+#include <engine/render/interface/gpuresourcemanager.h>
 #endif
 
 #include <engine/core/utility/assert.h>
@@ -55,8 +58,14 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name)
 }
 
 
+std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name, engine::IViewportHost& viewport_host)
+{
+	return create(settings_file_name, {}, &viewport_host);
+}
+
+
 std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
-	const render::FrameCaptureSettings& frame_capture)
+	const render::FrameCaptureSettings& frame_capture, engine::IViewportHost* viewport_host)
 #endif
 {
 	std::unique_ptr<Engine> engine = std::unique_ptr<Engine>(new Engine());
@@ -119,7 +128,13 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	ASSERT_MSG_RETURN_NULL(engine->renderer_ != nullptr, "Failed to create renderer");
 
 #ifndef BOREAL_DEPLOY
-	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_);
+	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, viewport_host]()
+	{
+		if (viewport_host)
+		{
+			viewport_host->configureGui(engine->window_->getDpiScale());
+		}
+	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
 
 	engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_,
@@ -175,6 +190,18 @@ void Engine::run()
 }
 
 
+#ifndef BOREAL_DEPLOY
+void Engine::run(engine::IViewportHost& viewport_host)
+{
+	viewport_host_ = &viewport_host;
+	resetViewportCamera();
+	run();
+	viewport_camera_.reset();
+	viewport_host_ = nullptr;
+}
+#endif
+
+
 Engine::~Engine()
 {
 	if (render_device_)
@@ -208,6 +235,12 @@ bool Engine::loadScene(const std::string& scene_name)
 	active_scene_name_ = scene_name;
 #endif
 	current_scene_ = std::move(next_scene);
+#ifndef BOREAL_DEPLOY
+	if (viewport_host_)
+	{
+		resetViewportCamera();
+	}
+#endif
 	render::RenderPassSettings passes = settings.passes;
 	passes.exposure_ev = current_scene_->getExposureEv();
 	renderer_->setPassSettings(passes);
@@ -223,6 +256,18 @@ void Engine::handleResize(uint32_t width, uint32_t height)
 	{
 		return;
 	}
+
+#ifndef BOREAL_DEPLOY
+	if (viewport_host_)
+	{
+		if (swap_chain_->getWidth() != width || swap_chain_->getHeight() != height)
+		{
+			render_device_->waitGpuIdle();
+			swap_chain_->resize(width, height);
+		}
+		return;
+	}
+#endif
 
 	const render::RenderSettings& render_settings = renderer_->getRenderSettings();
 	if (swap_chain_->getWidth() == width && swap_chain_->getHeight() == height &&
@@ -254,6 +299,51 @@ void Engine::handleResize(uint32_t width, uint32_t height)
 		current_scene_->getCamera().setAspect(aspect);
 	}
 }
+
+
+#ifndef BOREAL_DEPLOY
+void Engine::resetViewportCamera()
+{
+	const scene::Camera& camera = current_scene_->getCamera();
+	viewport_camera_ = std::make_unique<scene::FpsCamera>(*input_);
+	viewport_camera_->setLookAt(camera.getPosition(), camera.getTarget(), camera.getUp());
+	viewport_camera_->setPerspective(camera.getFovY(), camera.getAspect(), camera.getNearPlane(), camera.getFarPlane());
+}
+
+
+void Engine::resizeViewport(uint32_t width, uint32_t height)
+{
+	if (width == 0 || height == 0 || (viewport_texture_ && viewport_texture_->getWidth() == width && viewport_texture_->getHeight() == height))
+	{
+		return;
+	}
+
+	render::GpuResourceManager& resources = render_device_->getResourceManager();
+	render::ITexture::Desc desc = {};
+	desc.width = width;
+	desc.height = height;
+	desc.format = render::ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	render::ITexture* replacement = resources.createTexture(desc);
+	ASSERT_MSG_RETURN_VOID(replacement, "Failed to allocate the viewport texture");
+
+	render_device_->waitGpuIdle();
+	renderer_->resize(width, height);
+	const render::RenderSettings& settings = renderer_->getRenderSettings();
+	if (settings.render_width != width || settings.render_height != height)
+	{
+		resources.releaseTexture(*replacement);
+		return;
+	}
+
+	if (viewport_texture_)
+	{
+		resources.releaseTexture(*viewport_texture_);
+	}
+	viewport_texture_ = replacement;
+	viewport_camera_->setAspect(static_cast<float>(width) / static_cast<float>(height));
+}
+#endif
 
 
 void Engine::stop()
@@ -303,7 +393,13 @@ void Engine::frame()
 #endif
 
 	const render::RenderSettings& render_settings = renderer_->getRenderSettings();
-	if (swap_chain_->getWidth() != render_settings.render_width || swap_chain_->getHeight() != render_settings.render_height)
+	const bool use_back_buffer =
+#ifndef BOREAL_DEPLOY
+		viewport_host_ == nullptr;
+#else
+		true;
+#endif
+	if (use_back_buffer && (swap_chain_->getWidth() != render_settings.render_width || swap_chain_->getHeight() != render_settings.render_height))
 	{
 		return;
 	}
@@ -321,10 +417,27 @@ void Engine::frame()
 			loadScene(selected_scene);
 		}
 	}
-	const bool mouse_captured = debug_menu_->isVisible() && imgui_backend_->wantsMouse();
-	input_->setMouseLookEnabled(!mouse_captured);
-	const bool keyboard_captured = debug_menu_->isVisible() && imgui_backend_->wantsKeyboard();
-	current_scene_->update(dt, !mouse_captured && !keyboard_captured);
+	bool viewport_visible = false;
+	if (viewport_host_)
+	{
+		const engine::IViewportHost::Size size = viewport_host_->beginViewport();
+		viewport_visible = size.width > 0 && size.height > 0;
+		resizeViewport(size.width, size.height);
+		const bool camera_active = viewport_host_->drawViewport(viewport_visible ? viewport_texture_ : nullptr, *current_scene_,
+			*viewport_camera_) && window_->isActive();
+		input_->setMouseLookEnabled(camera_active);
+		if (camera_active)
+		{
+			viewport_camera_->update(dt);
+		}
+	}
+	else
+	{
+		const bool mouse_captured = debug_menu_->isVisible() && imgui_backend_->wantsMouse();
+		input_->setMouseLookEnabled(!mouse_captured);
+		const bool keyboard_captured = debug_menu_->isVisible() && imgui_backend_->wantsKeyboard();
+		current_scene_->update(dt, !mouse_captured && !keyboard_captured);
+	}
 #else
 	current_scene_->update(dt, true);
 #endif
@@ -335,10 +448,19 @@ void Engine::frame()
 #endif
 	{
 		PROFILE_CPU("Render frame");
-		renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
+		if (use_back_buffer)
+		{
+			renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
+		}
+#ifndef BOREAL_DEPLOY
+		else if (viewport_visible && viewport_texture_)
+		{
+			renderer_->render(*current_scene_, *viewport_camera_, *viewport_texture_, render::ERenderOutput::kTexture);
+		}
+#endif
 	}
 #ifndef BOREAL_DEPLOY
-	imgui_backend_->draw(back_buffer);
+	imgui_backend_->draw(back_buffer, !use_back_buffer);
 #endif
 	swap_chain_->present();
 #ifndef BOREAL_DEPLOY

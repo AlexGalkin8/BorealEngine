@@ -48,6 +48,7 @@ public:
 
 	uint32_t getWidth() const;
 	uint32_t getHeight() const;
+	float getDpiScale() const;
 
 	void resize(uint32_t new_width, uint32_t new_height);
 	void toggleFullscreen();

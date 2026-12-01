@@ -3,6 +3,7 @@
 #include <engine/render/interface/common.h>
 
 #include <array>
+#include <functional>
 #include <memory>
 
 
@@ -25,12 +26,12 @@ class ITexture;
 class ImGuiBackend final : public utility::NonCopyable
 {
 public:
-	static std::unique_ptr<ImGuiBackend> create(IRenderDevice& render_device);
+	static std::unique_ptr<ImGuiBackend> create(IRenderDevice& render_device, const std::function<void()>& configure = {});
 
 	void newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time);
 	bool wantsMouse() const;
 	bool wantsKeyboard() const;
-	void draw(ITexture& target);
+	void draw(ITexture& target, bool clear_target = false);
 
 	~ImGuiBackend();
 
@@ -44,7 +45,7 @@ private:
 
 	explicit ImGuiBackend(IRenderDevice& render_device);
 
-	bool init();
+	bool init(const std::function<void()>& configure);
 	bool ensureBuffer(IBuffer*& buffer, size_t required_size, bool index_buffer);
 
 	IRenderDevice& render_device_;

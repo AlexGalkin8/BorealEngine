@@ -40,17 +40,17 @@ public:
 		targets.allocate(input_, desc, "FxaaInput");
 	}
 
-	void execute(ITexture& output) const override
+	void execute(ITexture& output, EResourceState output_state) const override
 	{
 		PROFILE_CPU("FXAA");
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "FXAA");
-		commands.transitionTexture(output, EResourceState::kPresent, EResourceState::kRenderTarget);
+		commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
 		commands.setRenderTarget(output);
 		commands.setPipelineState(pipeline_state_);
 		commands.setFullscreenViewport(output);
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_) });
 		commands.draw(3, 0);
-		commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kPresent);
+		commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
 		render_device_.submitCommandList(commands);
 	}
 

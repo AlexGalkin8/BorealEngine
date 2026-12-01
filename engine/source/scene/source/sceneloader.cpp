@@ -430,12 +430,13 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 }
 
 
-static void addActorsFromLoadedModel(
+static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 	Scene& scene,
 	const asset::LoadedModelData& loaded_model,
 	const std::string& resource_path,
 	const math::Transform& base_transform,
-	const SceneModelEntry& entry)
+	const SceneModelEntry& entry,
+	const std::string& actor_name = "gltf_actor")
 {
 	const math::Vector3& amplitude = entry.translation_amplitude;
 	std::shared_ptr<StaticMeshActor> actor;
@@ -445,7 +446,7 @@ static void addActorsFromLoadedModel(
 	}
 	else
 	{
-		actor = std::make_shared<StaticMeshActor>("gltf_actor");
+		actor = std::make_shared<StaticMeshActor>(actor_name);
 	}
 	actor->getTransform() = base_transform;
 
@@ -509,6 +510,7 @@ static void addActorsFromLoadedModel(
 	}
 
 	scene.addActor(actor);
+	return actor;
 }
 
 
@@ -682,10 +684,9 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry);
 	}
 
-	if (scene->getStaticMeshActors().empty())
+	if (scene->getStaticMeshActors().empty() && json_text.find("\"models\"") == std::string_view::npos)
 	{
-		auto actor = std::make_shared<RotatingActor>("main_actor", math::Vector3(0.0f, 1.0f, 0.0f));
-		scene->addActor(actor);
+		scene->addActor(std::make_shared<RotatingActor>("main_actor", math::Vector3(0.0f, 1.0f, 0.0f)));
 	}
 
 	return scene;
@@ -734,6 +735,20 @@ std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, 
 	}
 
 	return loadSceneFromJsonText(json_text, scene_file_path, data_root_path, resource_manager, input);
+}
+
+
+std::shared_ptr<StaticMeshActor> SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name)
+{
+	const asset::LoadedModelData loaded_model = asset::loadModel(model_path);
+	if (loaded_model.primitives.empty())
+	{
+		return {};
+	}
+
+	SceneModelEntry entry;
+	entry.use_gltf_node_transforms = true;
+	return addActorsFromLoadedModel(scene, loaded_model, model_path, math::Transform::identity(), entry, actor_name);
 }
 
 

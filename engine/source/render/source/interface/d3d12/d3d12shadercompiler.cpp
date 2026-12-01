@@ -11,15 +11,34 @@
 #include <fstream>
 
 
-#ifdef BOREAL_DEPLOY
 static const std::filesystem::path& getShaderDirectory()
 {
-	static const std::filesystem::path directory = std::filesystem::path(utility::getExecutableDirectory()) / L"shaders";
+	static const std::filesystem::path directory = []()
+	{
+		const std::filesystem::path executable_directory(utility::getExecutableDirectory());
+		const std::filesystem::path staged_path = executable_directory / L"shaders";
+#ifndef BOREAL_DEPLOY
+		std::error_code error;
+		if (!std::filesystem::is_directory(staged_path, error))
+		{
+			for (std::filesystem::path parent = executable_directory; !parent.empty(); parent = parent.parent_path())
+			{
+				const std::filesystem::path source_path = parent / L"engine/shaders";
+				if (std::filesystem::is_directory(source_path, error))
+				{
+					return source_path;
+				}
+				if (parent == parent.root_path())
+				{
+					break;
+				}
+			}
+		}
+#endif
+		return staged_path;
+	}();
 	return directory;
 }
-#else
-static constexpr const char* kShaderDirectory = "C:/Projects/BorealEngine/engine/shaders";
-#endif
 
 
 namespace render {
@@ -64,11 +83,7 @@ static std::string loadShaderSourceFromFile(const std::string& source)
 	{
 		shader_name += ".hlsl";
 	}
-#ifdef BOREAL_DEPLOY
 	const std::filesystem::path shader_path = getShaderDirectory() / shader_name;
-#else
-	const std::filesystem::path shader_path = std::filesystem::path(kShaderDirectory) / shader_name;
-#endif
 	std::ifstream shader_file(shader_path, std::ios::binary | std::ios::ate);
 	ASSERT_MSG_RETURN_EMPTY(shader_file.is_open(), L"Failed to open shader source file: %s", shader_path.c_str());
 

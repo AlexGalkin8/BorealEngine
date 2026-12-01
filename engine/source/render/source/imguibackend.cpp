@@ -72,10 +72,10 @@ static void updateInput(const platform::IInput& input, ImGuiIO& io)
 }
 
 
-std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device)
+std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device, const std::function<void()>& configure)
 {
 	std::unique_ptr<ImGuiBackend> backend(new ImGuiBackend(render_device));
-	if (!backend->init())
+	if (!backend->init(configure))
 	{
 		return nullptr;
 	}
@@ -106,7 +106,7 @@ bool ImGuiBackend::wantsKeyboard() const
 }
 
 
-void ImGuiBackend::draw(ITexture& target)
+void ImGuiBackend::draw(ITexture& target, bool clear_target)
 {
 	ImGui::Render();
 	const ImDrawData& data = *ImGui::GetDrawData();
@@ -146,6 +146,10 @@ void ImGuiBackend::draw(ITexture& target)
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "ImGuiPass");
 	commands.transitionTexture(target, EResourceState::kPresent, EResourceState::kRenderTarget);
 	commands.setRenderTarget(target);
+	if (clear_target)
+	{
+		commands.clearRenderTarget(target, 0.025f, 0.028f, 0.033f, 1.0f);
+	}
 	const auto set_draw_state = [&]()
 	{
 		commands.setViewport(0.0f, 0.0f, width, height);
@@ -240,7 +244,7 @@ ImGuiBackend::ImGuiBackend(IRenderDevice& render_device)
 {}
 
 
-bool ImGuiBackend::init()
+bool ImGuiBackend::init(const std::function<void()>& configure)
 {
 	IMGUI_CHECKVERSION();
 	context_ = ImGui::CreateContext();
@@ -251,6 +255,10 @@ bool ImGuiBackend::init()
 	io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 	ImGui::StyleColorsDark();
+	if (configure)
+	{
+		configure();
+	}
 
 	unsigned char* pixels = nullptr;
 	int width = 0;

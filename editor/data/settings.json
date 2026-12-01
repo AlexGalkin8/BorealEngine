@@ -1,0 +1,10 @@
+{
+  "engine": [
+    { "data_root_path": "data" },
+    { "default_scene_name": "empty" },
+    { "input_config_name": "input" },
+    { "window_name": "Boreal Editor" },
+    { "window_width": 1280 },
+    { "window_height": 720 }
+  ]
+}

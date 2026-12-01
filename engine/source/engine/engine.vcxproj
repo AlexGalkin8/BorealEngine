@@ -97,6 +97,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\engine.h" />
+    <ClInclude Include="..\..\include\engine\viewporthost.h" />
     <ClInclude Include="source\debugmenu.h" />
     <ClInclude Include="..\..\include\engine\commandlinehandler.h" />
   </ItemGroup>
