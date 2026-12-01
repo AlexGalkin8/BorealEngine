@@ -51,6 +51,8 @@ public:
 		std::string_view active;
 		std::string_view startup;
 		std::string_view data_root;
+		std::string_view loading;
+		std::string_view load_failed;
 	};
 
 	struct Frame

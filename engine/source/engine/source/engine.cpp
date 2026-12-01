@@ -646,8 +646,11 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	bool viewport_visible = false;
 	if (viewport_host_)
 	{
+		const std::string_view transition = !play_scene_ ? std::string_view(scene_change_result_.scene_name) : std::string_view{};
 		const engine::IViewportHost::Frame viewport_frame = viewport_host_->beginViewport(play_scene_ != nullptr, fullscreen_play_, {
-			scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path
+			scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path,
+			scene_change_result_.status == ESceneChangeStatus::kPending ? transition : std::string_view{},
+			scene_change_result_.status == ESceneChangeStatus::kLoadFailed ? transition : std::string_view{}
 		}, *current_scene_);
 		if (!viewport_frame.startup_scene_name.empty())
 		{
@@ -657,9 +660,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		{
 			scene_names_ = scene::SceneLoader::listSceneNames(settings_->engine_settings.data_root_path);
 		}
-		if (!play_scene_ && !viewport_frame.scene_name.empty() && viewport_frame.scene_name != active_scene_name_)
+		if (!play_scene_ && scene_change_result_.status != ESceneChangeStatus::kPending &&
+			!viewport_frame.scene_name.empty() && viewport_frame.scene_name != active_scene_name_)
 		{
-			loadScene(viewport_frame.scene_name);
+			requestSceneChange(viewport_frame.scene_name);
 		}
 		const engine::IViewportHost::Size size = viewport_frame.size;
 		viewport_visible = size.width > 0 && size.height > 0;
@@ -670,8 +674,9 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		{
 			stopPlaySession();
 		}
-		else if (viewport_frame.play_request == IViewportHost::EPlayRequest::kPlay ||
-			viewport_frame.play_request == IViewportHost::EPlayRequest::kPlayFullscreen)
+		else if (scene_change_result_.status != ESceneChangeStatus::kPending &&
+			(viewport_frame.play_request == IViewportHost::EPlayRequest::kPlay ||
+				viewport_frame.play_request == IViewportHost::EPlayRequest::kPlayFullscreen))
 		{
 			startPlaySession(viewport_frame.play_request == IViewportHost::EPlayRequest::kPlayFullscreen);
 		}

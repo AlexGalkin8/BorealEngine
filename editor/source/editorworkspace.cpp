@@ -33,6 +33,7 @@ namespace editor
 {
 namespace {
 
+constexpr char kLevelLoadingPopup[] = "Level Loading";
 constexpr float kSplitterWidth = 10.0f;
 constexpr float kFontSize = 17.0f;
 constexpr float kMinScaleMagnitude = 0.001f;
@@ -388,6 +389,7 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 	Frame frame = {};
 	drawMenuBar(playing, levels, scene, frame);
 	drawLevelDialogs(levels, scene, frame);
+	drawLevelLoadingWindow(levels, frame.scene_name);
 	drawPackageDialogs(levels, scene);
 
 	const float workspace_width = ImGui::GetContentRegionAvail().x;
@@ -774,10 +776,11 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 	remove_requested_ = false;
 	const bool dragging_gizmo = ImGuizmo::IsUsingAny() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || dragging_gizmo;
-	undo_requested_ = !playing && !editing_text && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal);
-	redo_requested_ = !playing && !editing_text && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal) ||
+	const bool can_edit = !playing && levels.loading.empty() && !ImGui::IsPopupOpen(kLevelLoadingPopup);
+	undo_requested_ = can_edit && !editing_text && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal);
+	redo_requested_ = can_edit && !editing_text && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal) ||
 		ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal));
-	bool save_requested = !playing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
+	bool save_requested = can_edit && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
 	bool package_level_requested = false;
 	bool package_project_requested = false;
 	bool open_new_level_dialog = false;
@@ -1049,6 +1052,44 @@ void EditorWorkspace::drawLevelDialogs(const Levels& levels, const scene::Scene&
 		}
 		ImGui::EndPopup();
 	}
+}
+
+
+void EditorWorkspace::drawLevelLoadingWindow(const Levels& levels, std::string_view requested_scene) const
+{
+	const std::string_view loading = requested_scene.empty() ? levels.loading : requested_scene;
+	if (!loading.empty() && !ImGui::IsPopupOpen(kLevelLoadingPopup))
+	{
+		ImGui::OpenPopup(kLevelLoadingPopup);
+	}
+
+	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+	constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+	if (!ImGui::BeginPopupModal(kLevelLoadingPopup, nullptr, kFlags))
+	{
+		return;
+	}
+
+	if (!loading.empty())
+	{
+		ImGui::TextUnformatted("Loading level");
+		ImGui::TextUnformatted(loading.data(), loading.data() + loading.size());
+		ImGui::ProgressBar(-static_cast<float>(ImGui::GetTime()), ImVec2(260.0f * dpi_scale_, 0.0f), "");
+	}
+	else if (!levels.load_failed.empty())
+	{
+		ImGui::TextUnformatted("Could not load level");
+		ImGui::TextUnformatted(levels.load_failed.data(), levels.load_failed.data() + levels.load_failed.size());
+		if (ImGui::Button("OK"))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+	}
+	else
+	{
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
 }
 
 

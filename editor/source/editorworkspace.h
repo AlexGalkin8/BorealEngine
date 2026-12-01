@@ -87,6 +87,7 @@ private:
 
 	void drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame);
 	void drawLevelDialogs(const Levels& levels, const scene::Scene& scene, Frame& frame);
+	void drawLevelLoadingWindow(const Levels& levels, std::string_view requested_scene) const;
 	void drawPackageDialogs(const Levels& levels, const scene::Scene& scene);
 	void startPackaging(const std::string& startup_level, std::span<const std::string> levels = {});
 	bool saveActiveLevel(const scene::Scene& scene);
