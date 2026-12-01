@@ -174,6 +174,14 @@ its game camera. Focus the viewport to use the game's input bindings. Select
 **Stop** or press **Esc** to return to the edit camera and scene.
 The Deploy solution configuration skips the editor.
 
+### Change levels from game code
+
+Pass a game-update callback to `Engine::run` to receive the engine and frame delta in seconds.
+Call `requestSceneChange("next_level")` on the engine thread from the callback or game code.
+The engine applies the latest valid request before the following frame. A failed load leaves
+the current level active and reports the error through the engine log. Use `getActiveSceneName()`
+to query the active level. In Deploy, include each destination level in the package.
+
 ## Run the sample in Debug or Release
 
 1. Open the sample solution and set **BorealShowcase** as the startup project.

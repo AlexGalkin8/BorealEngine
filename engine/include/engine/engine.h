@@ -4,8 +4,10 @@
 #include <engine/core/time/time.h>
 #include <engine/settings.h>
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 
@@ -46,11 +48,17 @@ public:
 		const render::FrameCaptureSettings& frame_capture, engine::IViewportHost* viewport_host = nullptr);
 #endif
 
-	void run();
+	using GameUpdate = std::function<void(Engine&, double)>;
+
+	void run(const GameUpdate& game_update = {});
 #ifndef BOREAL_DEPLOY
 	void run(engine::IViewportHost& viewport_host);
 #endif
 
+	// Main-thread only. The latest valid request is applied before the next frame.
+	void requestSceneChange(std::string_view scene_name);
+
+	std::string_view getActiveSceneName() const { return active_scene_name_; }
 	platform::IInput* getInput() const { return input_.get(); }
 
 	~Engine();
@@ -72,7 +80,7 @@ private:
 	void resume();
 	bool isPaused() const;
 
-	void frame();
+	void frame(const GameUpdate& game_update);
 
 private:
 	std::unique_ptr<engine::Settings> settings_;
@@ -91,12 +99,13 @@ private:
 	std::unique_ptr<scene::Scene> play_scene_;
 	bool fullscreen_play_ = false;
 	bool restore_window_after_play_ = false;
-	std::string active_scene_name_;
 	std::vector<std::string> scene_names_;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
 #endif
 
 	std::unique_ptr<scene::Scene> current_scene_;
+	std::string active_scene_name_;
+	std::string pending_scene_name_;
 
 	bool is_running_ = false;
 	core::Time time_;

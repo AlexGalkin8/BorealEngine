@@ -9,6 +9,7 @@
 
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
+#include <engine/core/utility/log.h>
 
 #include <algorithm>
 #include <cctype>
@@ -77,11 +78,17 @@ static std::string readTextFile(const std::string& path)
 	std::ifstream file(path, std::ios::in | std::ios::binary);
 	if (!file)
 	{
+		LOG_ERROR("Scene", "Could not open scene file '{}'.", path);
 		return {};
 	}
 
 	std::ostringstream stream;
 	stream << file.rdbuf();
+	if (!stream || file.bad())
+	{
+		LOG_ERROR("Scene", "Scene file '{}' is empty or could not be read.", path);
+		return {};
+	}
 	return stream.str();
 }
 

@@ -26,6 +26,7 @@
 #include <engine/render/renderer.h>
 #include <engine/scene/common.h>
 
+#include <algorithm>
 #ifdef BOREAL_DEPLOY
 #include <filesystem>
 #endif
@@ -156,7 +157,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 }
 
 
-void Engine::run()
+void Engine::run(const GameUpdate& game_update)
 {
 	is_running_ = true;
 	time_.reset();
@@ -194,7 +195,7 @@ void Engine::run()
 		}
 #endif
 
-		frame();
+		frame(game_update);
 	}
 }
 
@@ -212,6 +213,20 @@ void Engine::run(engine::IViewportHost& viewport_host)
 	viewport_host_ = nullptr;
 }
 #endif
+
+
+void Engine::requestSceneChange(std::string_view scene_name)
+{
+	if (scene_name.empty() || scene_name == "." || scene_name == ".." || scene_name.back() == '.' || scene_name.back() == ' ' ||
+		scene_name.find_first_of("/\\:<>\"|?*") != std::string_view::npos ||
+		std::ranges::any_of(scene_name, [](unsigned char character) { return character < ' '; }))
+	{
+		LOG_ERROR("Scene", "Invalid scene name '{}'.", scene_name);
+		return;
+	}
+
+	pending_scene_name_ = scene_name;
+}
 
 
 Engine::~Engine()
@@ -243,10 +258,8 @@ bool Engine::loadScene(const std::string& scene_name)
 
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
-#ifndef BOREAL_DEPLOY
-	active_scene_name_ = scene_name;
-#endif
 	current_scene_ = std::move(next_scene);
+	active_scene_name_ = scene_name;
 #ifndef BOREAL_DEPLOY
 	if (viewport_host_)
 	{
@@ -426,13 +439,22 @@ bool Engine::isPaused() const
 }
 
 
-void Engine::frame()
+void Engine::frame(const GameUpdate& game_update)
 {
 	PROFILE_CPU_FUNCTION();
-	double dt = time_.tick(0.0, 0.1);
+	const double dt = time_.tick(0.0, 0.1);
 	if (time_.isPaused())
 	{
 		return;
+	}
+
+	if (!pending_scene_name_.empty())
+	{
+		const std::string requested_scene = std::exchange(pending_scene_name_, {});
+		if (requested_scene != active_scene_name_)
+		{
+			loadScene(requested_scene);
+		}
 	}
 
 	input_->update();
@@ -465,6 +487,11 @@ void Engine::frame()
 	if (use_back_buffer && (swap_chain_->getWidth() != render_settings.render_width || swap_chain_->getHeight() != render_settings.render_height))
 	{
 		return;
+	}
+
+	if (game_update)
+	{
+		game_update(*this, dt);
 	}
 
 #ifndef BOREAL_DEPLOY
