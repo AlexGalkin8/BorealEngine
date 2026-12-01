@@ -718,6 +718,7 @@ static void collectMeshInstances(const tg3_model& model, LoadedModelData& loaded
 	{
 		int32_t index;
 		math::Matrix4x4 parent_transform;
+		uint32_t parent_index;
 	};
 
 	const tg3_scene& scene = model.scenes[scene_index];
@@ -725,7 +726,7 @@ static void collectMeshInstances(const tg3_model& model, LoadedModelData& loaded
 	std::vector<uint8_t> visited(model.nodes_count, 0);
 	for (uint32_t root = 0; root < scene.nodes_count; ++root)
 	{
-		pending.push_back({ scene.nodes[root], math::Matrix4x4::identity() });
+		pending.push_back({ scene.nodes[root], math::Matrix4x4::identity(), ModelNode::kNoParent });
 	}
 	while (!pending.empty())
 	{
@@ -738,14 +739,28 @@ static void collectMeshInstances(const tg3_model& model, LoadedModelData& loaded
 
 		visited[entry.index] = 1;
 		const tg3_node& node = model.nodes[entry.index];
-		const math::Matrix4x4 transform = entry.parent_transform * translateNodeToMatrix(node);
+		const math::Matrix4x4 local_transform = translateNodeToMatrix(node);
+		const math::Matrix4x4 transform = entry.parent_transform * local_transform;
+		const uint32_t node_index = static_cast<uint32_t>(loaded_model.nodes.size());
+		ModelNode& imported_node = loaded_model.nodes.emplace_back();
+		if (node.name.data)
+		{
+			imported_node.name.assign(node.name.data, node.name.len);
+		}
+		imported_node.parent_index = entry.parent_index;
+		imported_node.local_transform = local_transform;
+		if (entry.parent_index != ModelNode::kNoParent)
+		{
+			loaded_model.nodes[entry.parent_index].children.push_back(node_index);
+		}
 		if (node.mesh >= 0 && static_cast<uint32_t>(node.mesh) < model.meshes_count)
 		{
-			loaded_model.mesh_instances.push_back({ static_cast<uint32_t>(node.mesh), transform });
+			imported_node.mesh_indices.push_back(static_cast<uint32_t>(node.mesh));
+			loaded_model.mesh_instances.push_back({ static_cast<uint32_t>(node.mesh), transform, node_index });
 		}
 		for (uint32_t child = 0; child < node.children_count; ++child)
 		{
-			pending.push_back({ node.children[child], transform });
+			pending.push_back({ node.children[child], transform, node_index });
 		}
 	}
 }

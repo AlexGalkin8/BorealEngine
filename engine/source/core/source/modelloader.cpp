@@ -352,7 +352,7 @@ LoadedMeshData loadMesh(const aiMesh& mesh, const MaterialBindings& bindings)
 }
 
 
-void collectMeshInstances(const aiNode& node, const math::Matrix4x4& parent, LoadedModelData& output)
+void collectMeshInstances(const aiNode& node, const math::Matrix4x4& parent, uint32_t parent_index, LoadedModelData& output)
 {
 	const aiMatrix4x4& matrix = node.mTransformation;
 	const math::Matrix4x4 local = {
@@ -362,13 +362,23 @@ void collectMeshInstances(const aiNode& node, const math::Matrix4x4& parent, Loa
 		matrix.d1, matrix.d2, matrix.d3, matrix.d4
 	};
 	const math::Matrix4x4 transform = parent * local;
+	const uint32_t node_index = static_cast<uint32_t>(output.nodes.size());
+	ModelNode& imported_node = output.nodes.emplace_back();
+	imported_node.name = node.mName.C_Str();
+	imported_node.parent_index = parent_index;
+	imported_node.local_transform = local;
+	if (parent_index != ModelNode::kNoParent)
+	{
+		output.nodes[parent_index].children.push_back(node_index);
+	}
 	for (uint32_t i = 0; i < node.mNumMeshes; ++i)
 	{
-		output.mesh_instances.push_back({ node.mMeshes[i], transform });
+		imported_node.mesh_indices.push_back(node.mMeshes[i]);
+		output.mesh_instances.push_back({ node.mMeshes[i], transform, node_index });
 	}
 	for (uint32_t i = 0; i < node.mNumChildren; ++i)
 	{
-		collectMeshInstances(*node.mChildren[i], transform, output);
+		collectMeshInstances(*node.mChildren[i], transform, node_index, output);
 	}
 }
 
@@ -417,7 +427,7 @@ LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_
 		return {};
 	}
 
-	collectMeshInstances(*scene->mRootNode, math::Matrix4x4::identity(), output);
+	collectMeshInstances(*scene->mRootNode, math::Matrix4x4::identity(), ModelNode::kNoParent, output);
 	return output;
 }
 

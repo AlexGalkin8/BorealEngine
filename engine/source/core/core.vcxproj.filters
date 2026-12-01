@@ -38,6 +38,9 @@
     <ClInclude Include="..\..\include\engine\core\asset\modelloader.h">
       <Filter>include\asset</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\asset\modelnode.h">
+      <Filter>include\asset</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h">
       <Filter>include\asset</Filter>
     </ClInclude>

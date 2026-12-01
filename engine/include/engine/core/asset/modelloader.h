@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/math/matrix.h>
+#include <engine/core/asset/modelnode.h>
 
 #include <cstdint>
 #include <string>
@@ -85,6 +85,7 @@ struct LoadedMeshInstance
 {
 	uint32_t mesh_index;
 	math::Matrix4x4 transform;
+	uint32_t node_index;
 };
 
 struct LoadedModelData
@@ -93,6 +94,7 @@ struct LoadedModelData
 	std::vector<LoadedMaterialData> materials;
 	std::vector<LoadedPrimitiveData> primitives;
 	std::vector<LoadedMeshInstance> mesh_instances;
+	std::vector<ModelNode> nodes;
 	bool use_node_transforms_by_default = false;
 };
 

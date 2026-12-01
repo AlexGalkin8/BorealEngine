@@ -91,6 +91,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h" />
     <ClInclude Include="..\..\include\engine\core\asset\modelloader.h" />
+    <ClInclude Include="..\..\include\engine\core\asset\modelnode.h" />
     <ClInclude Include="..\..\include\engine\core\asset\hdrimageloader.h" />
     <ClInclude Include="..\..\include\engine\core\time\time.h" />
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
