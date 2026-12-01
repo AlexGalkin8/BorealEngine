@@ -67,7 +67,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -91,7 +91,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -108,6 +108,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
+    <ClCompile Include="source\levelstorage.cpp" />
     <ClCompile Include="source\editorworkspace.cpp" />
     <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp" />
     <ClCompile Include="source\projectbrowser.cpp" />
@@ -115,6 +116,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\editorworkspace.h" />
+    <ClInclude Include="source\levelstorage.h" />
     <ClInclude Include="third_party\imguizmo\ImGuizmo.h" />
     <ClInclude Include="source\projectbrowser.h" />
     <ClInclude Include="source\projectgenerator.h" />

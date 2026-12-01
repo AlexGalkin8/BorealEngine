@@ -21,7 +21,6 @@
 namespace render {
 
 static constexpr uint32_t kShadowMapSize = 2048;
-static constexpr uint32_t kCascadeCount = 3;
 static constexpr uint32_t kCascadeSize = kShadowMapSize / 2;
 static constexpr float kCascadeBlend = 0.10f;
 static constexpr float kCascadeSplitWeight = 0.65f;
@@ -31,7 +30,7 @@ static constexpr float kCasterPadding = 30.0f;
 struct ShadowResolveConstants
 {
 	math::Matrix4x4 inverse_view_projection;
-	math::Vector4 light_projection_rows[kCascadeCount][3];
+	math::Vector4 light_projection_rows[kDirectionalShadowCascadeCount][3];
 	math::Vector4 split_depths_and_blend;
 	math::Vector4 depth_biases_and_normal_bias;
 	float camera_near;
@@ -126,6 +125,9 @@ void DirectionalShadowPass::resize(uint32_t width, uint32_t height, FrameTargetR
 bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const scene::Camera& camera,
 	ITexture& depth_texture, const ITexture& world_normal, bool show_shadow_map, const StaticMeshDrawList& draws)
 {
+#ifndef BOREAL_DEPLOY
+	volume_count_ = 0;
+#endif
 	const bool has_shadow = light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f;
 	if (!has_shadow && !show_shadow_map)
 	{
@@ -154,16 +156,19 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 			const math::Vector3 direction = light.direction_to_light.normalize();
 			float split_near = constants.camera_near;
 			float overlap_near = split_near;
-			for (uint32_t cascade = 0; cascade < kCascadeCount; ++cascade)
+			for (uint32_t cascade = 0; cascade < kDirectionalShadowCascadeCount; ++cascade)
 			{
-				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kCascadeCount);
+				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kDirectionalShadowCascadeCount);
 				const float uniform = std::lerp(constants.camera_near, cascade_far, fraction);
 				const float logarithmic = constants.camera_near * std::pow(cascade_far / constants.camera_near, fraction);
-				const float split_far = cascade + 1 == kCascadeCount ? cascade_far : std::lerp(uniform, logarithmic, kCascadeSplitWeight);
+				const float split_far = cascade + 1 == kDirectionalShadowCascadeCount ? cascade_far : std::lerp(uniform, logarithmic, kCascadeSplitWeight);
 				constants.split_depths_and_blend[cascade] = split_far;
 				float depth_range;
 				const math::Matrix4x4 projection = buildCascadeProjection(camera, direction, overlap_near, split_far, depth_range);
 				storeProjection(constants, cascade, projection);
+#ifndef BOREAL_DEPLOY
+				volumes_[volume_count_++] = { projection, split_far };
+#endif
 				constants.depth_biases_and_normal_bias[cascade] = light.shadow_depth_bias / depth_range;
 
 				const int32_t x = static_cast<int32_t>((cascade % 2) * kCascadeSize);
@@ -179,6 +184,9 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		{
 			const math::Matrix4x4 projection = buildLightViewProjection(light);
 			storeProjection(constants, 0, projection);
+#ifndef BOREAL_DEPLOY
+			volumes_[volume_count_++] = { projection, 0.0f };
+#endif
 			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);
 			commands.setFullscreenViewport(shadow_map);
 			drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_);

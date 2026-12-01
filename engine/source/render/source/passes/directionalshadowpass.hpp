@@ -6,6 +6,10 @@
 #include <memory>
 
 #include <engine/math/matrix.h>
+#ifndef BOREAL_DEPLOY
+#include <engine/render/renderer.h>
+#include <array>
+#endif
 
 
 namespace scene {
@@ -25,6 +29,9 @@ class ITexture;
 struct ShadowResolveConstants;
 
 
+inline constexpr uint32_t kDirectionalShadowCascadeCount = 3;
+
+
 class DirectionalShadowPass
 {
 public:
@@ -33,6 +40,10 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	ITexture& getOutput() const { return *output_; }
 	ITexture& getShadowMap() const { return shadow_map_; }
+
+#ifndef BOREAL_DEPLOY
+	std::span<const DirectionalShadowVolume> getVolumes() const { return { volumes_.data(), volume_count_ }; }
+#endif
 
 	bool execute(const scene::DirectionalLight& light, const scene::Camera& camera,
 		ITexture& depth, const ITexture& world_normal, bool show_shadow_map, const StaticMeshDrawList& draws);
@@ -52,6 +63,10 @@ private:
 	IPipelineState& resolve_pipeline_;
 	ITexture& shadow_map_;
 	ITexture* output_ = nullptr;
+#ifndef BOREAL_DEPLOY
+	std::array<DirectionalShadowVolume, kDirectionalShadowCascadeCount> volumes_;
+	size_t volume_count_ = 0;
+#endif
 };
 
 }  // namespace render

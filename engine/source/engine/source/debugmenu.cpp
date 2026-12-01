@@ -348,10 +348,10 @@ static void drawPointLights(scene::Scene& scene, bool& is_open)
 }
 
 
-DebugMenu::DebugMenu(render::IRenderDevice& render_device, std::vector<std::string> scene_names,
+DebugMenu::DebugMenu(render::IRenderDevice& render_device, const std::vector<std::string>& scene_names,
 	const std::string& active_scene_name)
 	: render_device_(render_device)
-	, scene_names_(std::move(scene_names))
+	, scene_names_(scene_names)
 	, active_scene_name_(active_scene_name)
 {}
 
@@ -366,7 +366,7 @@ void DebugMenu::recordFrameTime(float seconds)
 }
 
 
-std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
+std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bool allow_scene_selection)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
 	std::string selected_scene;
@@ -386,7 +386,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 			}
 			ImGui::EndMenu();
 		}
-		if (ImGui::BeginMenu("Scene", !scene_names_.empty()))
+		if (allow_scene_selection && ImGui::BeginMenu("Scene", !scene_names_.empty()))
 		{
 			for (const std::string& scene_name : scene_names_)
 			{
@@ -459,26 +459,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 			}
 			if (ImGui::BeginMenu("Debug view"))
 			{
-				using render::EDebugRenderView;
-				struct View
-				{
-					const char* label;
-					EDebugRenderView mode;
-				};
-				static constexpr View kViews[] = {
-					{ "Final", EDebugRenderView::kFinal },
-					{ "G-buffer albedo", EDebugRenderView::kAlbedo },
-					{ "G-buffer world normals", EDebugRenderView::kWorldNormal },
-					{ "HDR lighting (clipped SDR)", EDebugRenderView::kLightingHDR },
-					{ "Roughness", EDebugRenderView::kRoughness },
-					{ "Metallic", EDebugRenderView::kMetallic },
-					{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
-					{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
-					{ "Motion vectors", EDebugRenderView::kMotionVectors },
-					{ "SSR hits", EDebugRenderView::kScreenSpaceReflectionHits },
-					{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
-				};
-				for (const View& view : kViews)
+				for (const render::DebugRenderViewEntry& view : render::kDebugRenderViews)
 				{
 					if (ImGui::MenuItem(view.label, nullptr, render_settings.debug_view == view.mode))
 					{

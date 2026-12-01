@@ -40,6 +40,11 @@ public:
 	void setTaaImplementation(ETaaImplementation implementation) override;
 	void invalidateMotionHistory() override;
 	void resize(uint32_t width, uint32_t height) override;
+#ifndef BOREAL_DEPLOY
+	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
+	void renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+		const ViewportRenderSettings& settings) override;
+#endif
 
 	~DeferredRenderer() override;
 
@@ -83,6 +88,11 @@ private:
 	math::Matrix4x4 previous_view_projection_{};
 	ActorWorldTransforms previous_actor_transforms_;
 	bool used_taa_jitter_ = false;
+#ifndef BOREAL_DEPLOY
+	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
+	uint32_t isolated_node_ = UINT32_MAX;
+	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;
+#endif
 
 	std::unique_ptr<EnvironmentLightingCache> environment_lighting_cache_;
 	std::unique_ptr<RenderMeshCache> render_mesh_cache_;

@@ -1,5 +1,8 @@
 #include "scene.h"
 #include "camera.h"
+#include "fpscamera.h"
+
+#include <engine/core/utility/log.h>
 
 #include <algorithm>
 
@@ -17,6 +20,38 @@ Scene::Scene(const std::string& name)
 
 Scene::~Scene()
 {
+}
+
+
+std::unique_ptr<Scene> Scene::clone(const platform::IInput& input) const
+{
+	std::unique_ptr<Scene> scene = std::make_unique<Scene>(name_);
+	scene->environment_path_ = environment_path_;
+	scene->exposure_ev_ = exposure_ev_;
+	scene->use_directional_sky_sun_ = use_directional_sky_sun_;
+	scene->directional_light_ = directional_light_;
+	scene->point_lights_ = point_lights_;
+
+	if (camera_->getType() == ECameraType::kFps)
+	{
+		scene->setCamera(std::make_unique<FpsCamera>(input));
+	}
+	Camera& camera = scene->getCamera();
+	camera.setLookAt(camera_->getPosition(), camera_->getTarget(), camera_->getUp());
+	camera.setPerspective(camera_->getFovY(), camera_->getAspect(), camera_->getNearPlane(), camera_->getFarPlane());
+
+	for (const std::shared_ptr<Actor>& actor : actors_)
+	{
+		const std::shared_ptr<Actor> copy = actor->clone();
+		if (!copy)
+		{
+			LOG_ERROR("Scene", "Could not clone actor '{}' for simulation.", actor->getName());
+			return nullptr;
+		}
+		scene->addActor(copy);
+	}
+
+	return scene;
 }
 
 

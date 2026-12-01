@@ -214,6 +214,18 @@ void IWindow::toggleFullscreen()
 }
 
 
+void IWindow::setCloseCallback(std::function<bool()> callback)
+{
+	close_callback_ = std::move(callback);
+}
+
+
+bool IWindow::canClose() const
+{
+	return !close_callback_ || close_callback_();
+}
+
+
 static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	switch (uMsg)
@@ -243,6 +255,15 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 	}
 	case WM_CREATE:
 		break;
+	case WM_CLOSE:
+	{
+		const IWindow* window = reinterpret_cast<const IWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
+		if (window && !window->canClose())
+		{
+			return 0;
+		}
+		return DefWindowProc(hWnd, uMsg, wParam, lParam);
+	}
 	case WM_DESTROY:
 		PostQuitMessage(0);
 		break;

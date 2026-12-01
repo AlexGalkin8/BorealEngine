@@ -2,6 +2,11 @@
 
 #include <engine/core/utility/utility.h>
 
+#ifndef BOREAL_DEPLOY
+#include <engine/math/matrix.h>
+#include <span>
+#endif
+
 #include <cstdint>
 #include <memory>
 
@@ -9,6 +14,7 @@
 namespace scene {
 class Scene;
 class Camera;
+class StaticMeshActor;
 }  // namespace scene
 
 namespace render {
@@ -41,6 +47,36 @@ enum class EDebugRenderView : uint32_t
 	kScreenSpaceReflectionHits = 9,
 	kScreenSpaceReflectionColor = 10,
 };
+
+#ifndef BOREAL_DEPLOY
+struct DebugRenderViewEntry
+{
+	const char* label;
+	EDebugRenderView mode;
+};
+
+inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
+	{ "Final", EDebugRenderView::kFinal },
+	{ "G-buffer albedo", EDebugRenderView::kAlbedo },
+	{ "G-buffer world normals", EDebugRenderView::kWorldNormal },
+	{ "HDR lighting (clipped SDR)", EDebugRenderView::kLightingHDR },
+	{ "Roughness", EDebugRenderView::kRoughness },
+	{ "Metallic", EDebugRenderView::kMetallic },
+	{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
+	{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
+	{ "Motion vectors", EDebugRenderView::kMotionVectors },
+	{ "SSR hits", EDebugRenderView::kScreenSpaceReflectionHits },
+	{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
+};
+
+struct ViewportRenderSettings
+{
+	EDebugRenderView debug_view = EDebugRenderView::kFinal;
+	std::shared_ptr<scene::StaticMeshActor> isolated_actor;
+	uint32_t isolated_node = UINT32_MAX;
+};
+#endif
+
 
 enum class ELightingModel : uint32_t
 {
@@ -117,6 +153,15 @@ enum class ERenderOutput
 };
 
 
+#ifndef BOREAL_DEPLOY
+struct DirectionalShadowVolume
+{
+	math::Matrix4x4 view_projection;
+	float split_far = 0.0f;
+};
+#endif
+
+
 class IRenderer : public utility::NonCopyable
 {
 public:
@@ -135,6 +180,11 @@ public:
 	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;
 	virtual void invalidateMotionHistory() = 0;
 	virtual void resize(uint32_t width, uint32_t height) = 0;
+#ifndef BOREAL_DEPLOY
+	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
+	virtual void renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+		const ViewportRenderSettings& settings) = 0;
+#endif
 
 	virtual ~IRenderer();
 

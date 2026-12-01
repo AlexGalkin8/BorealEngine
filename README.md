@@ -143,7 +143,15 @@ Use **Add Model** to reference a GLB, glTF, OBJ, or FBX file from disk, and **Re
 Use the **Move**, **Rotate**, and **Scale** icons in the viewport toolbar to edit the selected object with ImGuizmo.
 The editor uses [Source Sans 3](https://github.com/adobe-fonts/source-sans/releases/tag/3.052R) under the included SIL Open Font License.
 Move and Rotate use world axes. Scale uses the object's local axes.
-Object and transform edits apply to the open scene for the current session.
+Use **Scene > New Level** to create an empty level and **Open Level** to switch levels.
+**Delete Level** moves an unused level file to a `.json.deleted` backup. The startup and open levels are protected.
+Use **Save Level** (Ctrl+S) to persist model instances and transforms. When switching
+levels or closing the editor with unsaved changes, choose whether to save, discard,
+or cancel. **Set as Startup Level** makes the current level the game's default.
+
+Choose **Play in Viewport** from the top menu or select **Play** in the viewport toolbar to simulate a copy of the open scene from
+its game camera. Focus the viewport to use the game's input bindings. Select
+**Stop** or press **Esc** to return to the edit camera and scene.
 The Deploy solution configuration skips the editor.
 
 ## Run the sample in Debug or Release

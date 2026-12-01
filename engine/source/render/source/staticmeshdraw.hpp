@@ -61,7 +61,11 @@ struct StaticMeshPipelines
 using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, math::Matrix4x4, std::owner_less<>>;
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms);
+	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms
+#ifndef BOREAL_DEPLOY
+	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node
+#endif
+);
 StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc);
 StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc);
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,

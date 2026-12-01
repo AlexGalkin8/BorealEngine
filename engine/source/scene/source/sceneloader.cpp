@@ -15,6 +15,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -25,6 +26,10 @@ namespace scene {
 struct SceneModelEntry
 {
 	std::string model_name;
+	std::string model_path;
+	std::string actor_name;
+	std::map<uint32_t, ModelNodeTransformOverride> node_transforms;
+	size_t source_index = StaticMeshActor::kNoSourceModelIndex;
 	bool use_gltf_node_transforms = false;
 	math::Vector3 position = math::Vector3(0.0f, 0.0f, 0.0f);
 	math::Vector3 scale = math::Vector3(1.0f, 1.0f, 1.0f);
@@ -37,12 +42,19 @@ struct SceneModelEntry
 class OscillatingMeshActor final : public StaticMeshActor
 {
 public:
-	OscillatingMeshActor(const math::Vector3& base_position, const math::Vector3& amplitude, float period_seconds)
+	OscillatingMeshActor(const math::Vector3& base_position, const math::Vector3& amplitude, double period_seconds)
 		: StaticMeshActor("oscillating_mesh")
 		, base_position_(base_position)
 		, amplitude_(amplitude)
 		, period_seconds_(period_seconds)
 	{
+	}
+
+	std::shared_ptr<Actor> clone() const override
+	{
+		std::shared_ptr<OscillatingMeshActor> actor =
+			std::make_shared<OscillatingMeshActor>(transform_.position, amplitude_, period_seconds_);
+		return copyMeshStateTo(*actor) ? actor : nullptr;
 	}
 
 	void update(double dt) override
@@ -120,6 +132,31 @@ static std::string extractStringValue(std::string_view text, std::string_view ke
 	}
 
 	return std::string(text.substr(first_quote + 1, second_quote - first_quote - 1));
+}
+
+
+static void extractBoolValue(std::string_view text, std::string_view key, bool& value)
+{
+	const std::string pattern = std::string("\"") + std::string(key) + "\"";
+	const size_t key_pos = text.find(pattern);
+	if (key_pos == std::string_view::npos)
+	{
+		return;
+	}
+	const size_t colon_pos = text.find(':', key_pos + pattern.size());
+	if (colon_pos == std::string_view::npos)
+	{
+		return;
+	}
+	const size_t value_pos = text.find_first_not_of(" \t\r\n", colon_pos + 1);
+	if (value_pos != std::string_view::npos)
+	{
+		const std::string_view token = text.substr(value_pos);
+		if (token.starts_with("true") || token.starts_with("false"))
+		{
+			value = token.starts_with("true");
+		}
+	}
 }
 
 
@@ -403,11 +440,47 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 {
 	std::vector<SceneModelEntry> entries;
 	const std::vector<std::string> model_objects = extractObjectsArray(json_text, "models");
-	for (const std::string& model_object : model_objects)
+	for (size_t index = 0; index < model_objects.size(); ++index)
 	{
+		const std::string& model_object = model_objects[index];
 		SceneModelEntry entry;
 		entry.model_name = extractStringValue(model_object, "name");
+		entry.model_path = extractStringValue(model_object, "path");
+		entry.actor_name = extractStringValue(model_object, "actor_name");
+		entry.source_index = index;
 		entry.use_gltf_node_transforms = extractStringValue(model_object, "node_transforms") == "gltf";
+
+		std::vector<std::string> node_objects = extractObjectsArray(model_object, "node_positions");
+		const std::vector<std::string> node_transforms = extractObjectsArray(model_object, "node_transform_overrides");
+		node_objects.insert(node_objects.end(), node_transforms.begin(), node_transforms.end());
+		for (const std::string& node_object : node_objects)
+		{
+			float node_index = 0.0f;
+			math::Vector3 position;
+			if (extractNumberValue(node_object, "index", node_index) && node_index >= 0.0f && node_index < 4294967296.0f &&
+				std::floor(node_index) == node_index && extractVector3Value(node_object, "local_position", position) &&
+				std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z))
+			{
+				ModelNodeTransformOverride transform;
+				transform.position = position;
+
+				math::Vector3 rotation;
+				if (extractVector3Value(node_object, "rotation_offset_degrees", rotation) &&
+					std::isfinite(rotation.x) && std::isfinite(rotation.y) && std::isfinite(rotation.z))
+				{
+					transform.rotation_offset_degrees = rotation;
+				}
+
+				math::Vector3 scale;
+				if (extractVector3Value(node_object, "scale_multiplier", scale) &&
+					std::isfinite(scale.x) && std::isfinite(scale.y) && std::isfinite(scale.z) &&
+					scale.x != 0.0f && scale.y != 0.0f && scale.z != 0.0f)
+				{
+					transform.scale_multiplier = scale;
+				}
+				entry.node_transforms[static_cast<uint32_t>(node_index)] = transform;
+			}
+		}
 
 		extractVector3Value(model_object, "position", entry.position);
 		extractVector3Value(model_object, "scale", entry.scale);
@@ -420,7 +493,7 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 			entry.translation_period_seconds = period_seconds;
 		}
 
-		if (!entry.model_name.empty())
+		if (!entry.model_name.empty() || !entry.model_path.empty())
 		{
 			entries.push_back(entry);
 		}
@@ -449,14 +522,33 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 		actor = std::make_shared<StaticMeshActor>(actor_name);
 	}
 	actor->getTransform() = base_transform;
+	actor->setSourceModelIndex(entry.source_index);
+	const bool use_node_transforms = (entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) &&
+		!loaded_model.mesh_instances.empty();
+	actor->setModelNodes(loaded_model.nodes, use_node_transforms);
 
 	scene::MeshRendererComponent& mesh_renderer = actor->getMeshRenderer();
 	mesh_renderer.clearMeshSlots();
 
-	const auto add_slot = [&](const asset::LoadedPrimitiveData& primitive_data, const math::Matrix4x4& local_transform)
+#ifndef BOREAL_DEPLOY
+	std::vector<math::AABB> primitive_bounds(loaded_model.primitives.size());
+	for (size_t index = 0; index < loaded_model.primitives.size(); ++index)
+	{
+		for (const asset::LoadedMeshData::Vertex& vertex : loaded_model.primitives[index].mesh_data.vertices)
+		{
+			primitive_bounds[index].expand({ vertex.position[0], vertex.position[1], vertex.position[2] });
+		}
+	}
+#endif
+
+	const auto add_slot = [&](const asset::LoadedPrimitiveData& primitive_data, const math::Matrix4x4& local_transform, uint32_t node_index)
 	{
 		scene::MeshSlot& slot = mesh_renderer.addMeshSlot();
 		slot.local_transform = local_transform;
+		slot.model_node_index = node_index;
+#ifndef BOREAL_DEPLOY
+		slot.local_bounds = primitive_bounds[static_cast<size_t>(&primitive_data - loaded_model.primitives.data())];
+#endif
 		slot.mesh.resource_path = resource_path;
 		slot.mesh.primitive = EMeshPrimitive::kTriangle;
 		slot.mesh.mesh_index = primitive_data.mesh_index;
@@ -480,7 +572,7 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 		}
 	};
 
-	if ((entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) && !loaded_model.mesh_instances.empty())
+	if (use_node_transforms)
 	{
 		for (const asset::LoadedMeshInstance& instance : loaded_model.mesh_instances)
 		{
@@ -488,7 +580,7 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 			{
 				if (primitive.mesh_index == instance.mesh_index)
 				{
-					add_slot(primitive, instance.transform);
+					add_slot(primitive, instance.transform, instance.node_index);
 				}
 			}
 		}
@@ -497,7 +589,7 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 	{
 		for (const asset::LoadedPrimitiveData& primitive : loaded_model.primitives)
 		{
-			add_slot(primitive, math::Matrix4x4::identity());
+			add_slot(primitive, math::Matrix4x4::identity(), asset::ModelNode::kNoParent);
 		}
 	}
 
@@ -509,6 +601,16 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 		slot.material.name = "default";
 	}
 
+	if (use_node_transforms)
+	{
+		for (const auto& [node_index, transform] : entry.node_transforms)
+		{
+			if (node_index < loaded_model.nodes.size())
+			{
+				actor->setModelNodeTransform(node_index, transform);
+			}
+		}
+	}
 	scene.addActor(actor);
 	return actor;
 }
@@ -591,6 +693,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	if (!light_object.empty())
 	{
 		DirectionalLight& light = scene->getDirectionalLight();
+		extractBoolValue(light_object, "enabled", light.enabled);
 		extractVector3Value(light_object, "direction_to_light", light.direction_to_light);
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);
@@ -636,6 +739,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		}
 
 		PointLight& light = point_lights.emplace_back();
+		extractBoolValue(light_object, "enabled", light.enabled);
 		extractVector3Value(light_object, "position", light.position);
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);
@@ -645,7 +749,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	const std::string scene_path = extractStringValue(json_text, "scene_path");
 	std::vector<SceneModelEntry> model_entries = extractModelEntries(json_text);
 
-	if (model_entries.empty())
+	if (model_entries.empty() && json_text.find("\"models\"") == std::string_view::npos)
 	{
 		const std::string model_name = extractStringValue(json_text, "model_name");
 		const std::string model_path = extractStringValue(json_text, "model_path");
@@ -669,7 +773,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 
 	for (const SceneModelEntry& model_entry : model_entries)
 	{
-		const std::string resolved_model_path = resolveModelPath(scene_path, model_entry.model_name, data_root_path);
+		const std::string resolved_model_path = model_entry.model_path.empty()
+			? resolveModelPath(scene_path, model_entry.model_name, data_root_path) : model_entry.model_path;
 		const std::string resolved_model_name = model_entry.model_name;
 		const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(resolved_model_name, resolved_model_path);
 
@@ -681,7 +786,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 			math::radians(model_entry.rotation_euler_degrees.y),
 			math::radians(model_entry.rotation_euler_degrees.z));
 
-		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry);
+		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry,
+			model_entry.actor_name.empty() ? "gltf_actor" : model_entry.actor_name);
 	}
 
 	if (scene->getStaticMeshActors().empty() && json_text.find("\"models\"") == std::string_view::npos)

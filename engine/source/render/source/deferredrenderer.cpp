@@ -85,8 +85,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 	ActorWorldTransforms current_actor_transforms;
-	const StaticMeshDrawLists draws =
-		buildStaticMeshDrawLists(scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms);
+	const StaticMeshDrawLists draws = buildStaticMeshDrawLists(
+		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
+#ifndef BOREAL_DEPLOY
+		, isolated_actor_.lock(), isolated_node_
+#endif
+	);
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	if (passes.depth_prepass)
@@ -255,6 +259,34 @@ void DeferredRenderer::resize(uint32_t width, uint32_t height)
 		LOG_WARNING("DeferredRenderer", "Resize to {}x{} skipped: failed to allocate the replacement frame targets.", width, height);
 	}
 }
+
+
+#ifndef BOREAL_DEPLOY
+std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowVolumes() const
+{
+	return render_settings_.passes.directional_shadows ? directional_shadow_pass_->getVolumes() : std::span<const DirectionalShadowVolume>{};
+}
+
+
+void DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+	const ViewportRenderSettings& settings)
+{
+	const uint32_t isolated_node = settings.isolated_actor ? settings.isolated_node : UINT32_MAX;
+	if (settings.isolated_actor != isolated_actor_.lock() || isolated_node != isolated_node_ ||
+		settings.debug_view != previous_viewport_debug_view_)
+	{
+		invalidateMotionHistory();
+	}
+	isolated_actor_ = settings.isolated_actor;
+	isolated_node_ = isolated_node;
+	previous_viewport_debug_view_ = settings.debug_view;
+
+	const EDebugRenderView saved_view = render_settings_.debug_view;
+	render_settings_.debug_view = settings.debug_view;
+	render(scene, camera, output_target, ERenderOutput::kTexture);
+	render_settings_.debug_view = saved_view;
+}
+#endif
 
 
 DeferredRenderer::~DeferredRenderer()

@@ -3,6 +3,7 @@
 #include <engine/core/utility/utility.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -52,10 +53,13 @@ public:
 
 	void resize(uint32_t new_width, uint32_t new_height);
 	void toggleFullscreen();
+	void setCloseCallback(std::function<bool()> callback);
+	bool canClose() const;
 
 private:
 	struct WindowPlacement;
 
+	std::function<bool()> close_callback_;
 	Desc desc_;
 	WindowHandle handle_;
 	std::unique_ptr<WindowPlacement> windowed_placement_;

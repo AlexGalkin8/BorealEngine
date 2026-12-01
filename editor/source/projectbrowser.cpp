@@ -306,7 +306,7 @@ int runProjectBrowser()
 			continue;
 		}
 
-		EditorWorkspace workspace;
+		EditorWorkspace workspace(settings);
 		std::unique_ptr<Engine> engine = Engine::create(utility::translateWStringToString(settings.wstring()), workspace);
 		if (!engine)
 		{

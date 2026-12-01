@@ -29,6 +29,13 @@ public:
         transform_.rotation = math::Quaternion::fromAxisAngle(axis_, angle_);
     }
 
+    std::shared_ptr<Actor> clone() const override
+    {
+        std::shared_ptr<RotatingActor> actor = std::make_shared<RotatingActor>(name_, axis_, angular_speed_radians_);
+        actor->angle_ = angle_;
+        return copyMeshStateTo(*actor) ? actor : nullptr;
+    }
+
     void setAxis(const math::Vector3& axis) { axis_ = axis; }
     void setAngularSpeed(float radians_per_second) { angular_speed_radians_ = radians_per_second; }
 

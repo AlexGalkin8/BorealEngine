@@ -7,6 +7,10 @@
 #include <vector>
 
 
+namespace platform {
+class IInput;
+}
+
 namespace scene {
 class Camera;
 }  // namespace scene
@@ -62,6 +66,8 @@ class Scene
 public:
 	Scene(const std::string& name);
 	~Scene();
+
+	std::unique_ptr<Scene> clone(const platform::IInput& input) const;
 
 	void draw();
 	void update(double dt, bool update_camera = true);

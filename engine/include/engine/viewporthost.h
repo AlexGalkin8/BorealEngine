@@ -1,10 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
 
 
 namespace render {
 class ITexture;
+struct DirectionalShadowVolume;
+struct ViewportRenderSettings;
 }
 
 
@@ -26,12 +31,39 @@ public:
 		uint32_t height = 0;
 	};
 
+	enum class EPlayRequest
+	{
+		kNone,
+		kPlay,
+		kStop,
+	};
+
+	struct Levels
+	{
+		std::span<const std::string> names;
+		std::string_view active;
+		std::string_view startup;
+		std::string_view data_root;
+	};
+
+	struct Frame
+	{
+		Size size;
+		std::string scene_name;
+		std::string startup_scene_name;
+		bool refresh_levels = false;
+		EPlayRequest play_request = EPlayRequest::kNone;
+	};
+
 	virtual ~IViewportHost() = default;
 
+	virtual bool confirmClose(const scene::Scene& scene, std::string_view level_name) = 0;
 	virtual void configureGui(float dpi_scale) = 0;
-	virtual Size beginViewport() = 0;
+	virtual Frame beginViewport(bool playing, const Levels& levels, const scene::Scene& scene) = 0;
 	// The texture can be absent while the viewport is hidden or if allocation failed. Returns whether the camera should receive input.
-	virtual bool drawViewport(const render::ITexture* texture, scene::Scene& scene, const scene::Camera& camera) = 0;
+	virtual bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) = 0;
+	virtual render::ViewportRenderSettings getViewportRenderSettings() const = 0;
+	virtual void drawShadowCoverage(std::span<const render::DirectionalShadowVolume> volumes, const scene::Camera& camera) = 0;
 };
 
 } // namespace engine

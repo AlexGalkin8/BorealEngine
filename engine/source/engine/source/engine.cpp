@@ -137,8 +137,8 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
 
-	engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_,
-		scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path), engine->active_scene_name_);
+	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
+	engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
 #endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
@@ -194,8 +194,11 @@ void Engine::run()
 void Engine::run(engine::IViewportHost& viewport_host)
 {
 	viewport_host_ = &viewport_host;
+	window_->setCloseCallback([this, &viewport_host]() { return viewport_host.confirmClose(*current_scene_, active_scene_name_); });
 	resetViewportCamera();
 	run();
+	stopPlaySession();
+	window_->setCloseCallback({});
 	viewport_camera_.reset();
 	viewport_host_ = nullptr;
 }
@@ -302,6 +305,33 @@ void Engine::handleResize(uint32_t width, uint32_t height)
 
 
 #ifndef BOREAL_DEPLOY
+void Engine::startPlaySession()
+{
+	if (play_scene_)
+	{
+		return;
+	}
+
+	play_scene_ = current_scene_->clone(*input_);
+	if (play_scene_)
+	{
+		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
+		renderer_->invalidateMotionHistory();
+	}
+}
+
+
+void Engine::stopPlaySession()
+{
+	if (play_scene_)
+	{
+		play_scene_.reset();
+		input_->setMouseLookEnabled(false);
+		renderer_->invalidateMotionHistory();
+	}
+}
+
+
 void Engine::resetViewportCamera()
 {
 	const scene::Camera& camera = current_scene_->getCamera();
@@ -341,7 +371,12 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 		resources.releaseTexture(*viewport_texture_);
 	}
 	viewport_texture_ = replacement;
-	viewport_camera_->setAspect(static_cast<float>(width) / static_cast<float>(height));
+	const float aspect = static_cast<float>(width) / static_cast<float>(height);
+	viewport_camera_->setAspect(aspect);
+	if (play_scene_)
+	{
+		play_scene_->getCamera().setAspect(aspect);
+	}
 }
 #endif
 
@@ -409,9 +444,9 @@ void Engine::frame()
 	const uint32_t height = swap_chain_->getHeight();
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
 	debug_menu_->recordFrameTime(static_cast<float>(dt));
-	if (debug_menu_->isVisible())
+	if (debug_menu_->isVisible() && !play_scene_)
 	{
-		const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_);
+		const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_, viewport_host_ == nullptr);
 		if (!selected_scene.empty())
 		{
 			loadScene(selected_scene);
@@ -420,13 +455,44 @@ void Engine::frame()
 	bool viewport_visible = false;
 	if (viewport_host_)
 	{
-		const engine::IViewportHost::Size size = viewport_host_->beginViewport();
+		const engine::IViewportHost::Frame viewport_frame = viewport_host_->beginViewport(play_scene_ != nullptr, {
+			scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path
+		}, *current_scene_);
+		if (!viewport_frame.startup_scene_name.empty())
+		{
+			settings_->engine_settings.default_scene_name = viewport_frame.startup_scene_name;
+		}
+		if (viewport_frame.refresh_levels)
+		{
+			scene_names_ = scene::SceneLoader::listSceneNames(settings_->engine_settings.data_root_path);
+		}
+		if (!play_scene_ && !viewport_frame.scene_name.empty() && viewport_frame.scene_name != active_scene_name_)
+		{
+			loadScene(viewport_frame.scene_name);
+		}
+		const engine::IViewportHost::Size size = viewport_frame.size;
 		viewport_visible = size.width > 0 && size.height > 0;
 		resizeViewport(size.width, size.height);
+		using engine::IViewportHost;
+		if (viewport_frame.play_request == IViewportHost::EPlayRequest::kStop ||
+			(play_scene_ && input_->isKeyPressed(platform::EKey::kEscape)))
+		{
+			stopPlaySession();
+		}
+		else if (viewport_frame.play_request == IViewportHost::EPlayRequest::kPlay)
+		{
+			startPlaySession();
+		}
+
+		scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
 		const bool camera_active = viewport_host_->drawViewport(viewport_visible ? viewport_texture_ : nullptr, *current_scene_,
-			*viewport_camera_) && window_->isActive();
+			camera, play_scene_ != nullptr) && window_->isActive();
 		input_->setMouseLookEnabled(camera_active);
-		if (camera_active)
+		if (play_scene_)
+		{
+			play_scene_->update(dt, camera_active);
+		}
+		else if (camera_active)
 		{
 			viewport_camera_->update(dt);
 		}
@@ -455,7 +521,15 @@ void Engine::frame()
 #ifndef BOREAL_DEPLOY
 		else if (viewport_visible && viewport_texture_)
 		{
-			renderer_->render(*current_scene_, *viewport_camera_, *viewport_texture_, render::ERenderOutput::kTexture);
+			const scene::Scene& scene = play_scene_ ? *play_scene_ : *current_scene_;
+			const scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
+			const render::ViewportRenderSettings viewport_settings = play_scene_
+				? render::ViewportRenderSettings{} : viewport_host_->getViewportRenderSettings();
+			renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings);
+			if (!play_scene_)
+			{
+				viewport_host_->drawShadowCoverage(renderer_->getDirectionalShadowVolumes(), camera);
+			}
 		}
 #endif
 	}

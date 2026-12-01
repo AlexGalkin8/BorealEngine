@@ -46,7 +46,11 @@ IPipelineState& StaticMeshPipelines::getPipeline(const StaticMeshDraw& draw) con
 
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms)
+	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms
+#ifndef BOREAL_DEPLOY
+	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node
+#endif
+)
 {
 	StaticMeshDrawLists draws;
 	const std::vector<std::shared_ptr<scene::StaticMeshActor>>& static_mesh_actors = scene.getStaticMeshActors();
@@ -59,6 +63,12 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 			continue;
 		}
 
+#ifndef BOREAL_DEPLOY
+		if (isolated_actor && static_mesh_actor != isolated_actor)
+		{
+			continue;
+		}
+#endif
 		const math::Matrix4x4 actor_world = static_mesh_actor->getTransform().toMatrix4x4();
 		const ActorWorldTransforms::const_iterator previous = previous_transforms.find(static_mesh_actor);
 		const bool has_history = previous != previous_transforms.end();
@@ -67,6 +77,12 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 		const size_t first_opaque_draw = draws.opaque.size();
 		for (const scene::MeshSlot& slot : static_mesh_actor->getMeshRenderer().getMeshSlots())
 		{
+#ifndef BOREAL_DEPLOY
+			if (isolated_actor && !static_mesh_actor->isSlotInModelSubtree(slot, isolated_node))
+			{
+				continue;
+			}
+#endif
 			const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh);
 			if (mesh)
 			{
