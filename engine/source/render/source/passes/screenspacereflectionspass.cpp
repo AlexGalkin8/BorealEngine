@@ -40,8 +40,8 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	desc.shader_state.shader_name = "ssr_composite";
+	desc.resource_layout_state = {};
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
-	desc.resource_layout_state[1] = {};
 	desc.output_merger_state = {};
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;

@@ -148,7 +148,7 @@ float sampleShadow(float3 receiver, uint cascade, bool use_cascades)
     return lerp(1.0, filterPcf(tile, comparison_depth), tile_weight);
 }
 
-float pixelShader(float4 position : SV_POSITION) : SV_Target
+float resolveShadowVisibility(float4 position)
 {
     const int3 pixel = int3(int2(position.xy), 0);
     const float depth = gSceneDepth.Load(pixel);
@@ -178,4 +178,9 @@ float pixelShader(float4 position : SV_POSITION) : SV_Target
 
     const float next_visibility = cascade < 2 ? sampleShadow(receiver, cascade + 1, true) : 1.0;
     return lerp(visibility, next_visibility, smoothstep(blend_start, far_depth, view_depth));
+}
+
+float2 pixelShader(float4 position : SV_POSITION) : SV_Target
+{
+    return float2(resolveShadowVisibility(position), 0.0);
 }
