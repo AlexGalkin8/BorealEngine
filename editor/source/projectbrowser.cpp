@@ -7,7 +7,10 @@
 #include <engine/engine.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
+#include <cwchar>
+#include <new>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -15,13 +18,13 @@
 #include <vector>
 
 #include <windows.h>
-#include <commctrl.h>
+#include <dwmapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
 
 
-#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' " \
-	"version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "gdi32.lib")
 
 
 namespace editor
@@ -32,6 +35,8 @@ namespace
 {
 
 constexpr char kProjectHeader[] = "BorealProject 1";
+constexpr std::wstring_view kOpenProjectHelper = L"--open-project-dialog ";
+constexpr size_t kProjectPathCapacity = 32768;
 constexpr int kOpenProject = 100;
 constexpr int kNewProject = 101;
 constexpr int kSampleProject = 102;
@@ -83,6 +88,12 @@ fs::path getRecentListPath()
 }
 
 
+bool isSameProject(const fs::path& first, const fs::path& second)
+{
+	std::error_code error;
+	return first == second || fs::equivalent(first, second, error);
+}
+
 std::vector<fs::path> loadRecentProjects(const fs::path& list_path)
 {
 	std::vector<fs::path> projects;
@@ -97,7 +108,8 @@ std::vector<fs::path> loadRecentProjects(const fs::path& list_path)
 	{
 		const fs::path project(utility::translateStringToWString(line));
 		std::error_code error;
-		if (project.is_absolute() && fs::is_regular_file(project, error))
+		if (project.is_absolute() && fs::is_regular_file(project, error) &&
+			std::none_of(projects.begin(), projects.end(), [&project](const fs::path& existing) { return isSameProject(existing, project); }))
 		{
 			projects.push_back(project);
 		}
@@ -114,7 +126,7 @@ void saveRecentProject(const fs::path& list_path, std::vector<fs::path>& project
 		return;
 	}
 
-	std::erase(projects, project);
+	std::erase_if(projects, [&project](const fs::path& existing) { return isSameProject(existing, project); });
 	projects.insert(projects.begin(), project);
 	if (projects.size() > kMaxRecentProjects)
 	{
@@ -138,7 +150,7 @@ void saveRecentProject(const fs::path& list_path, std::vector<fs::path>& project
 
 fs::path browseProjectFile(bool create_project)
 {
-	std::wstring filename(32768, L'\0');
+	std::wstring filename(kProjectPathCapacity, L'\0');
 	OPENFILENAMEW options = {};
 	options.lStructSize = sizeof(options);
 	options.lpstrFilter = L"Boreal projects (*.borealproject)\0*.borealproject\0";
@@ -154,10 +166,110 @@ fs::path browseProjectFile(bool create_project)
 	const BOOL chosen = create_project ? GetSaveFileNameW(&options) : GetOpenFileNameW(&options);
 	if (!chosen)
 	{
+		if (CommDlgExtendedError() != 0)
+		{
+			showProjectError(L"The Windows project file dialog failed.");
+		}
 		return {};
 	}
 
 	return fs::path(filename.c_str());
+}
+
+
+int runOpenProjectHelper(std::wstring_view handle_arg)
+{
+	const std::wstring argument(handle_arg);
+	wchar_t* end = nullptr;
+	const unsigned long long value = std::wcstoull(argument.c_str(), &end, 10);
+	if (value == 0 || end == argument.c_str() || *end != L'\0')
+	{
+		return EXIT_FAILURE;
+	}
+
+	const HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(value));
+	const std::wstring path = browseProjectFile(false).wstring();
+	if (path.empty())
+	{
+		return EXIT_SUCCESS;
+	}
+	const DWORD size = static_cast<DWORD>(path.size() * sizeof(wchar_t));
+	DWORD written = 0;
+	return WriteFile(pipe, path.data(), size, &written, nullptr) && written == size ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+fs::path openProjectFile(const fs::path& editor_directory)
+{
+	SECURITY_ATTRIBUTES security = { sizeof(security), nullptr, TRUE };
+	HANDLE reader = nullptr;
+	HANDLE writer = nullptr;
+	if (!CreatePipe(&reader, &writer, &security, 0))
+	{
+		showProjectError(L"Could not prepare the project file dialog.");
+		return {};
+	}
+
+	// Run the shell dialog in its own process so its first-chance exceptions stay outside the editor debugger.
+	SIZE_T attribute_size = 0;
+	InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
+	std::unique_ptr<std::byte[]> attributes(new (std::nothrow) std::byte[attribute_size]);
+	STARTUPINFOEXW startup = {};
+	startup.StartupInfo.cb = sizeof(startup);
+	startup.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attributes.get());
+	PROCESS_INFORMATION child = {};
+	BOOL launched = FALSE;
+	if (attributes && InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attribute_size))
+	{
+		if (UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &writer, sizeof(writer), nullptr, nullptr))
+		{
+			const std::wstring executable = (editor_directory / L"Editor.exe").wstring();
+			std::wstring command = L"\"" + executable + L"\" " + std::wstring(kOpenProjectHelper) +
+				std::to_wstring(reinterpret_cast<UINT_PTR>(writer));
+			launched = CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+				nullptr, nullptr, &startup.StartupInfo, &child);
+		}
+		DeleteProcThreadAttributeList(startup.lpAttributeList);
+	}
+	CloseHandle(writer);
+	if (!launched)
+	{
+		CloseHandle(reader);
+		showProjectError(L"Could not start the project file dialog.");
+		return {};
+	}
+
+	std::wstring path(kProjectPathCapacity, L'\0');
+	DWORD total_read = 0;
+	const DWORD capacity = static_cast<DWORD>(path.size() * sizeof(wchar_t));
+	bool read_failed = false;
+	while (total_read < capacity)
+	{
+		DWORD bytes_read = 0;
+		if (!ReadFile(reader, reinterpret_cast<char*>(path.data()) + total_read, capacity - total_read, &bytes_read, nullptr))
+		{
+			read_failed = GetLastError() != ERROR_BROKEN_PIPE;
+			break;
+		}
+		if (bytes_read == 0)
+		{
+			break;
+		}
+		total_read += bytes_read;
+	}
+	CloseHandle(reader);
+	WaitForSingleObject(child.hProcess, INFINITE);
+	DWORD exit_code = EXIT_FAILURE;
+	GetExitCodeProcess(child.hProcess, &exit_code);
+	CloseHandle(child.hThread);
+	CloseHandle(child.hProcess);
+	if (read_failed || exit_code != EXIT_SUCCESS || total_read % sizeof(wchar_t) != 0)
+	{
+		showProjectError(L"Could not read the project file dialog result.");
+		return {};
+	}
+	path.resize(total_read / sizeof(wchar_t));
+	return fs::path(path);
 }
 
 
@@ -182,63 +294,293 @@ fs::path createProject(const fs::path& editor_directory)
 }
 
 
-fs::path selectProject(const fs::path& showcase, const std::vector<fs::path>& recent, const fs::path& editor_directory)
+struct ProjectAction
 {
-	std::vector<std::wstring> recent_labels;
-	for (const fs::path& path : recent)
+	int id;
+	std::wstring title;
+	std::wstring description;
+};
+
+
+struct ProjectPicker
+{
+	std::vector<ProjectAction> actions;
+	std::vector<HWND> buttons;
+	HFONT title_font = nullptr;
+	HFONT action_font = nullptr;
+	HFONT body_font = nullptr;
+	const wchar_t* font_face = L"Segoe UI";
+	UINT dpi = USER_DEFAULT_SCREEN_DPI;
+	int selected = IDCANCEL;
+
+	int scale(int value) const { return MulDiv(value, dpi, USER_DEFAULT_SCREEN_DPI); }
+
+	void updateLayout(HWND window)
 	{
-		recent_labels.push_back(L"Recent: " + path.stem().wstring() + L"\n" + path.parent_path().wstring());
+		DeleteObject(title_font);
+		DeleteObject(action_font);
+		DeleteObject(body_font);
+		title_font = CreateFontW(-scale(32), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, font_face);
+		action_font = CreateFontW(-scale(18), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, font_face);
+		body_font = CreateFontW(-scale(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, font_face);
+
+		int action_y = 164;
+		int recent_y = 164;
+		for (size_t index = 0; index < actions.size(); ++index)
+		{
+			const bool recent = actions[index].id >= kFirstRecent;
+			int& y = recent ? recent_y : action_y;
+			MoveWindow(buttons[index], scale(recent ? 376 : 32), scale(y), scale(recent ? 352 : 310), scale(52), TRUE);
+			y += 62;
+		}
+		InvalidateRect(window, nullptr, FALSE);
+	}
+};
+
+
+constexpr COLORREF kPickerBackground = RGB(19, 23, 28);
+constexpr COLORREF kPickerPanel = RGB(27, 31, 37);
+constexpr COLORREF kPickerBorder = RGB(51, 61, 74);
+constexpr COLORREF kPickerText = RGB(224, 232, 242);
+constexpr COLORREF kPickerMuted = RGB(148, 163, 181);
+constexpr COLORREF kPickerAccent = RGB(89, 184, 207);
+
+
+void fillPickerRect(HDC dc, const RECT& rect, COLORREF color)
+{
+	const HBRUSH brush = CreateSolidBrush(color);
+	FillRect(dc, &rect, brush);
+	DeleteObject(brush);
+}
+
+
+void drawPickerText(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT rect, UINT format = DT_END_ELLIPSIS)
+{
+	const HGDIOBJ previous = SelectObject(dc, font);
+	SetTextColor(dc, color);
+	SetBkMode(dc, TRANSPARENT);
+	DrawTextW(dc, text, -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | format);
+	SelectObject(dc, previous);
+}
+
+
+LRESULT CALLBACK projectPickerProcedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (message == WM_NCCREATE)
+	{
+		const CREATESTRUCTW& create = *reinterpret_cast<const CREATESTRUCTW*>(lparam);
+		SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create.lpCreateParams));
+	}
+	ProjectPicker* picker = reinterpret_cast<ProjectPicker*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+	if (!picker)
+	{
+		return DefWindowProcW(window, message, wparam, lparam);
 	}
 
-	std::vector<TASKDIALOG_BUTTON> buttons = {
-		{ kOpenProject, L"Open Project\nBrowse for an existing Boreal project." },
-		{ kNewProject, L"New Project\nCreate an empty scene and a Visual Studio solution." }
+	switch (message)
+	{
+	case WM_ERASEBKGND:
+		return 1;
+	case WM_DPICHANGED:
+	{
+		picker->dpi = LOWORD(wparam);
+		const RECT& rect = *reinterpret_cast<const RECT*>(lparam);
+		SetWindowPos(window, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE | SWP_NOZORDER);
+		picker->updateLayout(window);
+		return 0;
+	}
+	case WM_PAINT:
+	{
+		PAINTSTRUCT paint = {};
+		const HDC dc = BeginPaint(window, &paint);
+		const auto scale = [picker](int value) { return picker->scale(value); };
+		RECT client = {};
+		GetClientRect(window, &client);
+		fillPickerRect(dc, client, kPickerBackground);
+		fillPickerRect(dc, { 0, 0, client.right, scale(3) }, kPickerAccent);
+		fillPickerRect(dc, { scale(32), scale(113), scale(728), scale(114) }, kPickerBorder);
+		fillPickerRect(dc, { scale(358), scale(133), scale(359), client.bottom - scale(24) }, kPickerBorder);
+		drawPickerText(dc, picker->title_font, kPickerText, L"Boreal Editor", { scale(32), scale(26), scale(728), scale(70) });
+		drawPickerText(dc, picker->body_font, kPickerMuted, L"Select a project to open in the editor.",
+			{ scale(32), scale(76), scale(728), scale(100) });
+		drawPickerText(dc, picker->action_font, kPickerText, L"Projects", { scale(32), scale(129), scale(342), scale(154) });
+		drawPickerText(dc, picker->action_font, kPickerText, L"Recent Projects", { scale(376), scale(129), scale(728), scale(154) });
+		if (picker->actions.back().id < kFirstRecent)
+		{
+			drawPickerText(dc, picker->body_font, kPickerMuted, L"No recent projects.", { scale(376), scale(164), scale(728), scale(192) });
+		}
+		EndPaint(window, &paint);
+		return 0;
+	}
+	case WM_DRAWITEM:
+	{
+		const DRAWITEMSTRUCT& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
+		const auto action = std::find_if(picker->actions.begin(), picker->actions.end(), [&item](const ProjectAction& candidate)
+		{
+			return static_cast<UINT>(candidate.id) == item.CtlID;
+		});
+		if (action == picker->actions.end())
+		{
+			return FALSE;
+		}
+		const bool focused = (item.itemState & ODS_FOCUS) != 0;
+		const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+		const bool primary = action->id == kOpenProject;
+		fillPickerRect(item.hDC, item.rcItem, focused ? kPickerAccent : kPickerBorder);
+		RECT surface = item.rcItem;
+		InflateRect(&surface, -1, -1);
+		const COLORREF background = pressed ? RGB(48, 112, 143) : primary ? RGB(38, 76, 93) : focused ? RGB(39, 51, 63) : kPickerPanel;
+		fillPickerRect(item.hDC, surface, background);
+		const int inset = picker->scale(12);
+		const RECT title = { surface.left + inset, surface.top + picker->scale(4), surface.right - inset, surface.top + picker->scale(27) };
+		const RECT desc = { title.left, title.bottom, title.right, surface.bottom - picker->scale(3) };
+		drawPickerText(item.hDC, picker->action_font, kPickerText, action->title.c_str(), title);
+		drawPickerText(item.hDC, picker->body_font, kPickerMuted, action->description.c_str(), desc,
+			action->id >= kFirstRecent ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS);
+		return TRUE;
+	}
+	case WM_COMMAND:
+		if (lparam != 0 && HIWORD(wparam) == BN_CLICKED)
+		{
+			picker->selected = LOWORD(wparam);
+			DestroyWindow(window);
+			return 0;
+		}
+		break;
+	case WM_CLOSE:
+		DestroyWindow(window);
+		return 0;
+	}
+	return DefWindowProcW(window, message, wparam, lparam);
+}
+
+
+int showProjectPicker(const fs::path& showcase, const std::vector<fs::path>& recent, const fs::path& editor_directory)
+{
+	ProjectPicker picker;
+	picker.actions = {
+		{ kOpenProject, L"Open Project", L"Browse for a .borealproject file." },
+		{ kNewProject, L"New Project", L"Create a Visual Studio project." }
 	};
 	if (!showcase.empty())
 	{
-		buttons.push_back({ kSampleProject, L"Sample: Boreal Showcase\nOpen the rendering test scenes." });
+		picker.actions.push_back({ kSampleProject, L"Boreal Showcase", L"Open the rendering test scenes." });
 	}
-
-	for (size_t index = 0; index < recent_labels.size(); ++index)
+	for (size_t index = 0; index < recent.size(); ++index)
 	{
-		buttons.push_back({ kFirstRecent + static_cast<int>(index), recent_labels[index].c_str() });
+		picker.actions.push_back({ kFirstRecent + static_cast<int>(index), recent[index].stem().wstring(), recent[index].parent_path().make_preferred().wstring() });
 	}
 
-	TASKDIALOGCONFIG dialog = {};
-	dialog.cbSize = sizeof(dialog);
-	dialog.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
-	dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-	dialog.pszWindowTitle = L"Boreal Editor";
-	dialog.pszMainInstruction = L"Open or create a project";
-	dialog.cButtons = static_cast<UINT>(buttons.size());
-	dialog.pButtons = buttons.data();
-	dialog.nDefaultButton = kOpenProject;
+	const HINSTANCE instance = GetModuleHandleW(nullptr);
+	const wchar_t* class_name = L"BorealProjectPicker";
+	WNDCLASSW window_class = {};
+	window_class.lpfnWndProc = projectPickerProcedure;
+	window_class.hInstance = instance;
+	window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+	window_class.lpszClassName = class_name;
+	if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+	{
+		showProjectError(L"Could not open the project browser.");
+		return IDCANCEL;
+	}
 
+	MONITORINFO monitor = { sizeof(monitor) };
+	POINT cursor = {};
+	GetCursorPos(&cursor);
+	GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
+	constexpr DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+	constexpr DWORD kExtendedStyle = WS_EX_CONTROLPARENT;
+	const HWND window = CreateWindowExW(kExtendedStyle, class_name, L"Boreal Editor", kStyle,
+		monitor.rcWork.left, monitor.rcWork.top, 0, 0, nullptr, nullptr, instance, &picker);
+	if (!window)
+	{
+		showProjectError(L"Could not open the project browser.");
+		return IDCANCEL;
+	}
+
+	picker.dpi = GetDpiForWindow(window);
+	const BOOL dark_title = TRUE;
+	constexpr DWORD kUseImmersiveDarkMode = 20;
+	DwmSetWindowAttribute(window, kUseImmersiveDarkMode, &dark_title, sizeof(dark_title));
+	const fs::path font_path = editor_directory / L"fonts/SourceSans3-Regular.ttf";
+	const bool has_private_font = AddFontResourceExW(font_path.c_str(), FR_PRIVATE, nullptr) != 0;
+	if (has_private_font)
+	{
+		picker.font_face = L"Source Sans 3";
+	}
+	for (const ProjectAction& action : picker.actions)
+	{
+		picker.buttons.push_back(CreateWindowExW(0, L"BUTTON", action.title.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+			0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(action.id)), instance, nullptr));
+	}
+	picker.updateLayout(window);
+
+	const size_t project_actions = showcase.empty() ? 2 : 3;
+	const int rows = static_cast<int>(std::max(project_actions, recent.size()));
+	RECT bounds = { 0, 0, picker.scale(760), picker.scale(188 + rows * 62) };
+	AdjustWindowRectExForDpi(&bounds, kStyle, FALSE, kExtendedStyle, picker.dpi);
+	const int width = bounds.right - bounds.left;
+	const int height = bounds.bottom - bounds.top;
+	const int x = monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - width) / 2;
+	const int y = monitor.rcWork.top + (monitor.rcWork.bottom - monitor.rcWork.top - height) / 2;
+	SetWindowPos(window, nullptr, x, y, width, height, SWP_NOZORDER | SWP_SHOWWINDOW);
+	SetFocus(picker.buttons.front());
+
+	MSG message = {};
+	BOOL result = TRUE;
+	while (IsWindow(window) && (result = GetMessageW(&message, nullptr, 0, 0)) > 0)
+	{
+		if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE)
+		{
+			DestroyWindow(window);
+		}
+		else if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && GetParent(GetFocus()) == window)
+		{
+			SendMessageW(GetFocus(), BM_CLICK, 0, 0);
+		}
+		else if (!IsDialogMessageW(window, &message))
+		{
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+	}
+	if (IsWindow(window))
+	{
+		DestroyWindow(window);
+	}
+	if (result == 0)
+	{
+		PostQuitMessage(static_cast<int>(message.wParam));
+	}
+	DeleteObject(picker.title_font);
+	DeleteObject(picker.action_font);
+	DeleteObject(picker.body_font);
+	if (has_private_font)
+	{
+		RemoveFontResourceExW(font_path.c_str(), FR_PRIVATE, nullptr);
+	}
+	return picker.selected;
+}
+
+
+fs::path selectProject(const fs::path& showcase, const std::vector<fs::path>& recent, const fs::path& editor_directory)
+{
 	while (true)
 	{
-		int selected = IDCANCEL;
-		if (FAILED(TaskDialogIndirect(&dialog, &selected, nullptr, nullptr)))
-		{
-			showProjectError(L"Could not open the project browser.");
-			return {};
-		}
-
+		const int selected = showProjectPicker(showcase, recent, editor_directory);
 		if (selected == IDCANCEL)
 		{
 			return {};
 		}
-
 		if (selected == kSampleProject)
 		{
 			return showcase;
 		}
-
 		if (selected >= kFirstRecent && static_cast<size_t>(selected - kFirstRecent) < recent.size())
 		{
 			return recent[static_cast<size_t>(selected - kFirstRecent)];
 		}
-
-		const fs::path project = selected == kNewProject ? createProject(editor_directory) : browseProjectFile(false);
+		const fs::path project = selected == kNewProject ? createProject(editor_directory) : openProjectFile(editor_directory);
 		if (!project.empty())
 		{
 			return project;
@@ -271,8 +613,13 @@ fs::path readProjectSettings(const fs::path& project)
 } // namespace
 
 
-int runProjectBrowser()
+int runProjectBrowser(std::wstring_view command_line)
 {
+	if (command_line.starts_with(kOpenProjectHelper))
+	{
+		return runOpenProjectHelper(command_line.substr(kOpenProjectHelper.size()));
+	}
+
 	const fs::path executable_dir(utility::getExecutableDirectory());
 	if (executable_dir.empty())
 	{
