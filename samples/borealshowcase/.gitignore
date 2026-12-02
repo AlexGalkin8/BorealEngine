@@ -11,3 +11,6 @@ build/
 
 # Local level used for packaging checks
 /data/scenes/606/
+
+# Optional Intel Sponza dataset
+/data/scenes/intel_sponza/

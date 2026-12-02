@@ -147,6 +147,15 @@
     <Copy SourceFiles="$(ProjectDir)..\..\engine\build\rmlui\freetype-VER-2-13-3\docs\FTL.TXT"
           DestinationFiles="$(OutDir)licenses\FreeType-FTL.txt" SkipUnchangedFiles="true" />
   </Target>
+  <Target Name="StageIntelSponza" AfterTargets="Build"
+          Condition="'$(Configuration)' != 'Deploy' And Exists('$(ProjectDir)data\scenes\intel_sponza\intel_sponza.json')">
+    <ItemGroup>
+      <IntelSponza Include="$(ProjectDir)data\scenes\intel_sponza\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(IntelSponza)"
+          DestinationFiles="@(IntelSponza->'$(OutDir)data\scenes\intel_sponza\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="StageDeploySample" AfterTargets="StageDeployApplication">
     <ItemGroup>
       <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />
