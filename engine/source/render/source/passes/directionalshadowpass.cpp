@@ -30,19 +30,14 @@ static constexpr float kCasterPadding = 30.0f;
 struct ShadowResolveConstants
 {
 	math::Matrix4x4 inverse_view_projection;
-	math::Vector4 light_projection_rows[kDirectionalShadowCascadeCount][3];
-	math::Vector4 split_depths_and_blend;
-	math::Vector4 depth_biases_and_normal_bias;
-	float camera_near;
-	float camera_far;
-	float light_angular_radius_tangent;
+	DirectionalShadowSamplingConstants sampling;
 };
 
 // The descriptor table consumes the remaining DWORD of the D3D12 root signature.
 static_assert(sizeof(ShadowResolveConstants) == 63 * sizeof(uint32_t));
 
 
-static void storeProjection(ShadowResolveConstants& constants, uint32_t cascade, const math::Matrix4x4& projection)
+static void storeProjection(DirectionalShadowSamplingConstants& constants, uint32_t cascade, const math::Matrix4x4& projection)
 {
 	// Orthographic clip W is always 1, so the resolve only needs three rows.
 	math::Vector4 (&rows)[3] = constants.light_projection_rows[cascade];
@@ -140,8 +135,8 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 	commands.clearDepthStencil(shadow_map);
 	if (has_shadow)
 	{
-		ShadowResolveConstants constants = {};
-		constants.inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
+		sampling_constants_ = {};
+		DirectionalShadowSamplingConstants& constants = sampling_constants_;
 		constants.camera_near = camera.getNearPlane();
 		constants.camera_far = camera.getFarPlane();
 		constants.depth_biases_and_normal_bias.w = light.shadow_normal_bias;
@@ -196,7 +191,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		ITexture& visibility = getOutput();
 		commands.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 		commands.transitionTexture(visibility, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		recordResolve(commands, depth_texture, world_normal, constants);
+		recordResolve(commands, depth_texture, world_normal, { camera.buildInverseViewProjection(camera.getPosition()), constants });
 		commands.transitionTexture(visibility, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 		commands.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		commands.transitionTexture(shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);

@@ -195,11 +195,17 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ITexture& scene_color_hdr = passes.fog && !show_reflection_color && !isolate_lighting
 		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
 	// Reflection hits were traced against opaque depth, so their preview must sample opaque lighting.
-	if (passes.forward_translucency && !show_reflection_color && !isolate_lighting)
+	const bool draw_translucency = passes.forward_translucency && !show_reflection_color && !isolate_lighting && !draws.translucent.empty();
+	if (draw_translucency)
 	{
-		const ITexture& irradiance = environment.diffuse_irradiance ? *environment.diffuse_irradiance : *default_white_texture_;
-		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), irradiance,
-			environment.diffuse_irradiance != nullptr, depth_texture, scene_color_hdr);
+		const ForwardTranslucencyInputs inputs = {
+			environment.diffuse_irradiance ? *environment.diffuse_irradiance : *default_white_texture_,
+			environment.diffuse_irradiance ? scene.getDiffuseIblIntensity() : 0.0f,
+			depth_texture, scene_color_hdr,
+			has_shadow ? directional_shadow_pass_->getShadowMap() : *default_white_texture_,
+			has_shadow ? &directional_shadow_pass_->getSamplingConstants() : nullptr
+		};
+		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs);
 	}
 
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
@@ -222,7 +228,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	};
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output);
 
-	render_device_.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (draw_translucency)
+	{
+		forward_translucency_pass_->recordSubmission(frame_fence);
+	}
 	previous_view_projection_ = view_projection;
 	if (passes.gbuffer)
 	{

@@ -1,4 +1,5 @@
 #include "diffuse_lighting.hlsli"
+#include "directional_shadow_sampling.hlsli"
 #include "environment_sampling.hlsli"
 #include "mesh_material.hlsli"
 #include "mesh_transform.hlsli"
@@ -6,12 +7,15 @@
 Texture2D<float4> gEmissiveTexture : register(t1);
 Texture2D<float4> gDiffuseIrradiance : register(t2);
 Texture2D<float4> gOcclusionTexture : register(t3);
+Texture2D<float> gShadowDepth : register(t4);
 
 cbuffer ForwardLighting : register(b2)
 {
     float3 gDirectionToLight;
-    uint gHasDiffuseIrradiance;
+    float gDiffuseIblIntensity;
     float3 gLightGain;
+    uint gHasDirectionalShadows;
+    DirectionalShadowSamplingConstants gDirectionalShadow;
 }
 
 struct VertexOutput
@@ -56,11 +60,18 @@ float4 pixelShader(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Ta
     const float3 normal = has_normal ? normalize(input.world_normal) * (front_face ? 1.0 : -1.0)
         : face_normal * rsqrt(max(dot(face_normal, face_normal), kMinGeometricNormalLengthSquared));
 
-    float3 lighting = gLightGain * calculateDiffuseLighting(base_color.rgb, saturate(dot(normal, gDirectionToLight)));
-    if (gHasDiffuseIrradiance != 0)
+    float visibility = 1.0;
+    if (gHasDirectionalShadows != 0)
+    {
+        // Select the cascade using the transparent fragment's own depth.
+        const float view_depth = linearizeDepth(input.position.z, gDirectionalShadow.camera_near, gDirectionalShadow.camera_far);
+        visibility = evaluateDirectionalShadow(gShadowDepth, gDirectionalShadow, input.world_position, normal, view_depth);
+    }
+    float3 lighting = visibility * gLightGain * calculateDiffuseLighting(base_color.rgb, saturate(dot(normal, gDirectionToLight)));
+    if (gDiffuseIblIntensity > 0.0)
     {
         const float occlusion = sampleMaterialOcclusion(gOcclusionTexture, input.occlusion_texcoord);
-        lighting += occlusion * base_color.rgb * sampleEquirectangular(gDiffuseIrradiance, normal);
+        lighting += gDiffuseIblIntensity * occlusion * base_color.rgb * sampleEquirectangular(gDiffuseIrradiance, normal);
     }
     if (any(gEmissiveFactor > 0.0))
     {
