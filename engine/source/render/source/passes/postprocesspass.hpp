@@ -58,9 +58,10 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
 	void invalidateTaaHistory();
+	void invalidateExposureHistory();
 
 	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
-		ERenderOutput render_output);
+		ERenderOutput render_output, float delta_seconds);
 	~PostprocessPass();
 
 private:

@@ -7,6 +7,10 @@
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/profiler.h>
+#include <engine/render/renderer.h>
+
+#include <algorithm>
+#include <cmath>
 
 
 namespace render {
@@ -16,6 +20,16 @@ namespace {
 // Match the histogram dimensions in exposure_common.hlsli.
 constexpr uint32_t kExposureBins = 64;
 constexpr uint32_t kExposureGroups = 256;
+
+struct ExposureResolveConstants
+{
+	float delta_seconds;
+	float brighten_rate;
+	float darken_rate;
+	uint32_t has_previous_exposure;
+};
+
+static_assert(sizeof(ExposureResolveConstants) == 4 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -29,12 +43,18 @@ std::unique_ptr<ExposurePass> ExposurePass::create(IRenderDevice& render_device,
 	desc.shader_state.shader_name = "exposure_histogram";
 	IPipelineState* histogram_pipeline = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(histogram_pipeline, "Failed to initialize exposure histogram pipeline");
+
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
+	});
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ExposureResolveConstants) / sizeof(uint32_t));
 	desc.shader_state.shader_name = "exposure_resolve";
 	IPipelineState* resolve_pipeline = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(resolve_pipeline, "Failed to initialize exposure resolve pipeline");
 
 	ITexture* histogram = nullptr;
-	ITexture* target_ev = nullptr;
+	ITexture* first_exposure = nullptr;
+	ITexture* second_exposure = nullptr;
 	FrameTargetResize targets(render_device.getResourceManager());
 	ITexture::Desc texture_desc = {};
 	texture_desc.width = kExposureBins;
@@ -44,21 +64,39 @@ std::unique_ptr<ExposurePass> ExposurePass::create(IRenderDevice& render_device,
 	targets.allocate(histogram, texture_desc, "ExposureHistogram");
 	texture_desc.width = 1;
 	texture_desc.height = 1;
-	targets.allocate(target_ev, texture_desc, "ExposureTargetEv");
+	texture_desc.format = ETextureFormat::kRGBA32_Float;
+	targets.allocate(first_exposure, texture_desc, "ExposureHistoryA");
+	targets.allocate(second_exposure, texture_desc, "ExposureHistoryB");
 	ASSERT_MSG_RETURN_NULL(targets.apply(), "Failed to allocate exposure textures");
-	return std::unique_ptr<ExposurePass>(new ExposurePass(render_device, *histogram_pipeline, *resolve_pipeline, *histogram, *target_ev));
+	return std::unique_ptr<ExposurePass>(
+		new ExposurePass(render_device, *histogram_pipeline, *resolve_pipeline, *histogram, *first_exposure, *second_exposure));
 }
+
 
 ExposurePass::~ExposurePass()
 {
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	resources.releaseTexture(histogram_);
-	resources.releaseTexture(target_ev_);
+	resources.releaseTexture(first_exposure_);
+	resources.releaseTexture(second_exposure_);
 }
 
-const ITexture& ExposurePass::execute(const ITexture& scene_color_hdr) const
+
+const ITexture& ExposurePass::execute(const ITexture& scene_color_hdr, float delta_seconds, float brighten_rate, float darken_rate)
 {
 	PROFILE_CPU("Exposure");
+	ITexture& next_exposure = current_exposure_ == &first_exposure_ ? second_exposure_ : first_exposure_;
+
+	// Bind an initialized SRV until the resolve has produced an exposure sample.
+	const ITexture& previous_exposure = current_exposure_ ? *current_exposure_ : scene_color_hdr;
+	const ExposureResolveConstants constants = {
+		std::isfinite(delta_seconds) ? std::max(delta_seconds, 0.0f) : 0.0f,
+		std::clamp(std::isfinite(brighten_rate) ? brighten_rate : kDefaultExposureBrightenRate,
+			kMinExposureAdaptationRate, kMaxExposureAdaptationRate),
+		std::clamp(std::isfinite(darken_rate) ? darken_rate : kDefaultExposureDarkenRate, kMinExposureAdaptationRate, kMaxExposureAdaptationRate),
+		current_exposure_ ? 1u : 0u
+	};
+
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Exposure");
 	commands.transitionTexture(histogram_, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
 	commands.setPipelineState(histogram_pipeline_);
@@ -66,22 +104,35 @@ const ITexture& ExposurePass::execute(const ITexture& scene_color_hdr) const
 	commands.dispatch(kExposureGroups, 1, 1);
 	commands.transitionTexture(histogram_, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 
-	commands.transitionTexture(target_ev_, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
+	commands.transitionTexture(next_exposure, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
 	commands.setPipelineState(resolve_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&histogram_), DescriptorResource::textureUAV(target_ev_) });
+	commands.setDescriptorSet(0, {
+		DescriptorResource::textureSRV(&histogram_), DescriptorResource::textureSRV(&previous_exposure), DescriptorResource::textureUAV(next_exposure)
+	});
+	commands.setComputeRoot32BitConstants(1, sizeof(ExposureResolveConstants) / sizeof(uint32_t), &constants);
 	commands.dispatch(1, 1, 1);
-	commands.transitionTexture(target_ev_, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.transitionTexture(next_exposure, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
-	return target_ev_;
+
+	current_exposure_ = &next_exposure;
+	return next_exposure;
 }
 
+
+void ExposurePass::invalidateHistory()
+{
+	current_exposure_ = nullptr;
+}
+
+
 ExposurePass::ExposurePass(IRenderDevice& render_device, IPipelineState& histogram_pipeline, IPipelineState& resolve_pipeline,
-	ITexture& histogram, ITexture& target_ev)
+	ITexture& histogram, ITexture& first_exposure, ITexture& second_exposure)
 	: render_device_(render_device)
 	, histogram_pipeline_(histogram_pipeline)
 	, resolve_pipeline_(resolve_pipeline)
 	, histogram_(histogram)
-	, target_ev_(target_ev)
+	, first_exposure_(first_exposure)
+	, second_exposure_(second_exposure)
 {}
 
 }  // namespace render

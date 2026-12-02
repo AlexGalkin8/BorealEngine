@@ -223,6 +223,15 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		const char* exposure_label = settings.auto_exposure ? "Compensation (EV)" : "Exposure (EV)";
 		changed |= ImGui::SliderFloat(exposure_label, &settings.exposure_ev, scene::kMinExposureEv, scene::kMaxExposureEv,
 			"%.1f", ImGuiSliderFlags_AlwaysClamp);
+		if (settings.auto_exposure)
+		{
+			changed |= ImGui::DragFloat("Brighten (entering shade)", &settings.exposure_brighten_rate, 0.05f,
+				render::kMinExposureAdaptationRate, render::kMaxExposureAdaptationRate, "%.2f 1/s", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SetItemTooltip("Rate at which exposure increases when entering a darker area.");
+			changed |= ImGui::DragFloat("Darken (entering sun)", &settings.exposure_darken_rate, 0.05f,
+				render::kMinExposureAdaptationRate, render::kMaxExposureAdaptationRate, "%.2f 1/s", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SetItemTooltip("Rate at which exposure decreases when entering a brighter area.");
+		}
 	}
 	else
 	{

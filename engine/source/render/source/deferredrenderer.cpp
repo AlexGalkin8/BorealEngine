@@ -60,7 +60,8 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 }
 
 
-void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target, ERenderOutput output)
+void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target, ERenderOutput output,
+	float delta_seconds)
 {
 	PROFILE_CPU("Deferred renderer");
 	ITexture& depth_texture = *depth_texture_;
@@ -226,7 +227,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		camera.getNearPlane(),
 		camera.getFarPlane()
 	};
-	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output);
+	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	if (draw_translucency)
@@ -315,6 +316,12 @@ void DeferredRenderer::invalidateMotionHistory()
 }
 
 
+void DeferredRenderer::invalidateExposureHistory()
+{
+	postprocess_pass_->invalidateExposureHistory();
+}
+
+
 void DeferredRenderer::resize(uint32_t width, uint32_t height)
 {
 	ASSERT_MSG_RETURN_VOID(width > 0 && height > 0, "Renderer resize requires a nonzero output size");
@@ -340,7 +347,7 @@ std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowV
 
 
 ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-	const ViewportRenderSettings& settings)
+	const ViewportRenderSettings& settings, float delta_seconds)
 {
 	const uint32_t isolated_node = settings.isolated_actor ? settings.isolated_node : UINT32_MAX;
 	if (settings.isolated_actor != isolated_actor_.lock() || isolated_node != isolated_node_ ||
@@ -357,7 +364,7 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 	pick_x_ = settings.pick_x;
 	pick_y_ = settings.pick_y;
 	pick_result_ = {};
-	render(scene, camera, output_target, ERenderOutput::kTexture);
+	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds);
 	pick_x_ = UINT32_MAX;
 	pick_y_ = UINT32_MAX;
 	render_settings_.debug_view = saved_view;

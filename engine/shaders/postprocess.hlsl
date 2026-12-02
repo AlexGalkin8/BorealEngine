@@ -9,7 +9,7 @@ Texture2D<float2> gMaterial : register(t3);
 Texture2D<float> gAmbientOcclusion : register(t4);
 Texture2D<float> gShadowMap : register(t5);
 Texture2D<float2> gMotionVectors : register(t6);
-Texture2D<float> gAutoExposure : register(t7);
+Texture2D<float4> gAutoExposure : register(t7);
 Texture2D<float4> gReflectionHits : register(t8);
 
 cbuffer Postprocess : register(b0)
@@ -130,8 +130,8 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     }
 
     const float3 hdr = max(color, 0.0);
-    const float target_ev = gAutoExposureEnabled != 0 ? gAutoExposure.Load(int3(0, 0, 0)) : 0.0;
-    const float3 exposed = hdr * (gExposure * exp2(target_ev));
+    const float adapted_ev = gAutoExposureEnabled != 0 ? gAutoExposure.Load(int3(0, 0, 0)).x : 0.0;
+    const float3 exposed = hdr * (gExposure * exp2(adapted_ev));
     const float3 linear_color = gDebugView == 3 ? saturate(hdr) : exposed / (1.0 + exposed);
     return float4(encodeSrgb(linear_color), 1.0);
 }

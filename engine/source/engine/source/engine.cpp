@@ -343,6 +343,7 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 	}
 	renderer_->setPassSettings(passes);
 	renderer_->invalidateMotionHistory();
+	renderer_->invalidateExposureHistory();
 }
 
 
@@ -499,6 +500,7 @@ void Engine::startPlaySession(bool fullscreen)
 		}
 		fullscreen_play_ = fullscreen && window_->isFullscreen();
 		renderer_->invalidateMotionHistory();
+		renderer_->invalidateExposureHistory();
 	}
 }
 
@@ -523,6 +525,7 @@ void Engine::stopPlaySession()
 		fullscreen_play_ = false;
 		input_->setMouseLookEnabled(false);
 		renderer_->invalidateMotionHistory();
+		renderer_->invalidateExposureHistory();
 	}
 }
 
@@ -745,7 +748,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		PROFILE_CPU("Render frame");
 		if (use_back_buffer)
 		{
-			renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer);
+			renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer, render::ERenderOutput::kBackBuffer, static_cast<float>(dt));
 		}
 #ifndef BOREAL_DEPLOY
 		else if (viewport_visible && viewport_texture_)
@@ -754,7 +757,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			const scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
 			const render::ViewportRenderSettings viewport_settings = play_scene_
 				? render::ViewportRenderSettings{} : viewport_host_->getViewportRenderSettings();
-			const render::ViewportPick pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings);
+			const render::ViewportPick pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings, static_cast<float>(dt));
 			if (play_scene_ && game_overlay)
 			{
 				game_overlay(*this, *viewport_texture_, render::EResourceState::kShaderResource);

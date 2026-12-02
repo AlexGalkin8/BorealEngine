@@ -124,6 +124,11 @@ inline constexpr float kMinSsrTraceDistance = 0.05f;
 inline constexpr float kDefaultSsrTraceDistance = 3.2f;
 inline constexpr float kMaxSsrTraceDistance = 20.0f;
 
+inline constexpr float kMinExposureAdaptationRate = 0.1f;
+inline constexpr float kMaxExposureAdaptationRate = 10.0f;
+inline constexpr float kDefaultExposureBrightenRate = 1.0f;
+inline constexpr float kDefaultExposureDarkenRate = 3.0f;
+
 struct RenderPassSettings
 {
 	bool depth_prepass = true;
@@ -150,6 +155,8 @@ struct RenderPassSettings
 	bool tone_mapping = true;
 	bool fxaa = true;
 	float exposure_ev = 0.0f;
+	float exposure_brighten_rate = kDefaultExposureBrightenRate;
+	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	float ssr_max_trace_distance = kDefaultSsrTraceDistance;
@@ -189,7 +196,8 @@ public:
 	template<EShadingTechnique shading_technique>
 	static std::unique_ptr<IRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	virtual void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output = ERenderOutput::kBackBuffer) = 0;
+	virtual void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
+		ERenderOutput output = ERenderOutput::kBackBuffer, float delta_seconds = 1.0f / 60.0f) = 0;
 
 	const RenderSettings& getRenderSettings() const { return render_settings_; }
 	void setDebugView(EDebugRenderView view) { render_settings_.debug_view = view; }
@@ -203,11 +211,12 @@ public:
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
 	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;
 	virtual void invalidateMotionHistory() = 0;
+	virtual void invalidateExposureHistory() = 0;
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 #ifndef BOREAL_DEPLOY
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
 	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-		const ViewportRenderSettings& settings) = 0;
+		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) = 0;
 #endif
 
 	virtual ~IRenderer();

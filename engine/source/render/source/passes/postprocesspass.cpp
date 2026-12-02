@@ -98,11 +98,22 @@ void PostprocessPass::invalidateTaaHistory()
 }
 
 
+void PostprocessPass::invalidateExposureHistory()
+{
+	exposure_pass_->invalidateHistory();
+}
+
+
 void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
-	ERenderOutput render_output)
+	ERenderOutput render_output, float delta_seconds)
 {
 	PROFILE_CPU("Postprocess");
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
+	const bool use_auto_exposure = passes.postprocess && passes.exposure && passes.auto_exposure && passes.tone_mapping;
+	if (!use_auto_exposure)
+	{
+		invalidateExposureHistory();
+	}
 	const bool use_taa = isTaaActive(debug_view, passes);
 	if (!use_taa)
 	{
@@ -133,8 +144,8 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	}
 
 	const float exposure = passes.exposure ? std::exp2(passes.exposure_ev) : 1.0f;
-	const ITexture* auto_exposure = passes.exposure && passes.auto_exposure && passes.tone_mapping
-		? &exposure_pass_->execute(temporal_color_hdr) : nullptr;
+	const ITexture* auto_exposure = use_auto_exposure
+		? &exposure_pass_->execute(temporal_color_hdr, delta_seconds, passes.exposure_brighten_rate, passes.exposure_darken_rate) : nullptr;
 	const ITexture& motion_blurred_hdr = passes.motion_blur ? motion_blur_pass_.execute(temporal_color_hdr, inputs.depth) : temporal_color_hdr;
 	const ITexture& focused_color_hdr = passes.depth_of_field ? depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth) : motion_blurred_hdr;
 	const ITexture& bloom_composited_hdr = passes.bloom ? bloom_pass_->execute(focused_color_hdr) : focused_color_hdr;

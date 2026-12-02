@@ -35,17 +35,19 @@ class DeferredRenderer final : public IRenderer
 public:
 	static std::unique_ptr<DeferredRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output) override;
+	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output,
+		float delta_seconds = 1.0f / 60.0f) override;
 	FenceValue prepareSceneResources(const scene::Scene& scene) override;
 	bool hasModelResources(const std::string& path) const override;
 	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
 	void setTaaImplementation(ETaaImplementation implementation) override;
 	void invalidateMotionHistory() override;
+	void invalidateExposureHistory() override;
 	void resize(uint32_t width, uint32_t height) override;
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
 	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-		const ViewportRenderSettings& settings) override;
+		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) override;
 #endif
 
 	~DeferredRenderer() override;

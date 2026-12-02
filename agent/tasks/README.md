@@ -24,7 +24,7 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [018 — Standardize C++ and HLSL indentation](018-code-indentation.md) | Planned. |
 | [030 — Volumetric light shafts](030-volumetric-light-shafts.md) | Planned. |
 | [031 — HDR lens flare](031-lens-flare.md) | Planned; pass scaffold connected. |
-| [032 — Auto exposure and eye adaptation](032-auto-exposure.md) | Planned; metering input connected. |
+| [032 — Auto exposure and eye adaptation](032-auto-exposure.md) | In progress. Temporal adaptation verified in Sponza. |
 | [033 — Small heightmap terrain](033-heightmap-terrain.md) | Planned for M7. |
 | [034 — CPU particles and billboard rendering](034-cpu-particles.md) | Planned after forward translucency. |
 | [035 — RmlUi game HUD prototype](035-rmlui-hud.md) | Planned. |
