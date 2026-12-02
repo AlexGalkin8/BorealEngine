@@ -113,7 +113,6 @@
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
     <ClCompile Include="source\ui\loadingscreen.cpp" />
-    <ClInclude Include="source\showcasegame.h" />
     <ClInclude Include="source\ui\loadingscreen.h" />
   </ItemGroup>
   <ItemGroup>

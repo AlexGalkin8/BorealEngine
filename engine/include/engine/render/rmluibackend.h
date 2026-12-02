@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -19,6 +20,9 @@ public:
 	bool loadDocument(const std::string& path);
 	void setVisible(bool visible);
 	void setText(std::string_view element_id, std::string_view text);
+	void setElementVisible(std::string_view element_id, bool visible);
+	void setMenuButtons(std::string_view element_id, std::span<const std::string> labels, size_t selected, std::string_view active);
+	std::string processPointer(int x, int y, bool down, float wheel);
 	void draw(ITexture& target, EResourceState target_state);
 
 	~RmlUiBackend();

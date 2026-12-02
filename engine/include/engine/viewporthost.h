@@ -72,6 +72,7 @@ public:
 	virtual Frame beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene) = 0;
 	// The texture can be absent while the viewport is hidden or if allocation failed. Returns whether the camera should receive input.
 	virtual bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) = 0;
+	virtual void getGameViewportOrigin(float& x, float& y) const { x = 0.0f; y = 0.0f; }
 	virtual render::ViewportRenderSettings getViewportRenderSettings() const = 0;
 	virtual void applyViewportPick(const render::ViewportPick& pick) = 0;
 	virtual void drawShadowCoverage(std::span<const render::DirectionalShadowVolume> volumes, const scene::Camera& camera) = 0;

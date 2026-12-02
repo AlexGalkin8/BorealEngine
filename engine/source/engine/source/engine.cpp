@@ -268,6 +268,26 @@ std::string_view Engine::getActiveSceneName() const
 }
 
 
+bool Engine::getGamePointerPosition(float& x, float& y) const
+{
+	if (!input_->getMousePosition(x, y))
+	{
+		return false;
+	}
+#ifndef BOREAL_DEPLOY
+	if (viewport_host_)
+	{
+		float origin_x = 0.0f;
+		float origin_y = 0.0f;
+		viewport_host_->getGameViewportOrigin(origin_x, origin_y);
+		x -= origin_x;
+		y -= origin_y;
+	}
+#endif
+	return true;
+}
+
+
 Engine::~Engine()
 {
 	job_manager_.reset();
@@ -488,6 +508,7 @@ void Engine::stopPlaySession()
 	if (play_scene_)
 	{
 		play_scene_.reset();
+		game_input_captured_ = false;
 		play_scene_name_.clear();
 		scene_change_result_ = {};
 		discard_scene_load_ = !loading_scene_name_.empty();
@@ -684,30 +705,36 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
 		const bool camera_active = viewport_host_->drawViewport(viewport_visible ? viewport_texture_ : nullptr, *current_scene_,
 			camera, play_scene_ != nullptr) && window_->isActive();
-		input_->setMouseLookEnabled(camera_active);
 		if (play_scene_)
 		{
 			if (camera_active && game_update)
 			{
 				game_update(*this, dt);
 			}
-			play_scene_->update(dt, camera_active);
+			const bool camera_input = camera_active && !game_input_captured_;
+			input_->setMouseLookEnabled(camera_input);
+			play_scene_->update(dt, camera_input);
 		}
-		else if (camera_active)
+		else
 		{
-			viewport_camera_->update(dt);
+			input_->setMouseLookEnabled(camera_active);
+			if (camera_active)
+			{
+				viewport_camera_->update(dt);
+			}
 		}
 	}
 	else
 	{
 		const bool debug_menu_visible = debug_menu_ && debug_menu_->isVisible();
 		const bool mouse_captured = debug_menu_visible && imgui_backend_->wantsMouse();
-		input_->setMouseLookEnabled(!mouse_captured);
+		input_->setMouseLookEnabled(!mouse_captured && !game_input_captured_);
 		const bool keyboard_captured = debug_menu_visible && imgui_backend_->wantsKeyboard();
-		current_scene_->update(dt, !mouse_captured && !keyboard_captured);
+		current_scene_->update(dt, !mouse_captured && !keyboard_captured && !game_input_captured_);
 	}
 #else
-	current_scene_->update(dt, true);
+	input_->setMouseLookEnabled(!game_input_captured_);
+	current_scene_->update(dt, !game_input_captured_);
 #endif
 
 	render::ITexture& back_buffer = swap_chain_->getCurrentBackBuffer();

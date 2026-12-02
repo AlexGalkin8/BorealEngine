@@ -43,6 +43,7 @@ public:
 	void configureGui(float dpi_scale) override;
 	Frame beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene) override;
 	bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) override;
+	void getGameViewportOrigin(float& x, float& y) const override { x = viewport_min_.x; y = viewport_min_.y; }
 	render::ViewportRenderSettings getViewportRenderSettings() const override;
 	void applyViewportPick(const render::ViewportPick& pick) override;
 	void drawShadowCoverage(std::span<const render::DirectionalShadowVolume> volumes, const scene::Camera& camera) override;

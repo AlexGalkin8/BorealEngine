@@ -8,6 +8,7 @@ body {
 }
 
 .panel {
+    display: none;
     position: absolute;
     right: 28dp;
     bottom: 28dp;
@@ -28,4 +29,93 @@ body {
     margin-top: 3dp;
     color: #acbed0;
     font-size: 15dp;
+}
+
+
+#menu-toggle,
+#scene-menu {
+    position: absolute;
+    left: 28dp;
+}
+
+#menu-toggle {
+    bottom: 28dp;
+}
+
+#scene-menu {
+    display: none;
+    bottom: 80dp;
+    width: 280dp;
+    padding: 14dp;
+    background-color: #111923f8;
+    border-top-width: 2dp;
+    border-top-color: #69b8e7;
+}
+
+#menu-header {
+    display: block;
+    font-size: 21dp;
+    margin-bottom: 8dp;
+}
+
+#level-options {
+    display: block;
+    max-height: 38vh;
+    overflow-y: auto;
+}
+
+#menu-toggle,
+#menu-close,
+.level-option {
+    display: block;
+    padding: 6dp 10dp;
+    background-color: #24374b;
+    color: #f0f4f8;
+}
+
+.level-option {
+    width: 238dp;
+    margin-bottom: 4dp;
+    text-align: left;
+}
+
+#menu-close {
+    margin-top: 8dp;
+}
+
+#menu-toggle:hover,
+#menu-close:hover,
+.level-option:hover,
+.level-option.selected {
+    background-color: #325674;
+}
+
+.current-level,
+.key-hint {
+    color: #9bcfee;
+    font-size: 13dp;
+}
+
+#activity {
+    display: block;
+    margin-top: 8dp;
+}
+
+.activity-dot {
+    display: inline-block;
+    width: 6dp;
+    height: 6dp;
+    margin-right: 5dp;
+    background-color: #315573;
+    animation: 1.2s activity-pulse infinite;
+}
+
+.activity-dot.second { animation: 1.2s 0.2s activity-pulse infinite; }
+.activity-dot.third { animation: 1.2s 0.4s activity-pulse infinite; }
+
+@keyframes activity-pulse {
+    0% { background-color: #315573; }
+    40% { background-color: #9bdcff; }
+    80% { background-color: #315573; }
+    100% { background-color: #315573; }
 }

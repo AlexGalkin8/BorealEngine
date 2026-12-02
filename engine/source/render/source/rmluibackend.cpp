@@ -20,7 +20,7 @@
 
 namespace render {
 
-class RmlUiBackend::Implementation final : public Rml::RenderInterface
+class RmlUiBackend::Implementation final : public Rml::RenderInterface, public Rml::EventListener
 {
 public:
 	explicit Implementation(IRenderDevice& device) : device(device) {}
@@ -34,6 +34,7 @@ public:
 	void EnableScissorRegion(bool enable) override;
 	void SetScissorRegion(Rml::Rectanglei region) override;
 
+	void ProcessEvent(Rml::Event& event) override;
 	void collectResources();
 
 	struct Geometry
@@ -60,6 +61,8 @@ public:
 	Rml::Vector2i size = {};
 	Rml::Rectanglei scissor = {};
 	bool scissor_enabled = false;
+	std::string clicked_element;
+	bool pointer_down = false;
 	bool visible = false;
 	bool initialized = false;
 	FenceValue last_fence = 0;
@@ -201,6 +204,19 @@ void RmlUiBackend::Implementation::SetScissorRegion(Rml::Rectanglei region)
 }
 
 
+void RmlUiBackend::Implementation::ProcessEvent(Rml::Event& event)
+{
+	for (const Rml::Element* element = event.GetTargetElement(); element && element != document; element = element->GetParentNode())
+	{
+		if (!element->GetId().empty())
+		{
+			clicked_element = element->GetId();
+			return;
+		}
+	}
+}
+
+
 void RmlUiBackend::Implementation::collectResources()
 {
 	if (!released.buffers.empty() || !released.textures.empty())
@@ -279,6 +295,7 @@ bool RmlUiBackend::loadDocument(const std::string& path)
 		impl.document->Close();
 	}
 	impl.document = document;
+	impl.document->AddEventListener(Rml::EventId::Click, &impl);
 	impl.visible = false;
 	return true;
 }
@@ -311,6 +328,65 @@ void RmlUiBackend::setText(std::string_view element_id, std::string_view text)
 		ASSERT_MSG_RETURN_VOID(element, "UI document is missing the requested element");
 		element->SetInnerRML(Rml::StringUtilities::EncodeRml(std::string(text)));
 	}
+}
+
+
+void RmlUiBackend::setElementVisible(std::string_view element_id, bool visible)
+{
+	Implementation& impl = *implementation_;
+	Rml::Element* element = impl.document ? impl.document->GetElementById(std::string(element_id)) : nullptr;
+	ASSERT_MSG_RETURN_VOID(element, "UI document is missing the requested element");
+	element->SetProperty("display", visible ? "block" : "none");
+}
+
+
+void RmlUiBackend::setMenuButtons(std::string_view element_id, std::span<const std::string> labels, size_t selected, std::string_view active)
+{
+	Implementation& impl = *implementation_;
+	Rml::Element* element = impl.document ? impl.document->GetElementById(std::string(element_id)) : nullptr;
+	ASSERT_MSG_RETURN_VOID(element, "UI document is missing the menu container");
+	std::string markup;
+	for (size_t index = 0; index < labels.size(); ++index)
+	{
+		markup += "<button class=\"level-option";
+		if (index == selected)
+		{
+			markup += " selected";
+		}
+		markup += "\" id=\"" + std::string(element_id) + "-" + std::to_string(index) + "\">";
+		markup += Rml::StringUtilities::EncodeRml(labels[index]);
+		if (labels[index] == active)
+		{
+			markup += " <span class=\"current-level\">Current</span>";
+		}
+		markup += "</button>";
+	}
+	element->SetInnerRML(markup);
+}
+
+
+std::string RmlUiBackend::processPointer(int x, int y, bool down, float wheel)
+{
+	Implementation& impl = *implementation_;
+	impl.clicked_element.clear();
+	impl.context->ProcessMouseMove(x, y, 0);
+	if (impl.pointer_down != down)
+	{
+		impl.pointer_down = down;
+		if (down)
+		{
+			impl.context->ProcessMouseButtonDown(0, 0);
+		}
+		else
+		{
+			impl.context->ProcessMouseButtonUp(0, 0);
+		}
+	}
+	if (wheel != 0.0f)
+	{
+		impl.context->ProcessMouseWheel(-wheel, 0);
+	}
+	return std::move(impl.clicked_element);
 }
 
 

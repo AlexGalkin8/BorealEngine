@@ -428,6 +428,8 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		{
 			ImGui::Image(reinterpret_cast<ImTextureID>(texture),
 				ImVec2(static_cast<float>(viewport_size_.width), static_cast<float>(viewport_size_.height)));
+			const ImVec2 minimum = ImGui::GetItemRectMin();
+			viewport_min_ = { minimum.x, minimum.y };
 		}
 		ImGui::End();
 		return playing;
@@ -449,13 +451,13 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		const ImVec2 image_size(static_cast<float>(viewport_size_.width), static_cast<float>(viewport_size_.height));
 		ImGui::Image(reinterpret_cast<ImTextureID>(texture), image_size);
 		viewport_hovered = ImGui::IsItemHovered();
+		const ImVec2 minimum = ImGui::GetItemRectMin();
+		const ImVec2 maximum = ImGui::GetItemRectMax();
+		viewport_min_ = { minimum.x, minimum.y };
+		viewport_max_ = { maximum.x, maximum.y };
 		if (!playing)
 		{
 			viewport_draw_list_ = ImGui::GetWindowDrawList();
-			const ImVec2 minimum = ImGui::GetItemRectMin();
-			const ImVec2 maximum = ImGui::GetItemRectMax();
-			viewport_min_ = { minimum.x, minimum.y };
-			viewport_max_ = { maximum.x, maximum.y };
 		}
 		const std::shared_ptr<scene::StaticMeshActor> actor = selection_.lock();
 		if (!playing && actor && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal)

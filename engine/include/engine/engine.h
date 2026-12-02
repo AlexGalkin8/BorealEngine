@@ -84,6 +84,8 @@ public:
 	render::IRenderDevice& getRenderDevice() const { return *render_device_; }
 	core::JobManager& getJobManager() const { return *job_manager_; }
 	platform::IInput* getInput() const { return input_.get(); }
+	bool getGamePointerPosition(float& x, float& y) const;
+	void setGameInputCaptured(bool captured) { game_input_captured_ = captured; }
 
 	~Engine();
 
@@ -142,6 +144,7 @@ private:
 	render::FenceValue scene_upload_fence_ = 0;
 	std::unique_ptr<core::JobManager> job_manager_;
 
+	bool game_input_captured_ = false;
 	bool is_running_ = false;
 	core::Time time_;
 };

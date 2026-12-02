@@ -6,20 +6,16 @@ and the Visual Studio 2026 x64 toolchain. The first build downloads the archives
 and verifies their SHA-256 hashes. The dependency build uses Debug libraries for
 Debug and Release libraries for Release and Deploy.
 
-Run Showcase and press **F6** to request another packaged level. The sample
-tries Village Street, the PBR test, and Motion Vectors in that order, skipping
-the active level and any unavailable levels. The debug menu's scene selector
-also uses the async transition. The overlay shows the destination while the
-transition is pending and reports a failed load.
+In Showcase, click **Levels** or press **F6** to open the level menu. The active level is marked.
+Choose a level with the mouse or use the arrow keys and **Enter**. The overlay shows the
+destination and animates three dots while the transition is pending. It reports failed loads.
 
-In the editor, open the repository Showcase project, start Play, and press **F6**
-with the game viewport focused. The overlay is drawn into the viewport during
-Play, including fullscreen Play. Stop returns to the authored level.
+In the editor, open the repository Showcase project and start Play. Use the menu in the game
+viewport, including fullscreen Play. Stop returns to the authored level.
 
 The render interface uses the engine RHI and the direct queue. It supports
 indexed geometry, image and font textures, rectangular clipping and
-premultiplied alpha blending. The prototype document has no interactive
-controls or advanced RCSS transforms, masks, or filters.
+premultiplied alpha blending. Advanced RCSS transforms, masks, and filters are unsupported.
 
 RmlUi uses the MIT license, FreeType uses the FreeType License, and the bundled
 Source Sans 3 font uses the SIL Open Font License. Showcase owns the screen in

@@ -4,9 +4,18 @@
     <link type="text/rcss" href="loading.rcss" />
 </head>
 <body>
-    <div class="panel">
+    <button id="menu-toggle">Levels <span class="key-hint">F6</span></button>
+    <div id="scene-menu">
+        <div id="menu-header">Select a level</div>
+        <div id="level-options"></div>
+        <button id="menu-close">Close <span class="key-hint">F6</span></button>
+    </div>
+    <div id="loading-panel" class="panel">
         <div id="status">Loading level</div>
         <div id="level"></div>
+        <div id="activity">
+            <span class="activity-dot"></span><span class="activity-dot second"></span><span class="activity-dot third"></span>
+        </div>
     </div>
 </body>
 </rml>

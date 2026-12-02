@@ -54,9 +54,6 @@
     <ClInclude Include="..\samples\borealshowcase\source\ui\loadingscreen.h">
       <Filter>samples\borealshowcase</Filter>
     </ClInclude>
-    <ClInclude Include="..\samples\borealshowcase\source\showcasegame.h">
-      <Filter>samples\borealshowcase</Filter>
-    </ClInclude>
     <ClCompile Include="source\projectbrowser.cpp">
       <Filter>source</Filter>
     </ClCompile>

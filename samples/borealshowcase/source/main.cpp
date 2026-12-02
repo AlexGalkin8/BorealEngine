@@ -1,4 +1,3 @@
-#include "showcasegame.h"
 #include "ui/loadingscreen.h"
 
 #include <engine/engine.h>
@@ -27,7 +26,8 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 		return EXIT_FAILURE;
 	}
 
-	engine->run(showcase::updateGame, [&loading_screen](const Engine& game, render::ITexture& target, render::EResourceState target_state)
+	engine->run([&loading_screen](Engine& game, double) { loading_screen->update(game); },
+		[&loading_screen](const Engine& game, render::ITexture& target, render::EResourceState target_state)
 	{
 		loading_screen->draw(game.getLastSceneChangeResult(), target, target_state);
 	});

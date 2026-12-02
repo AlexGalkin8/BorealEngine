@@ -2,7 +2,6 @@
 
 #include "editorworkspace.h"
 #include "projectgenerator.h"
-#include "../../samples/borealshowcase/source/showcasegame.h"
 #include "../../samples/borealshowcase/source/ui/loadingscreen.h"
 
 #include <engine/core/utility/utility.h>
@@ -671,7 +670,7 @@ int runProjectBrowser(std::wstring_view command_line)
 		}
 		if (loading_screen)
 		{
-			engine->run(workspace, showcase::updateGame,
+			engine->run(workspace, [&loading_screen](Engine& game, double) { loading_screen->update(game); },
 				[&loading_screen](const Engine& game, render::ITexture& target, render::EResourceState target_state)
 			{
 				loading_screen->draw(game.getLastSceneChangeResult(), target, target_state);
