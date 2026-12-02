@@ -773,6 +773,7 @@ void EditorWorkspace::setActorFolder(const std::shared_ptr<scene::StaticMeshActo
 void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame)
 {
 	add_model_requested_ = false;
+	add_model_with_camera_and_light_requested_ = false;
 	remove_requested_ = false;
 	const bool dragging_gizmo = ImGuizmo::IsUsingAny() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || dragging_gizmo;
@@ -843,6 +844,7 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 		}
 		ImGui::Separator();
 		add_model_requested_ = ImGui::MenuItem("Add Model...");
+		add_model_with_camera_and_light_requested_ = ImGui::MenuItem("Add Model with Camera and Light...");
 		remove_requested_ = ImGui::MenuItem("Remove Selected", nullptr, false, !selection_.expired() && selected_node_index_ == asset::ModelNode::kNoParent);
 		ImGui::EndMenu();
 	}
@@ -1742,23 +1744,54 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		selected_node_index_ = asset::ModelNode::kNoParent;
 	}
 
-	if (ImGui::Button("Add Model...") || add_model_requested_)
+	if (ImGui::Button("Add Model...") || add_model_requested_ || add_model_with_camera_and_light_requested_)
 	{
 		const std::filesystem::path path = browseModelFile();
 		if (!path.empty())
 		{
 			const std::string filename = utility::translateWStringToString(path.filename().wstring());
-			std::shared_ptr<scene::StaticMeshActor> added_actor = scene::SceneLoader::addModel(scene,
-				utility::translateWStringToString(path.wstring()), utility::translateWStringToString(path.stem().wstring()));
-			if (added_actor)
+			const scene::Camera previous_camera = scene.getCamera();
+			const scene::DirectionalLight previous_light = scene.getDirectionalLight();
+			const scene::EModelImportMode mode = add_model_with_camera_and_light_requested_
+				? scene::EModelImportMode::kIncludeCameraAndLight : scene::EModelImportMode::kModelOnly;
+			scene::ModelImportResult imported = scene::SceneLoader::addModel(scene,
+				utility::translateWStringToString(path.wstring()), utility::translateWStringToString(path.stem().wstring()), mode);
+			if (imported.actor)
 			{
-				selected_actor = std::move(added_actor);
+				selected_actor = std::move(imported.actor);
 				selectActor(selected_actor);
 				model_error_.clear();
 				const size_t index = actors.size() - 1;
 				gesture_open_ = false;
-				recordEdit("Add Model", [selected_actor](scene::Scene& target) { target.removeActor(selected_actor); },
-					[selected_actor, index](scene::Scene& target) { target.insertStaticMeshActor(selected_actor, index); });
+				const scene::Camera imported_camera = scene.getCamera();
+				const scene::DirectionalLight imported_light = scene.getDirectionalLight();
+				const bool has_camera = imported.imported_camera;
+				const bool has_light = imported.imported_directional_light;
+				recordEdit("Add Model",
+					[selected_actor, previous_camera, previous_light, has_camera, has_light](scene::Scene& target)
+					{
+						target.removeActor(selected_actor);
+						if (has_camera)
+						{
+							target.getCamera() = previous_camera;
+						}
+						if (has_light)
+						{
+							target.getDirectionalLight() = previous_light;
+						}
+					},
+					[selected_actor, index, imported_camera, imported_light, has_camera, has_light](scene::Scene& target)
+					{
+						target.insertStaticMeshActor(selected_actor, index);
+						if (has_camera)
+						{
+							target.getCamera() = imported_camera;
+						}
+						if (has_light)
+						{
+							target.getDirectionalLight() = imported_light;
+						}
+					});
 			}
 			else
 			{
@@ -2427,7 +2460,16 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 			light.direction_to_light = direction;
 			scene_modified_ = true;
 		}
-		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		scene_modified_ |= ImGui::Checkbox("Use lux", &light.use_lux);
+		if (light.use_lux)
+		{
+			scene_modified_ |= ImGui::DragFloat("Illuminance (lx)", &light.intensity, 1.0f, 0.0f);
+			light.intensity = std::max(light.intensity, 0.0f);
+		}
+		else
+		{
+			scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		}
 		float color[] = { light.color.x, light.color.y, light.color.z };
 		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
 		{

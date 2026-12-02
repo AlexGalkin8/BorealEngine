@@ -90,6 +90,24 @@ struct LoadedMeshInstance
 	uint32_t node_index;
 };
 
+struct LoadedDirectionalLight
+{
+	math::Vector3 direction_to_light;
+	math::Vector3 color;
+	float intensity_lux;
+};
+
+struct LoadedPerspectiveCamera
+{
+	math::Vector3 position;
+	math::Vector3 forward;
+	math::Vector3 up;
+	float fov_y;
+	float aspect;
+	float near_plane;
+	float far_plane;
+};
+
 struct LoadedModelData
 {
 	std::vector<LoadedTextureData> textures;
@@ -97,6 +115,8 @@ struct LoadedModelData
 	std::vector<LoadedPrimitiveData> primitives;
 	std::vector<LoadedMeshInstance> mesh_instances;
 	std::vector<ModelNode> nodes;
+	std::vector<LoadedDirectionalLight> directional_lights;
+	std::vector<LoadedPerspectiveCamera> perspective_cameras;
 	bool use_node_transforms_by_default = false;
 };
 

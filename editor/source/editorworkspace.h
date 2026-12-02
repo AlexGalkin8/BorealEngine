@@ -142,6 +142,7 @@ private:
 	math::Vector3 rotation_degrees_ = {};
 	math::Quaternion displayed_rotation_;
 	bool add_model_requested_ = false;
+	bool add_model_with_camera_and_light_requested_ = false;
 	bool remove_requested_ = false;
 	EGizmoOperation gizmo_operation_ = EGizmoOperation::kMove;
 	float dpi_scale_ = 1.0f;

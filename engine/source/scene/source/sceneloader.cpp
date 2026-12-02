@@ -706,6 +706,12 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractVector3Value(light_object, "direction_to_light", light.direction_to_light);
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);
+		float intensity_lux = 0.0f;
+		if (extractNumberValue(light_object, "intensity_lux", intensity_lux) && std::isfinite(intensity_lux) && intensity_lux >= 0.0f)
+		{
+			light.intensity = intensity_lux;
+			light.use_lux = true;
+		}
 		extractVector3Value(light_object, "shadow_center", light.shadow_center);
 		float shadow_width = light.shadow_width;
 		if (extractNumberValue(light_object, "shadow_width", shadow_width) && shadow_width > 0.0f && std::isfinite(shadow_width))
@@ -867,7 +873,8 @@ std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, 
 }
 
 
-std::shared_ptr<StaticMeshActor> SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name)
+ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name,
+	EModelImportMode mode)
 {
 	const asset::LoadedModelData& loaded_model = scene.getResourceManager().getOrLoadModel(actor_name, model_path);
 	if (loaded_model.primitives.empty())
@@ -877,7 +884,37 @@ std::shared_ptr<StaticMeshActor> SceneLoader::addModel(Scene& scene, const std::
 
 	SceneModelEntry entry;
 	entry.use_gltf_node_transforms = true;
-	return addActorsFromLoadedModel(scene, loaded_model, model_path, math::Transform::identity(), entry, actor_name);
+	ModelImportResult result;
+	result.actor = addActorsFromLoadedModel(scene, loaded_model, model_path, math::Transform::identity(), entry, actor_name);
+	if (!result.actor || mode == EModelImportMode::kModelOnly)
+	{
+		return result;
+	}
+
+	if (!loaded_model.perspective_cameras.empty())
+	{
+		const asset::LoadedPerspectiveCamera& imported = loaded_model.perspective_cameras.front();
+		Camera& camera = scene.getCamera();
+		const float aspect = imported.aspect > 0.0f ? imported.aspect : camera.getAspect();
+		const float far_plane = std::isfinite(imported.far_plane) && imported.far_plane > imported.near_plane
+			? imported.far_plane : std::max(camera.getFarPlane(), imported.near_plane * 2.0f);
+		camera.setLookAt(imported.position, imported.position + imported.forward, imported.up);
+		camera.setPerspective(imported.fov_y, aspect, imported.near_plane, far_plane);
+		result.imported_camera = true;
+	}
+
+	if (!loaded_model.directional_lights.empty())
+	{
+		const asset::LoadedDirectionalLight& imported = loaded_model.directional_lights.front();
+		DirectionalLight& light = scene.getDirectionalLight();
+		light.direction_to_light = imported.direction_to_light;
+		light.color = imported.color;
+		light.intensity = imported.intensity_lux;
+		light.use_lux = true;
+		result.imported_directional_light = true;
+	}
+
+	return result;
 }
 
 

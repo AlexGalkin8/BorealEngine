@@ -24,6 +24,10 @@
 #include "../../../third_party/tinygltf/source/stb_image.h"
 
 
+#define JSON_NOEXCEPTION
+#include "../../../third_party/tinygltf/source/json.hpp"
+
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -402,10 +406,148 @@ static bool isBinaryGltf2(const std::string& file_path)
 	return file.read(header, sizeof(header)) && std::equal(std::begin(header), std::end(header), std::begin(kGlb2Header));
 }
 
+void collectPerspectiveCameras(const aiScene& scene, LoadedModelData& output)
+{
+	for (uint32_t index = 0; index < scene.mNumCameras; ++index)
+	{
+		const aiCamera& camera = *scene.mCameras[index];
+		const aiNode* node = scene.mRootNode->FindNode(camera.mName);
+		if (!node || !std::isfinite(camera.mHorizontalFOV) || camera.mHorizontalFOV <= 0.0f ||
+			!std::isfinite(camera.mClipPlaneNear) || camera.mClipPlaneNear <= 0.0f)
+		{
+			continue;
+		}
+
+		// Assimp uses an aspect of 1 when glTF omits it while converting the vertical FOV.
+		const float aspect = std::isfinite(camera.mAspect) && camera.mAspect > 0.0f ? camera.mAspect : 0.0f;
+		const float fov_y = 2.0f * std::atan(std::tan(camera.mHorizontalFOV * 0.5f) / (aspect > 0.0f ? aspect : 1.0f));
+		if (!std::isfinite(fov_y) || fov_y <= 0.0f)
+		{
+			continue;
+		}
+
+		aiVector3D position = camera.mPosition;
+		aiVector3D forward = camera.mLookAt;
+		aiVector3D up = camera.mUp;
+		for (; node; node = node->mParent)
+		{
+			position = node->mTransformation * position;
+			aiVector3D scale;
+			aiVector3D translation;
+			aiQuaternion rotation;
+			node->mTransformation.Decompose(scale, rotation, translation);
+			forward = rotation.Rotate(forward);
+			up = rotation.Rotate(up);
+		}
+
+		output.perspective_cameras.push_back({
+			{ position.x, position.y, position.z }, { forward.x, forward.y, forward.z }, { up.x, up.y, up.z },
+			fov_y, aspect, camera.mClipPlaneNear, camera.mClipPlaneFar
+		});
+	}
+}
+
+nlohmann::json readGltfLightMetadata(const std::string& file_path, bool binary_gltf)
+{
+	std::ifstream file(std::filesystem::path(utility::translateStringToWString(file_path)), std::ios::binary | std::ios::ate);
+	const std::streamoff file_size = file.tellg();
+	file.seekg(0);
+	if (!binary_gltf)
+	{
+		return nlohmann::json::parse(file, nullptr, false);
+	}
+
+	constexpr std::streamoff kJsonOffset = 20;
+	constexpr uint32_t kJsonChunk = 0x4E4F534A;
+	uint32_t chunk_size = 0;
+	uint32_t chunk_type = 0;
+	file.seekg(12);
+	file.read(reinterpret_cast<char*>(&chunk_size), sizeof(chunk_size));
+	file.read(reinterpret_cast<char*>(&chunk_type), sizeof(chunk_type));
+	if (!file || chunk_type != kJsonChunk || chunk_size > file_size - kJsonOffset)
+	{
+		return {};
+	}
+
+	std::string json(chunk_size, '\0');
+	if (!file.read(json.data(), chunk_size))
+	{
+		return {};
+	}
+	return nlohmann::json::parse(json, nullptr, false);
+}
+
+void collectDirectionalLights(const aiScene& scene, const std::string& file_path, bool binary_gltf, LoadedModelData& output)
+{
+	if (scene.mNumLights == 0)
+	{
+		return;
+	}
+
+	// Assimp preserves the glTF light array order but stores color multiplied by intensity in aiLight.
+	const nlohmann::json document = readGltfLightMetadata(file_path, binary_gltf);
+	const nlohmann::json::json_pointer lights_path("/extensions/KHR_lights_punctual/lights");
+	if (!document.contains(lights_path))
+	{
+		return;
+	}
+
+	const nlohmann::json& lights = document[lights_path];
+	if (!lights.is_array() || lights.size() != scene.mNumLights)
+	{
+		return;
+	}
+
+	for (uint32_t index = 0; index < scene.mNumLights; ++index)
+	{
+		const aiLight& light = *scene.mLights[index];
+		const nlohmann::json& source = lights[index];
+		const aiNode* node = scene.mRootNode->FindNode(light.mName);
+		if (light.mType != aiLightSource_DIRECTIONAL || !node || !source.is_object())
+		{
+			continue;
+		}
+
+		const float intensity_lux = source.contains("intensity") && source["intensity"].is_number()
+			? source["intensity"].get<float>() : 1.0f;
+		if (!std::isfinite(intensity_lux) || intensity_lux < 0.0f)
+		{
+			continue;
+		}
+
+		math::Vector3 color(1.0f, 1.0f, 1.0f);
+		if (source.contains("color"))
+		{
+			const nlohmann::json& rgb = source["color"];
+			if (rgb.is_array() && rgb.size() == 3 && rgb[0].is_number() && rgb[1].is_number() && rgb[2].is_number())
+			{
+				color = { rgb[0].get<float>(), rgb[1].get<float>(), rgb[2].get<float>() };
+			}
+		}
+
+		// Assimp mirrors the node transforms for left-handed import and leaves aiLight::mDirection unchanged.
+		aiVector3D direction(light.mDirection.x, light.mDirection.y, -light.mDirection.z);
+		for (; node; node = node->mParent)
+		{
+			aiVector3D scale;
+			aiVector3D position;
+			aiQuaternion rotation;
+			node->mTransformation.Decompose(scale, rotation, position);
+			direction = rotation.Rotate(direction);
+		}
+		const math::Vector3 direction_to_light(-direction.x, -direction.y, -direction.z);
+		if (direction_to_light.lengthSq() > 0.0f)
+		{
+			output.directional_lights.push_back({ direction_to_light.normalize(), color, intensity_lux });
+		}
+	}
+}
+
 LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_transforms_by_default)
 {
 	Assimp::Importer importer;
-	if (isBinaryGltf2(file_path))
+	const bool binary_gltf = isBinaryGltf2(file_path);
+	if (binary_gltf)
 	{
 		// Assimp probes glTF 1 before glTF 2 and throws on a valid version 2 binary header.
 		for (size_t index = 0; index < importer.GetImporterCount(); ++index)
@@ -464,6 +606,11 @@ LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_
 	}
 
 	collectMeshInstances(*scene->mRootNode, math::Matrix4x4::identity(), ModelNode::kNoParent, output);
+	if (!use_node_transforms_by_default)
+	{
+		collectDirectionalLights(*scene, file_path, binary_gltf, output);
+		collectPerspectiveCameras(*scene, output);
+	}
 	return output;
 }
 

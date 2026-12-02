@@ -36,6 +36,7 @@ struct DirectionalLight
 	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
 	float intensity = 2.0f;
 	bool enabled = true;
+	bool use_lux = false;
 	math::Vector3 shadow_center = { 0.0f, 0.0f, 0.0f };
 	float shadow_width = 16.0f;
 	float shadow_depth_bias = 0.0256f;

@@ -514,7 +514,8 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 			{
 				light.color = { color[0], color[1], color[2] };
 			}
-			ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 0.0f);
+			ImGui::Checkbox("Use lux", &light.use_lux);
+			ImGui::DragFloat(light.use_lux ? "Illuminance (lx)" : "Intensity", &light.intensity, light.use_lux ? 1.0f : 0.05f);
 			if (light.intensity < 0.0f)
 			{
 				light.intensity = 0.0f;

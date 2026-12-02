@@ -3,6 +3,7 @@
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
 #include <engine/scene/scene.h>
+#include <engine/scene/camera.h>
 
 #define JSON_NOEXCEPTION
 #include <json.hpp>
@@ -152,6 +153,8 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 			entry["path"] = utility::translateWStringToString(stored_path.generic_wstring());
 			entry["node_transforms"] = "gltf";
 		}
+		entry.erase("import_camera");
+		entry.erase("import_directional_light");
 		const math::Transform& transform = instance.getTransform();
 		entry["actor_name"] = instance.getName();
 		entry["position"] = writeVector(transform.position);
@@ -198,6 +201,21 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	{
 		document.erase("sky_sun");
 	}
+	const scene::Camera& camera = scene.getCamera();
+	Json& stored_camera = document["camera"];
+	if (!stored_camera.is_object())
+	{
+		stored_camera = Json::object();
+	}
+	stored_camera["type"] = camera.getType() == scene::ECameraType::kFps ? "fps" : "base";
+	stored_camera["eye"] = writeVector(camera.getPosition());
+	stored_camera["target"] = writeVector(camera.getTarget());
+	stored_camera["up"] = writeVector(camera.getUp());
+	stored_camera["fov_degrees"] = math::degrees(camera.getFovY());
+	stored_camera["aspect"] = camera.getAspect();
+	stored_camera["near"] = camera.getNearPlane();
+	stored_camera["far"] = camera.getFarPlane();
+
 	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	Json& directional = document["directional_light"];
 	if (!directional.is_object())
@@ -207,7 +225,8 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	directional["enabled"] = sun.enabled;
 	directional["direction_to_light"] = writeVector(sun.direction_to_light);
 	directional["color"] = writeVector(sun.color);
-	directional["intensity"] = sun.intensity;
+	directional.erase(sun.use_lux ? "intensity" : "intensity_lux");
+	directional[sun.use_lux ? "intensity_lux" : "intensity"] = sun.intensity;
 	Json point_lights = Json::array();
 	for (const scene::PointLight& light : scene.getPointLights())
 	{
