@@ -180,7 +180,7 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	render_device->cbv_srv_uav_descriptor_heap_ = D3D12ShaderVisibleDescriptorHeap::create(
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-		kD3D12SRVDescriptorCount);
+		kD3D12ShaderVisibleDescriptorCount);
 
 	render_device->direct_queue_  = D3D12CommandQueue<ECommandListType::kDirect>::create(*render_device);
 	ASSERT_MSG_RETURN_NULL(render_device->direct_queue_ != nullptr, "D3D12RenderDevice: failed to create direct queue wrapper");
