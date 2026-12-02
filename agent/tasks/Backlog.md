@@ -48,6 +48,7 @@ status is explicitly recorded elsewhere.
 | Priority | Task | Dependency or completion check |
 |---|---|---|
 | P2 | [RmlUi game HUD prototype](035-rmlui-hud.md) | Render a minimal HUD through the RHI after postprocessing. Verify data updates, resize and resource lifetime. |
+| P2 | [RmlUi Designer](038-rmlui-designer.md) | Preview and edit project RML and RCSS in Boreal Editor. Start with the Showcase level menu and loading overlay. |
 
 ## M6 — Integration and release readiness
 
