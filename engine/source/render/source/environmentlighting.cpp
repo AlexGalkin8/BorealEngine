@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 
 namespace render {
@@ -47,18 +48,53 @@ asset::LoadedHdrImage buildDiffuseIrradiance(const asset::LoadedHdrImage& enviro
 
 	constexpr uint32_t kWidth = 64;
 	constexpr uint32_t kHeight = 32;
-	constexpr uint32_t kRadialSamples = 16;
-	constexpr uint32_t kAzimuthSamples = 32;
-	std::array<math::Vector3, kRadialSamples * kAzimuthSamples> samples;
-	for (uint32_t ring = 0; ring < kRadialSamples; ++ring)
+	// Subdivide wide source texels so even a tiny HDR image covers the full hemisphere during integration.
+	const uint32_t columns_per_texel = (kWidth - 1) / environment.width + 1;
+	const uint32_t rows_per_texel = (kHeight - 1) / environment.height + 1;
+	const uint32_t integration_width = environment.width * columns_per_texel;
+	const uint32_t integration_height = environment.height * rows_per_texel;
+	const uint32_t sample_width = std::min(integration_width, 128u);
+	const uint32_t sample_height = std::min(integration_height, 64u);
+
+	struct IrradianceSample
 	{
-		const float radius_squared = (ring + 0.5f) / kRadialSamples;
-		const float radius = std::sqrt(radius_squared);
-		const float z = std::sqrt(1.0f - radius_squared);
-		for (uint32_t sector = 0; sector < kAzimuthSamples; ++sector)
+		math::Vector3 direction;
+		math::Vector3 weighted_radiance;
+	};
+	// A reduced cell follows the source texel boundaries, including when the resolutions do not divide evenly.
+	const auto source_cell_center = [](uint32_t cell, uint32_t source_extent, uint32_t sample_extent)
+	{
+		const uint64_t first = (static_cast<uint64_t>(cell) * source_extent + sample_extent - 1) / sample_extent;
+		const uint64_t end = (static_cast<uint64_t>(cell + 1) * source_extent + sample_extent - 1) / sample_extent;
+		return (static_cast<float>(first) + static_cast<float>(end)) * (0.5f / source_extent);
+	};
+
+	std::vector<IrradianceSample> samples(sample_width * sample_height);
+	for (uint32_t row = 0; row < sample_height; ++row)
+	{
+		const float theta = math::constants::kPi * source_cell_center(row, integration_height, sample_height);
+		for (uint32_t column = 0; column < sample_width; ++column)
 		{
-			const float phi = math::constants::kTwoPi * (sector + (ring % 2 == 0 ? 0.25f : 0.75f)) / kAzimuthSamples;
-			samples[ring * kAzimuthSamples + sector] = { radius * std::cos(phi), radius * std::sin(phi), z };
+			const float u = source_cell_center(column, integration_width, sample_width);
+			const float phi = math::constants::kTwoPi * (u - 0.5f);
+			samples[row * sample_width + column].direction =
+				{ std::sin(theta) * std::sin(phi), std::cos(theta), std::sin(theta) * std::cos(phi) };
+		}
+	}
+
+	// Integrate the energy of every source texel before evaluating the cosine kernel on the reduced grid.
+	for (uint32_t row = 0; row < integration_height; ++row)
+	{
+		const double theta_start = static_cast<double>(math::constants::kPi) * row / integration_height;
+		const double theta_end = static_cast<double>(math::constants::kPi) * (row + 1) / integration_height;
+		const float solid_angle = static_cast<float>((std::cos(theta_start) - std::cos(theta_end)) * math::constants::kTwoPi / integration_width);
+		const size_t sample_row = (static_cast<uint64_t>(row) * sample_height / integration_height) * sample_width;
+		for (uint32_t column = 0; column < integration_width; ++column)
+		{
+			const size_t sample_column = static_cast<uint64_t>(column) * sample_width / integration_width;
+			const size_t offset = (static_cast<size_t>(row / rows_per_texel) * environment.width + column / columns_per_texel) * 4;
+			const math::Vector3 radiance(environment.pixels[offset], environment.pixels[offset + 1], environment.pixels[offset + 2]);
+			samples[sample_row + sample_column].weighted_radiance += radiance * solid_angle;
 		}
 	}
 
@@ -70,19 +106,13 @@ asset::LoadedHdrImage buildDiffuseIrradiance(const asset::LoadedHdrImage& enviro
 		{
 			const float phi = math::constants::kTwoPi * ((column + 0.5f) / kWidth - 0.5f);
 			const math::Vector3 normal(std::sin(theta) * std::sin(phi), std::cos(theta), std::sin(theta) * std::cos(phi));
-			const math::Vector3 axis = std::abs(normal.y) < 0.99f
-				? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(1.0f, 0.0f, 0.0f);
-			const math::Vector3 tangent = math::cross(axis, normal).normalize();
-			const math::Vector3 bitangent = math::cross(normal, tangent);
 			math::Vector3 sum(0.0f, 0.0f, 0.0f);
-			for (const math::Vector3& sample : samples)
+			for (const IrradianceSample& sample : samples)
 			{
-				const math::Vector3 direction = tangent * sample.x + bitangent * sample.y + normal * sample.z;
-				sum += sampleEnvironment(environment, direction);
+				sum += sample.weighted_radiance * std::max(math::dot(normal, sample.direction), 0.0f);
 			}
 
-			// The cosine-weighted PDF cancels the cosine and Lambertian 1/pi.
-			const math::Vector3 value = sum / static_cast<float>(samples.size());
+			const math::Vector3 value = sum / math::constants::kPi;
 			const size_t offset = (static_cast<size_t>(row) * kWidth + column) * 4;
 			result.pixels[offset] = value.x;
 			result.pixels[offset + 1] = value.y;
