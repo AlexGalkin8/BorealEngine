@@ -120,6 +120,10 @@ enum class ETaaDebugView : uint32_t
 	kHistoryDecision,
 };
 
+inline constexpr float kMinSsrTraceDistance = 0.05f;
+inline constexpr float kDefaultSsrTraceDistance = 3.2f;
+inline constexpr float kMaxSsrTraceDistance = 20.0f;
+
 struct RenderPassSettings
 {
 	bool depth_prepass = true;
@@ -148,6 +152,7 @@ struct RenderPassSettings
 	float exposure_ev = 0.0f;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
+	float ssr_max_trace_distance = kDefaultSsrTraceDistance;
 };
 
 struct RenderSettings

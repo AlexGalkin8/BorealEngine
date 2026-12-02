@@ -190,6 +190,11 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
 	}
+	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
+	{
+		changed |= ImGui::DragFloat("Max Trace Distance", &settings.ssr_max_trace_distance, 0.05f,
+			render::kMinSsrTraceDistance, render::kMaxSsrTraceDistance, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+	}
 	else if (pass.enabled == &RenderPassSettings::taa)
 	{
 		using render::ETaaImplementation;

@@ -7,7 +7,11 @@
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/profiler.h>
+#include <engine/render/renderer.h>
 #include <engine/scene/camera.h>
+
+#include <algorithm>
+#include <cmath>
 
 
 namespace render {
@@ -21,9 +25,10 @@ struct ReflectionConstants
 	math::Vector3 camera_position;
 	float near_plane;
 	float far_plane;
+	float max_trace_distance;
 };
 
-static_assert(sizeof(ReflectionConstants) == 37 * sizeof(uint32_t));
+static_assert(sizeof(ReflectionConstants) == 38 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -64,12 +69,14 @@ void ScreenSpaceReflectionsPass::resize(uint32_t width, uint32_t height, FrameTa
 }
 
 
-void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs) const
+void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs, float max_trace_distance) const
 {
 	PROFILE_CPU("Screen-space reflections");
+	const float trace_distance = std::isfinite(max_trace_distance)
+		? std::clamp(max_trace_distance, kMinSsrTraceDistance, kMaxSsrTraceDistance) : kDefaultSsrTraceDistance;
 	const ReflectionConstants constants = {
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getPosition(),
-		camera.getNearPlane(), camera.getFarPlane()
+		camera.getNearPlane(), camera.getFarPlane(), trace_distance
 	};
 
 	ITexture& hits = *hit_texture_;

@@ -11,6 +11,7 @@ cbuffer ReflectionConstants : register(b0)
     float3 gCameraPosition;
     float gNearPlane;
     float gFarPlane;
+    float gMaxTraceDistance;
 }
 
 struct ReflectionHit
@@ -23,9 +24,7 @@ struct ReflectionHit
 
 static const float kOriginBias = 0.01;
 static const float kStepLength = 0.05;
-static const uint kMaxSteps = 64;
-static const float kMaxTraceDistance = kStepLength * kMaxSteps;
-static const float kDistanceFadeStart = kMaxTraceDistance * 0.75;
+static const float kDistanceFadeStartFraction = 0.75;
 
 static const float kHitThickness = 0.03;
 static const float kDepthFadeStart = kHitThickness * 0.5;
@@ -99,31 +98,35 @@ ReflectionHit traceReflection(float3 world_position, float3 world_normal, float 
     const float3 normal = normalize(world_normal);
     const float3 ray_direction = reflect(-to_camera, normal);
     const float3 ray_origin = world_position + normal * kOriginBias;
+    const uint max_steps = uint(ceil(gMaxTraceDistance / kStepLength));
+    const float distance_fade_start = gMaxTraceDistance * kDistanceFadeStartFraction;
+    float previous_distance = 0.0;
     bool previous_sample_in_front = false;
 
-    for (uint step = 1; step <= kMaxSteps; ++step)
+    for (uint step = 1; step <= max_steps; ++step)
     {
-        const float distance = float(step) * kStepLength;
+        const float distance = min(float(step) * kStepLength, gMaxTraceDistance);
         ReflectionProbe probe;
         if (!sampleReflectionProbe(ray_origin + ray_direction * distance, dimensions, probe))
             break;
 
         if (previous_sample_in_front && probe.has_surface && probe.depth_delta >= 0.0)
         {
-            ReflectionHit hit = refineReflectionHit(ray_origin, ray_direction, dimensions, distance - kStepLength, distance, probe);
+            ReflectionHit hit = refineReflectionHit(ray_origin, ray_direction, dimensions, previous_distance, distance, probe);
             if (hit.confidence > 0.0)
             {
                 const float2 edge = min(hit.uv, 1.0 - hit.uv);
                 const float edge_weight = smoothstep(0.0, 0.05, min(edge.x, edge.y));
                 // Fade marginal hits toward the environment before reaching either trace limit.
                 const float depth_weight = 1.0 - smoothstep(kDepthFadeStart, kHitThickness, hit.depth_error);
-                const float distance_weight = 1.0 - smoothstep(kDistanceFadeStart, kMaxTraceDistance, hit.distance);
+                const float distance_weight = 1.0 - smoothstep(distance_fade_start, gMaxTraceDistance, hit.distance);
                 hit.confidence = roughness_weight * edge_weight * depth_weight * distance_weight;
                 return hit;
             }
         }
 
         previous_sample_in_front = probe.has_surface && probe.depth_delta < 0.0;
+        previous_distance = distance;
     }
 
     return (ReflectionHit)0;
