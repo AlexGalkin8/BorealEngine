@@ -406,6 +406,16 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 				ImGui::MenuItem("Point lights", nullptr, &show_point_lights_);
 				ImGui::EndMenu();
 			}
+			if (ImGui::BeginMenu("Environment"))
+			{
+				float intensity = scene.getDiffuseIblIntensity();
+				if (ImGui::SliderFloat("Diffuse IBL intensity", &intensity, 0.0f, scene::kMaxDiffuseIblIntensity,
+					"%.2f", ImGuiSliderFlags_AlwaysClamp))
+				{
+					scene.setDiffuseIblIntensity(intensity);
+				}
+				ImGui::EndMenu();
+			}
 			ImGui::MenuItem("Rendering statistics", nullptr, &show_rendering_stats_);
 
 			if (ImGui::BeginMenu("Passes"))

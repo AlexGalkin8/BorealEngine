@@ -61,6 +61,7 @@ struct PointLight
 
 inline constexpr float kMinExposureEv = -8.0f;
 inline constexpr float kMaxExposureEv = 8.0f;
+inline constexpr float kMaxDiffuseIblIntensity = 4.0f;
 
 
 class Scene
@@ -85,10 +86,12 @@ public:
 
 	const std::string& getEnvironmentPath() const { return environment_path_; }
 	float getExposureEv() const { return exposure_ev_; }
+	float getDiffuseIblIntensity() const { return diffuse_ibl_intensity_; }
 	bool usesDirectionalSkySun() const { return use_directional_sky_sun_; }
 
 	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
 	void setExposureEv(float exposure_ev) { exposure_ev_ = exposure_ev; }
+	void setDiffuseIblIntensity(float intensity) { diffuse_ibl_intensity_ = intensity; }
 	void setDirectionalSkySun(bool enabled) { use_directional_sky_sun_ = enabled; }
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
@@ -109,6 +112,7 @@ private:
 	std::shared_ptr<ResourceManager> resource_manager_;
 	std::string environment_path_;
 	float exposure_ev_ = 0.0f;
+	float diffuse_ibl_intensity_ = 1.0f;
 	bool use_directional_sky_sun_ = false;
 	DirectionalLight directional_light_;
 	std::vector<PointLight> point_lights_;

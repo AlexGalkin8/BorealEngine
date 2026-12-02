@@ -48,6 +48,9 @@ enum class EDebugRenderView : uint32_t
 	kMotionVectors = 8,
 	kScreenSpaceReflectionHits = 9,
 	kScreenSpaceReflectionColor = 10,
+	kDirectOnly = 11,
+	kDiffuseIblOnly = 12,
+	kShadowVisibility = 13,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -69,6 +72,9 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "Motion vectors", EDebugRenderView::kMotionVectors },
 	{ "SSR hits", EDebugRenderView::kScreenSpaceReflectionHits },
 	{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
+	{ "Direct Only", EDebugRenderView::kDirectOnly },
+	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
+	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
 
 struct ViewportRenderSettings

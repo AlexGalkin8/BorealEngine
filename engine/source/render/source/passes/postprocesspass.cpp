@@ -110,7 +110,9 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	}
 	if (debug_view != EDebugRenderView::kFinal)
 	{
-		const float exposure = debug_view == EDebugRenderView::kScreenSpaceReflectionColor && passes.exposure
+		const bool expose_debug_lighting = debug_view == EDebugRenderView::kScreenSpaceReflectionColor ||
+			debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly;
+		const float exposure = expose_debug_lighting && passes.exposure
 			? std::exp2(passes.exposure_ev) : 1.0f;
 		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff, output_state);
 		return;

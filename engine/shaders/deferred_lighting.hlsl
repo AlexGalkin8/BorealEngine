@@ -39,15 +39,19 @@ cbuffer Lighting : register(b0)
     uint gPointLightCount;
     float3 gCameraPosition;
     PointLight gPointLights[4];
-    uint gHasDiffuseIrradiance;
+    float gDiffuseIblIntensity;
     uint gSpecularMipCount;
-    uint gSpecularAntiAliasing;
+    uint gLightingFlags;
 }
 
 // Match render::ELightingModel.
 static const uint kLightingDiffuse = 0;
 static const uint kLightingBlinnPhong = 1;
 static const uint kLightingPBR = 2;
+
+// Match LightingConstants flags in deferredlightingpass.cpp.
+static const uint kSpecularAntiAliasing = 1u;
+static const uint kIsolateLighting = 2u;
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
     float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance)
@@ -86,9 +90,9 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float4 emissive_and_occlusion = gEmissive.Load(pixel_position);
     if (emissive_and_occlusion.a < 0.0)
     {
-        return albedo;
+        return (gLightingFlags & kIsolateLighting) != 0 ? float4(0.0, 0.0, 0.0, albedo.a) : albedo;
     }
-    const float3 emissive = emissive_and_occlusion.rgb;
+    const float3 emissive = (gLightingFlags & kIsolateLighting) != 0 ? 0.0 : emissive_and_occlusion.rgb;
     if (normal_length_squared <= 0.0)
     {
         return float4(emissive, albedo.a);
@@ -104,7 +108,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float view_distance_squared = dot(to_camera, to_camera);
     const float3 view_dir = to_camera * rsqrt(max(view_distance_squared, kMinViewVectorLengthSquared));
     float2 material = lighting_model == kLightingPBR ? gMaterial.Load(pixel_position) : float2(0.0, 0.0);
-    if (lighting_model == kLightingPBR && gSpecularAntiAliasing != 0)
+    if (lighting_model == kLightingPBR && (gLightingFlags & kSpecularAntiAliasing) != 0)
     {
         // Use the same roughness for direct GGX, the specular BRDF LUT and the prefiltered environment.
         material.r = max(material.r, normal_data.w);
@@ -117,11 +121,12 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float3 diffuse_color = albedo.rgb * diffuse_weight;
 
     float3 lighting = 0.0;
-    if (lighting_model == kLightingPBR && gHasDiffuseIrradiance != 0 && diffuse_weight > 0.0)
+    if (lighting_model == kLightingPBR && gDiffuseIblIntensity > 0.0 && diffuse_weight > 0.0)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         const float ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
-        lighting = ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0));
+        const float ibl_diffuse_weight = use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0);
+        lighting = gDiffuseIblIntensity * ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }
 
 #ifdef SSR_COMPOSITION

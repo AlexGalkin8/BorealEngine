@@ -17,6 +17,7 @@ class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
+enum class EDebugRenderView : uint32_t;
 enum class ELightingModel : uint32_t;
 
 
@@ -49,7 +50,8 @@ public:
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular) const;
+		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular,
+		EDebugRenderView debug_view) const;
 
 private:
 	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& reflection_pipeline_state);

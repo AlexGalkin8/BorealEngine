@@ -93,6 +93,15 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         return float4(depth.xxx, 1.0);
     }
 
+    if (gDebugView == 13)
+    {
+        uint width, height;
+        gSceneLighting.GetDimensions(width, height);
+        const float2 uv = position.xy / float2(width, height);
+        const float visibility = gShadowMap.SampleLevel(gPointClampSampler, uv, 0.0);
+        return float4(visibility.xxx * gAlbedo.Load(coordinates).a, 1.0);
+    }
+
     if (gDebugView == 8)
     {
         const float coverage = gAlbedo.Load(coordinates).a;

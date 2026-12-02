@@ -42,10 +42,13 @@ struct LightingConstants
 	uint32_t point_light_count;
 	float camera_position[3];
 	PointLightConstants point_lights[scene::kMaxPointLights];
-	uint32_t has_diffuse_irradiance;
+	float diffuse_ibl_intensity;
 	uint32_t specular_mip_count;
-	uint32_t specular_anti_aliasing;
+	uint32_t flags;
 };
+
+constexpr uint32_t kSpecularAntiAliasing = 1u;
+constexpr uint32_t kIsolateLighting = 2u;
 
 static_assert(sizeof(LightingConstants) == 63 * sizeof(uint32_t));
 
@@ -84,13 +87,16 @@ void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetRe
 
 
 void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular) const
+	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular,
+	EDebugRenderView debug_view) const
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
 	constants.directional.lighting_model = lighting_model;
-	constants.specular_anti_aliasing = specular_anti_aliasing;
-	if (light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
+	const bool direct_only = debug_view == EDebugRenderView::kDirectOnly;
+	const bool diffuse_ibl_only = debug_view == EDebugRenderView::kDiffuseIblOnly;
+	constants.flags = (specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u);
+	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();
 		constants.directional = {
@@ -102,8 +108,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	}
 
 	constants.inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
-	constants.has_diffuse_irradiance = inputs.diffuse_irradiance != nullptr;
-	if (inputs.specular_radiance && inputs.specular_brdf_lut)
+	constants.diffuse_ibl_intensity = !direct_only && inputs.diffuse_irradiance ? scene.getDiffuseIblIntensity() : 0.0f;
+	if (!direct_only && !diffuse_ibl_only && inputs.specular_radiance && inputs.specular_brdf_lut)
 	{
 		constants.specular_mip_count = inputs.specular_radiance->getDesc().mipCount;
 	}
@@ -113,7 +119,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	constants.camera_position[2] = camera_position.z;
 	for (const scene::PointLight& point : scene.getPointLights())
 	{
-		if (constants.point_light_count == scene::kMaxPointLights)
+		if (diffuse_ibl_only || constants.point_light_count == scene::kMaxPointLights)
 		{
 			break;
 		}

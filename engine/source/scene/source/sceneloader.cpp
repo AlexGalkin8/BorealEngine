@@ -697,6 +697,11 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	{
 		scene->setExposureEv(std::clamp(exposure_ev, kMinExposureEv, kMaxExposureEv));
 	}
+	float diffuse_ibl_intensity = 1.0f;
+	if (extractNumberValue(json_text, "diffuse_ibl_intensity", diffuse_ibl_intensity) && std::isfinite(diffuse_ibl_intensity))
+	{
+		scene->setDiffuseIblIntensity(std::clamp(diffuse_ibl_intensity, 0.0f, kMaxDiffuseIblIntensity));
+	}
 
 	const std::string light_object = extractObjectValue(json_text, "directional_light");
 	if (!light_object.empty())

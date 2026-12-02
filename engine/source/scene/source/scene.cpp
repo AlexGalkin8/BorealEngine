@@ -31,6 +31,7 @@ std::unique_ptr<Scene> Scene::clone(const platform::IInput& input) const
 	scene->environment_path_ = environment_path_;
 	scene->resource_manager_ = resource_manager_;
 	scene->exposure_ev_ = exposure_ev_;
+	scene->diffuse_ibl_intensity_ = diffuse_ibl_intensity_;
 	scene->use_directional_sky_sun_ = use_directional_sky_sun_;
 	scene->directional_light_ = directional_light_;
 	scene->point_lights_ = point_lights_;

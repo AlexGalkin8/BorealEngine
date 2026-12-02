@@ -85,6 +85,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
+	const bool isolate_lighting = render_settings_.debug_view == EDebugRenderView::kDirectOnly ||
+		render_settings_.debug_view == EDebugRenderView::kDiffuseIblOnly;
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 #ifndef BOREAL_DEPLOY
@@ -161,7 +163,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 		deferred_lighting_pass_->execute(
 			scene, camera, render_settings_.lighting_model, lighting_inputs,
-			*scene_lighting_hdr_, passes.specular_anti_aliasing, composite_reflections);
+			*scene_lighting_hdr_, passes.specular_anti_aliasing, composite_reflections, render_settings_.debug_view);
 	}
 	else
 	{
@@ -174,7 +176,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
-	if (passes.sky)
+	if (passes.sky && !isolate_lighting)
 	{
 		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
 	}
@@ -190,18 +192,19 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, deferred_lighting_pass_->getSpecularIbl(),
 			deferred_lighting_pass_->getSpecularResponse())
 		: *scene_lighting_hdr_;
-	ITexture& scene_color_hdr = passes.fog && !show_reflection_color
+	ITexture& scene_color_hdr = passes.fog && !show_reflection_color && !isolate_lighting
 		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
 	// Reflection hits were traced against opaque depth, so their preview must sample opaque lighting.
-	if (passes.forward_translucency && !show_reflection_color)
+	if (passes.forward_translucency && !show_reflection_color && !isolate_lighting)
 	{
 		const ITexture& irradiance = environment.diffuse_irradiance ? *environment.diffuse_irradiance : *default_white_texture_;
 		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), irradiance,
 			environment.diffuse_irradiance != nullptr, depth_texture, scene_color_hdr);
 	}
 
-	ITexture& shadow_debug_source = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap
-		? directional_shadow_pass_->getShadowMap() : *default_white_texture_;
+	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
+	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
+	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
 	const PostprocessInputs postprocess_inputs = {
 		scene_color_hdr,

@@ -193,6 +193,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		document["outliner_folders"].push_back({ { "label", folder.label }, { "parent_folder", folder.parent } });
 	}
 	document["exposure_ev"] = scene.getExposureEv();
+	document["diffuse_ibl_intensity"] = scene.getDiffuseIblIntensity();
 	if (scene.usesDirectionalSkySun())
 	{
 		document["sky_sun"] = "follow_light";
