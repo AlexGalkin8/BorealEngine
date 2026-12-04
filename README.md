@@ -101,6 +101,7 @@ and select **Debug | x64** or **Release | x64**.
 
 - [BorealEngine.slnx](engine/BorealEngine.slnx) builds the engine and editor.
 - [BorealShowcase.slnx](samples/borealshowcase/BorealShowcase.slnx) builds the sample and its engine dependencies.
+- [BorealTerrain](samples/borealterrain/README.md) is the development sample for deformable terrain.
 
 Alternatively, run these commands from **Developer PowerShell for Visual Studio 2026** at the repository root:
 

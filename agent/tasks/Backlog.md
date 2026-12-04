@@ -67,6 +67,7 @@ status is explicitly recorded elsewhere.
 | Priority | Task | Dependency or completion check |
 |---|---|---|
 | P0 for M7 | [Small heightmap terrain](033-heightmap-terrain.md) (T1–T7, T9) | Decide heightmap and chunk representation. Render grid relief, then normals and layers in the existing passes. Add culling and seam-safe LOD as needed. Add height query and editor placement, persist terrain data, and record pass timings. |
+| P1 for M7 | [Level population tools](039-level-population-tools.md) | Place trees and rocks, paint foliage, then author roads and a pond in BorealTerrain. |
 | P2 | Large terrain (T8) | After small terrain works, compare quadtree and simpler chunk layouts, measure memory and precision, then add tiled data or streaming if needed. Sculpting, painting, vegetation, water, procedural generation, terrain collision and caves are separate candidates. |
 | P2 | Image quality | Directional shadows before cascades; IBL/skybox, SSAO after depth SRV, bloom/emissive after HDR, and TAA after motion vectors and jitter. Area lights and clustered lighting need separate justification. |
 | P2 | [Volumetric light shafts](030-volumetric-light-shafts.md) | Add shadowed directional scattering to volumetric fog and validate it on village_street. |

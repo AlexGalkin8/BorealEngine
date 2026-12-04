@@ -1,0 +1,57 @@
+{
+  "name": "terrain_play",
+  "models": [],
+  "camera": {
+    "type": "fps",
+    "eye": [
+      -4.5,
+      1.7,
+      -4.5
+    ],
+    "target": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "fov_degrees": 60.0,
+    "aspect": 2.051948070526123,
+    "near": 0.10000000149011612,
+    "far": 200.0
+  },
+  "terrain": {
+    "version": 1,
+    "chunks_per_axis": 4,
+    "cells_per_chunk": 64,
+    "cell_size": 0.25
+  },
+  "terrain_material": {
+    "asset": "materials/soil/soil.gltf",
+    "tile_size_meters": 2.0
+  },
+  "terrain_cover": {
+    "asset": "materials/grass/grass.gltf",
+    "tile_size_meters": 2.0
+  },
+  "exposure_ev": 0.0,
+  "diffuse_ibl_intensity": 1.0,
+  "directional_light": {
+    "enabled": true,
+    "direction_to_light": [
+      0.36000001430511475,
+      0.47999998927116394,
+      -0.800000011920929
+    ],
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "intensity": 2.0
+  },
+  "point_lights": []
+}

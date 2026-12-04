@@ -1,0 +1,121 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "BorealTerrain",
+    "copyright": "Original BorealTerrain sample geometry."
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Grass tuft",
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Grass tuft",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Grass",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.115,
+          0.31,
+          0.062,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.9
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 63,
+      "type": "VEC3",
+      "min": [
+        -0.17585237848295804,
+        0,
+        -0.17709357098596087
+      ],
+      "max": [
+        0.16294650154230053,
+        0.4,
+        0.19532684384425847
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 63,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 63,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5123,
+      "count": 135,
+      "type": "SCALAR"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 756,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 756,
+      "byteLength": 756,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1512,
+      "byteLength": 504,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 2016,
+      "byteLength": 270,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 2288,
+      "uri": "data:application/octet-stream;base64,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"
+    }
+  ]
+}
