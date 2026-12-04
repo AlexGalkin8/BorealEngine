@@ -5,6 +5,7 @@
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 
 
@@ -73,7 +74,9 @@ std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod
 	desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;
-	return std::make_unique<FxaaPass>(render_device, pipeline_state_manager.createPipelineState(desc));
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the FXAA pipeline");
+	return std::make_unique<FxaaPass>(render_device, *pipeline_state);
 }
 
 }  // namespace render

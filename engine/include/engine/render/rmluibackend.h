@@ -9,6 +9,7 @@
 namespace render {
 
 class IRenderDevice;
+class IPipelineState;
 class ITexture;
 enum class EResourceState;
 
@@ -29,7 +30,7 @@ public:
 
 private:
 	class Implementation;
-	explicit RmlUiBackend(IRenderDevice& render_device);
+	RmlUiBackend(IRenderDevice& render_device, IPipelineState& pipeline_state);
 
 private:
 	std::unique_ptr<Implementation> implementation_;

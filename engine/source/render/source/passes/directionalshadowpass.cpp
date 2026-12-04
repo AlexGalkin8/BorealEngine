@@ -75,23 +75,21 @@ static math::Matrix4x4 buildCascadeProjection(const scene::Camera& camera, const
 
 std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
-	ITexture::Desc desc = {};
-	desc.width = kShadowMapSize;
-	desc.height = desc.width;
-	desc.format = kDirectionalShadowMapFormat;
-	ITexture* shadow_map = render_device.getResourceManager().createTexture(desc);
-	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
-	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
-
 	GraphicsPipelineDesc shadow_depth_desc = {};
 	shadow_depth_desc.shader_state.shader_name = "directional_shadow_depth";
 	shadow_depth_desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex;
 	shadow_depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	shadow_depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
-	shadow_depth_desc.output_merger_state.depth_stencil.format = desc.format;
-	const StaticMeshPipelines depth_pipelines = createStaticMeshPipelines(pipeline_state_manager, shadow_depth_desc);
-	const StaticMeshPipelines masked_depth_pipelines = createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc);
-	const StaticMeshPipelines foliage_depth_pipelines = createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc, true);
+	shadow_depth_desc.output_merger_state.depth_stencil.format = kDirectionalShadowMapFormat;
+	StaticMeshPipelines depth_pipelines;
+	StaticMeshPipelines masked_depth_pipelines;
+	StaticMeshPipelines foliage_depth_pipelines;
+	if (!createStaticMeshPipelines(pipeline_state_manager, shadow_depth_desc, depth_pipelines)
+		|| !createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc, masked_depth_pipelines)
+		|| !createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc, foliage_depth_pipelines, true))
+	{
+		return nullptr;
+	}
 
 	GraphicsPipelineDesc shadow_resolve_desc = {};
 	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
@@ -100,10 +98,19 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	shadow_resolve_desc.output_merger_state.addRenderTarget(kDirectionalShadowVisibilityFormat);
 	shadow_resolve_desc.output_merger_state.depth_stencil.depth_enable = false;
 	shadow_resolve_desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& resolve_pipeline = pipeline_state_manager.createPipelineState(shadow_resolve_desc);
+	IPipelineState* resolve_pipeline = pipeline_state_manager.createPipelineState(shadow_resolve_desc);
+	ASSERT_MSG_RETURN_NULL(resolve_pipeline, "Failed to create the directional shadow resolve pipeline");
+
+	ITexture::Desc desc = {};
+	desc.width = kShadowMapSize;
+	desc.height = desc.width;
+	desc.format = kDirectionalShadowMapFormat;
+	ITexture* shadow_map = render_device.getResourceManager().createTexture(desc);
+	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
+	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
 
 	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
-		render_device, depth_pipelines, masked_depth_pipelines, foliage_depth_pipelines, resolve_pipeline, *shadow_map));
+		render_device, depth_pipelines, masked_depth_pipelines, foliage_depth_pipelines, *resolve_pipeline, *shadow_map));
 }
 
 

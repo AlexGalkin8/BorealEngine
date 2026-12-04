@@ -41,17 +41,48 @@ static constexpr uint32_t kGBufferMaterialTextureCount = 5;
 std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render_device, const RenderSettings& render_settings)
 {
 	std::unique_ptr<DeferredRenderer> deferred_renderer(new DeferredRenderer(render_device, render_settings));
-	deferred_renderer->initPipelineStates();
+	if (!deferred_renderer->initPipelineStates())
+	{
+		return nullptr;
+	}
 
-	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.ambient_occlusion);
-	deferred_renderer->deferred_lighting_pass_ = DeferredLightingPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->sky_pass_ = ISkyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->screen_space_reflections_pass_ =
-		ScreenSpaceReflectionsPass::create(render_device, deferred_renderer->pipeline_state_manager_);
+	IPipelineStateManager& pipeline_state_manager = deferred_renderer->pipeline_state_manager_;
+	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, pipeline_state_manager, render_settings.ambient_occlusion);
+	if (!deferred_renderer->ambient_occlusion_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->deferred_lighting_pass_ = DeferredLightingPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->deferred_lighting_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->sky_pass_ = ISkyPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->sky_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->screen_space_reflections_pass_ = ScreenSpaceReflectionsPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->screen_space_reflections_pass_)
+	{
+		return nullptr;
+	}
 	deferred_renderer->fog_pass_ = IFogPass::create<EFogImplementation::kExponentialHeight>();
-	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, deferred_renderer->pipeline_state_manager_);
-	deferred_renderer->postprocess_pass_ = PostprocessPass::create(render_device, deferred_renderer->pipeline_state_manager_, render_settings.taa_implementation);
+	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->forward_translucency_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->postprocess_pass_ = PostprocessPass::create(render_device, pipeline_state_manager, render_settings.taa_implementation);
+	if (!deferred_renderer->postprocess_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->directional_shadow_pass_)
+	{
+		return nullptr;
+	}
 
 	deferred_renderer->initTextures();
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
@@ -237,7 +268,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ITexture& scene_color_hdr = draw_fog
 		? fog_pass_->execute({ camera, scene.getDirectionalLight(), scene.getFog(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
 #ifndef BOREAL_DEPLOY
-	if (viewport_grid_spacing_ > 0.0f)
+	if (viewport_grid_spacing_ > 0.0f && !world_grid_pipeline_unavailable_)
 	{
 		drawWorldGrid(camera, scene_color_hdr, viewport_grid_spacing_);
 	}
@@ -532,7 +563,7 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 }
 
 
-void DeferredRenderer::initPipelineStates()
+bool DeferredRenderer::initPipelineStates()
 {
 	GraphicsPipelineDesc depth_desc = {};
 	depth_desc.shader_state.shader_name = "depth_prepass";
@@ -540,9 +571,12 @@ void DeferredRenderer::initPipelineStates()
 	depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
 	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
-	depth_prepass_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, depth_desc);
-	masked_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc);
-	foliage_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, true);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, depth_desc, depth_prepass_pipelines_) ||
+		!createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, masked_depth_prepass_pipelines_) ||
+		!createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, foliage_depth_prepass_pipelines_, true))
+	{
+		return false;
+	}
 #ifndef BOREAL_DEPLOY
 	GraphicsPipelineDesc picking_desc = depth_desc;
 	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
@@ -550,7 +584,10 @@ void DeferredRenderer::initPipelineStates()
 	picking_desc.output_merger_state.depth_stencil.depth_write = false;
 	picking_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	picking_desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(2, 1, 0);
-	picking_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, picking_desc);
+	if (!createMaskedDepthPipelines(pipeline_state_manager_, picking_desc, picking_pipelines_))
+	{
+		return false;
+	}
 #endif
 
 	GraphicsPipelineDesc gbuffer_desc = depth_desc;
@@ -577,27 +614,42 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferSpecularFormat);
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, gbuffer_pipelines_))
+	{
+		return false;
+	}
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = true;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLess;
-	gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, gbuffer_depth_write_pipelines_))
+	{
+		return false;
+	}
 	GraphicsPipelineDesc foliage_gbuffer_desc = gbuffer_desc;
 	foliage_gbuffer_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
 	foliage_gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, kGBufferMaterialTextureCount + 1 } });
-	foliage_gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc, foliage_gbuffer_depth_write_pipelines_))
+	{
+		return false;
+	}
 	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	foliage_gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc, foliage_gbuffer_pipelines_))
+	{
+		return false;
+	}
 	gbuffer_desc.shader_state.shader_name = "gbuffer_terrain";
 	gbuffer_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t), 0);
 	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kGBufferMaterialTextureCount } });
 	gbuffer_desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(3, sizeof(TerrainCoverConstants) / sizeof(uint32_t), 0);
-	terrain_gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, terrain_gbuffer_depth_write_pipelines_))
+	{
+		return false;
+	}
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	terrain_gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	return createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, terrain_gbuffer_pipelines_);
 }
 
 
@@ -732,7 +784,12 @@ void DeferredRenderer::drawWorldGrid(const scene::Camera& camera, ITexture& scen
 		desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 		desc.output_merger_state.depth_stencil.depth_write = false;
 		desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLessEqual;
-		world_grid_pipeline_ = &pipeline_state_manager_.createPipelineState(desc);
+		world_grid_pipeline_ = pipeline_state_manager_.createPipelineState(desc);
+		if (!world_grid_pipeline_)
+		{
+			world_grid_pipeline_unavailable_ = true;
+			return;
+		}
 	}
 
 	const GridConstants constants = { camera.getViewProjectionMatrix(), camera.getPosition(), spacing };

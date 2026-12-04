@@ -44,15 +44,20 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
 	postprocess_desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(postprocess_desc);
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(postprocess_desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the postprocess pipeline");
 
 	std::unique_ptr<ITaaPass> taa_pass = ITaaPass::create(render_device, pipeline_state_manager, implementation);
 	ASSERT_MSG_RETURN_NULL(taa_pass, "Failed to create the initial TAA pass");
 	std::unique_ptr<ExposurePass> exposure_pass = ExposurePass::create(render_device, pipeline_state_manager);
 	ASSERT_MSG_RETURN_NULL(exposure_pass, "Failed to initialize exposure metering");
 	std::unique_ptr<IAntiAliasingPass> fxaa_pass = IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>(render_device, pipeline_state_manager);
+	if (!fxaa_pass)
+	{
+		return nullptr;
+	}
 	return std::unique_ptr<PostprocessPass>(
-		new PostprocessPass(render_device, pipeline_state, std::move(taa_pass), std::move(exposure_pass), std::move(fxaa_pass)));
+		new PostprocessPass(render_device, *pipeline_state, std::move(taa_pass), std::move(exposure_pass), std::move(fxaa_pass)));
 }
 
 

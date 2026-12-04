@@ -159,23 +159,30 @@ void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor&
 }
 
 
-StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc)
+bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc, StaticMeshPipelines& pipelines)
 {
 	GraphicsPipelineDesc desc = base_desc;
-	StaticMeshPipelines pipelines;
+	StaticMeshPipelines new_pipelines;
 	// A reflected object transform reverses the rasterized winding.
-	for (size_t index = 0; index < pipelines.variants.size(); ++index)
+	for (size_t index = 0; index < new_pipelines.variants.size(); ++index)
 	{
 		desc.rasterizer_state.cull_mode = (index & 1) != 0 ? ECullMode::kNone : ECullMode::kBack;
 		desc.rasterizer_state.front_counter_clockwise = (index & 2) != 0;
-		pipelines.variants[index] = &pipeline_state_manager.createPipelineState(desc);
+		IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
+		if (!pipeline_state)
+		{
+			return false;
+		}
+		new_pipelines.variants[index] = pipeline_state;
 	}
-	return pipelines;
+
+	pipelines = new_pipelines;
+	return true;
 }
 
 
-StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
-	bool foliage)
+bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
+	StaticMeshPipelines& pipelines, bool foliage)
 {
 	GraphicsPipelineDesc desc = opaque_desc;
 	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
@@ -190,7 +197,7 @@ StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_s
 			DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kSRV, kFoliageInstanceRegister, 1 } });
 	}
 	desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
-	return createStaticMeshPipelines(pipeline_state_manager, desc);
+	return createStaticMeshPipelines(pipeline_state_manager, desc, pipelines);
 }
 
 

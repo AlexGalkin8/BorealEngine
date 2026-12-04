@@ -467,7 +467,12 @@ std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
 {
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC d3d12_desc = {};
 
-	ASSERT_MSG_RETURN_NULL(!shaders.vertex_shader->empty(), "Vertex shader bytecode is required for graphics pipeline state creation");
+	if (!shaders.vertex_shader || shaders.vertex_shader->empty() ||
+		((desc.shader_state.shader_stages & EGraphicsShaderStage::kPixel) != EGraphicsShaderStage::kNone &&
+			(!shaders.pixel_shader || shaders.pixel_shader->empty())))
+	{
+		return nullptr;
+	}
 	d3d12_desc.VS = { shaders.vertex_shader->getBytecodeData(), shaders.vertex_shader->getBytecodeSize() };
 
 	if (shaders.pixel_shader)

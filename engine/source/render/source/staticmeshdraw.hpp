@@ -80,9 +80,9 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 );
 void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor& model, RenderMeshCache& mesh_cache,
 	const FoliageInstances& instances, const MotionTransformConstants& motion);
-StaticMeshPipelines createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc);
-StaticMeshPipelines createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
-	bool foliage = false);
+bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc, StaticMeshPipelines& pipelines);
+bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
+	StaticMeshPipelines& pipelines, bool foliage = false);
 void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines);
 #ifndef BOREAL_DEPLOY

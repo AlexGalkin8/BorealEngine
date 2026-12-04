@@ -5,6 +5,8 @@
 #include "interface/d3d12/d3d12shadercompiler.hpp"
 #include "interface/d3d12/d3d12pipelinestatemanager.hpp"
 
+#include <engine/core/utility/log.h>
+
 #include <sstream>
 
 
@@ -73,21 +75,22 @@ std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create<ERenderAPI:
 }
 
 
-IPipelineState& IPipelineStateManager::createPipelineState(const GraphicsPipelineDesc& desc)
+IPipelineState* IPipelineStateManager::createPipelineState(const GraphicsPipelineDesc& desc)
 {
-	PipelineStateKey key = makePipelineStateKey(desc);
+	const PipelineStateKey key = makePipelineStateKey(desc);
+	const auto cached = graphics_pipeline_state_cache_.find(key);
+	if (cached != graphics_pipeline_state_cache_.end())
+	{
+		return cached->second.get();
+	}
 
-	if (graphics_pipeline_state_cache_.count(key))
+	std::unique_ptr<IPipelineState> pipeline_state = createPipelineStateInternal(desc);
+	if (!pipeline_state)
 	{
-		return *graphics_pipeline_state_cache_.at(key);
+		LOG_ERROR("Render", "Failed to create graphics pipeline state for shader '{}'.", desc.shader_state.shader_name);
+		return nullptr;
 	}
-	else
-	{
-		GraphicsCompiledShaders compiled_shaders = compileGraphicsShaders(desc);
-		std::unique_ptr<IPipelineState> pipeline_state = createPipelineStateInternal(desc);
-		graphics_pipeline_state_cache_.emplace(key, std::move(pipeline_state));
-		return *graphics_pipeline_state_cache_.at(key);
-	}
+	return graphics_pipeline_state_cache_.emplace(key, std::move(pipeline_state)).first->second.get();
 }
 
 

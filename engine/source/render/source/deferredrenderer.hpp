@@ -57,7 +57,7 @@ private:
 
 	void initTextures();
 	void initResizableTextures(uint32_t width, uint32_t height);
-	void initPipelineStates();
+	bool initPipelineStates();
 
 	void depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
 	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
@@ -110,6 +110,7 @@ private:
 	StaticMeshPipelines picking_pipelines_;
 	ITexture* picking_target_ = nullptr;
 	IPipelineState* world_grid_pipeline_ = nullptr;
+	bool world_grid_pipeline_unavailable_ = false;
 	ViewportPick pick_result_;
 	uint32_t pick_x_ = UINT32_MAX;
 	uint32_t pick_y_ = UINT32_MAX;

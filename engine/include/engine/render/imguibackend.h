@@ -43,15 +43,16 @@ private:
 		FenceValue fence = 0;
 	};
 
-	explicit ImGuiBackend(IRenderDevice& render_device);
+	ImGuiBackend(IRenderDevice& render_device, IPipelineState& pipeline_state);
 
 	bool init(const std::function<void()>& configure);
 	bool ensureBuffer(IBuffer*& buffer, size_t required_size, bool index_buffer);
 
+private:
 	IRenderDevice& render_device_;
+	IPipelineState& pipeline_state_;
 	ImGuiContext* context_ = nullptr;
 	ITexture* font_texture_ = nullptr;
-	IPipelineState* pipeline_state_ = nullptr;
 	std::array<FrameBuffers, kBackBufferCount> frames_ = {};
 	size_t frame_index_ = 0;
 };

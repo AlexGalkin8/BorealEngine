@@ -23,7 +23,10 @@ namespace render {
 class RmlUiBackend::Implementation final : public Rml::RenderInterface, public Rml::EventListener
 {
 public:
-	explicit Implementation(IRenderDevice& device) : device(device) {}
+	Implementation(IRenderDevice& device, IPipelineState& pipeline_state)
+		: device(device)
+		, pipeline_state(pipeline_state)
+	{}
 
 	Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) override;
 	void RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture) override;
@@ -52,10 +55,10 @@ public:
 	};
 
 	IRenderDevice& device;
+	IPipelineState& pipeline_state;
 	Rml::Context* context = nullptr;
 	Rml::ElementDocument* document = nullptr;
 	ITexture* white_texture = nullptr;
-	IPipelineState* pipeline_state = nullptr;
 	ICommandList* commands = nullptr;
 	const ITexture* bound_texture = nullptr;
 	Rml::Vector2i size = {};
@@ -250,7 +253,20 @@ void RmlUiBackend::Implementation::collectResources()
 std::unique_ptr<RmlUiBackend> RmlUiBackend::create(IRenderDevice& render_device, const std::string& font_path)
 {
 	ASSERT_MSG_RETURN_NULL(!Rml::GetRenderInterface(), "RmlUi already has a render interface");
-	std::unique_ptr<RmlUiBackend> backend(new RmlUiBackend(render_device));
+	GraphicsPipelineDesc desc = {};
+	desc.shader_state.shader_name = "rmlui";
+	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
+	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);
+	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
+	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
+	desc.output_merger_state.addRenderTarget(ETextureFormat::kRGBA8_Unorm, EBlendMode::kPremultiplied);
+	desc.output_merger_state.depth_stencil.depth_enable = false;
+	desc.output_merger_state.depth_stencil.depth_write = false;
+	IPipelineState* pipeline_state = render_device.getPipelineStateManager().createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create RmlUi pipeline state");
+
+	std::unique_ptr<RmlUiBackend> backend(new RmlUiBackend(render_device, *pipeline_state));
 	Implementation& impl = *backend->implementation_;
 	Rml::SetRenderInterface(&impl);
 	impl.initialized = Rml::Initialise();
@@ -265,18 +281,6 @@ std::unique_ptr<RmlUiBackend> RmlUiBackend::create(IRenderDevice& render_device,
 	static constexpr Rml::byte kWhitePixel[] = { 255, 255, 255, 255 };
 	impl.white_texture = reinterpret_cast<ITexture*>(impl.GenerateTexture({ kWhitePixel, sizeof(kWhitePixel) }, { 1, 1 }));
 	ASSERT_MSG_RETURN_NULL(impl.white_texture, "Failed to create default UI texture");
-
-	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "rmlui";
-	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
-	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);
-	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
-	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
-	desc.output_merger_state.addRenderTarget(ETextureFormat::kRGBA8_Unorm, EBlendMode::kPremultiplied);
-	desc.output_merger_state.depth_stencil.depth_enable = false;
-	desc.output_merger_state.depth_stencil.depth_write = false;
-	impl.pipeline_state = &render_device.getPipelineStateManager().createPipelineState(desc);
 	return backend;
 }
 
@@ -416,7 +420,7 @@ void RmlUiBackend::draw(ITexture& target, EResourceState target_state)
 	commands.transitionTexture(target, target_state, EResourceState::kRenderTarget);
 	commands.setRenderTarget(target);
 	commands.setViewport(0.0f, 0.0f, static_cast<float>(size.x), static_cast<float>(size.y));
-	commands.setPipelineState(*impl.pipeline_state);
+	commands.setPipelineState(impl.pipeline_state);
 	commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 	impl.commands = &commands;
 	impl.bound_texture = nullptr;
@@ -449,8 +453,8 @@ RmlUiBackend::~RmlUiBackend()
 }
 
 
-RmlUiBackend::RmlUiBackend(IRenderDevice& render_device)
-	: implementation_(std::make_unique<Implementation>(render_device))
+RmlUiBackend::RmlUiBackend(IRenderDevice& render_device, IPipelineState& pipeline_state)
+	: implementation_(std::make_unique<Implementation>(render_device, pipeline_state))
 {}
 
 

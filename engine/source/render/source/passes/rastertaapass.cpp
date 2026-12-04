@@ -4,6 +4,8 @@
 #include "interface/commandlist.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/assert.h>
+
 
 namespace render {
 
@@ -54,8 +56,9 @@ std::unique_ptr<ITaaPass> ITaaPass::create<ETaaImplementation::kRaster>(
 	desc.output_merger_state.addRenderTarget(kTaaHistoryDepthFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(desc);
-	return std::make_unique<RasterTaaPass>(render_device, pipeline_state);
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the raster TAA pipeline");
+	return std::make_unique<RasterTaaPass>(render_device, *pipeline_state);
 }
 
 }  // namespace render

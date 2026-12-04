@@ -6,6 +6,7 @@
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/camera.h>
@@ -43,7 +44,8 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	desc.output_merger_state.addRenderTarget(kScreenSpaceReflectionHitFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the screen-space reflections pipeline");
 	desc.shader_state.shader_name = "ssr_composite";
 	desc.resource_layout_state = {};
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
@@ -51,8 +53,10 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& composite_pipeline_state = pipeline_state_manager.createPipelineState(desc);
-	return std::unique_ptr<ScreenSpaceReflectionsPass>(new ScreenSpaceReflectionsPass(render_device, pipeline_state, composite_pipeline_state));
+	IPipelineState* composite_pipeline_state = pipeline_state_manager.createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(composite_pipeline_state, "Failed to create the screen-space reflections composite pipeline");
+	return std::unique_ptr<ScreenSpaceReflectionsPass>(
+		new ScreenSpaceReflectionsPass(render_device, *pipeline_state, *composite_pipeline_state));
 }
 
 

@@ -65,7 +65,11 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLessEqual;
-	const StaticMeshPipelines pipelines = createStaticMeshPipelines(pipeline_state_manager, desc);
+	StaticMeshPipelines pipelines;
+	if (!createStaticMeshPipelines(pipeline_state_manager, desc, pipelines))
+	{
+		return nullptr;
+	}
 	IBuffer::Desc lighting_desc = {};
 	lighting_desc.size = kLightingBufferSize;
 	lighting_desc.usage = EBufferUsage::kConstant;

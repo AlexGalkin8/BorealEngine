@@ -83,7 +83,22 @@ static void updateInput(const platform::IInput& input, ImGuiIO& io)
 
 std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device, const std::function<void()>& configure)
 {
-	std::unique_ptr<ImGuiBackend> backend(new ImGuiBackend(render_device));
+	static_assert(offsetof(ImDrawVert, pos) == 0 && offsetof(ImDrawVert, uv) == 8 &&
+		offsetof(ImDrawVert, col) == 16 && sizeof(ImDrawVert) == 20);
+	GraphicsPipelineDesc desc = {};
+	desc.shader_state.shader_name = "imgui";
+	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
+	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
+	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
+	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
+	desc.output_merger_state.addRenderTarget(ETextureFormat::kRGBA8_Unorm, EBlendMode::kAlpha);
+	desc.output_merger_state.depth_stencil.depth_enable = false;
+	desc.output_merger_state.depth_stencil.depth_write = false;
+	IPipelineState* pipeline_state = render_device.getPipelineStateManager().createPipelineState(desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create ImGui pipeline state");
+
+	std::unique_ptr<ImGuiBackend> backend(new ImGuiBackend(render_device, *pipeline_state));
 	if (!backend->init(configure))
 	{
 		return nullptr;
@@ -162,7 +177,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 	const auto set_draw_state = [&]()
 	{
 		commands.setViewport(0.0f, 0.0f, width, height);
-		commands.setPipelineState(*pipeline_state_);
+		commands.setPipelineState(pipeline_state_);
 		commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 		commands.setGraphicsRoot32BitConstants(0, 4, transform);
 		commands.setVertexBuffer(*frame.vertices, sizeof(ImDrawVert));
@@ -248,8 +263,9 @@ ImGuiBackend::~ImGuiBackend()
 }
 
 
-ImGuiBackend::ImGuiBackend(IRenderDevice& render_device)
+ImGuiBackend::ImGuiBackend(IRenderDevice& render_device, IPipelineState& pipeline_state)
 	: render_device_(render_device)
+	, pipeline_state_(pipeline_state)
 {}
 
 
@@ -282,20 +298,6 @@ bool ImGuiBackend::init(const std::function<void()>& configure)
 	font_texture_->uploadPixels(pixels, texture_desc.width * texture_desc.height * 4);
 	SET_RENDER_OBJECT_DEBUG_NAME(*font_texture_, "ImGuiFontAtlas");
 	io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(font_texture_));
-
-	static_assert(offsetof(ImDrawVert, pos) == 0 && offsetof(ImDrawVert, uv) == 8 &&
-		offsetof(ImDrawVert, col) == 16 && sizeof(ImDrawVert) == 20);
-	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "imgui";
-	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
-	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);
-	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
-	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
-	desc.output_merger_state.addRenderTarget(ETextureFormat::kRGBA8_Unorm, EBlendMode::kAlpha);
-	desc.output_merger_state.depth_stencil.depth_enable = false;
-	desc.output_merger_state.depth_stencil.depth_write = false;
-	pipeline_state_ = &render_device_.getPipelineStateManager().createPipelineState(desc);
 	return true;
 }
 

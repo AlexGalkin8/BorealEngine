@@ -8,6 +8,7 @@
 #include "interface/texture.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/scene/camera.h>
 
@@ -111,9 +112,11 @@ std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcc
 	GraphicsPipelineDesc blur_desc = ao_desc;
 	blur_desc.shader_state.shader_name = "ssao_blur";
 	blur_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
-	IPipelineState& ao_pipeline_state = pipeline_state_manager.createPipelineState(ao_desc);
-	IPipelineState& blur_pipeline_state = pipeline_state_manager.createPipelineState(blur_desc);
-	return std::make_unique<RasterAmbientOcclusionPass>(render_device, ao_pipeline_state, blur_pipeline_state);
+	IPipelineState* ao_pipeline_state = pipeline_state_manager.createPipelineState(ao_desc);
+	ASSERT_MSG_RETURN_NULL(ao_pipeline_state, "Failed to create the raster SSAO pipeline");
+	IPipelineState* blur_pipeline_state = pipeline_state_manager.createPipelineState(blur_desc);
+	ASSERT_MSG_RETURN_NULL(blur_pipeline_state, "Failed to create the raster SSAO blur pipeline");
+	return std::make_unique<RasterAmbientOcclusionPass>(render_device, *ao_pipeline_state, *blur_pipeline_state);
 }
 
 }  // namespace render

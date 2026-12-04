@@ -8,6 +8,7 @@
 #include "interface/texture.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/assert.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
@@ -64,13 +65,15 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
 	lighting_desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState& pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the deferred lighting pipeline");
 
 	lighting_desc.shader_state.addDefine(L"SSR_COMPOSITION", L"1");
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState& reflection_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
-	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, pipeline_state, reflection_pipeline_state));
+	IPipelineState* reflection_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	ASSERT_MSG_RETURN_NULL(reflection_pipeline_state, "Failed to create the deferred lighting reflection pipeline");
+	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, *pipeline_state, *reflection_pipeline_state));
 }
 
 

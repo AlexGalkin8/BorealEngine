@@ -6,6 +6,7 @@
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 
+#include <engine/core/utility/assert.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
 #include "pipelinestatemanager.hpp"
@@ -79,7 +80,9 @@ std::unique_ptr<ISkyPass> ISkyPass::create(IRenderDevice& render_device, IPipeli
 	sky_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	sky_desc.output_merger_state.depth_stencil.depth_write = false;
 	sky_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	return std::make_unique<HdrSkyPass>(render_device, pipeline_state_manager.createPipelineState(sky_desc));
+	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(sky_desc);
+	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the sky pipeline");
+	return std::make_unique<HdrSkyPass>(render_device, *pipeline_state);
 }
 
 }  // namespace render
