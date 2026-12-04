@@ -18,6 +18,7 @@
 
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
+#include <engine/scene/foliage.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
@@ -29,6 +30,7 @@
 #include "interface/buffer.h"
 
 #include <chrono>
+#include <cmath>
 
 
 namespace render {
@@ -66,8 +68,35 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	PROFILE_CPU("Deferred renderer");
 	ITexture& depth_texture = *depth_texture_;
 	const RenderPassSettings& passes = render_settings_.passes;
+#ifndef BOREAL_DEPLOY
+	ModelUploadTimings upload_timings;
+	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
+	ModelUploadTimings::current = &upload_timings;
+	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
+#endif
+	[[maybe_unused]] const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+#ifndef BOREAL_DEPLOY
+	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
+	ModelUploadTimings::current = previous_timings;
+#endif
+
+	const scene::Terrain* terrain = scene.getTerrain();
+#ifndef BOREAL_DEPLOY
+	if (!isolated_actor_.expired())
+	{
+		terrain = nullptr;
+	}
+#endif
+	const TerrainMeshes terrain_draws = render_mesh_cache_->prepareTerrain(
+		terrain, scene.getTerrainMaterial(), scene.getTerrainCover(), render_device_, terrain_last_use_);
+	const std::shared_ptr<const scene::FoliageLayer>& foliage = scene.getFoliage();
+	const FoliageInstances foliage_instances = render_mesh_cache_->prepareFoliage(
+		terrain_draws.meshes.empty() ? nullptr : scene.getTerrainSnapshot(), foliage, foliage_last_use_);
+	const bool render_terrain_in_gbuffer = passes.gbuffer && !terrain_draws.meshes.empty();
+	const bool render_foliage_in_gbuffer = passes.gbuffer && foliage_instances.count != 0;
 	const bool use_jitter = passes.taa_jitter && PostprocessPass::isTaaActive(render_settings_.debug_view, passes);
-	if (use_jitter != used_taa_jitter_)
+	if (use_jitter != used_taa_jitter_ || render_terrain_in_gbuffer != rendered_terrain_last_frame_ || terrain_draws.changed ||
+		render_foliage_in_gbuffer != rendered_foliage_last_frame_ || foliage_instances.changed)
 	{
 		invalidateMotionHistory();
 		used_taa_jitter_ = use_jitter;
@@ -91,24 +120,33 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 #ifndef BOREAL_DEPLOY
-	ModelUploadTimings upload_timings;
-	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
 	ModelUploadTimings::current = &upload_timings;
-	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
+	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
 #endif
-	[[maybe_unused]] const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 	ActorWorldTransforms current_actor_transforms;
-	const StaticMeshDrawLists draws = buildStaticMeshDrawLists(
+	StaticMeshDrawLists draws = buildStaticMeshDrawLists(
 		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
 #ifndef BOREAL_DEPLOY
-		, isolated_actor_.lock(), isolated_node_
+		, isolated_actor_.lock(), isolated_node_, placement_preview_
 #endif
 	);
+	if (foliage_instances.count != 0)
+	{
+		const MotionTransformConstants motion{ previous_view_projection_, rendered_foliage_last_frame_ ? 1u : 0u };
+		appendFoliageDraws(draws.opaque, *foliage->model, *render_mesh_cache_, foliage_instances, motion);
+	}
+	const MotionTransformConstants terrain_motion = { previous_view_projection_, rendered_terrain_last_frame_ ? 1u : 0u };
+	draws.opaque.reserve(draws.opaque.size() + terrain_draws.meshes.size());
+	for (const RenderMesh& mesh : terrain_draws.meshes)
+	{
+		draws.opaque.emplace_back(mesh, math::Matrix4x4::identity(), terrain_motion);
+	}
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings::current = previous_timings;
 	if (upload_fence != 0)
 	{
-		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepare_start).count();
+		const std::chrono::steady_clock::duration draw_list_time = std::chrono::steady_clock::now() - draw_list_start;
+		const double milliseconds = std::chrono::duration<double, std::milli>(model_prepare_time + draw_list_time).count();
 		LOG_INFO("Render", "Prepared model resources and draw lists for '{}' in {:.2f} ms.", scene.getName(), milliseconds);
 		LOG_INFO("Render", "Model upload for '{}': pixel packing {:.2f} ms, mips {:.2f} ms, texture creation {:.2f} ms, "
 			"buffer creation {:.2f} ms, buffer upload {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms, "
@@ -124,7 +162,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		depthPrepass(draws.opaque, view_projection);
 	}
-	gBufferPass(draws.opaque, view_projection);
+	const std::span<const StaticMeshDraw> opaque = draws.opaque;
+	const size_t terrain_count = terrain_draws.meshes.size();
+	gBufferPass(opaque.first(opaque.size() - terrain_count), opaque.last(terrain_count), terrain_draws, view_projection);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && passes.gbuffer)
 	{
@@ -193,8 +233,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, deferred_lighting_pass_->getSpecularIbl(),
 			deferred_lighting_pass_->getSpecularResponse())
 		: *scene_lighting_hdr_;
-	ITexture& scene_color_hdr = passes.fog && !show_reflection_color && !isolate_lighting
-		? fog_pass_->execute({ camera, scene.getDirectionalLight(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
+	const bool draw_fog = passes.fog && scene.hasFog() && scene.getFog().enabled && !show_reflection_color && !isolate_lighting;
+	ITexture& scene_color_hdr = draw_fog
+		? fog_pass_->execute({ camera, scene.getDirectionalLight(), scene.getFog(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
+#ifndef BOREAL_DEPLOY
+	if (viewport_grid_spacing_ > 0.0f)
+	{
+		drawWorldGrid(camera, scene_color_hdr, viewport_grid_spacing_);
+	}
+#endif
 	// Reflection hits were traced against opaque depth, so their preview must sample opaque lighting.
 	const bool draw_translucency = passes.forward_translucency && !show_reflection_color && !isolate_lighting && !draws.translucent.empty();
 	if (draw_translucency)
@@ -230,6 +277,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (!terrain_draws.meshes.empty() && frame_fence != 0)
+	{
+		terrain_last_use_ = frame_fence;
+	}
+	if (foliage_instances.count != 0 && frame_fence != 0)
+	{
+		foliage_last_use_ = frame_fence;
+	}
 	if (draw_translucency)
 	{
 		forward_translucency_pass_->recordSubmission(frame_fence);
@@ -237,6 +292,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	previous_view_projection_ = view_projection;
 	if (passes.gbuffer)
 	{
+		rendered_terrain_last_frame_ = render_terrain_in_gbuffer;
+		rendered_foliage_last_frame_ = render_foliage_in_gbuffer;
 		previous_actor_transforms_.swap(current_actor_transforms);
 	}
 	else
@@ -311,6 +368,8 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 
 void DeferredRenderer::invalidateMotionHistory()
 {
+	rendered_terrain_last_frame_ = false;
+	rendered_foliage_last_frame_ = false;
 	previous_actor_transforms_.clear();
 	postprocess_pass_->invalidateTaaHistory();
 }
@@ -350,21 +409,34 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 	const ViewportRenderSettings& settings, float delta_seconds)
 {
 	const uint32_t isolated_node = settings.isolated_actor ? settings.isolated_node : UINT32_MAX;
+	placement_preview_ = settings.debug_view == EDebugRenderView::kFinal && !settings.isolated_actor ? settings.placement_preview : nullptr;
+	const bool has_placement_preview = placement_preview_ != nullptr;
 	if (settings.isolated_actor != isolated_actor_.lock() || isolated_node != isolated_node_ ||
-		settings.debug_view != previous_viewport_debug_view_)
+		settings.debug_view != previous_viewport_debug_view_ || has_placement_preview != previous_viewport_had_placement_preview_)
 	{
 		invalidateMotionHistory();
 	}
 	isolated_actor_ = settings.isolated_actor;
 	isolated_node_ = isolated_node;
 	previous_viewport_debug_view_ = settings.debug_view;
+	previous_viewport_had_placement_preview_ = has_placement_preview;
 
 	const EDebugRenderView saved_view = render_settings_.debug_view;
 	render_settings_.debug_view = settings.debug_view;
 	pick_x_ = settings.pick_x;
 	pick_y_ = settings.pick_y;
 	pick_result_ = {};
+	const bool show_world_grid = settings.show_world_grid && settings.debug_view == EDebugRenderView::kFinal;
+	const float spacing = std::isfinite(settings.world_grid_spacing) && settings.world_grid_spacing > 0.0f ? settings.world_grid_spacing : 1.0f;
+	viewport_grid_spacing_ = show_world_grid ? spacing : 0.0f;
+	if (viewport_grid_spacing_ != previous_viewport_grid_spacing_)
+	{
+		postprocess_pass_->invalidateTaaHistory();
+		previous_viewport_grid_spacing_ = viewport_grid_spacing_;
+	}
 	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds);
+	placement_preview_.reset();
+	viewport_grid_spacing_ = 0.0f;
 	pick_x_ = UINT32_MAX;
 	pick_y_ = UINT32_MAX;
 	render_settings_.debug_view = saved_view;
@@ -470,6 +542,7 @@ void DeferredRenderer::initPipelineStates()
 	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	depth_prepass_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, depth_desc);
 	masked_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc);
+	foliage_depth_prepass_pipelines_ = createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, true);
 #ifndef BOREAL_DEPLOY
 	GraphicsPipelineDesc picking_desc = depth_desc;
 	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
@@ -508,6 +581,23 @@ void DeferredRenderer::initPipelineStates()
 	gbuffer_desc.output_merger_state.depth_stencil.depth_write = true;
 	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLess;
 	gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	GraphicsPipelineDesc foliage_gbuffer_desc = gbuffer_desc;
+	foliage_gbuffer_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
+	foliage_gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, kGBufferMaterialTextureCount + 1 } });
+	foliage_gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc);
+	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
+	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
+	foliage_gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc);
+	gbuffer_desc.shader_state.shader_name = "gbuffer_terrain";
+	gbuffer_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t), 0);
+	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kGBufferMaterialTextureCount } });
+	gbuffer_desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(3, sizeof(TerrainCoverConstants) / sizeof(uint32_t), 0);
+	terrain_gbuffer_depth_write_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
+	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
+	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
+	terrain_gbuffer_pipelines_ = createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc);
 }
 
 
@@ -519,13 +609,15 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
 	command_list.setFullscreenViewport(depth_texture);
-	drawStaticMeshDepth(command_list, draws, view_projection, depth_prepass_pipelines_, masked_depth_prepass_pipelines_);
+	drawStaticMeshDepth(command_list, draws, view_projection, depth_prepass_pipelines_, masked_depth_prepass_pipelines_,
+		foliage_depth_prepass_pipelines_);
 
 	render_device_.submitCommandList(command_list);
 }
 
 
-void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
+void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
+	const TerrainMeshes& layers, const math::Matrix4x4& view_projection)
 {
 	PROFILE_CPU("G-buffer");
 	ITexture& depth_texture = *depth_texture_;
@@ -555,8 +647,11 @@ void DeferredRenderer::gBufferPass(const StaticMeshDrawList& draws, const math::
 	if (passes.gbuffer)
 	{
 		const StaticMeshPipelines& pipelines = passes.depth_prepass ? gbuffer_pipelines_ : gbuffer_depth_write_pipelines_;
+		const StaticMeshPipelines& foliage_pipelines = passes.depth_prepass ? foliage_gbuffer_pipelines_ : foliage_gbuffer_depth_write_pipelines_;
+		const StaticMeshPipelines& terrain_pipelines = passes.depth_prepass ? terrain_gbuffer_pipelines_ : terrain_gbuffer_depth_write_pipelines_;
 		command_list.setFullscreenViewport(depth_texture);
-		drawStaticMeshGBuffer(command_list, draws, view_projection, pipelines);
+		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines);
+		drawTerrainGBuffer(command_list, terrain, view_projection, terrain_pipelines, layers);
 	}
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -615,6 +710,41 @@ void DeferredRenderer::pickMesh(const scene::Scene& scene, const StaticMeshDrawL
 		const StaticMeshDraw& draw = draws[static_cast<size_t>(id) - 1];
 		pick_result_ = { scene.getStaticMeshActors()[draw.actor_index], draw.node_index };
 	}
+}
+
+
+void DeferredRenderer::drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing)
+{
+	struct GridConstants
+	{
+		math::Matrix4x4 view_projection;
+		math::Vector3 camera_position;
+		float spacing;
+	};
+	static_assert(sizeof(GridConstants) == 20 * sizeof(uint32_t));
+	constexpr uint32_t kConstantCount = sizeof(GridConstants) / sizeof(uint32_t);
+	if (!world_grid_pipeline_)
+	{
+		GraphicsPipelineDesc desc = {};
+		desc.shader_state.shader_name = "editor_grid";
+		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kConstantCount);
+		desc.output_merger_state.addRenderTarget(kSceneLightingFormat, EBlendMode::kAlpha);
+		desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
+		desc.output_merger_state.depth_stencil.depth_write = false;
+		desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLessEqual;
+		world_grid_pipeline_ = &pipeline_state_manager_.createPipelineState(desc);
+	}
+
+	const GridConstants constants = { camera.getViewProjectionMatrix(), camera.getPosition(), spacing };
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Viewport grid");
+	commands.transitionTexture(scene_color, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.setRenderTarget(scene_color, depth_texture_);
+	commands.setFullscreenViewport(scene_color);
+	commands.setPipelineState(*world_grid_pipeline_);
+	commands.setGraphicsRoot32BitConstants(0, kConstantCount, &constants);
+	commands.draw(6, 0);
+	commands.transitionTexture(scene_color, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	render_device_.submitCommandList(commands);
 }
 #endif
 

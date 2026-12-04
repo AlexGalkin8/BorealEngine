@@ -4,6 +4,8 @@
 #include "engine/scene/scene.h"
 #include "engine/scene/camera.h"
 #include "engine/scene/fpscamera.h"
+#include "engine/scene/foliage.h"
+#include "engine/scene/terrain.h"
 
 #include "actor.hpp"
 #include "../../../third_party/tinygltf/source/json.hpp"
@@ -11,15 +13,19 @@
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/profiler.h>
+#include <engine/core/utility/utility.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 
@@ -165,55 +171,6 @@ static void extractBoolValue(std::string_view text, std::string_view key, bool& 
 			value = token.starts_with("true");
 		}
 	}
-}
-
-
-static std::string extractObjectValue(std::string_view text, std::string_view key)
-{
-	const std::string pattern = std::string("\"") + std::string(key) + "\"";
-	const size_t key_pos = text.find(pattern);
-	if (key_pos == std::string_view::npos)
-	{
-		return {};
-	}
-
-	const size_t colon_pos = text.find(':', key_pos + pattern.size());
-	if (colon_pos == std::string_view::npos)
-	{
-		return {};
-	}
-
-	size_t object_begin = text.find('{', colon_pos + 1);
-	if (object_begin == std::string_view::npos)
-	{
-		return {};
-	}
-
-	int depth = 0;
-	size_t object_end = std::string_view::npos;
-	for (size_t i = object_begin; i < text.size(); ++i)
-	{
-		if (text[i] == '{')
-		{
-			++depth;
-		}
-		else if (text[i] == '}')
-		{
-			--depth;
-			if (depth == 0)
-			{
-				object_end = i;
-				break;
-			}
-		}
-	}
-
-	if (object_end == std::string_view::npos || object_end <= object_begin)
-	{
-		return {};
-	}
-
-	return std::string(text.substr(object_begin, object_end - object_begin + 1));
 }
 
 
@@ -511,8 +468,7 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 }
 
 
-static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
-	Scene& scene,
+static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	const asset::LoadedModelData& loaded_model,
 	const std::string& resource_path,
 	const math::Transform& base_transform,
@@ -619,14 +575,220 @@ static std::shared_ptr<StaticMeshActor> addActorsFromLoadedModel(
 			}
 		}
 	}
-	scene.addActor(actor);
 	return actor;
+}
+
+
+static float readFiniteFloat(const nlohmann::json& value, float fallback)
+{
+	if (!value.is_number())
+	{
+		return fallback;
+	}
+	const double number = value.get<double>();
+	return std::isfinite(number) && std::abs(number) <= std::numeric_limits<float>::max() ? static_cast<float>(number) : fallback;
+}
+
+
+static std::shared_ptr<const Terrain> readTerrain(const nlohmann::json& definition)
+{
+	PROFILE_CPU("Load terrain heights");
+	const nlohmann::json::const_iterator end = definition.end();
+	const nlohmann::json::const_iterator version = definition.find("version");
+	const nlohmann::json::const_iterator chunks = definition.find("chunks_per_axis");
+	const nlohmann::json::const_iterator cells = definition.find("cells_per_chunk");
+	const nlohmann::json::const_iterator size = definition.find("cell_size");
+	if (version == end || chunks == end || cells == end || size == end ||
+		(*chunks != Terrain::kChunksPerAxis && *chunks != Terrain::kLargeChunksPerAxis) ||
+		*cells != Terrain::kCellsPerChunk || *size != Terrain::kCellSize)
+	{
+		return nullptr;
+	}
+	const Terrain::ESize terrain_size = *chunks == Terrain::kLargeChunksPerAxis ? Terrain::ESize::k128Meters : Terrain::ESize::k64Meters;
+	const uint32_t side = Terrain::samplesPerAxis(terrain_size);
+	const uint32_t count = side * side;
+	if (*version == Terrain::kFlatFileVersion && definition.size() == 4)
+	{
+		return std::make_shared<const Terrain>(terrain_size);
+	}
+
+	const nlohmann::json::const_iterator heights = definition.find("samples");
+	const bool has_exposure = *version == Terrain::kCoverageFileVersion;
+	if ((!has_exposure && *version != Terrain::kFileVersion) || definition.size() != (has_exposure ? 6 : 5) || heights == end ||
+		!heights->is_array() || heights->size() > count)
+	{
+		return nullptr;
+	}
+	std::vector<Terrain::HeightSample> samples;
+	samples.reserve(heights->size());
+	for (const nlohmann::json& height : *heights)
+	{
+		if (!height.is_array() || height.size() != 2 || !height[0].is_number_integer())
+		{
+			return nullptr;
+		}
+		const uint64_t index = height[0].get<uint64_t>();
+		if (index >= count)
+		{
+			return nullptr;
+		}
+		samples.push_back({ static_cast<uint32_t>(index), readFiniteFloat(height[1], 0.0f) });
+	}
+	std::vector<Terrain::ExposureSample> exposure;
+	if (has_exposure)
+	{
+		const nlohmann::json::const_iterator mask = definition.find("exposure");
+		if (mask == end || !mask->is_array() || mask->size() > count)
+		{
+			return nullptr;
+		}
+		exposure.reserve(mask->size());
+		for (const nlohmann::json& value : *mask)
+		{
+			if (!value.is_array() || value.size() != 2 || !value[0].is_number_unsigned() || !value[1].is_number_unsigned())
+			{
+				return nullptr;
+			}
+			const uint64_t index = value[0].get<uint64_t>();
+			const uint64_t amount = value[1].get<uint64_t>();
+			if (index >= count || amount == 0 || amount > 255)
+			{
+				return nullptr;
+			}
+			exposure.push_back({ static_cast<uint32_t>(index), static_cast<uint8_t>(amount) });
+		}
+	}
+	return Terrain::createFromSamples(samples, exposure, terrain_size);
+}
+
+
+struct ResolvedDataAsset
+{
+	std::filesystem::path absolute;
+	std::filesystem::path relative;
+};
+
+
+static ResolvedDataAsset resolveDataAsset(const std::string& data_root_path, const std::string& asset_path)
+{
+	const std::filesystem::path relative(utility::translateStringToWString(asset_path));
+	if (relative.empty() || relative.has_root_path())
+	{
+		return {};
+	}
+
+	std::error_code error;
+	const std::filesystem::path data_root(utility::translateStringToWString(data_root_path.empty() ? "data" : data_root_path));
+	const std::filesystem::path root = std::filesystem::weakly_canonical(data_root, error);
+	if (error)
+	{
+		return {};
+	}
+	const std::filesystem::path path = std::filesystem::weakly_canonical(root / relative, error);
+	if (error)
+	{
+		return {};
+	}
+	const std::filesystem::path in_project = path.lexically_relative(root);
+	if (in_project.empty() || in_project == L"." || *in_project.begin() == L"..")
+	{
+		return {};
+	}
+	return { path, in_project };
+}
+
+
+static bool readTerrainMaterial(Scene& scene, const nlohmann::json& definition, const std::string& data_root_path, bool cover)
+{
+	const nlohmann::json::const_iterator asset = definition.find("asset");
+	const nlohmann::json::const_iterator tile_size = definition.find("tile_size_meters");
+	if (asset == definition.end() || !asset->is_string() || tile_size == definition.end())
+	{
+		return false;
+	}
+	const ResolvedDataAsset path = resolveDataAsset(data_root_path, asset->get_ref<const std::string&>());
+	if (path.absolute.empty())
+	{
+		return false;
+	}
+	TerrainMaterial material{ utility::translateWStringToString(path.absolute.generic_wstring()), readFiniteFloat(*tile_size, 0.0f) };
+	return cover ? scene.setTerrainCover(std::move(material), true) : scene.setTerrainMaterial(std::move(material), true);
+}
+
+
+static bool readFoliage(Scene& scene, ResourceManager& resource_manager, const nlohmann::json& definition, const std::string& data_root_path)
+{
+	const nlohmann::json::const_iterator end = definition.end();
+	const nlohmann::json::const_iterator asset = definition.find("asset");
+	const nlohmann::json::const_iterator entries = definition.find("instances");
+	if (asset == end || !asset->is_string() || entries == end || !entries->is_array() || entries->size() > kMaxFoliageInstances)
+	{
+		return false;
+	}
+	std::vector<FoliageInstance> instances;
+	instances.reserve(entries->size());
+	constexpr float kInvalid = std::numeric_limits<float>::quiet_NaN();
+	for (const nlohmann::json& entry : *entries)
+	{
+		if (!entry.is_array() || entry.size() != 4)
+		{
+			return false;
+		}
+		const FoliageInstance instance{ { readFiniteFloat(entry[0], kInvalid), readFiniteFloat(entry[1], kInvalid) },
+			readFiniteFloat(entry[2], kInvalid), readFiniteFloat(entry[3], kInvalid) };
+		if (!std::isfinite(instance.position.x) || !std::isfinite(instance.position.y) ||
+			!std::isfinite(instance.scale) || instance.scale <= 0.0f || !std::isfinite(instance.yaw_radians))
+		{
+			return false;
+		}
+		instances.push_back(instance);
+	}
+	std::shared_ptr<FoliageLayer> layer = SceneLoader::createFoliageLayer(
+		resource_manager, data_root_path, asset->get_ref<const std::string&>(), true);
+	if (!layer)
+	{
+		return false;
+	}
+	if (!layer->model)
+	{
+		LOG_WARNING("Scene", "Foliage model '{}' is unavailable. Preserving saved instances.", layer->model_path);
+	}
+	layer->instances = std::move(instances);
+	scene.setFoliage(std::move(layer));
+	return true;
+}
+
+
+static FogSettings readFogSettings(const nlohmann::json& object)
+{
+	FogSettings fog;
+	const auto read_number = [&object](const char* key, float fallback)
+	{
+		const nlohmann::json::const_iterator value = object.find(key);
+		return value == object.end() ? fallback : readFiniteFloat(*value, fallback);
+	};
+	const nlohmann::json::const_iterator enabled = object.find("enabled");
+	if (enabled != object.end() && enabled->is_boolean())
+	{
+		fog.enabled = enabled->get<bool>();
+	}
+	fog.density = std::max(read_number("density", fog.density), 0.0f);
+	fog.base_height = read_number("base_height", fog.base_height);
+	fog.height_falloff = std::max(read_number("height_falloff", fog.height_falloff), 0.0f);
+	const nlohmann::json::const_iterator color = object.find("color");
+	if (color != object.end() && color->is_array() && color->size() == 3)
+	{
+		fog.color.x = std::max(readFiniteFloat((*color)[0], fog.color.x), 0.0f);
+		fog.color.y = std::max(readFiniteFloat((*color)[1], fog.color.y), 0.0f);
+		fog.color.z = std::max(readFiniteFloat((*color)[2], fog.color.z), 0.0f);
+	}
+	return fog;
 }
 
 
 static std::unique_ptr<Scene> loadSceneFromJsonText(
 	std::string_view json_text,
-	const std::string& scene_file_path,
+	const nlohmann::json& document,
 	const std::string& data_root_path,
 	ResourceManager* external_resources,
 	platform::IInput* input)
@@ -647,11 +809,14 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	float camera_aspect = 16.0f / 9.0f;
 	float camera_near = 0.1f;
 	float camera_far = 100.0f;
+	float camera_move_speed = -1.0f;
 
-	const std::string camera_object_text = extractObjectValue(json_text, "camera");
+	const nlohmann::json::const_iterator camera_entry = document.find("camera");
+	const bool has_camera = camera_entry == document.end() || !camera_entry->is_null();
 	std::string camera_type_str;
-	if (!camera_object_text.empty())
+	if (camera_entry != document.end() && camera_entry->is_object())
 	{
+		const std::string camera_object_text = camera_entry->dump();
 		extractVector3Value(camera_object_text, "eye", camera_eye);
 		extractVector3Value(camera_object_text, "target", camera_target);
 		extractVector3Value(camera_object_text, "up", camera_up);
@@ -660,11 +825,16 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractNumberValue(camera_object_text, "near", camera_near);
 		extractNumberValue(camera_object_text, "far", camera_far);
 		camera_type_str = extractStringValue(camera_object_text, "type");
+		const nlohmann::json::const_iterator move_speed = camera_entry->find("move_speed");
+		if (move_speed != camera_entry->end())
+		{
+			camera_move_speed = readFiniteFloat(*move_speed, camera_move_speed);
+		}
 	}
 
 	// Determine camera type
 	ECameraType camera_type = ECameraType::kBase;
-	if (camera_type_str == "fps")
+	if (camera_type_str == "fps" || !has_camera)
 	{
 		camera_type = ECameraType::kFps;
 	}
@@ -673,7 +843,12 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	std::unique_ptr<Camera> camera;
 	if (camera_type == ECameraType::kFps && input != nullptr)
 	{
-		camera = std::make_unique<FpsCamera>(*input);
+		std::unique_ptr<FpsCamera> fps_camera = std::make_unique<FpsCamera>(*input);
+		if (camera_move_speed >= 0.0f)
+		{
+			fps_camera->setMoveSpeed(camera_move_speed);
+		}
+		camera = std::move(fps_camera);
 	}
 	else
 	{
@@ -683,6 +858,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	camera->setLookAt(camera_eye, camera_target, camera_up);
 	camera->setPerspective(math::radians(camera_fov_degrees), camera_aspect, camera_near, camera_far);
 	scene->setCamera(std::move(camera));
+	scene->setHasCamera(has_camera);
 
 	const std::string environment_path = extractStringValue(json_text, "environment");
 	if (!environment_path.empty())
@@ -703,9 +879,11 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene->setDiffuseIblIntensity(std::clamp(diffuse_ibl_intensity, 0.0f, kMaxDiffuseIblIntensity));
 	}
 
-	const std::string light_object = extractObjectValue(json_text, "directional_light");
-	if (!light_object.empty())
+	const nlohmann::json::const_iterator light_entry = document.find("directional_light");
+	scene->setHasDirectionalLight(light_entry == document.end() || !light_entry->is_null());
+	if (light_entry != document.end() && light_entry->is_object())
 	{
+		const std::string light_object = light_entry->dump();
 		DirectionalLight& light = scene->getDirectionalLight();
 		extractBoolValue(light_object, "enabled", light.enabled);
 		extractVector3Value(light_object, "direction_to_light", light.direction_to_light);
@@ -747,6 +925,13 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		{
 			light.shadow_normal_bias = normal_bias;
 		}
+	}
+
+	const nlohmann::json::const_iterator fog_entry = document.find("fog");
+	if (fog_entry != document.end() && fog_entry->is_object())
+	{
+		scene->getFog() = readFogSettings(*fog_entry);
+		scene->setHasFog(true);
 	}
 
 	const std::vector<std::string> point_light_objects = extractObjectsArray(json_text, "point_lights");
@@ -806,8 +991,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 			math::radians(model_entry.rotation_euler_degrees.y),
 			math::radians(model_entry.rotation_euler_degrees.z));
 
-		addActorsFromLoadedModel(*scene, loaded_model, resolved_model_path, model_transform, model_entry,
-			model_entry.actor_name.empty() ? "gltf_actor" : model_entry.actor_name);
+		scene->addActor(createActorFromLoadedModel(loaded_model, resolved_model_path, model_transform, model_entry,
+			model_entry.actor_name.empty() ? "gltf_actor" : model_entry.actor_name));
 	}
 
 	if (scene->getStaticMeshActors().empty() && json_text.find("\"models\"") == std::string_view::npos)
@@ -861,7 +1046,43 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		return nullptr;
 	}
 
-	return loadSceneFromJsonText(json_text, scene_file_path, data_root_path, external_resources, input);
+	std::shared_ptr<const Terrain> terrain;
+	const nlohmann::json::const_iterator terrain_entry = document.find("terrain");
+	if (terrain_entry != document.end())
+	{
+		terrain = readTerrain(*terrain_entry);
+		if (!terrain)
+		{
+			LOG_ERROR("Scene", "Scene file '{}' contains an invalid or unsupported terrain definition.", scene_file_path);
+			return nullptr;
+		}
+	}
+
+	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input);
+	if (scene && terrain)
+	{
+		scene->setTerrain(std::move(terrain));
+		const nlohmann::json::const_iterator material_entry = document.find("terrain_material");
+		if (material_entry != document.end() && !readTerrainMaterial(*scene, *material_entry, data_root_path, false))
+		{
+			LOG_WARNING("Scene", "Scene file '{}' contains an invalid terrain material definition.", scene_file_path);
+		}
+		const nlohmann::json::const_iterator cover_entry = document.find("terrain_cover");
+		if (cover_entry != document.end() && !readTerrainMaterial(*scene, *cover_entry, data_root_path, true))
+		{
+			LOG_WARNING("Scene", "Scene file '{}' contains an invalid terrain cover definition.", scene_file_path);
+		}
+	}
+	const nlohmann::json::const_iterator foliage_entry = document.find("foliage");
+	if (scene && foliage_entry != document.end())
+	{
+		ResourceManager& resource_manager = external_resources ? *external_resources : scene->getResourceManager();
+		if (!readFoliage(*scene, resource_manager, *foliage_entry, data_root_path))
+		{
+			LOG_WARNING("Scene", "Scene file '{}' contains an invalid or unavailable foliage definition.", scene_file_path);
+		}
+	}
+	return scene;
 }
 
 
@@ -878,10 +1099,10 @@ std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, 
 }
 
 
-ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name,
-	EModelImportMode mode)
+std::shared_ptr<StaticMeshActor> SceneLoader::createModelActor(ResourceManager& resource_manager, const std::string& model_path,
+	const std::string& actor_name)
 {
-	const asset::LoadedModelData& loaded_model = scene.getResourceManager().getOrLoadModel(actor_name, model_path);
+	const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(actor_name, model_path);
 	if (loaded_model.primitives.empty())
 	{
 		return {};
@@ -889,13 +1110,27 @@ ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_p
 
 	SceneModelEntry entry;
 	entry.use_gltf_node_transforms = true;
+	return createActorFromLoadedModel(loaded_model, model_path, math::Transform::identity(), entry, actor_name);
+}
+
+
+ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_path, const std::string& actor_name,
+	EModelImportMode mode)
+{
+	ResourceManager& resource_manager = scene.getResourceManager();
 	ModelImportResult result;
-	result.actor = addActorsFromLoadedModel(scene, loaded_model, model_path, math::Transform::identity(), entry, actor_name);
-	if (!result.actor || mode == EModelImportMode::kModelOnly)
+	result.actor = createModelActor(resource_manager, model_path, actor_name);
+	if (!result.actor)
+	{
+		return result;
+	}
+	scene.addActor(result.actor);
+	if (mode == EModelImportMode::kModelOnly)
 	{
 		return result;
 	}
 
+	const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(actor_name, model_path);
 	if (!loaded_model.perspective_cameras.empty())
 	{
 		const asset::LoadedPerspectiveCamera& imported = loaded_model.perspective_cameras.front();
@@ -905,6 +1140,7 @@ ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_p
 			? imported.far_plane : std::max(camera.getFarPlane(), imported.near_plane * 2.0f);
 		camera.setLookAt(imported.position, imported.position + imported.forward, imported.up);
 		camera.setPerspective(imported.fov_y, aspect, imported.near_plane, far_plane);
+		scene.setHasCamera(true);
 		result.imported_camera = true;
 	}
 
@@ -916,10 +1152,50 @@ ModelImportResult SceneLoader::addModel(Scene& scene, const std::string& model_p
 		light.color = imported.color;
 		light.intensity = imported.intensity_lux;
 		light.use_lux = true;
+		light.enabled = !scene.hasDirectionalLight() || light.enabled;
+		scene.setHasDirectionalLight(true);
 		result.imported_directional_light = true;
 	}
 
 	return result;
+}
+
+
+std::shared_ptr<FoliageLayer> SceneLoader::createFoliageLayer(ResourceManager& resource_manager, const std::string& data_root_path,
+	const std::string& asset_path, bool allow_unavailable_asset)
+{
+	const ResolvedDataAsset path = resolveDataAsset(data_root_path, asset_path);
+	if (path.absolute.empty())
+	{
+		return nullptr;
+	}
+	const std::string model_path = utility::translateWStringToString(path.absolute.generic_wstring());
+	const std::string model_name = utility::translateWStringToString(path.relative.stem().wstring());
+	std::shared_ptr<FoliageLayer> layer = std::make_shared<FoliageLayer>();
+	layer->model_path = utility::translateWStringToString(path.relative.generic_wstring());
+	const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(model_name, model_path);
+	if (loaded_model.primitives.empty())
+	{
+		return allow_unavailable_asset ? layer : nullptr;
+	}
+	for (const asset::LoadedPrimitiveData& primitive : loaded_model.primitives)
+	{
+		if (primitive.material_index < 0 || static_cast<size_t>(primitive.material_index) >= loaded_model.materials.size() ||
+			loaded_model.materials[primitive.material_index].alpha_mode != asset::EAlphaMode::kBlend)
+		{
+			continue;
+		}
+		if (loaded_model.mesh_instances.empty() || std::any_of(loaded_model.mesh_instances.begin(), loaded_model.mesh_instances.end(),
+			[&primitive](const asset::LoadedMeshInstance& instance) { return instance.mesh_index == primitive.mesh_index; }))
+		{
+			LOG_WARNING("Scene", "Foliage model '{}' requires opaque or alpha-masked materials.", model_path);
+			return allow_unavailable_asset ? layer : nullptr;
+		}
+	}
+	SceneModelEntry entry;
+	entry.use_gltf_node_transforms = true;
+	layer->model = createActorFromLoadedModel(loaded_model, model_path, math::Transform::identity(), entry, model_name);
+	return layer;
 }
 
 
@@ -932,7 +1208,7 @@ void SceneLoader::populateSceneActorsFromGltf(Scene& scene, const std::string& g
 void SceneLoader::populateSceneActorsFromGltf(Scene& scene, const std::string& gltf_file_path, ResourceManager& resource_manager)
 {
 	const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(gltf_file_path, gltf_file_path);
-	addActorsFromLoadedModel(scene, loaded_model, gltf_file_path, math::Transform::identity(), SceneModelEntry{});
+	scene.addActor(createActorFromLoadedModel(loaded_model, gltf_file_path, math::Transform::identity(), SceneModelEntry{}));
 }
 
 }  // namespace scene

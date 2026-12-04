@@ -4,12 +4,18 @@
 #include <engine/math/math_utils.h>
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
+#include <engine/scene/foliage.h>
+#include <engine/scene/fpscamera.h>
+#include <engine/scene/terrain.h>
 
 #define JSON_NOEXCEPTION
 #include <json.hpp>
 
 #include <cmath>
 #include <fstream>
+#include <optional>
+#include <span>
+#include <utility>
 
 #include <windows.h>
 
@@ -50,6 +56,47 @@ bool replaceJson(const std::filesystem::path& path, const Json& document)
 Json writeVector(const math::Vector3& value)
 {
 	return Json::array({ value.x, value.y, value.z });
+}
+
+std::optional<std::string> getDataRelativePath(const std::filesystem::path& level_path, const std::string& asset_path)
+{
+	// Level files live at <data root>/scenes/<level>/<level>.json.
+	std::error_code error;
+	const std::filesystem::path data_root = std::filesystem::weakly_canonical(level_path.parent_path().parent_path().parent_path(), error);
+	if (error)
+	{
+		return std::nullopt;
+	}
+	const std::filesystem::path source(utility::translateStringToWString(asset_path));
+	const std::filesystem::path asset = std::filesystem::weakly_canonical(source, error);
+	if (error)
+	{
+		return std::nullopt;
+	}
+
+	const std::filesystem::path relative = asset.lexically_relative(data_root);
+	if (relative.empty() || relative == L"." || *relative.begin() == L"..")
+	{
+		return std::nullopt;
+	}
+	return utility::translateWStringToString(relative.generic_wstring());
+}
+
+
+bool writeEnvironment(Json& document, const std::filesystem::path& level_path, const std::string& environment_path)
+{
+	if (environment_path.empty())
+	{
+		document.erase("environment");
+		return true;
+	}
+	const std::optional<std::string> relative_path = getDataRelativePath(level_path, environment_path);
+	if (!relative_path)
+	{
+		return false;
+	}
+	document["environment"] = *relative_path;
+	return true;
 }
 
 } // namespace
@@ -122,7 +169,7 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, const OutlinerLayout& outliner)
 {
 	Json document = readJson(path);
-	if (!document.is_object())
+	if (!document.is_object() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
 	{
 		return false;
 	}
@@ -187,6 +234,107 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	}
 
 	document["models"] = std::move(models);
+	if (const scene::Terrain* terrain = scene.getTerrain())
+	{
+		Json samples = Json::array();
+		Json exposure = Json::array();
+		const std::span<const float> heights = terrain->getHeights();
+		const std::span<const uint8_t> mask = terrain->getExposure();
+		for (size_t index = 0; index < heights.size(); ++index)
+		{
+			const float height = heights[index];
+			if (!std::isfinite(height))
+			{
+				return false;
+			}
+			if (height != 0.0f)
+			{
+				samples.push_back(Json::array({ index, height }));
+			}
+			if (mask[index] != 0)
+			{
+				exposure.push_back(Json::array({ index, mask[index] }));
+			}
+		}
+
+		const uint32_t version = !exposure.empty() ? scene::Terrain::kCoverageFileVersion :
+			(samples.empty() ? scene::Terrain::kFlatFileVersion : scene::Terrain::kFileVersion);
+		Json terrain_document = {
+			{ "version", version },
+			{ "chunks_per_axis", terrain->getChunksPerAxis() },
+			{ "cells_per_chunk", scene::Terrain::kCellsPerChunk },
+			{ "cell_size", scene::Terrain::kCellSize }
+		};
+		if (version != scene::Terrain::kFlatFileVersion)
+		{
+			terrain_document["samples"] = std::move(samples);
+		}
+		if (!exposure.empty())
+		{
+			terrain_document["exposure"] = std::move(exposure);
+		}
+		document["terrain"] = std::move(terrain_document);
+	}
+	else
+	{
+		document.erase("terrain");
+	}
+	const scene::TerrainMaterial& terrain_material = scene.getTerrainMaterial();
+	if (scene.getTerrain() && !terrain_material.asset_path.empty())
+	{
+		const std::optional<std::string> relative_path = getDataRelativePath(path, terrain_material.asset_path);
+		if (!relative_path)
+		{
+			return false;
+		}
+		document["terrain_material"] = { { "asset", *relative_path }, { "tile_size_meters", terrain_material.tile_size_meters } };
+	}
+	else
+	{
+		document.erase("terrain_material");
+	}
+	const scene::TerrainMaterial& terrain_cover = scene.getTerrainCover();
+	if (scene.getTerrain() && !terrain_cover.asset_path.empty())
+	{
+		const std::optional<std::string> relative_path = getDataRelativePath(path, terrain_cover.asset_path);
+		if (!relative_path)
+		{
+			return false;
+		}
+		document["terrain_cover"] = { { "asset", *relative_path }, { "tile_size_meters", terrain_cover.tile_size_meters } };
+	}
+	else
+	{
+		document.erase("terrain_cover");
+	}
+	if (const std::shared_ptr<const scene::FoliageLayer>& foliage = scene.getFoliage())
+	{
+		const std::filesystem::path asset(utility::translateStringToWString(foliage->model_path));
+		const std::filesystem::path relative = asset.lexically_normal();
+		if (relative.empty() || relative.has_root_path() || relative == L"." || *relative.begin() == L".." ||
+			foliage->instances.size() > scene::kMaxFoliageInstances)
+		{
+			return false;
+		}
+		Json instances = Json::array();
+		for (const scene::FoliageInstance& instance : foliage->instances)
+		{
+			if (!std::isfinite(instance.position.x) || !std::isfinite(instance.position.y) ||
+				!std::isfinite(instance.scale) || instance.scale <= 0.0f || !std::isfinite(instance.yaw_radians))
+			{
+				return false;
+			}
+			instances.push_back({ instance.position.x, instance.position.y, instance.scale, instance.yaw_radians });
+		}
+		document["foliage"] = {
+			{ "asset", utility::translateWStringToString(relative.generic_wstring()) },
+			{ "instances", std::move(instances) }
+		};
+	}
+	else
+	{
+		document.erase("foliage");
+	}
 	document.erase("outliner_folders");
 	for (const OutlinerFolder& folder : outliner.folders)
 	{
@@ -202,32 +350,71 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	{
 		document.erase("sky_sun");
 	}
-	const scene::Camera& camera = scene.getCamera();
 	Json& stored_camera = document["camera"];
-	if (!stored_camera.is_object())
+	if (scene.hasCamera())
 	{
-		stored_camera = Json::object();
+		const scene::Camera& camera = scene.getCamera();
+		if (!stored_camera.is_object())
+		{
+			stored_camera = Json::object();
+		}
+		const bool fps_camera = camera.getType() == scene::ECameraType::kFps;
+		stored_camera["type"] = fps_camera ? "fps" : "base";
+		stored_camera["eye"] = writeVector(camera.getPosition());
+		stored_camera["target"] = writeVector(camera.getTarget());
+		stored_camera["up"] = writeVector(camera.getUp());
+		stored_camera["fov_degrees"] = math::degrees(camera.getFovY());
+		stored_camera["aspect"] = camera.getAspect();
+		stored_camera["near"] = camera.getNearPlane();
+		stored_camera["far"] = camera.getFarPlane();
+		if (fps_camera)
+		{
+			stored_camera["move_speed"] = static_cast<const scene::FpsCamera&>(camera).getMoveSpeed();
+		}
 	}
-	stored_camera["type"] = camera.getType() == scene::ECameraType::kFps ? "fps" : "base";
-	stored_camera["eye"] = writeVector(camera.getPosition());
-	stored_camera["target"] = writeVector(camera.getTarget());
-	stored_camera["up"] = writeVector(camera.getUp());
-	stored_camera["fov_degrees"] = math::degrees(camera.getFovY());
-	stored_camera["aspect"] = camera.getAspect();
-	stored_camera["near"] = camera.getNearPlane();
-	stored_camera["far"] = camera.getFarPlane();
+	else
+	{
+		stored_camera = nullptr;
+	}
 
-	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	Json& directional = document["directional_light"];
-	if (!directional.is_object())
+	if (scene.hasDirectionalLight())
 	{
-		directional = Json::object();
+		const scene::DirectionalLight& sun = scene.getDirectionalLight();
+		if (!directional.is_object())
+		{
+			directional = Json::object();
+		}
+		directional["enabled"] = sun.enabled;
+		directional["direction_to_light"] = writeVector(sun.direction_to_light);
+		directional["color"] = writeVector(sun.color);
+		directional.erase(sun.use_lux ? "intensity" : "intensity_lux");
+		directional[sun.use_lux ? "intensity_lux" : "intensity"] = sun.intensity;
 	}
-	directional["enabled"] = sun.enabled;
-	directional["direction_to_light"] = writeVector(sun.direction_to_light);
-	directional["color"] = writeVector(sun.color);
-	directional.erase(sun.use_lux ? "intensity" : "intensity_lux");
-	directional[sun.use_lux ? "intensity_lux" : "intensity"] = sun.intensity;
+	else
+	{
+		directional = nullptr;
+	}
+
+	Json& stored_fog = document["fog"];
+	if (scene.hasFog())
+	{
+		const scene::FogSettings& fog = scene.getFog();
+		if (!stored_fog.is_object())
+		{
+			stored_fog = Json::object();
+		}
+		stored_fog["enabled"] = fog.enabled;
+		stored_fog["density"] = fog.density;
+		stored_fog["base_height"] = fog.base_height;
+		stored_fog["height_falloff"] = fog.height_falloff;
+		stored_fog["color"] = writeVector(fog.color);
+	}
+	else
+	{
+		stored_fog = nullptr;
+	}
+
 	Json point_lights = Json::array();
 	for (const scene::PointLight& light : scene.getPointLights())
 	{

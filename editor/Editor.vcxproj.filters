@@ -45,6 +45,9 @@
     <ClCompile Include="source\editorworkspace.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\foliagebrush.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="third_party\imguizmo\ImGuizmo.cpp">
       <Filter>third_party\imguizmo</Filter>
     </ClCompile>
@@ -61,6 +64,12 @@
       <Filter>source</Filter>
     </ClCompile>
     <ClInclude Include="source\editorworkspace.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\foliagebrush.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\gridmovement.h">
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\levelpackager.h">

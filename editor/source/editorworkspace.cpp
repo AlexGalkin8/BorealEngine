@@ -1,6 +1,9 @@
 #include "editorworkspace.h"
+#include "gridmovement.h"
 #include "levelstorage.h"
 
+#include <engine/core/asset/hdrimageloader.h>
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
@@ -9,19 +12,26 @@
 #include <engine/render/interface/texture.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/common.h>
+#include <engine/scene/foliage.h>
+#include <engine/scene/fpscamera.h>
 #include <engine/scene/scene.h>
 #include <engine/scene/sceneloader.h>
+#include <engine/scene/terrain.h>
 
 #include <imgui.h>
 #include <ImGuizmo.h>
+#include <stb_image.h>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -34,9 +44,23 @@ namespace editor
 namespace {
 
 constexpr char kLevelLoadingPopup[] = "Level Loading";
+constexpr wchar_t kModelPickerFilter[] = L"Model files (*.glb;*.gltf;*.obj;*.fbx)\0*.glb;*.gltf;*.obj;*.fbx\0";
 constexpr float kSplitterWidth = 10.0f;
 constexpr float kFontSize = 17.0f;
 constexpr float kMinScaleMagnitude = 0.001f;
+constexpr float kMinViewportCameraSpeed = 0.05f;
+constexpr float kMaxCameraSpeed = 10000.0f;
+constexpr float kViewportCameraWheelScale = 1.25f;
+constexpr float kGridSteps[] = { 0.25f, 0.5f, 1.0f, 2.0f, 5.0f };
+constexpr const char* kGridStepLabels[] = { "0.25 m", "0.5 m", "1 m", "2 m", "5 m" };
+static_assert(std::size(kGridSteps) == std::size(kGridStepLabels));
+
+
+void drawTerrainDimensions(uint32_t chunks)
+{
+	const float size = chunks * scene::Terrain::kCellsPerChunk * scene::Terrain::kCellSize;
+	ImGui::Text("%.0f x %.0f m, %u x %u chunks", size, size, chunks, chunks);
+}
 
 
 bool projectViewportPosition(const math::Matrix4x4& view_projection, const math::Vector3& position,
@@ -103,6 +127,108 @@ bool projectViewportSegment(const math::Matrix4x4& view_projection, const math::
 }
 
 
+std::optional<math::Vector3> hitViewportTerrain(const scene::Terrain& terrain, const scene::Camera& camera,
+	const ImVec2& minimum, const ImVec2& maximum)
+{
+	const ImVec2 mouse = ImGui::GetMousePos();
+	const float ndc_x = 2.0f * (mouse.x - minimum.x) / (maximum.x - minimum.x) - 1.0f;
+	const float ndc_y = 1.0f - 2.0f * (mouse.y - minimum.y) / (maximum.y - minimum.y);
+	const math::Vector4 near_point = camera.buildInverseViewProjection(camera.getPosition()) * math::Vector4(ndc_x, ndc_y, 0.0f, 1.0f);
+	const math::Vector3 origin = math::Vector3(near_point.x, near_point.y, near_point.z) / near_point.w;
+	const std::optional<math::Vector3> hit = terrain.raycast(origin, origin - camera.getPosition());
+	ImVec2 projected;
+	return hit && projectViewportPosition(camera.getViewProjectionMatrix(), *hit, minimum, maximum, projected) ? hit : std::nullopt;
+}
+
+
+void drawTerrainBrushOutline(const scene::Terrain& terrain, const math::Matrix4x4& view_projection, const math::Vector2& start,
+	const math::Vector2& end, float radius, const ImVec2& minimum, const ImVec2& maximum, float thickness,
+	ImU32 color = IM_COL32(108, 234, 255, 255))
+{
+	constexpr uint32_t kArcSteps = 16;
+	const math::Vector2 span = end - start;
+	const float angle = std::atan2(span.y, span.x);
+	const math::Vector2 side(-std::sin(angle) * radius, std::cos(angle) * radius);
+	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
+	const auto draw_edge = [&](const math::Vector2& a, const math::Vector2& b)
+	{
+		const std::optional<float> height_a = terrain.getSurfaceHeight(a.x, a.y);
+		const std::optional<float> height_b = terrain.getSurfaceHeight(b.x, b.y);
+		ImVec2 screen_a;
+		ImVec2 screen_b;
+		if (height_a && height_b && projectViewportSegment(view_projection,
+			{ a.x, *height_a, a.y }, { b.x, *height_b, b.y }, minimum, maximum, screen_a, screen_b))
+		{
+			draw_list.AddLine(screen_a, screen_b, color, thickness);
+		}
+	};
+	const auto draw_cap = [&](const math::Vector2& center, float first_angle, math::Vector2 previous)
+	{
+		for (uint32_t step = 1; step <= kArcSteps; ++step)
+		{
+			const float angle_at_step = first_angle + math::constants::kPi * static_cast<float>(step) / kArcSteps;
+			const math::Vector2 point = center + math::Vector2(std::cos(angle_at_step), std::sin(angle_at_step)) * radius;
+			draw_edge(previous, point);
+			previous = point;
+		}
+	};
+
+	draw_list.PushClipRect(minimum, maximum, true);
+	draw_cap(start, angle + math::constants::kHalfPi, start + side);
+	draw_cap(end, angle - math::constants::kHalfPi, end - side);
+	const uint32_t side_steps = static_cast<uint32_t>(std::ceil(span.length() / scene::Terrain::kCellSize));
+	math::Vector2 previous = start;
+	for (uint32_t step = 1; step <= side_steps; ++step)
+	{
+		const math::Vector2 point = start + span * (static_cast<float>(step) / static_cast<float>(side_steps));
+		draw_edge(previous + side, point + side);
+		draw_edge(previous - side, point - side);
+		previous = point;
+	}
+	draw_list.PopClipRect();
+}
+
+
+void drawTerrainHeightGuide(const math::Matrix4x4& view_projection, const math::Vector3& hit, float target_height, float radius,
+	const ImVec2& minimum, const ImVec2& maximum, float dpi_scale)
+{
+	constexpr ImU32 kGuideColor = IM_COL32(255, 201, 103, 255);
+	constexpr uint32_t kSegments = 32;
+	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
+	draw_list.PushClipRect(minimum, maximum, true);
+	const auto draw_edge = [&](const math::Vector3& a, const math::Vector3& b)
+	{
+		ImVec2 screen_a;
+		ImVec2 screen_b;
+		if (projectViewportSegment(view_projection, a, b, minimum, maximum, screen_a, screen_b))
+		{
+			draw_list.AddLine(screen_a, screen_b, kGuideColor, dpi_scale);
+		}
+	};
+
+	const math::Vector3 target(hit.x, target_height, hit.z);
+	if (radius > 0.0f)
+	{
+		draw_edge(hit, target);
+		math::Vector3 previous = target + math::Vector3(radius, 0.0f, 0.0f);
+		for (uint32_t step = 1; step <= kSegments; ++step)
+		{
+			const float angle = math::constants::kTwoPi * static_cast<float>(step) / kSegments;
+			const math::Vector3 point = target + math::Vector3(radius * std::cos(angle), 0.0f, radius * std::sin(angle));
+			draw_edge(previous, point);
+			previous = point;
+		}
+	}
+	ImVec2 screen;
+	if (projectViewportPosition(view_projection, target, minimum, maximum, screen))
+	{
+		const std::string label = std::format("Y {:.2f} m", target_height);
+		draw_list.AddText(ImVec2(screen.x + 8.0f * dpi_scale, screen.y - 12.0f * dpi_scale), kGuideColor, label.c_str());
+	}
+	draw_list.PopClipRect();
+}
+
+
 bool matchesOutlinerSearch(std::string_view label, std::string_view query)
 {
 	return query.empty() || std::search(label.begin(), label.end(), query.begin(), query.end(), [](unsigned char lhs, unsigned char rhs)
@@ -155,19 +281,92 @@ bool isFinite(const float (&values)[3])
 }
 
 
+EGridMove translateMoveHandleToGridMove(ImGuizmo::MOVETYPE handle)
+{
+	switch (handle)
+	{
+	case ImGuizmo::MT_MOVE_X: return EGridMove::kX;
+	case ImGuizmo::MT_MOVE_Y: return EGridMove::kY;
+	case ImGuizmo::MT_MOVE_Z: return EGridMove::kZ;
+	case ImGuizmo::MT_MOVE_YZ: return EGridMove::kYZ;
+	case ImGuizmo::MT_MOVE_ZX: return EGridMove::kZX;
+	case ImGuizmo::MT_MOVE_XY: return EGridMove::kXY;
+	case ImGuizmo::MT_MOVE_SCREEN: return EGridMove::kScreen;
+	default: return EGridMove::kNone;
+	}
+}
 
-std::filesystem::path browseModelFile()
+
+bool manipulateGizmo(const scene::Camera& camera, ImGuizmo::OPERATION operation, ImGuizmo::MODE mode,
+	math::Matrix4x4& matrix, float grid_step)
+{
+	const math::Vector3 current(matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3));
+	// ImGuizmo clears the active handle on release, even when that frame changes the matrix.
+	const ImGuizmo::MOVETYPE held_handle = ImGuizmo::GetActiveMoveType();
+	const bool changed = ImGuizmo::Manipulate(camera.getViewMatrix().flat, camera.getProjectionMatrix().flat, operation, mode, matrix.flat);
+	if (changed && operation == ImGuizmo::TRANSLATE && grid_step > 0.0f)
+	{
+		const ImGuizmo::MOVETYPE handle = held_handle != ImGuizmo::MT_NONE ? held_handle : ImGuizmo::GetActiveMoveType();
+		const math::Vector3 requested(matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3));
+		const math::Vector3 snapped = snapGridPosition(current, requested, translateMoveHandleToGridMove(handle), grid_step);
+		matrix.at(0, 3) = snapped.x;
+		matrix.at(1, 3) = snapped.y;
+		matrix.at(2, 3) = snapped.z;
+	}
+	return changed;
+}
+
+
+std::filesystem::path browseSceneAsset(const wchar_t* filter, const wchar_t* title, const wchar_t* initial_directory = nullptr)
 {
 	std::wstring filename(32768, L'\0');
 	OPENFILENAMEW options = {};
 	options.lStructSize = sizeof(options);
 	options.hwndOwner = GetActiveWindow();
-	options.lpstrFilter = L"Model files (*.glb;*.gltf;*.obj;*.fbx)\0*.glb;*.gltf;*.obj;*.fbx\0";
+	options.lpstrFilter = filter;
 	options.lpstrFile = filename.data();
 	options.nMaxFile = static_cast<DWORD>(filename.size());
-	options.lpstrTitle = L"Add model to scene";
+	options.lpstrTitle = title;
+	options.lpstrInitialDir = initial_directory;
 	options.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
 	return GetOpenFileNameW(&options) ? std::filesystem::path(filename.c_str()) : std::filesystem::path{};
+}
+
+
+std::vector<uint16_t> readTerrainHeightmap(const std::filesystem::path& path)
+{
+	constexpr std::array<stbi_uc, 16> kPngHeader = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R' };
+	constexpr int kSmallSide = static_cast<int>(scene::Terrain::samplesPerAxis(scene::Terrain::ESize::k64Meters));
+	constexpr int kLargeSide = static_cast<int>(scene::Terrain::samplesPerAxis(scene::Terrain::ESize::k128Meters));
+	constexpr std::streamoff kMaxFileSize = 16 * 1024 * 1024;
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	const std::streamoff size = file.tellg();
+	if (size < 33 || size > kMaxFileSize)
+	{
+		return {};
+	}
+
+	std::vector<stbi_uc> encoded(static_cast<size_t>(size));
+	file.seekg(0);
+	const int encoded_size = static_cast<int>(size);
+	int width = 0;
+	int height = 0;
+	int channels = 0;
+	if (!file.read(reinterpret_cast<char*>(encoded.data()), size) ||
+		!std::ranges::equal(kPngHeader, std::span(encoded).first(kPngHeader.size())) || encoded[24] != 16 || encoded[25] != 0 ||
+		!stbi_info_from_memory(encoded.data(), encoded_size, &width, &height, &channels) ||
+		(width != kSmallSide && width != kLargeSide) || height != width || channels != 1)
+	{
+		return {};
+	}
+
+	const std::unique_ptr<stbi_us, decltype(&stbi_image_free)> pixels(
+		stbi_load_16_from_memory(encoded.data(), encoded_size, &width, &height, &channels, 1), stbi_image_free);
+	if (!pixels || (width != kSmallSide && width != kLargeSide) || height != width)
+	{
+		return {};
+	}
+	return std::vector<uint16_t>(pixels.get(), pixels.get() + static_cast<size_t>(width) * height);
 }
 
 
@@ -194,7 +393,7 @@ bool createLevelFile(const std::filesystem::path& path, const std::string& name)
 
 	std::ofstream file(path);
 	file << "{\n  \"name\": \"" << name << "\",\n  \"models\": [],\n"
-		"  \"camera\": { \"type\": \"fps\", \"eye\": [0, 2, -5], \"target\": [0, 0, 0] }\n}\n";
+		"  \"camera\": null,\n  \"directional_light\": null\n}\n";
 	file.close();
 	if (file)
 	{
@@ -341,7 +540,8 @@ void EditorWorkspace::configureGui(float dpi_scale)
 }
 
 
-engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene)
+engine::IViewportHost::Frame EditorWorkspace::beginViewport(
+	bool playing, bool fullscreen, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene)
 {
 	level_packager_.update();
 	fullscreen_viewport_ = fullscreen;
@@ -362,9 +562,20 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 	}
 
 	active_level_path_ = getLevelPath(levels.data_root, std::string(levels.active));
+	data_root_ = std::filesystem::path(utility::translateStringToWString(std::string(levels.data_root)));
 	if (active_scene_name_ != levels.active)
 	{
 		active_scene_name_ = levels.active;
+		terrain_stroke_.reset();
+		picking_flatten_height_ = false;
+		place_objects_active_ = false;
+		placement_model_.reset();
+		placement_error_.clear();
+		foliage_stroke_.reset();
+		foliage_error_.clear();
+		terrain_material_error_.clear();
+		heightmap_samples_.clear();
+		heightmap_error_.clear();
 		reveal_selection_ = false;
 		isolate_selected_mesh_ = false;
 		outliner_ = loadOutlinerLayout(active_level_path_, scene);
@@ -373,6 +584,8 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 		selection_.reset();
 		selected_node_index_ = asset::ModelNode::kNoParent;
 		model_error_.clear();
+		environment_error_.clear();
+		scene_object_requested_ = ESceneSelection::kNone;
 		scene_modified_ = false;
 		edits_.clear();
 		edit_cursor_ = 0;
@@ -387,7 +600,7 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_MenuBar;
 	ImGui::Begin("Editor Workspace", nullptr, kWorkspaceFlags);
 	Frame frame = {};
-	drawMenuBar(playing, levels, scene, frame);
+	drawMenuBar(playing, can_keep_play_terrain, levels, scene, frame);
 	drawLevelDialogs(levels, scene, frame);
 	drawLevelLoadingWindow(levels, frame.scene_name);
 	drawPackageDialogs(levels, scene);
@@ -420,10 +633,20 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(bool playing, bool f
 }
 
 
+void EditorWorkspace::applyPlayTerrain(scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain)
+{
+	applyTerrainEdit("Keep Play Terrain Changes", scene, std::move(terrain));
+}
+
+
 bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing)
 {
+	placement_preview_visible_ = false;
 	if (fullscreen_viewport_)
 	{
+		terrain_stroke_.reset();
+		foliage_stroke_.reset();
+		picking_flatten_height_ = false;
 		if (texture)
 		{
 			ImGui::Image(reinterpret_cast<ImTextureID>(texture),
@@ -438,8 +661,49 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	if (!playing)
 	{
 		applyEditHistory(scene);
+		if (!terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_)
+		{
+			placeSceneObject(scene, camera);
+		}
+		if (!hasSceneObject(scene, scene_selection_))
+		{
+			scene_selection_ = ESceneSelection::kNone;
+		}
 	}
 
+	const bool terrain_mode = !playing && terrain_editor_active_;
+	const bool placement_mode = !playing && place_objects_active_;
+	const bool foliage_mode = !playing && foliage_editor_active_;
+	const bool edit_objects = !playing && !terrain_mode && !placement_mode && !foliage_mode;
+	if (placement_mode && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+	{
+		place_objects_active_ = false;
+	}
+	if (foliage_mode && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+	{
+		if (foliage_stroke_)
+		{
+			foliage_stroke_.reset();
+		}
+		else
+		{
+			foliage_editor_active_ = false;
+		}
+	}
+	const bool show_terrain_tool = terrain_mode && terrain_tool_ != ETerrainTool::kNone && scene.getTerrain() && texture &&
+		viewport_size_.width > 0 && viewport_size_.height > 0 && debug_view_ == render::EDebugRenderView::kFinal;
+	const bool show_foliage_tool = foliage_mode && foliage_editor_active_ && scene.getTerrain() && scene.getFoliage() &&
+		scene.getFoliage()->model && texture &&
+		viewport_size_.width > 0 && viewport_size_.height > 0 && debug_view_ == render::EDebugRenderView::kFinal;
+	if (!show_terrain_tool)
+	{
+		terrain_stroke_.reset();
+		picking_flatten_height_ = false;
+	}
+	if (!show_foliage_tool)
+	{
+		foliage_stroke_.reset();
+	}
 	viewport_draw_list_ = nullptr;
 	pick_x_ = UINT32_MAX;
 	pick_y_ = UINT32_MAX;
@@ -449,23 +713,45 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	if (texture && viewport_size_.width > 0 && viewport_size_.height > 0)
 	{
 		const ImVec2 image_size(static_cast<float>(viewport_size_.width), static_cast<float>(viewport_size_.height));
-		ImGui::Image(reinterpret_cast<ImTextureID>(texture), image_size);
+		const ImTextureID image = reinterpret_cast<ImTextureID>(texture);
+		if (show_terrain_tool || show_foliage_tool)
+		{
+			ImGui::InvisibleButton(show_foliage_tool ? "##FoliageBrushViewport" : "##TerrainBrushViewport", image_size);
+		}
+		else
+		{
+			ImGui::Image(image, image_size);
+		}
 		viewport_hovered = ImGui::IsItemHovered();
 		const ImVec2 minimum = ImGui::GetItemRectMin();
 		const ImVec2 maximum = ImGui::GetItemRectMax();
 		viewport_min_ = { minimum.x, minimum.y };
 		viewport_max_ = { maximum.x, maximum.y };
-		if (!playing)
+		if (show_terrain_tool)
+		{
+			ImGui::GetWindowDrawList()->AddImage(image, minimum, maximum);
+			updateTerrainTool(scene, camera, viewport_hovered);
+		}
+		if (show_foliage_tool)
+		{
+			ImGui::GetWindowDrawList()->AddImage(image, minimum, maximum);
+			updateFoliageTool(scene, camera, viewport_hovered);
+		}
+		if (place_objects_active_ && !playing && debug_view_ == render::EDebugRenderView::kFinal)
+		{
+			updateObjectPlacement(scene, camera, viewport_hovered);
+		}
+		if (edit_objects)
 		{
 			viewport_draw_list_ = ImGui::GetWindowDrawList();
 		}
 		const std::shared_ptr<scene::StaticMeshActor> actor = selection_.lock();
-		if (!playing && actor && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal)
+		if (edit_objects && actor && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal)
 		{
 			gizmo_active = selected_node_index_ == asset::ModelNode::kNoParent
 				? drawGizmo(*actor, camera) : drawModelNodeGizmo(*actor, camera);
 		}
-		if (!playing && show_light_guides_ && debug_view_ == render::EDebugRenderView::kFinal)
+		if (edit_objects && show_light_guides_ && debug_view_ == render::EDebugRenderView::kFinal)
 		{
 			drawPointLightGuides(scene, camera);
 			if (scene_selection_ == ESceneSelection::kDirectionalLight)
@@ -473,7 +759,7 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 				gizmo_active = drawDirectionalLightGuide(scene.getDirectionalLight(), camera);
 			}
 		}
-		if (!playing && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal &&
+		if (edit_objects && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal &&
 			scene_selection_ == ESceneSelection::kPointLight && gizmo_operation_ == EGizmoOperation::kMove)
 		{
 			std::vector<scene::PointLight>& lights = scene.getPointLights();
@@ -482,8 +768,11 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 				gizmo_active = drawPointLightGizmo(lights[selected_light_index_], camera);
 			}
 		}
-		if (!playing && !camera_active_ && !gizmo_active && viewport_hovered && debug_view_ == render::EDebugRenderView::kFinal &&
-			ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+		const bool can_pick = edit_objects && !camera_active_ && !gizmo_active && viewport_hovered &&
+			debug_view_ == render::EDebugRenderView::kFinal && !ImGui::IsMouseDown(ImGuiMouseButton_Right);
+		const bool camera_picked = edit_objects && show_camera_guide_ && scene.hasCamera() && debug_view_ == render::EDebugRenderView::kFinal &&
+			drawCameraGuide(scene.getCamera(), camera, can_pick);
+		if (can_pick && !camera_picked && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
 			const ImVec2 mouse = ImGui::GetMousePos();
 			const float x = (mouse.x - viewport_min_.x) / image_size.x;
@@ -509,6 +798,21 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	{
 		camera_active_ = viewport_hovered && !gizmo_active;
 	}
+	if (!playing && camera.getType() == scene::ECameraType::kFps)
+	{
+		scene::FpsCamera& viewport_camera = static_cast<scene::FpsCamera&>(camera);
+		if (viewport_camera_speed_ < 0.0f)
+		{
+			viewport_camera_speed_ = viewport_camera.getMoveSpeed();
+		}
+		const float wheel = ImGui::GetIO().MouseWheel;
+		if (camera_active_ && wheel != 0.0f && std::isfinite(wheel))
+		{
+			const float speed = std::clamp(viewport_camera_speed_, kMinViewportCameraSpeed, kMaxCameraSpeed);
+			viewport_camera_speed_ = std::clamp(speed * std::pow(kViewportCameraWheelScale, wheel), kMinViewportCameraSpeed, kMaxCameraSpeed);
+		}
+		viewport_camera.setMoveSpeed(viewport_camera_speed_);
+	}
 
 	ImGui::SameLine();
 	ImGui::InvisibleButton("Resize sidebar", ImVec2(kSplitterWidth * dpi_scale_, std::max(1.0f, ImGui::GetContentRegionAvail().y)));
@@ -529,30 +833,22 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 
 	ImGui::SameLine();
 	ImGui::BeginChild("Sidebar");
-	const float outliner_height = std::max(1.0f, ImGui::GetContentRegionAvail().y * 0.45f);
-	ImGui::BeginChild("Outliner", ImVec2(0.0f, outliner_height), ImGuiChildFlags_Borders);
-	ImGui::BeginDisabled(playing);
-	const std::shared_ptr<scene::StaticMeshActor> selected_actor = drawOutliner(scene);
-	ImGui::EndDisabled();
-	ImGui::EndChild();
-
-	ImGui::BeginChild("Details", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-	ImGui::SeparatorText("Details");
-	ImGui::BeginDisabled(playing);
-	if (selected_actor)
+	if (terrain_mode)
 	{
-		drawDetails(*selected_actor);
+		drawTerrainSidebar(scene);
 	}
-	else if (scene_selection_ != ESceneSelection::kNone)
+	else if (placement_mode && place_objects_active_)
 	{
-		drawSceneDetails(scene);
+		drawPlacementSidebar(scene);
+	}
+	else if (foliage_mode && foliage_editor_active_)
+	{
+		drawFoliageSidebar(scene);
 	}
 	else
 	{
-		ImGui::TextDisabled("Select an object in Outliner.");
+		drawObjectSidebar(scene, playing);
 	}
-	ImGui::EndDisabled();
-	ImGui::EndChild();
 	ImGui::EndChild();
 	const ImGuiIO& io = ImGui::GetIO();
 	// The text queue also catches a short tap whose key-down state fell between input polls.
@@ -560,7 +856,7 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	const bool focus_shortcut = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
 		!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
 		(ImGui::IsKeyPressed(ImGuiKey_F, false) || typed_focus_key) && io.KeyMods == ImGuiMod_None;
-	if (!playing && texture && !camera_active_ && (focus_requested_ || focus_shortcut))
+	if (edit_objects && texture && !camera_active_ && (focus_requested_ || focus_shortcut))
 	{
 		focusSelection(scene, camera);
 	}
@@ -578,9 +874,15 @@ render::ViewportRenderSettings EditorWorkspace::getViewportRenderSettings() cons
 {
 	render::ViewportRenderSettings settings;
 	settings.debug_view = debug_view_;
+	settings.show_world_grid = show_world_grid_;
+	settings.world_grid_spacing = kGridSteps[world_grid_step_index_];
 	settings.pick_x = pick_x_;
 	settings.pick_y = pick_y_;
-	if (isolate_selected_mesh_)
+	if (place_objects_active_ && placement_preview_visible_)
+	{
+		settings.placement_preview = placement_model_;
+	}
+	if (!terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_ && isolate_selected_mesh_)
 	{
 		settings.isolated_actor = selection_.lock();
 		settings.isolated_node = selected_node_index_;
@@ -722,9 +1024,12 @@ void EditorWorkspace::recordNodeTransform(const scene::ModelNodeTransformOverrid
 bool EditorWorkspace::canMergeTransform(bool gizmo)
 {
 	const std::shared_ptr<scene::StaticMeshActor> actor = selection_.lock();
-	const bool merge = gesture_open_ && gesture_actor_.lock() == actor && gesture_node_ == selected_node_index_ && gesture_gizmo_ == gizmo;
+	const size_t light_index = scene_selection_ == ESceneSelection::kPointLight ? selected_light_index_ : SIZE_MAX;
+	const bool merge = gesture_open_ && gesture_actor_.lock() == actor && gesture_node_ == selected_node_index_ &&
+		gesture_light_index_ == light_index && gesture_gizmo_ == gizmo;
 	gesture_actor_ = actor;
 	gesture_node_ = selected_node_index_;
+	gesture_light_index_ = light_index;
 	gesture_gizmo_ = gizmo;
 	// The drawing scope has already popped the gizmo ID when the edit is recorded.
 	gesture_open_ = gizmo ? ImGuizmo::IsUsingAny() : ImGui::IsAnyItemActive();
@@ -756,6 +1061,10 @@ void EditorWorkspace::applyEditHistory(scene::Scene& scene)
 		gesture_open_ = false;
 		edits_[edit_cursor_++].redo(scene);
 	}
+	if (scene_selection_ == ESceneSelection::kTerrain && !scene.getTerrain())
+	{
+		scene_selection_ = ESceneSelection::kNone;
+	}
 }
 
 
@@ -772,7 +1081,7 @@ void EditorWorkspace::setActorFolder(const std::shared_ptr<scene::StaticMeshActo
 }
 
 
-void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame)
+void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene, Frame& frame)
 {
 	add_model_requested_ = false;
 	add_model_with_camera_and_light_requested_ = false;
@@ -845,9 +1154,16 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 			ImGui::EndMenu();
 		}
 		ImGui::Separator();
-		add_model_requested_ = ImGui::MenuItem("Add Model...");
-		add_model_with_camera_and_light_requested_ = ImGui::MenuItem("Add Model with Camera and Light...");
-		remove_requested_ = ImGui::MenuItem("Remove Selected", nullptr, false, !selection_.expired() && selected_node_index_ == asset::ModelNode::kNoParent);
+		const bool edit_objects = !terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_;
+		if (ImGui::BeginMenu("Add Object", edit_objects))
+		{
+			drawAddSceneObjectMenu(scene);
+			ImGui::EndMenu();
+		}
+		add_model_requested_ = ImGui::MenuItem("Add Model...", nullptr, false, edit_objects);
+		add_model_with_camera_and_light_requested_ = ImGui::MenuItem("Add Model with Camera and Light...", nullptr, false, edit_objects);
+		remove_requested_ = ImGui::MenuItem("Remove Selected", nullptr, false,
+			edit_objects && !selection_.expired() && selected_node_index_ == asset::ModelNode::kNoParent);
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Edit", !playing))
@@ -873,7 +1189,52 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 			}
 			ImGui::EndMenu();
 		}
-		ImGui::MenuItem("Isolate Selected Mesh", nullptr, &isolate_selected_mesh_, !selection_.expired() || isolate_selected_mesh_);
+		ImGui::MenuItem("Isolate Selected Mesh", nullptr, &isolate_selected_mesh_,
+			!terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_ && (!selection_.expired() || isolate_selected_mesh_));
+		ImGui::MenuItem("Camera Guide", nullptr, &show_camera_guide_);
+		ImGui::SetNextItemWidth(115.0f * dpi_scale_);
+		float speed = viewport_camera_speed_;
+		if (ImGui::DragFloat("Viewport Camera Speed", &speed, 0.1f, kMinViewportCameraSpeed, kMaxCameraSpeed, "%.2f m/s",
+			ImGuiSliderFlags_AlwaysClamp) &&
+			std::isfinite(speed))
+		{
+			viewport_camera_speed_ = speed;
+		}
+		ImGui::SetItemTooltip("Hold the right mouse button in the viewport and scroll to adjust speed.");
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Tools", can_edit))
+	{
+		if (ImGui::MenuItem("Terrain Editor", nullptr, &terrain_editor_active_))
+		{
+			place_objects_active_ = false;
+			foliage_editor_active_ = false;
+			gesture_open_ = false;
+		}
+		if (ImGui::MenuItem("Place Objects", nullptr, &place_objects_active_))
+		{
+			terrain_editor_active_ = false;
+			foliage_editor_active_ = false;
+			if (place_objects_active_)
+			{
+				placement_waiting_for_cursor_move_ = false;
+				debug_view_ = render::EDebugRenderView::kFinal;
+				isolate_selected_mesh_ = false;
+			}
+			gesture_open_ = false;
+		}
+		if (ImGui::MenuItem("Foliage", nullptr, &foliage_editor_active_))
+		{
+			terrain_editor_active_ = false;
+			place_objects_active_ = false;
+			foliage_stroke_.reset();
+			if (foliage_editor_active_)
+			{
+				debug_view_ = render::EDebugRenderView::kFinal;
+				isolate_selected_mesh_ = false;
+			}
+			gesture_open_ = false;
+		}
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Play"))
@@ -889,6 +1250,10 @@ void EditorWorkspace::drawMenuBar(bool playing, const Levels& levels, const scen
 		if (ImGui::MenuItem("Stop", "Esc", false, playing))
 		{
 			frame.play_request = EPlayRequest::kStop;
+		}
+		if (playing && ImGui::MenuItem("Stop and Keep Terrain Changes", nullptr, false, can_keep_play_terrain))
+		{
+			frame.play_request = EPlayRequest::kStopAndKeepTerrain;
 		}
 		ImGui::EndMenu();
 	}
@@ -1257,9 +1622,70 @@ void EditorWorkspace::requestOpenLevel(const std::string& name, Frame& frame)
 
 engine::IViewportHost::EPlayRequest EditorWorkspace::drawViewportToolbar(bool playing)
 {
+	const bool terrain_mode = !playing && terrain_editor_active_;
+	const bool placement_mode = !playing && place_objects_active_;
+	const bool foliage_mode = !playing && foliage_editor_active_;
 	ImGui::AlignTextToFramePadding();
-	ImGui::TextUnformatted("Viewport");
+	const char* title = terrain_mode ? "Terrain Editor" : placement_mode ? "Place Objects" : foliage_mode ? "Foliage" : "Viewport";
+	ImGui::TextUnformatted(title);
+	if (terrain_mode)
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Exit Terrain Editor"))
+		{
+			terrain_editor_active_ = false;
+		}
+	}
+	else if (placement_mode || foliage_mode)
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Done"))
+		{
+			place_objects_active_ = false;
+			foliage_editor_active_ = false;
+		}
+	}
+	else
+	{
+		drawObjectToolbar(playing);
+	}
 
+	ImGui::SameLine();
+	if (ImGui::Button(playing ? "Stop" : "Play"))
+	{
+		ImGui::SetWindowFocus();
+		return playing ? EPlayRequest::kStop : EPlayRequest::kPlay;
+	}
+	if (playing)
+	{
+		ImGui::SetItemTooltip("Stop play session (Esc)");
+	}
+	else
+	{
+		drawGridToolbar();
+	}
+	return EPlayRequest::kNone;
+}
+
+
+void EditorWorkspace::drawGridToolbar()
+{
+	ImGui::Checkbox("Show Grid", &show_world_grid_);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(85.0f * dpi_scale_);
+	ImGui::Combo("##WorldGridSpacing", &world_grid_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels)));
+	ImGui::SetItemTooltip("Visible grid spacing");
+	ImGui::SameLine();
+	ImGui::Checkbox("Snap to Grid", &snap_to_grid_);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(85.0f * dpi_scale_);
+	ImGui::Combo("##GridSnapStep", &grid_snap_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels)));
+	ImGui::SetItemTooltip("Grid snap step");
+}
+
+
+void EditorWorkspace::drawObjectToolbar(bool playing)
+{
 	const auto draw_button = [this](const char* id, const char* tooltip, EGizmoOperation operation)
 	{
 		ImGui::SameLine();
@@ -1327,23 +1753,959 @@ engine::IViewportHost::EPlayRequest EditorWorkspace::drawViewportToolbar(bool pl
 	ImGui::Checkbox("Shadow Coverage", &show_shadow_coverage_);
 	ImGui::SetItemTooltip("Show the shadow map volumes used in the current frame.");
 	ImGui::SameLine();
-	ImGui::BeginDisabled(selection_.expired() && scene_selection_ != ESceneSelection::kPointLight);
+	ImGui::BeginDisabled(selection_.expired() && scene_selection_ != ESceneSelection::kPointLight && scene_selection_ != ESceneSelection::kCamera);
 	focus_requested_ = ImGui::Button("Focus");
 	ImGui::SetItemTooltip("Frame the selected object (F).");
 	ImGui::EndDisabled();
 	ImGui::EndDisabled();
+}
+
+
+void EditorWorkspace::drawAddSceneObjectMenu(const scene::Scene& scene)
+{
+	struct SceneObjectItem
+	{
+		const char* label;
+		ESceneSelection kind;
+	};
+	constexpr SceneObjectItem items[] = {
+		{ "Directional Light", ESceneSelection::kDirectionalLight },
+		{ "Fog", ESceneSelection::kFog },
+		{ "Sky Environment...", ESceneSelection::kEnvironment },
+		{ "Camera", ESceneSelection::kCamera },
+	};
+	for (const SceneObjectItem& item : items)
+	{
+		if (ImGui::MenuItem(item.label, nullptr, false, !hasSceneObject(scene, item.kind)))
+		{
+			scene_object_requested_ = item.kind;
+		}
+	}
+}
+
+
+void EditorWorkspace::placeSceneObject(scene::Scene& scene, const scene::Camera& viewport_camera)
+{
+	const ESceneSelection kind = std::exchange(scene_object_requested_, ESceneSelection::kNone);
+	if (kind == ESceneSelection::kNone || hasSceneObject(scene, kind))
+	{
+		return;
+	}
+
+	gesture_open_ = false;
+	switch (kind)
+	{
+		case ESceneSelection::kDirectionalLight:
+		{
+			const std::shared_ptr<scene::DirectionalLight> light = std::make_shared<scene::DirectionalLight>();
+			scene.getDirectionalLight() = *light;
+			scene.setHasDirectionalLight(true);
+			recordEdit("Add Directional Light", [light](scene::Scene& target)
+				{
+					*light = target.getDirectionalLight();
+					target.setHasDirectionalLight(false);
+				},
+				[light](scene::Scene& target)
+				{
+					target.getDirectionalLight() = *light;
+					target.setHasDirectionalLight(true);
+				});
+			break;
+		}
+		case ESceneSelection::kFog:
+		{
+			const std::shared_ptr<scene::FogSettings> fog = std::make_shared<scene::FogSettings>();
+			scene.getFog() = *fog;
+			scene.setHasFog(true);
+			recordEdit("Add Fog", [fog](scene::Scene& target)
+				{
+					*fog = target.getFog();
+					target.setHasFog(false);
+				},
+				[fog](scene::Scene& target)
+				{
+					target.getFog() = *fog;
+					target.setHasFog(true);
+				});
+			break;
+		}
+		case ESceneSelection::kEnvironment:
+		{
+			if (!chooseSkyEnvironment(scene))
+			{
+				return;
+			}
+			break;
+		}
+		case ESceneSelection::kCamera:
+		{
+			const scene::Camera previous_camera = scene.getCamera();
+			scene::Camera& camera = scene.getCamera();
+			camera.setLookAt(viewport_camera.getPosition(), viewport_camera.getTarget(), viewport_camera.getUp());
+			camera.setPerspective(viewport_camera.getFovY(), viewport_camera.getAspect(),
+				viewport_camera.getNearPlane(), viewport_camera.getFarPlane());
+			scene.setHasCamera(true);
+			const std::shared_ptr<scene::Camera> placed_camera = std::make_shared<scene::Camera>(camera);
+			recordEdit("Add Camera", [previous_camera, placed_camera](scene::Scene& target)
+				{
+					*placed_camera = target.getCamera();
+					target.getCamera() = previous_camera;
+					target.setHasCamera(false);
+				},
+				[placed_camera](scene::Scene& target)
+				{
+					target.getCamera() = *placed_camera;
+					target.setHasCamera(true);
+				});
+			break;
+		}
+		default:
+			return;
+	}
+	selectSceneItem(kind);
+	reveal_selection_ = true;
+}
+
+
+bool EditorWorkspace::hasSceneObject(const scene::Scene& scene, ESceneSelection kind) const
+{
+	switch (kind)
+	{
+		case ESceneSelection::kDirectionalLight: return scene.hasDirectionalLight();
+		case ESceneSelection::kPointLight: return selected_light_index_ < scene.getPointLights().size();
+		case ESceneSelection::kEnvironment: return !scene.getEnvironmentPath().empty();
+		case ESceneSelection::kFog: return scene.hasFog();
+		case ESceneSelection::kCamera: return scene.hasCamera();
+		case ESceneSelection::kTerrain: return scene.getTerrain() != nullptr;
+		case ESceneSelection::kLevel: return true;
+		case ESceneSelection::kNone: return false;
+	}
+	return false;
+}
+
+
+bool EditorWorkspace::chooseSkyEnvironment(scene::Scene& scene)
+{
+	namespace fs = std::filesystem;
+	const fs::path selected = browseSceneAsset(L"HDR environment (*.hdr)\0*.hdr\0", L"Choose HDR environment");
+	if (selected.empty())
+	{
+		return false;
+	}
+
+	environment_error_.clear();
+	std::error_code error;
+	const fs::path source = fs::canonical(selected, error);
+	if (error || asset::loadHdrImage(utility::translateWStringToString(source.wstring())).pixels.empty())
+	{
+		environment_error_ = "Could not load the selected HDR environment.";
+		return false;
+	}
+
+	const fs::path data_root = fs::canonical(data_root_, error);
+	if (error)
+	{
+		environment_error_ = "Could not open the project data folder.";
+		return false;
+	}
+
+	fs::path destination = source;
+	const fs::path relative = source.lexically_relative(data_root);
+	if (relative.empty() || *relative.begin() == L"..")
+	{
+		const fs::path environment_directory = fs::weakly_canonical(data_root / L"environments", error);
+		const fs::path relative_directory = environment_directory.lexically_relative(data_root);
+		if (error || relative_directory.empty() || *relative_directory.begin() == L"..")
+		{
+			environment_error_ = "The environments folder must be inside the project data folder.";
+			return false;
+		}
+		fs::create_directories(environment_directory, error);
+		if (error)
+		{
+			environment_error_ = "Could not create the project environments folder.";
+			return false;
+		}
+
+		destination = environment_directory / source.filename();
+		for (uint32_t index = 2; fs::exists(destination, error) && !error; ++index)
+		{
+			destination = environment_directory / (source.stem().wstring() + L"_" + std::to_wstring(index) + source.extension().wstring());
+		}
+		if (error || !fs::copy_file(source, destination, fs::copy_options::none, error))
+		{
+			environment_error_ = "Could not copy the HDR environment into the project.";
+			return false;
+		}
+	}
+
+	const std::string relative_path = utility::translateWStringToString(destination.lexically_relative(data_root).generic_wstring());
+	const std::string path = utility::translateWStringToString(data_root_.wstring()) + "/" + relative_path;
+	const std::string previous_path = scene.getEnvironmentPath();
+	if (path != previous_path)
+	{
+		scene.setEnvironmentPath(path);
+		gesture_open_ = false;
+		recordEdit("Set Sky Environment",
+			[previous_path](scene::Scene& target) { target.setEnvironmentPath(previous_path); },
+			[path](scene::Scene& target) { target.setEnvironmentPath(path); });
+	}
+	return true;
+}
+
+
+void EditorWorkspace::drawObjectSidebar(scene::Scene& scene, bool playing)
+{
+	const float outliner_height = std::max(1.0f, ImGui::GetContentRegionAvail().y * 0.45f);
+	ImGui::BeginChild("Outliner", ImVec2(0.0f, outliner_height), ImGuiChildFlags_Borders);
+	ImGui::BeginDisabled(playing);
+	const std::shared_ptr<scene::StaticMeshActor> selected_actor = drawOutliner(scene);
+	ImGui::EndDisabled();
+	ImGui::EndChild();
+
+	ImGui::BeginChild("Details", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+	ImGui::SeparatorText("Details");
+	ImGui::BeginDisabled(playing);
+	if (selected_actor)
+	{
+		drawDetails(*selected_actor);
+	}
+	else if (scene_selection_ != ESceneSelection::kNone)
+	{
+		drawSceneDetails(scene);
+	}
+	else
+	{
+		ImGui::TextDisabled("Select an object in Outliner.");
+	}
+	ImGui::EndDisabled();
+	ImGui::EndChild();
+}
+
+
+void EditorWorkspace::drawPlacementSidebar(scene::Scene& scene)
+{
+	ImGui::SeparatorText("Place Objects");
+	if (ImGui::Button("Choose Model..."))
+	{
+		const std::wstring directory = data_root_.wstring();
+		const std::filesystem::path path = browseSceneAsset(kModelPickerFilter, L"Choose a model to place", directory.c_str());
+		if (!path.empty())
+		{
+			loadPlacementModel(scene, path);
+		}
+	}
+	if (placement_model_)
+	{
+		ImGui::TextWrapped("%s", placement_model_->getName().c_str());
+	}
+	if (!placement_error_.empty())
+	{
+		ImGui::TextWrapped("%s", placement_error_.c_str());
+	}
+	if (!scene.getTerrain())
+	{
+		ImGui::TextWrapped("Create terrain to place objects in this level.");
+	}
+	else if (placement_model_ && debug_view_ == render::EDebugRenderView::kFinal)
+	{
+		ImGui::TextWrapped("Click terrain to place the model. Press Esc to finish.");
+	}
+	else if (placement_model_)
+	{
+		ImGui::TextWrapped("Switch the viewport to Final to place the model.");
+	}
+}
+
+
+bool EditorWorkspace::loadPlacementModel(scene::Scene& scene, const std::filesystem::path& path)
+{
+	const std::string filename = utility::translateWStringToString(path.stem().wstring());
+	std::shared_ptr<scene::StaticMeshActor> model = scene::SceneLoader::createModelActor(scene.getResourceManager(),
+		utility::translateWStringToString(path.wstring()), filename);
+	if (!model)
+	{
+		placement_error_ = "Could not load model: " + utility::translateWStringToString(path.filename().wstring());
+		return false;
+	}
+	placement_model_ = std::move(model);
+	placement_preview_visible_ = false;
+	placement_waiting_for_cursor_move_ = false;
+	placement_error_.clear();
+	return true;
+}
+
+
+void EditorWorkspace::updateObjectPlacement(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered)
+{
+	placement_preview_visible_ = false;
+	const scene::Terrain* terrain = scene.getTerrain();
+	if (!placement_model_ || !terrain || !viewport_hovered || camera_active_ || ImGui::IsMouseDown(ImGuiMouseButton_Right))
+	{
+		return;
+	}
+	const ImVec2 minimum(viewport_min_.x, viewport_min_.y);
+	const ImVec2 maximum(viewport_max_.x, viewport_max_.y);
+	const std::optional<math::Vector3> hit = hitViewportTerrain(*terrain, camera, minimum, maximum);
+	if (!hit || (placement_waiting_for_cursor_move_ && *hit == placement_model_->getTransform().position))
+	{
+		return;
+	}
+	placement_waiting_for_cursor_move_ = false;
+	placement_model_->getTransform().position = *hit;
+	if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+	{
+		placeModel(scene, *hit);
+		placement_waiting_for_cursor_move_ = true;
+		return;
+	}
+	placement_preview_visible_ = true;
+}
+
+
+void EditorWorkspace::placeModel(scene::Scene& scene, const math::Vector3& position)
+{
+	const std::shared_ptr<scene::StaticMeshActor> actor = std::static_pointer_cast<scene::StaticMeshActor>(placement_model_->clone());
+	ASSERT_MSG_RETURN_VOID(actor, "Could not clone the placement model");
+	const size_t index = scene.getStaticMeshActors().size();
+	actor->getTransform().position = position;
+	scene.addActor(actor);
+	gesture_open_ = false;
+	recordEdit("Place Model", [this, actor](scene::Scene& target)
+		{
+			target.removeActor(actor);
+			placement_waiting_for_cursor_move_ = false;
+			if (selection_.lock() == actor)
+			{
+				selection_.reset();
+				selected_node_index_ = asset::ModelNode::kNoParent;
+				reveal_selection_ = false;
+			}
+		},
+		[actor, index](scene::Scene& target) { target.insertStaticMeshActor(actor, index); });
+	selectActor(actor);
+	outliner_search_.fill('\0');
+	reveal_selection_ = true;
+	gizmo_operation_ = EGizmoOperation::kMove;
+}
+
+
+void EditorWorkspace::drawFoliageSidebar(scene::Scene& scene)
+{
+	ImGui::SeparatorText("Grass");
+	if (ImGui::Button("Choose Grass Model..."))
+	{
+		const std::wstring directory = data_root_.wstring();
+		const std::filesystem::path path = browseSceneAsset(L"Model files (*.glb;*.gltf;*.obj)\0*.glb;*.gltf;*.obj\0",
+			L"Choose a grass model", directory.c_str());
+		if (!path.empty())
+		{
+			loadFoliageModel(scene, path);
+		}
+	}
+	const std::shared_ptr<const scene::FoliageLayer>& layer = scene.getFoliage();
+	if (layer)
+	{
+		ImGui::TextWrapped("%s", layer->model_path.c_str());
+		ImGui::Text("%zu / %zu instances", layer->instances.size(), static_cast<size_t>(scene::kMaxFoliageInstances));
+	}
+	if (!foliage_error_.empty())
+	{
+		ImGui::TextWrapped("%s", foliage_error_.c_str());
+	}
+	if (!scene.getTerrain())
+	{
+		ImGui::TextWrapped("Create terrain to paint grass in this level.");
+		return;
+	}
+	if (!layer)
+	{
+		return;
+	}
+	if (!layer->model)
+	{
+		ImGui::TextWrapped("Choose an available grass model to continue painting.");
+		return;
+	}
+	ImGui::SeparatorText("Brush");
+	ImGui::Checkbox("Erase", &foliage_brush_.erase);
+	ImGui::SliderFloat("Radius", &foliage_brush_.radius, 0.25f, 8.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::BeginDisabled(foliage_brush_.erase);
+	ImGui::SliderFloat("Density", &foliage_brush_.density, 0.25f, 16.0f, "%.2f / sq m", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat("Scale Variation", &foliage_brush_.scale_variation, 0.0f, 0.75f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
+	if (debug_view_ != render::EDebugRenderView::kFinal)
+	{
+		ImGui::TextWrapped("Switch the viewport to Final to paint grass.");
+	}
+}
+
+
+bool EditorWorkspace::loadFoliageModel(scene::Scene& scene, const std::filesystem::path& path)
+{
+	namespace fs = std::filesystem;
+	std::error_code error;
+	const fs::path root = fs::canonical(data_root_, error);
+	const fs::path source = root.empty() ? fs::path{} : fs::canonical(path, error);
+	const fs::path relative = source.empty() ? fs::path{} : source.lexically_relative(root);
+	if (error || relative.empty() || relative == L"." || *relative.begin() == L"..")
+	{
+		foliage_error_ = "Choose a grass model inside the project data folder.";
+		return false;
+	}
+	const std::string asset_path = utility::translateWStringToString(relative.generic_wstring());
+	const std::shared_ptr<const scene::FoliageLayer>& current = scene.getFoliage();
+	if (current && current->model && current->model_path == asset_path)
+	{
+		foliage_error_.clear();
+		return true;
+	}
+	std::shared_ptr<scene::FoliageLayer> layer = scene::SceneLoader::createFoliageLayer(scene.getResourceManager(),
+		utility::translateWStringToString(root.generic_wstring()), asset_path);
+	if (!layer)
+	{
+		foliage_error_ = "Could not load the grass model. Use a mesh with opaque or masked materials.";
+		return false;
+	}
+	if (current)
+	{
+		layer->instances = current->instances;
+	}
+	foliage_error_.clear();
+	applyFoliageEdit("Set Grass Model", scene, std::move(layer));
+	return true;
+}
+
+
+void EditorWorkspace::updateFoliageTool(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered)
+{
+	const std::shared_ptr<const scene::Terrain>& terrain = scene.getTerrainSnapshot();
+	const std::shared_ptr<const scene::FoliageLayer>& layer = scene.getFoliage();
+	if (!terrain || !layer || !layer->model || camera_active_ || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+		(foliage_stroke_ && (foliage_stroke_->terrain != terrain || foliage_stroke_->layer != layer)))
+	{
+		foliage_stroke_.reset();
+		return;
+	}
+	const ImVec2 minimum(viewport_min_.x, viewport_min_.y);
+	const ImVec2 maximum(viewport_max_.x, viewport_max_.y);
+	const std::optional<math::Vector3> hit = viewport_hovered ? hitViewportTerrain(*terrain, camera, minimum, maximum) : std::nullopt;
+	if (hit && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+	{
+		foliage_stroke_.emplace(FoliageStroke{ terrain, layer, foliage_brush_, {} });
+	}
+	if (foliage_stroke_)
+	{
+		FoliageStroke& stroke = *foliage_stroke_;
+		if (hit)
+		{
+			const math::Vector2 point(hit->x, hit->z);
+			if (!stroke.connected)
+			{
+				stroke.segments.push_back({ point, point });
+				stroke.connected = true;
+			}
+			else
+			{
+				constexpr float kMinSegmentLength = scene::Terrain::kCellSize * 0.5f;
+				const math::Vector2 previous = stroke.segments.back().end;
+				if ((point - previous).lengthSq() >= kMinSegmentLength * kMinSegmentLength)
+				{
+					stroke.segments.push_back({ previous, point });
+				}
+			}
+		}
+		else
+		{
+			stroke.connected = false;
+		}
+		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+		{
+			std::shared_ptr<const scene::FoliageLayer> edited = applyFoliageBrush(*terrain, *layer, stroke.segments, stroke.settings);
+			if (edited)
+			{
+				applyFoliageEdit(stroke.settings.erase ? "Erase Grass" : "Paint Grass", scene, std::move(edited));
+			}
+			foliage_stroke_.reset();
+		}
+	}
+
+	if (hit)
+	{
+		const FoliageBrushSettings& brush = foliage_stroke_ ? foliage_stroke_->settings : foliage_brush_;
+		const math::Vector2 point(hit->x, hit->z);
+		const ImU32 color = brush.erase ? IM_COL32(255, 179, 94, 255) : IM_COL32(174, 243, 125, 255);
+		drawTerrainBrushOutline(*terrain, camera.getViewProjectionMatrix(), point, point, brush.radius, minimum, maximum, 1.5f * dpi_scale_, color);
+	}
+}
+
+
+void EditorWorkspace::applyFoliageEdit(const char* label, scene::Scene& scene, std::shared_ptr<const scene::FoliageLayer> layer)
+{
+	gesture_open_ = false;
+	recordEdit(label, [before = scene.getFoliage()](scene::Scene& target) { target.setFoliage(before); },
+		[layer](scene::Scene& target) { target.setFoliage(layer); });
+	scene.setFoliage(std::move(layer));
+}
+
+
+void EditorWorkspace::drawTerrainSidebar(scene::Scene& scene)
+{
+	if (!scene.getTerrain())
+	{
+		ImGui::Combo("Size", &terrain_create_size_, "64 x 64 m\0" "128 x 128 m\0");
+	}
+	const scene::Terrain::ESize create_size = terrain_create_size_ == 1 ? scene::Terrain::ESize::k128Meters : scene::Terrain::ESize::k64Meters;
+	ImGui::BeginDisabled(scene.getTerrain() != nullptr);
+	const bool create_requested = ImGui::Button("Create Terrain");
+	ImGui::EndDisabled();
+	if (create_requested)
+	{
+		applyTerrainEdit("Create Terrain", scene, std::make_shared<const scene::Terrain>(create_size));
+	}
 
 	ImGui::SameLine();
-	if (ImGui::Button(playing ? "Stop" : "Play"))
+	drawHeightmapImport(scene);
+	drawTerrainDimensions(scene.getTerrain() ? scene.getTerrain()->getChunksPerAxis() : scene::Terrain::chunksPerAxis(create_size));
+	if (scene.getTerrain())
 	{
-		ImGui::SetWindowFocus();
-		return playing ? EPlayRequest::kStop : EPlayRequest::kPlay;
+		ImGui::Separator();
+		constexpr const char* kToolNames[] = { "None", "Dig Trench", "Raise", "Lower", "Smooth", "Flatten", "Crater", "Paint Cover" };
+		int tool_index = static_cast<int>(terrain_tool_);
+		if (ImGui::Combo("Tool", &tool_index, kToolNames, static_cast<int>(std::size(kToolNames))))
+		{
+			terrain_tool_ = static_cast<ETerrainTool>(tool_index);
+			picking_flatten_height_ = false;
+		}
+		if (terrain_tool_ == ETerrainTool::kDigTrench)
+		{
+			ImGui::SliderFloat("Width", &trench_width_, scene::Terrain::kMinTrenchWidth, scene::Terrain::kMaxTrenchWidth,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat("Depth", &trench_depth_, scene::Terrain::kMinTrenchDepth, scene::Terrain::kMaxTrenchDepth,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::TextWrapped("Drag across the terrain. Esc cancels the preview.");
+		}
+		else if (terrain_tool_ == ETerrainTool::kCrater)
+		{
+			ImGui::SliderFloat("Radius", &crater_radius_, scene::Terrain::kMinSculptRadius, scene::Terrain::kMaxSculptRadius,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat("Depth", &crater_depth_, scene::Terrain::kMinSculptStrength, scene::Terrain::kMaxSculptStrength,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::TextWrapped("Click to create a crater.");
+		}
+		else if (terrain_tool_ == ETerrainTool::kPaintCover)
+		{
+			ImGui::Combo("Paint", &paint_target_, "Bare Soil\0Grass\0");
+			ImGui::SliderFloat("Radius", &paint_radius_, scene::Terrain::kMinSculptRadius, scene::Terrain::kMaxSculptRadius,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderInt("Strength", &paint_strength_, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::TextWrapped("Click or drag to paint. Esc cancels the stroke.");
+			if (scene.getTerrainCover().asset_path.empty())
+			{
+				ImGui::TextWrapped("Assign a terrain cover material in the level to see the painted mask.");
+			}
+		}
+		else if (terrain_tool_ != ETerrainTool::kNone)
+		{
+			ImGui::SliderFloat("Radius", &sculpt_radius_, scene::Terrain::kMinSculptRadius, scene::Terrain::kMaxSculptRadius,
+				"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			if (terrain_tool_ == ETerrainTool::kFlatten)
+			{
+				ImGui::SliderInt("Strength", &flatten_strength_, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+				float target_height = flatten_target_height_;
+				if (ImGui::InputFloat("Target Height", &target_height, 0.1f, 1.0f, "%.2f m") && std::isfinite(target_height))
+				{
+					flatten_target_height_ = target_height;
+				}
+				if (ImGui::Button(picking_flatten_height_ ? "Cancel Pick##FlattenHeight" : "Pick Height##FlattenHeight"))
+				{
+					picking_flatten_height_ = !picking_flatten_height_;
+					terrain_stroke_.reset();
+				}
+			}
+			else if (terrain_tool_ == ETerrainTool::kSmooth)
+			{
+				ImGui::SliderInt("Strength", &smooth_strength_, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+				ImGui::SetItemTooltip("Blend toward nearby heights at the brush center.");
+			}
+			else
+			{
+				ImGui::SliderFloat("Strength", &sculpt_strength_, scene::Terrain::kMinSculptStrength, scene::Terrain::kMaxSculptStrength,
+					"%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				ImGui::SetItemTooltip("Height change at the brush center per stroke.");
+			}
+			ImGui::TextWrapped("%s", picking_flatten_height_ ? "Click the terrain to pick its height. Esc cancels." :
+				"Click or drag to sculpt. Esc cancels the stroke.");
+		}
+		drawTerrainMaterial(scene);
 	}
-	if (playing)
+}
+
+
+void EditorWorkspace::drawHeightmapImport(scene::Scene& scene)
+{
+	const std::string popup = "Import Heightmap";
+	if (ImGui::Button("Import Heightmap..."))
 	{
-		ImGui::SetItemTooltip("Stop play session (Esc)");
+		std::filesystem::path directory = data_root_ / L"heightmaps";
+		std::error_code error;
+		if (!std::filesystem::is_directory(directory, error))
+		{
+			directory = data_root_;
+		}
+		const std::filesystem::path path = browseSceneAsset(L"16-bit heightmap (*.png)\0*.png\0", L"Choose a 16-bit heightmap", directory.c_str());
+		if (!path.empty())
+		{
+			heightmap_samples_ = readTerrainHeightmap(path);
+			heightmap_name_ = utility::translateWStringToString(path.filename().wstring());
+			heightmap_error_ = heightmap_samples_.empty() ? "Choose a readable 16-bit grayscale PNG at 257 x 257 or 513 x 513 pixels." : "";
+			ImGui::OpenPopup(popup.c_str());
+		}
 	}
-	return EPlayRequest::kNone;
+
+	if (!ImGui::BeginPopupModal(popup.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		return;
+	}
+
+	bool close = false;
+	ImGui::TextUnformatted(heightmap_name_.c_str());
+	if (!heightmap_samples_.empty())
+	{
+		const scene::Terrain::ESize size = heightmap_samples_.size() == scene::Terrain::kSampleCount ?
+			scene::Terrain::ESize::k64Meters : scene::Terrain::ESize::k128Meters;
+		const uint32_t side = scene::Terrain::samplesPerAxis(size);
+		drawTerrainDimensions(scene::Terrain::chunksPerAxis(size));
+		ImGui::InputFloat("Black height (m)", &heightmap_black_, 0.5f, 2.0f, "%.2f");
+		ImGui::InputFloat("White height (m)", &heightmap_white_, 0.5f, 2.0f, "%.2f");
+		const bool valid_range = std::isfinite(heightmap_black_) && std::isfinite(heightmap_white_) && heightmap_black_ < heightmap_white_;
+		ImGui::TextDisabled("Top-down preview. X goes right, Z goes down.");
+		constexpr uint32_t kTiles = 48;
+		const float scale = 3.0f * dpi_scale_;
+		const ImVec2 origin = ImGui::GetCursorScreenPos();
+		ImGui::Dummy(ImVec2(kTiles * scale, kTiles * scale));
+		ImDrawList& draw = *ImGui::GetWindowDrawList();
+		const double elevation_scale = valid_range ? static_cast<double>(heightmap_white_) - heightmap_black_ : 0.0;
+		const auto read = [this, side](uint32_t x, uint32_t z)
+		{
+			return static_cast<double>(heightmap_samples_[z * side + x]) / 65535.0;
+		};
+		for (uint32_t z = 0; z < kTiles; ++z)
+		{
+			const uint32_t row = 1 + z * (side - 2) / kTiles;
+			for (uint32_t x = 0; x < kTiles; ++x)
+			{
+				const uint32_t column = 1 + x * (side - 2) / kTiles;
+				const double dx = (read(column + 1, row) - read(column - 1, row)) * elevation_scale / (2 * scene::Terrain::kCellSize);
+				const double dz = (read(column, row + 1) - read(column, row - 1)) * elevation_scale / (2 * scene::Terrain::kCellSize);
+				const double light = (0.8 + 0.35 * dx + 0.48 * dz) / std::hypot(1.0, dx, dz);
+				const int tone = static_cast<int>(255 * std::clamp(0.13 + 0.38 * read(column, row) + 0.45 * light, 0.0, 1.0));
+				draw.AddRectFilled({ origin.x + x * scale, origin.y + z * scale },
+					{ origin.x + (x + 1) * scale, origin.y + (z + 1) * scale }, IM_COL32(tone, tone, tone, 255));
+			}
+		}
+		if (!valid_range)
+		{
+			ImGui::TextWrapped("Enter a finite black height below the white height.");
+		}
+		ImGui::BeginDisabled(!valid_range);
+		const bool import = ImGui::Button("Import");
+		ImGui::EndDisabled();
+		if (import)
+		{
+			std::vector<float> heights;
+			heights.reserve(heightmap_samples_.size());
+			for (uint16_t value : heightmap_samples_)
+			{
+				heights.push_back(std::lerp(heightmap_black_, heightmap_white_, value / 65535.0f));
+			}
+			const std::shared_ptr<const scene::Terrain>& before = scene.getTerrainSnapshot();
+			const std::shared_ptr<const scene::Terrain> flat = before ? nullptr : std::make_shared<const scene::Terrain>(size);
+			if (std::shared_ptr<const scene::Terrain> edited = (before ? before : flat)->replaceHeights(heights))
+			{
+				applyTerrainEdit("Import Heightmap", scene, std::move(edited));
+			}
+			else if (flat)
+			{
+				applyTerrainEdit("Import Heightmap", scene, flat);
+			}
+			close = true;
+		}
+		ImGui::SameLine();
+	}
+	else
+	{
+		ImGui::TextWrapped("%s", heightmap_error_.c_str());
+	}
+
+	if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || close)
+	{
+		heightmap_samples_.clear();
+		heightmap_error_.clear();
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
+}
+
+
+void EditorWorkspace::applyTerrainEdit(const char* label, scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain)
+{
+	recordEdit(label, [before = scene.getTerrainSnapshot()](scene::Scene& target) { target.setTerrain(before); },
+		[terrain](scene::Scene& target) { target.setTerrain(terrain); });
+	scene.setTerrain(std::move(terrain));
+}
+
+
+void EditorWorkspace::drawTerrainMaterial(scene::Scene& scene)
+{
+	if (!ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		return;
+	}
+
+	if (ImGui::Button("Choose Material..."))
+	{
+		namespace fs = std::filesystem;
+		const fs::path selected = browseSceneAsset(L"glTF material (*.gltf;*.glb)\0*.gltf;*.glb\0", L"Choose terrain material");
+		if (!selected.empty())
+		{
+			std::error_code error;
+			const fs::path root = fs::canonical(data_root_, error);
+			const fs::path source = root.empty() ? fs::path{} : fs::canonical(selected, error);
+			const fs::path relative = source.empty() ? fs::path{} : source.lexically_relative(root);
+			if (error || relative.empty() || relative == L"." || *relative.begin() == L"..")
+			{
+				terrain_material_error_ = "Choose a material inside the project data folder.";
+			}
+			else
+			{
+				scene::TerrainMaterial material = scene.getTerrainMaterial();
+				material.asset_path = utility::translateWStringToString(source.generic_wstring());
+				applyTerrainMaterial(scene, material);
+			}
+		}
+	}
+
+	if (!scene.getTerrainMaterial().asset_path.empty())
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Clear Material"))
+		{
+			applyTerrainMaterial(scene, {});
+		}
+	}
+
+	const scene::TerrainMaterial& current = scene.getTerrainMaterial();
+	if (current.asset_path.empty())
+	{
+		ImGui::TextDisabled("Default ground");
+	}
+	else
+	{
+		const std::filesystem::path asset_path(utility::translateStringToWString(current.asset_path));
+		const std::string asset_name = utility::translateWStringToString(asset_path.filename().wstring());
+		ImGui::TextWrapped("%s", asset_name.c_str());
+		ImGui::SetItemTooltip("%s", current.asset_path.c_str());
+
+		std::array<char, 32> tile_text{};
+		std::format_to_n(tile_text.data(), tile_text.size() - 1, "{:.2f}", current.tile_size_meters);
+		if (ImGui::InputText("Tile Size (m)", tile_text.data(), tile_text.size(),
+			ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll))
+		{
+			const std::string_view input(tile_text.data());
+			float tile_size = 0.0f;
+			const std::from_chars_result parsed = std::from_chars(input.data(), input.data() + input.size(), tile_size);
+			if (parsed.ec == std::errc{} && parsed.ptr == input.data() + input.size() &&
+				tile_size >= scene::TerrainMaterial::kMinTileSize && tile_size <= scene::TerrainMaterial::kMaxTileSize)
+			{
+				scene::TerrainMaterial material = current;
+				material.tile_size_meters = tile_size;
+				applyTerrainMaterial(scene, material);
+			}
+			else
+			{
+				terrain_material_error_ = std::format("Enter a tile size between {} and {} m.",
+					scene::TerrainMaterial::kMinTileSize, scene::TerrainMaterial::kMaxTileSize);
+			}
+		}
+	}
+
+	if (!terrain_material_error_.empty())
+	{
+		ImGui::TextWrapped("%s", terrain_material_error_.c_str());
+	}
+}
+
+
+void EditorWorkspace::applyTerrainMaterial(scene::Scene& scene, const scene::TerrainMaterial& material)
+{
+	const scene::TerrainMaterial before = scene.getTerrainMaterial();
+	terrain_material_error_.clear();
+	if (material == before)
+	{
+		return;
+	}
+	if (!scene.setTerrainMaterial(material))
+	{
+		terrain_material_error_ = "Could not load an opaque PBR material from the selected glTF.";
+		return;
+	}
+
+	recordEdit("Set Terrain Material", [before](scene::Scene& target) { target.setTerrainMaterial(before, true); },
+		[material](scene::Scene& target) { target.setTerrainMaterial(material, true); });
+}
+
+
+void EditorWorkspace::updateTerrainTool(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered)
+{
+	const std::shared_ptr<const scene::Terrain>& terrain = scene.getTerrainSnapshot();
+	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+	{
+		terrain_stroke_.reset();
+		picking_flatten_height_ = false;
+		return;
+	}
+	if (camera_active_ || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+		(terrain_stroke_ && (terrain_stroke_->terrain != terrain || terrain_stroke_->tool != terrain_tool_)))
+	{
+		terrain_stroke_.reset();
+		return;
+	}
+
+	const bool trench = terrain_tool_ == ETerrainTool::kDigTrench;
+	const bool paint = terrain_tool_ == ETerrainTool::kPaintCover;
+	const bool mouse_down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+	const bool mouse_released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+	const ImVec2 minimum(viewport_min_.x, viewport_min_.y);
+	const ImVec2 maximum(viewport_max_.x, viewport_max_.y);
+	const std::optional<math::Vector3> hit = viewport_hovered ? hitViewportTerrain(*terrain, camera, minimum, maximum) : std::nullopt;
+	if (!hit && !(paint && terrain_stroke_ && mouse_released))
+	{
+		if (!(trench || paint) || !mouse_down)
+		{
+			terrain_stroke_.reset();
+		}
+		return;
+	}
+
+	const bool brush_clicked = ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
+	if (picking_flatten_height_)
+	{
+		drawTerrainHeightGuide(view_projection, *hit, hit->y, 0.0f, minimum, maximum, dpi_scale_);
+		if (brush_clicked)
+		{
+			flatten_target_height_ = hit->y;
+			picking_flatten_height_ = false;
+		}
+		return;
+	}
+
+	const math::Vector2 point = hit ? math::Vector2(hit->x, hit->z) : terrain_stroke_->points.back();
+	if (terrain_tool_ == ETerrainTool::kCrater)
+	{
+		drawTerrainBrushOutline(*terrain, view_projection, point, point, crater_radius_, minimum, maximum, 1.5f * dpi_scale_);
+		if (brush_clicked)
+		{
+			if (std::shared_ptr<const scene::Terrain> edited = terrain->crater(point, crater_radius_, crater_depth_))
+			{
+				applyTerrainEdit("Create Crater", scene, std::move(edited));
+			}
+		}
+		return;
+	}
+
+	const float active_radius = paint ? paint_radius_ : (trench ? trench_width_ * 0.5f : sculpt_radius_);
+	constexpr uint8_t kBareSoil = 255;
+	const uint8_t target_exposure = paint_target_ == 0 ? kBareSoil : 0;
+	if (brush_clicked && hit)
+	{
+		float strength = trench ? trench_depth_ : sculpt_strength_;
+		if (terrain_tool_ == ETerrainTool::kSmooth)
+		{
+			strength = static_cast<float>(smooth_strength_) * 0.01f;
+		}
+		else if (terrain_tool_ == ETerrainTool::kFlatten)
+		{
+			strength = static_cast<float>(flatten_strength_) * 0.01f;
+		}
+		else if (paint)
+		{
+			strength = static_cast<float>(paint_strength_) * 0.01f;
+		}
+		terrain_stroke_ = TerrainStroke{ terrain, terrain_tool_, { point }, active_radius, strength, flatten_target_height_, target_exposure };
+	}
+	if (terrain_stroke_ && mouse_released)
+	{
+		TerrainStroke stroke = std::move(*terrain_stroke_);
+		terrain_stroke_.reset();
+		std::shared_ptr<const scene::Terrain> edited;
+		const char* label;
+		if (trench)
+		{
+			label = "Dig Trench";
+			edited = stroke.terrain->digTrench(stroke.points.front(), point, 2.0f * stroke.radius, stroke.strength);
+		}
+		else
+		{
+			if (stroke.points.back() != point)
+			{
+				stroke.points.push_back(point);
+			}
+			if (stroke.tool == ETerrainTool::kSmooth)
+			{
+				label = "Smooth Terrain";
+				edited = stroke.terrain->smooth(stroke.points, stroke.radius, stroke.strength);
+			}
+			else if (stroke.tool == ETerrainTool::kFlatten)
+			{
+				label = "Flatten Terrain";
+				edited = stroke.terrain->flatten(stroke.points, stroke.radius, stroke.strength, stroke.target_height);
+			}
+			else if (paint)
+			{
+				label = "Paint Terrain Cover";
+				edited = stroke.terrain->paintCover(stroke.points, stroke.radius, stroke.strength, stroke.target_exposure);
+			}
+			else
+			{
+				const bool raise = stroke.tool == ETerrainTool::kRaise;
+				label = raise ? "Raise Terrain" : "Lower Terrain";
+				edited = stroke.terrain->sculpt(stroke.points, stroke.radius, raise ? stroke.strength : -stroke.strength);
+			}
+		}
+		if (edited)
+		{
+			applyTerrainEdit(label, scene, std::move(edited));
+		}
+		return;
+	}
+	if (!mouse_down)
+	{
+		terrain_stroke_.reset();
+	}
+	constexpr float kStrokePointSpacing = scene::Terrain::kCellSize * 0.5f;
+	if (terrain_stroke_ && !trench && (point - terrain_stroke_->points.back()).lengthSq() >= kStrokePointSpacing * kStrokePointSpacing)
+	{
+		terrain_stroke_->points.push_back(point);
+	}
+	const math::Vector2 start = terrain_stroke_ && trench ? terrain_stroke_->points.front() : point;
+	const float radius = terrain_stroke_ ? terrain_stroke_->radius : active_radius;
+	if (paint)
+	{
+		const uint8_t exposure = terrain_stroke_ ? terrain_stroke_->target_exposure : target_exposure;
+		const ImU32 color = exposure == kBareSoil ? IM_COL32(255, 181, 112, 255) : IM_COL32(151, 239, 116, 255);
+		drawTerrainBrushOutline(*terrain, view_projection, start, point, radius, minimum, maximum, 1.5f * dpi_scale_, color);
+	}
+	else
+	{
+		drawTerrainBrushOutline(*terrain, view_projection, start, point, radius, minimum, maximum, 1.5f * dpi_scale_);
+	}
+	if (terrain_tool_ == ETerrainTool::kFlatten)
+	{
+		const float target_height = terrain_stroke_ ? terrain_stroke_->target_height : flatten_target_height_;
+		drawTerrainHeightGuide(view_projection, *hit, target_height, radius * scene::Terrain::kFlattenCoreFraction, minimum, maximum, dpi_scale_);
+	}
 }
 
 
@@ -1376,7 +2738,8 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 	math::Matrix4x4 matrix = gizmo_transform.toMatrix4x4();
 	static_assert(math::conventions::kMatrixLayout == math::conventions::MatrixLayout::ColumnMajor);
 	const ImGuizmo::MODE mode = operation == ImGuizmo::SCALE ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
-	const bool changed = ImGuizmo::Manipulate(camera.getViewMatrix().flat, camera.getProjectionMatrix().flat, operation, mode, matrix.flat);
+	const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
+	const bool changed = manipulateGizmo(camera, operation, mode, matrix, grid_step);
 	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 	ImGuizmo::PopID();
 	draw_list.PopClipRect();
@@ -1496,8 +2859,9 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 	ImGuizmo::SetRect(image_min.x, image_min.y, image_max.x - image_min.x, image_max.y - image_min.y);
 	ImGuizmo::PushID(&actor);
 	ImGuizmo::PushID(static_cast<int>(selected_node_index_));
-	const bool changed = ImGuizmo::Manipulate(camera.getViewMatrix().flat, camera.getProjectionMatrix().flat,
-		operation, operation == ImGuizmo::TRANSLATE ? ImGuizmo::WORLD : ImGuizmo::LOCAL, gizmo.flat);
+	const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
+	const ImGuizmo::MODE mode = operation == ImGuizmo::TRANSLATE ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+	const bool changed = manipulateGizmo(camera, operation, mode, gizmo, grid_step);
 	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 	ImGuizmo::PopID();
 	ImGuizmo::PopID();
@@ -1620,17 +2984,21 @@ bool EditorWorkspace::drawPointLightGizmo(scene::PointLight& light, const scene:
 	matrix.at(0, 3) = light.position.x;
 	matrix.at(1, 3) = light.position.y;
 	matrix.at(2, 3) = light.position.z;
-	const bool changed = ImGuizmo::Manipulate(camera.getViewMatrix().flat, camera.getProjectionMatrix().flat,
-		ImGuizmo::TRANSLATE, ImGuizmo::WORLD, matrix.flat);
+	const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
+	const bool changed = manipulateGizmo(camera, ImGuizmo::TRANSLATE, ImGuizmo::WORLD, matrix, grid_step);
 	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 	ImGuizmo::PopID();
 	draw_list.PopClipRect();
 
-	const float position[] = { matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3) };
-	if (changed && isFinite(position))
+	const math::Vector3 before = light.position;
+	const math::Vector3 after(matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3));
+	if (changed && before != after && isFinite({ after.x, after.y, after.z }))
 	{
-		light.position = { position[0], position[1], position[2] };
-		scene_modified_ = true;
+		light.position = after;
+		const size_t index = selected_light_index_;
+		recordEdit("Move Point Light",
+			[index, before](scene::Scene& target) { target.getPointLights()[index].position = before; },
+			[index, after](scene::Scene& target) { target.getPointLights()[index].position = after; }, canMergeTransform(true));
 	}
 	return active;
 }
@@ -1731,6 +3099,75 @@ bool EditorWorkspace::drawDirectionalLightGuide(scene::DirectionalLight& light, 
 }
 
 
+bool EditorWorkspace::drawCameraGuide(const scene::Camera& scene_camera, const scene::Camera& viewport_camera, bool interactive)
+{
+	const ImVec2 minimum(viewport_min_.x, viewport_min_.y);
+	const ImVec2 maximum(viewport_max_.x, viewport_max_.y);
+	const math::Matrix4x4& view_projection = viewport_camera.getViewProjectionMatrix();
+	const math::Vector3& position = scene_camera.getPosition();
+	ImVec2 center;
+	if (!projectViewportPosition(view_projection, position, minimum, maximum, center))
+	{
+		return false;
+	}
+
+	const float size = 8.0f * dpi_scale_;
+	const ImVec2 mouse = ImGui::GetMousePos();
+	const bool hovered = interactive && std::abs(mouse.x - center.x) <= 1.8f * size && std::abs(mouse.y - center.y) <= size;
+	const bool clicked = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+	if (clicked)
+	{
+		selectSceneItem(ESceneSelection::kCamera);
+		outliner_search_.fill('\0');
+		reveal_selection_ = true;
+	}
+	const bool selected = scene_selection_ == ESceneSelection::kCamera;
+	const ImU32 color = selected || hovered ? IM_COL32(166, 228, 255, 255) : IM_COL32(111, 186, 221, 225);
+	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
+	draw_list.PushClipRect(minimum, maximum, true);
+	if (selected)
+	{
+		const math::Matrix4x4& view = scene_camera.getViewMatrix();
+		const math::Vector3 right(view.m00, view.m01, view.m02);
+		const math::Vector3 up(view.m10, view.m11, view.m12);
+		const math::Vector3 forward(view.m20, view.m21, view.m22);
+		const float distance = std::clamp((position - viewport_camera.getPosition()).length() * 0.2f, 0.2f, 10.0f);
+		const math::Vector3 film_center = position + forward * distance;
+		const float half_height = std::tan(scene_camera.getFovY() * 0.5f) * distance;
+		const math::Vector3 horizontal = right * (half_height * scene_camera.getAspect());
+		const math::Vector3 vertical = up * half_height;
+		const math::Vector3 corners[] = { film_center - horizontal + vertical, film_center + horizontal + vertical,
+			film_center + horizontal - vertical, film_center - horizontal - vertical };
+		const auto draw_segment = [&](const math::Vector3& start, const math::Vector3& end)
+		{
+			ImVec2 screen_start;
+			ImVec2 screen_end;
+			if (projectViewportSegment(view_projection, start, end, minimum, maximum, screen_start, screen_end))
+			{
+				draw_list.AddLine(screen_start, screen_end, IM_COL32(166, 228, 255, 160), dpi_scale_);
+			}
+		};
+		for (size_t index = 0; index < std::size(corners); ++index)
+		{
+			draw_segment(position, corners[index]);
+			draw_segment(corners[index], corners[(index + 1) % std::size(corners)]);
+		}
+	}
+	const ImVec2 body_min(center.x - size, center.y - 0.65f * size);
+	const ImVec2 body_max(center.x + size, center.y + 0.65f * size);
+	draw_list.AddRectFilled(body_min, body_max, IM_COL32(27, 45, 54, 245), 2.0f * dpi_scale_);
+	draw_list.AddRect(body_min, body_max, color, 2.0f * dpi_scale_, 0, 1.5f * dpi_scale_);
+	draw_list.AddTriangleFilled(ImVec2(body_max.x, center.y), ImVec2(center.x + 1.7f * size, body_min.y),
+		ImVec2(center.x + 1.7f * size, body_max.y), color);
+	draw_list.PopClipRect();
+	if (hovered)
+	{
+		ImGui::SetTooltip("Camera");
+	}
+	return clicked;
+}
+
+
 std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Scene& scene)
 {
 	ImGui::SeparatorText("Outliner");
@@ -1746,14 +3183,30 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		selected_node_index_ = asset::ModelNode::kNoParent;
 	}
 
+	if (ImGui::Button("Add Object"))
+	{
+		ImGui::OpenPopup("AddSceneObject");
+	}
+	if (ImGui::BeginPopup("AddSceneObject"))
+	{
+		drawAddSceneObjectMenu(scene);
+		ImGui::EndPopup();
+	}
+	if (!environment_error_.empty())
+	{
+		ImGui::TextWrapped("%s", environment_error_.c_str());
+	}
+
 	if (ImGui::Button("Add Model...") || add_model_requested_ || add_model_with_camera_and_light_requested_)
 	{
-		const std::filesystem::path path = browseModelFile();
+		const std::filesystem::path path = browseSceneAsset(kModelPickerFilter, L"Add model to scene");
 		if (!path.empty())
 		{
 			const std::string filename = utility::translateWStringToString(path.filename().wstring());
 			const scene::Camera previous_camera = scene.getCamera();
 			const scene::DirectionalLight previous_light = scene.getDirectionalLight();
+			const bool had_camera = scene.hasCamera();
+			const bool had_light = scene.hasDirectionalLight();
 			const scene::EModelImportMode mode = add_model_with_camera_and_light_requested_
 				? scene::EModelImportMode::kIncludeCameraAndLight : scene::EModelImportMode::kModelOnly;
 			scene::ModelImportResult imported = scene::SceneLoader::addModel(scene,
@@ -1770,16 +3223,18 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 				const bool has_camera = imported.imported_camera;
 				const bool has_light = imported.imported_directional_light;
 				recordEdit("Add Model",
-					[selected_actor, previous_camera, previous_light, has_camera, has_light](scene::Scene& target)
+					[selected_actor, previous_camera, previous_light, has_camera, has_light, had_camera, had_light](scene::Scene& target)
 					{
 						target.removeActor(selected_actor);
 						if (has_camera)
 						{
 							target.getCamera() = previous_camera;
+							target.setHasCamera(had_camera);
 						}
 						if (has_light)
 						{
 							target.getDirectionalLight() = previous_light;
+							target.setHasDirectionalLight(had_light);
 						}
 					},
 					[selected_actor, index, imported_camera, imported_light, has_camera, has_light](scene::Scene& target)
@@ -1788,10 +3243,12 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 						if (has_camera)
 						{
 							target.getCamera() = imported_camera;
+							target.setHasCamera(true);
 						}
 						if (has_light)
 						{
 							target.getDirectionalLight() = imported_light;
+							target.setHasDirectionalLight(true);
 						}
 					});
 			}
@@ -1866,9 +3323,13 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 	}
 
 	drawLightingFolder(scene);
-	if (matchesOutlinerSearch("Camera", outliner_search_.data()))
+	if (scene.hasCamera() && matchesOutlinerSearch("Camera", outliner_search_.data()))
 	{
 		drawSceneItem("Camera", ESceneSelection::kCamera);
+	}
+	if (scene.getTerrain() && matchesOutlinerSearch("Terrain", outliner_search_.data()))
+	{
+		drawSceneItem("Terrain", ESceneSelection::kTerrain);
 	}
 	if (searching || reveal_selection_)
 	{
@@ -1949,6 +3410,10 @@ void EditorWorkspace::focusSelection(const scene::Scene& scene, scene::Camera& c
 		const float radius = std::max(light.radius, 0.1f);
 		bounds = math::AABB::fromCenterExtent(light.position, { radius, radius, radius });
 	}
+	else if (scene_selection_ == ESceneSelection::kCamera && scene.hasCamera())
+	{
+		bounds = math::AABB::fromCenterExtent(scene.getCamera().getPosition(), { 0.75f, 0.75f, 0.75f });
+	}
 
 	if (bounds.isValid())
 	{
@@ -1971,8 +3436,9 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 {
 	const std::string_view query(outliner_search_.data());
 	const bool show_all = matchesOutlinerSearch("Lighting", query);
-	const bool show_directional = show_all || matchesOutlinerSearch("Directional Light", query);
-	const bool show_sky = show_all || matchesOutlinerSearch("Sky Environment", query);
+	const bool show_directional = scene.hasDirectionalLight() && (show_all || matchesOutlinerSearch("Directional Light", query));
+	const bool show_sky = !scene.getEnvironmentPath().empty() && (show_all || matchesOutlinerSearch("Sky Environment", query));
+	const bool show_fog = scene.hasFog() && (show_all || matchesOutlinerSearch("Fog", query));
 	std::vector<scene::PointLight>& lights = scene.getPointLights();
 	std::vector<size_t> visible_lights;
 	for (size_t index = 0; index < lights.size(); ++index)
@@ -1983,7 +3449,7 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 			visible_lights.push_back(index);
 		}
 	}
-	if (!show_all && !show_directional && !show_sky && visible_lights.empty())
+	if (!show_all && !show_directional && !show_sky && !show_fog && visible_lights.empty())
 	{
 		return;
 	}
@@ -2004,6 +3470,10 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 	{
 		drawSceneItem("Sky Environment", ESceneSelection::kEnvironment);
 	}
+	if (show_fog)
+	{
+		drawSceneItem("Fog", ESceneSelection::kFog);
+	}
 	for (const size_t index : visible_lights)
 	{
 		const std::string label = "Point Light " + std::to_string(index + 1);
@@ -2014,13 +3484,19 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 	{
 		const scene::Camera& camera = scene.getCamera();
 		const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
-		lights.emplace_back().position = camera.getPosition() + forward * 2.0f;
-		gizmo_operation_ = EGizmoOperation::kMove;
-		selection_.reset();
-		selected_node_index_ = asset::ModelNode::kNoParent;
-		scene_selection_ = ESceneSelection::kPointLight;
-		selected_light_index_ = lights.size() - 1;
-		scene_modified_ = true;
+		const size_t index = lights.size();
+		const std::shared_ptr<scene::PointLight> placed = std::make_shared<scene::PointLight>();
+		placed->position = camera.getPosition() + forward * 2.0f;
+		lights.push_back(*placed);
+		gesture_open_ = false;
+		recordEdit("Add Point Light", [placed](scene::Scene& target)
+			{
+				std::vector<scene::PointLight>& lights = target.getPointLights();
+				*placed = lights.back();
+				lights.pop_back();
+			},
+			[placed](scene::Scene& target) { target.getPointLights().push_back(*placed); });
+		selectSceneItem(ESceneSelection::kPointLight, index);
 	}
 	ImGui::EndDisabled();
 	ImGui::TreePop();
@@ -2032,20 +3508,31 @@ void EditorWorkspace::drawSceneItem(const char* label, ESceneSelection kind, siz
 	constexpr ImGuiTreeNodeFlags kLeafFlags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
 	const bool selected = scene_selection_ == kind && (kind != ESceneSelection::kPointLight || selected_light_index_ == index);
 	ImGui::TreeNodeEx(label, selected ? kLeafFlags | ImGuiTreeNodeFlags_Selected : kLeafFlags);
+	if (selected && reveal_selection_)
+	{
+		ImGui::SetScrollHereY();
+		reveal_selection_ = false;
+	}
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
 	{
-		selection_.reset();
-		selected_node_index_ = asset::ModelNode::kNoParent;
-		scene_selection_ = kind;
-		selected_light_index_ = index;
-		if (kind == ESceneSelection::kDirectionalLight)
-		{
-			gizmo_operation_ = EGizmoOperation::kRotate;
-		}
-		else if (kind == ESceneSelection::kPointLight)
-		{
-			gizmo_operation_ = EGizmoOperation::kMove;
-		}
+		selectSceneItem(kind, index);
+	}
+}
+
+
+void EditorWorkspace::selectSceneItem(ESceneSelection kind, size_t index)
+{
+	selection_.reset();
+	selected_node_index_ = asset::ModelNode::kNoParent;
+	scene_selection_ = kind;
+	selected_light_index_ = index;
+	if (kind == ESceneSelection::kDirectionalLight)
+	{
+		gizmo_operation_ = EGizmoOperation::kRotate;
+	}
+	else if (kind == ESceneSelection::kPointLight)
+	{
+		gizmo_operation_ = EGizmoOperation::kMove;
 	}
 }
 
@@ -2502,9 +3989,21 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		}
 		if (ImGui::Button("Remove Point Light"))
 		{
-			lights.erase(lights.begin() + static_cast<std::ptrdiff_t>(selected_light_index_));
+			const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(selected_light_index_);
+			const scene::PointLight removed = light;
+			lights.erase(lights.begin() + offset);
 			scene_selection_ = ESceneSelection::kNone;
-			scene_modified_ = true;
+			gesture_open_ = false;
+			recordEdit("Remove Point Light", [offset, removed](scene::Scene& target)
+				{
+					std::vector<scene::PointLight>& lights = target.getPointLights();
+					lights.insert(lights.begin() + offset, removed);
+				},
+				[offset](scene::Scene& target)
+				{
+					std::vector<scene::PointLight>& lights = target.getPointLights();
+					lights.erase(lights.begin() + offset);
+				});
 		}
 		break;
 	}
@@ -2512,7 +4011,11 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 	{
 		ImGui::TextUnformatted("Sky Environment");
 		const std::string& path = scene.getEnvironmentPath();
-		ImGui::TextWrapped("%s", path.empty() ? "No environment texture" : path.c_str());
+		ImGui::TextWrapped("%s", path.c_str());
+		if (ImGui::Button("Choose HDR..."))
+		{
+			chooseSkyEnvironment(scene);
+		}
 		bool follow_light = scene.usesDirectionalSkySun();
 		if (ImGui::Checkbox("Follow directional light", &follow_light))
 		{
@@ -2521,19 +4024,146 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		}
 		break;
 	}
-	case ESceneSelection::kCamera:
+	case ESceneSelection::kFog:
 	{
-		const scene::Camera& camera = scene.getCamera();
-		const math::Vector3& position = camera.getPosition();
-		ImGui::TextUnformatted("Camera");
-		ImGui::Text("Position: %.2f, %.2f, %.2f", position.x, position.y, position.z);
-		ImGui::Text("Vertical FOV: %.1f deg", math::degrees(camera.getFovY()));
+		scene::FogSettings& fog = scene.getFog();
+		ImGui::TextUnformatted("Exponential Height Fog");
+		scene_modified_ |= ImGui::Checkbox("Enabled", &fog.enabled);
+		scene_modified_ |= ImGui::DragFloat("Density", &fog.density, 0.005f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+		scene_modified_ |= ImGui::DragFloat("Base Height", &fog.base_height, 0.1f);
+		scene_modified_ |= ImGui::DragFloat("Height Falloff", &fog.height_falloff, 0.005f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+		float color[] = { fog.color.x, fog.color.y, fog.color.z };
+		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
+		{
+			fog.color = { color[0], color[1], color[2] };
+			scene_modified_ = true;
+		}
+		ImGui::TextDisabled("Fog rendering is pending.");
 		break;
 	}
+	case ESceneSelection::kCamera:
+		drawCameraDetails(scene.getCamera());
+		break;
+	case ESceneSelection::kTerrain:
+		ImGui::TextUnformatted("Terrain");
+		if (const scene::Terrain* terrain = scene.getTerrain())
+		{
+			drawTerrainDimensions(terrain->getChunksPerAxis());
+		}
+		break;
 	case ESceneSelection::kNone:
 		break;
 	}
 	ImGui::PopID();
+}
+
+
+void EditorWorkspace::drawCameraDetails(scene::Camera& camera)
+{
+	const scene::Camera before = camera;
+	const bool fps = camera.getType() == scene::ECameraType::kFps;
+	const float before_speed = fps ? static_cast<const scene::FpsCamera&>(camera).getMoveSpeed() : 0.0f;
+	float speed = before_speed;
+	uint32_t edited_item = 0;
+	bool changed = false;
+	bool merge = false;
+	const auto track_edit = [&]()
+	{
+		changed = true;
+		edited_item = ImGui::GetItemID();
+		merge = gesture_open_ && edited_item != 0 && camera_edit_item_ == edited_item && !ImGui::IsItemActivated();
+	};
+
+	ImGui::TextUnformatted("Camera");
+	math::Vector3 position = camera.getPosition();
+	math::Vector3 target = camera.getTarget();
+	math::Vector3 up = camera.getUp();
+	bool pose_changed = false;
+	if (drawVectorControl("Position", position, 0.05f))
+	{
+		target += position - camera.getPosition();
+		pose_changed = true;
+		track_edit();
+	}
+	if (drawVectorControl("Look At", target, 0.05f))
+	{
+		pose_changed = true;
+		track_edit();
+	}
+	if (!fps && drawVectorControl("Up", up, 0.01f))
+	{
+		pose_changed = true;
+		track_edit();
+	}
+	if (pose_changed)
+	{
+		const math::Vector3 forward = target - position;
+		const float forward_squared = forward.dot(forward);
+		const float up_squared = up.dot(up);
+		constexpr float kMinDirectionSquared = 0.000001f;
+		const bool has_directions = std::isfinite(forward_squared) && std::isfinite(up_squared) &&
+			forward_squared > kMinDirectionSquared && up_squared > kMinDirectionSquared;
+		if (has_directions && std::abs(math::normalize(forward).dot(math::normalize(up))) < 0.9999f)
+		{
+			camera.setLookAt(position, target, up);
+		}
+		else
+		{
+			changed = false;
+		}
+	}
+
+	float fov_degrees = math::degrees(camera.getFovY());
+	if (ImGui::DragFloat("Vertical FOV", &fov_degrees, 0.25f, 1.0f, 179.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp) &&
+		std::isfinite(fov_degrees))
+	{
+		camera.setFovY(math::radians(fov_degrees));
+		track_edit();
+	}
+	float near_plane = camera.getNearPlane();
+	float far_plane = camera.getFarPlane();
+	const auto is_valid_clip_range = [](float near_plane, float far_plane)
+	{
+		return near_plane > 0.0f && far_plane > near_plane && std::isfinite((far_plane / (far_plane - near_plane)) * near_plane);
+	};
+	if (ImGui::DragFloat("Near Clip", &near_plane, 0.01f, 0.0f, 0.0f, "%.3f m") &&
+		near_plane >= 0.001f && is_valid_clip_range(near_plane, far_plane))
+	{
+		camera.setNearFar(near_plane, far_plane);
+		track_edit();
+	}
+	if (ImGui::DragFloat("Far Clip", &far_plane, 1.0f, 0.0f, 0.0f, "%.2f m") &&
+		is_valid_clip_range(camera.getNearPlane(), far_plane))
+	{
+		camera.setNearFar(camera.getNearPlane(), far_plane);
+		track_edit();
+	}
+	if (fps && ImGui::DragFloat("Move Speed", &speed, 0.1f, 0.0f, kMaxCameraSpeed, "%.2f m/s", ImGuiSliderFlags_AlwaysClamp) &&
+		std::isfinite(speed))
+	{
+		static_cast<scene::FpsCamera&>(camera).setMoveSpeed(speed);
+		track_edit();
+	}
+
+	if (changed)
+	{
+		const auto apply_camera = [](scene::Scene& scene, const scene::Camera& value, float move_speed)
+		{
+			scene::Camera& camera = scene.getCamera();
+			camera = value;
+			if (camera.getType() == scene::ECameraType::kFps)
+			{
+				static_cast<scene::FpsCamera&>(camera).setMoveSpeed(move_speed);
+			}
+		};
+		const scene::Camera after = camera;
+		const float after_speed = fps ? static_cast<const scene::FpsCamera&>(camera).getMoveSpeed() : 0.0f;
+		recordEdit("Edit Camera", [apply_camera, before, before_speed](scene::Scene& scene) { apply_camera(scene, before, before_speed); },
+			[apply_camera, after, after_speed](scene::Scene& scene) { apply_camera(scene, after, after_speed); }, merge);
+		camera_edit_item_ = edited_item;
+		gesture_open_ = ImGui::IsAnyItemActive();
+		gesture_gizmo_ = false;
+	}
 }
 
 } // namespace editor

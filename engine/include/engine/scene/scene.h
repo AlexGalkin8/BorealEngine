@@ -14,6 +14,8 @@ class IInput;
 namespace scene {
 class Camera;
 class ResourceManager;
+class Terrain;
+struct FoliageLayer;
 }  // namespace scene
 
 
@@ -59,6 +61,28 @@ struct PointLight
 };
 
 
+struct FogSettings
+{
+	bool enabled = true;
+	float density = 0.03f;
+	float base_height = 0.0f;
+	float height_falloff = 0.2f;
+	math::Vector3 color = { 0.65f, 0.72f, 0.80f };
+};
+
+
+struct TerrainMaterial
+{
+	static constexpr float kMinTileSize = 0.25f;
+	static constexpr float kMaxTileSize = 128.0f;
+
+	std::string asset_path;
+	float tile_size_meters = 4.0f;
+
+	bool operator==(const TerrainMaterial&) const = default;
+};
+
+
 inline constexpr float kMinExposureEv = -8.0f;
 inline constexpr float kMaxExposureEv = 8.0f;
 inline constexpr float kMaxDiffuseIblIntensity = 4.0f;
@@ -81,8 +105,21 @@ public:
 
 	Camera& getCamera();
 	const Camera& getCamera() const;
+	// A scene without an authored camera still has a camera for rendering and navigation.
+	bool hasCamera() const { return has_camera_; }
 
 	void setCamera(std::unique_ptr<Camera> camera);
+	void setHasCamera(bool has_camera) { has_camera_ = has_camera; }
+
+	const Terrain* getTerrain() const { return terrain_.get(); }
+	const std::shared_ptr<const Terrain>& getTerrainSnapshot() const { return terrain_; }
+	void setTerrain(std::shared_ptr<const Terrain> terrain);
+	const TerrainMaterial& getTerrainMaterial() const { return terrain_material_; }
+	bool setTerrainMaterial(TerrainMaterial material, bool allow_unavailable_asset = false);
+	const TerrainMaterial& getTerrainCover() const { return terrain_cover_; }
+	bool setTerrainCover(TerrainMaterial material, bool allow_unavailable_asset = false);
+	const std::shared_ptr<const FoliageLayer>& getFoliage() const { return foliage_; }
+	void setFoliage(std::shared_ptr<const FoliageLayer> foliage);
 
 	const std::string& getEnvironmentPath() const { return environment_path_; }
 	float getExposureEv() const { return exposure_ev_; }
@@ -96,9 +133,16 @@ public:
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
 	const DirectionalLight& getDirectionalLight() const { return directional_light_; }
+	bool hasDirectionalLight() const { return has_directional_light_; }
+	void setHasDirectionalLight(bool has_directional_light);
 
 	std::vector<PointLight>& getPointLights() { return point_lights_; }
 	const std::vector<PointLight>& getPointLights() const { return point_lights_; }
+
+	FogSettings& getFog() { return fog_; }
+	const FogSettings& getFog() const { return fog_; }
+	bool hasFog() const { return has_fog_; }
+	void setHasFog(bool has_fog) { has_fog_ = has_fog; }
 
 	void addActor(const std::shared_ptr<Actor>& actor);
 	void insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor, size_t index);
@@ -107,15 +151,26 @@ public:
 	const std::vector<std::shared_ptr<StaticMeshActor>>& getStaticMeshActors() const;
 
 private:
+	bool setTerrainLayer(TerrainMaterial& layer, TerrainMaterial material, bool allow_unavailable_asset);
+
+private:
 	const std::string name_;
 	std::unique_ptr<Camera> camera_;
+	bool has_camera_ = true;
 	std::shared_ptr<ResourceManager> resource_manager_;
+	std::shared_ptr<const Terrain> terrain_;
+	TerrainMaterial terrain_material_;
+	TerrainMaterial terrain_cover_;
+	std::shared_ptr<const FoliageLayer> foliage_;
 	std::string environment_path_;
 	float exposure_ev_ = 0.0f;
 	float diffuse_ibl_intensity_ = 1.0f;
 	bool use_directional_sky_sun_ = false;
 	DirectionalLight directional_light_;
+	bool has_directional_light_ = true;
 	std::vector<PointLight> point_lights_;
+	FogSettings fog_;
+	bool has_fog_ = false;
 	std::vector<std::shared_ptr<Actor>> actors_;
 	std::vector<std::shared_ptr<StaticMeshActor>> static_mesh_actors_;
 };

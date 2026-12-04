@@ -91,6 +91,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	shadow_depth_desc.output_merger_state.depth_stencil.format = desc.format;
 	const StaticMeshPipelines depth_pipelines = createStaticMeshPipelines(pipeline_state_manager, shadow_depth_desc);
 	const StaticMeshPipelines masked_depth_pipelines = createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc);
+	const StaticMeshPipelines foliage_depth_pipelines = createMaskedDepthPipelines(pipeline_state_manager, shadow_depth_desc, true);
 
 	GraphicsPipelineDesc shadow_resolve_desc = {};
 	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
@@ -102,7 +103,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	IPipelineState& resolve_pipeline = pipeline_state_manager.createPipelineState(shadow_resolve_desc);
 
 	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
-		render_device, depth_pipelines, masked_depth_pipelines, resolve_pipeline, *shadow_map));
+		render_device, depth_pipelines, masked_depth_pipelines, foliage_depth_pipelines, resolve_pipeline, *shadow_map));
 }
 
 
@@ -170,7 +171,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 				const int32_t y = static_cast<int32_t>((cascade / 2) * kCascadeSize);
 				commands.setViewport(static_cast<float>(x), static_cast<float>(y), kCascadeSize, kCascadeSize);
 				commands.setScissorRect(x, y, x + static_cast<int32_t>(kCascadeSize), y + static_cast<int32_t>(kCascadeSize));
-				drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_);
+				drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
 				overlap_near = std::lerp(split_far, split_near, kCascadeBlend);
 				split_near = split_far;
 			}
@@ -184,7 +185,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 #endif
 			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);
 			commands.setFullscreenViewport(shadow_map);
-			drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_);
+			drawStaticMeshDepth(commands, draws, projection, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
 		}
 		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 
@@ -226,10 +227,12 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture
 
 
 DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
-	const StaticMeshPipelines& masked_depth_pipelines, IPipelineState& resolve_pipeline, ITexture& shadow_map)
+	const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
+	IPipelineState& resolve_pipeline, ITexture& shadow_map)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)
 	, masked_depth_pipelines_(masked_depth_pipelines)
+	, foliage_depth_pipelines_(foliage_depth_pipelines)
 	, resolve_pipeline_(resolve_pipeline)
 	, shadow_map_(shadow_map)
 {}

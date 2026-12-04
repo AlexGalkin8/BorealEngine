@@ -1,12 +1,16 @@
 #include "engine/core/asset/gltfloader.h"
 #include "engine/core/utility/assert.h"
+#include "engine/core/utility/utility.h"
 
 #include <engine/math/transform.h>
 
 #include <cmath>
-#include <limits>
-#include <filesystem>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <limits>
 #include <utility>
 
 #pragma warning(push)
@@ -571,7 +575,8 @@ static void applySpecularGlossinessFallback(const tg3_material& material, uint32
 }
 
 
-static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelData& loaded_model, const std::string& file_path)
+static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelData& loaded_model, const std::string& file_path,
+	bool assert_on_texture_error = true)
 {
 	loaded_model.textures.reserve(model->textures_count);
 	for (uint32_t texture_index = 0; texture_index < model->textures_count; ++texture_index)
@@ -605,8 +610,14 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 			}
 			else if (!texture_data.uri.empty() && texture_data.uri.find(":") == std::string::npos)
 			{
-				const auto image_path = std::filesystem::path(file_path).parent_path() / texture_data.uri;
-				pixels = stbi_load(image_path.string().c_str(), &width, &height, &channels, STBI_rgb_alpha);
+				const std::filesystem::path asset_path(utility::translateStringToWString(file_path));
+				const std::filesystem::path image_path = asset_path.parent_path() / utility::translateStringToWString(texture_data.uri);
+				std::FILE* file = nullptr;
+				if (_wfopen_s(&file, image_path.c_str(), L"rb") == 0)
+				{
+					pixels = stbi_load_from_file(file, &width, &height, &channels, STBI_rgb_alpha);
+					std::fclose(file);
+				}
 			}
 			if (pixels)
 			{
@@ -616,7 +627,7 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 				texture_data.pixel_data.assign(pixels, pixels + static_cast<size_t>(width) * height * 4);
 				stbi_image_free(pixels);
 			}
-			else
+			else if (assert_on_texture_error)
 			{
 				ASSERT_MSG(false, "Failed to decode glTF texture %u from %s", texture_index, file_path.c_str());
 			}
@@ -672,6 +683,46 @@ static void fillTexturesAndMaterials(const tinygltf3::Model& model, LoadedModelD
 		}
 		loaded_model.materials.push_back(std::move(material_data));
 	}
+}
+
+
+static int32_t readMaterialFile(uint8_t** out_data, uint64_t* out_size, const char* utf8_path, uint32_t path_length, void*)
+{
+	const std::filesystem::path path(utility::translateStringToWString(std::string_view(utf8_path, path_length)));
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	const std::streamoff size = file.tellg();
+	if (size <= 0 || size > std::numeric_limits<int>::max())
+	{
+		return 0;
+	}
+	uint8_t* data = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(size)));
+	file.seekg(0);
+	if (!data || !file.read(reinterpret_cast<char*>(data), size))
+	{
+		std::free(data);
+		return 0;
+	}
+	*out_data = data;
+	*out_size = static_cast<uint64_t>(size);
+	return 1;
+}
+
+
+LoadedModelData loadMaterialsFromGltf(const std::string& file_path)
+{
+	tg3_parse_options options;
+	tg3_parse_options_init(&options);
+	options.fs.read_file = readMaterialFile;
+	tinygltf3::Model model;
+	tinygltf3::ErrorStack errors;
+	if (tinygltf3::parse_file(model, errors, file_path.c_str(), &options) != TG3_OK)
+	{
+		return {};
+	}
+
+	LoadedModelData loaded_model;
+	fillTexturesAndMaterials(model, loaded_model, file_path, false);
+	return loaded_model;
 }
 
 

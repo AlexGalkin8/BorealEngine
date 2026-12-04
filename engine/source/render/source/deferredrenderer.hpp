@@ -60,9 +60,11 @@ private:
 	void initPipelineStates();
 
 	void depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
-	void gBufferPass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
+		const TerrainMeshes& layers, const math::Matrix4x4& view_projection);
 #ifndef BOREAL_DEPLOY
 	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
 #endif
 
 private:
@@ -77,8 +79,13 @@ private:
 
 	StaticMeshPipelines depth_prepass_pipelines_;
 	StaticMeshPipelines masked_depth_prepass_pipelines_;
+	StaticMeshPipelines foliage_depth_prepass_pipelines_;
 	StaticMeshPipelines gbuffer_pipelines_;
 	StaticMeshPipelines gbuffer_depth_write_pipelines_;
+	StaticMeshPipelines foliage_gbuffer_pipelines_;
+	StaticMeshPipelines foliage_gbuffer_depth_write_pipelines_;
+	StaticMeshPipelines terrain_gbuffer_pipelines_;
+	StaticMeshPipelines terrain_gbuffer_depth_write_pipelines_;
 
 	ITexture* depth_texture_ = nullptr;
 	ITexture* gbuffer_base_color_ = nullptr;
@@ -94,16 +101,25 @@ private:
 
 	math::Matrix4x4 previous_view_projection_{};
 	ActorWorldTransforms previous_actor_transforms_;
+	FenceValue terrain_last_use_ = 0;
+	FenceValue foliage_last_use_ = 0;
+	bool rendered_terrain_last_frame_ = false;
+	bool rendered_foliage_last_frame_ = false;
 	bool used_taa_jitter_ = false;
 #ifndef BOREAL_DEPLOY
 	StaticMeshPipelines picking_pipelines_;
 	ITexture* picking_target_ = nullptr;
+	IPipelineState* world_grid_pipeline_ = nullptr;
 	ViewportPick pick_result_;
 	uint32_t pick_x_ = UINT32_MAX;
 	uint32_t pick_y_ = UINT32_MAX;
 	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
 	uint32_t isolated_node_ = UINT32_MAX;
+	std::shared_ptr<scene::StaticMeshActor> placement_preview_;
+	bool previous_viewport_had_placement_preview_ = false;
 	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;
+	float viewport_grid_spacing_ = 0.0f;
+	float previous_viewport_grid_spacing_ = 0.0f;
 #endif
 
 	std::unique_ptr<EnvironmentLightingCache> environment_lighting_cache_;

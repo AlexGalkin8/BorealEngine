@@ -281,6 +281,18 @@ std::string_view Engine::getActiveSceneName() const
 }
 
 
+scene::Scene& Engine::getGameScene()
+{
+#ifndef BOREAL_DEPLOY
+	if (play_scene_)
+	{
+		return *play_scene_;
+	}
+#endif
+	return *current_scene_;
+}
+
+
 bool Engine::getGamePointerPosition(float& x, float& y) const
 {
 	if (!input_->getMousePosition(x, y))
@@ -341,6 +353,7 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 		next_scene->getCamera().setAspect(viewport_camera_->getAspect());
 		play_scene_ = std::move(next_scene);
 		play_scene_name_ = scene_name;
+		play_scene_is_editor_clone_ = false;
 	}
 	else
 #endif
@@ -504,6 +517,7 @@ void Engine::startPlaySession(bool fullscreen)
 	if (play_scene_)
 	{
 		play_scene_name_ = active_scene_name_;
+		play_scene_is_editor_clone_ = true;
 		editor_exposure_ev_ = renderer_->getRenderSettings().passes.exposure_ev;
 		scene_change_result_ = {};
 		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
@@ -524,6 +538,7 @@ void Engine::stopPlaySession()
 	if (play_scene_)
 	{
 		play_scene_.reset();
+		play_scene_is_editor_clone_ = false;
 		game_input_captured_ = false;
 		play_scene_name_.clear();
 		scene_change_result_ = {};
@@ -548,7 +563,14 @@ void Engine::resetViewportCamera()
 {
 	const scene::Camera& camera = current_scene_->getCamera();
 	viewport_camera_ = std::make_unique<scene::FpsCamera>(*input_);
-	viewport_camera_->setLookAt(camera.getPosition(), camera.getTarget(), camera.getUp());
+	if (current_scene_->hasCamera())
+	{
+		viewport_camera_->setLookAt(camera.getPosition(), camera.getTarget(), camera.getUp());
+	}
+	else
+	{
+		viewport_camera_->setLookAt({ 4.0f, 4.0f, -6.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f });
+	}
 	viewport_camera_->setPerspective(camera.getFovY(), camera.getAspect(), camera.getNearPlane(), camera.getFarPlane());
 }
 
@@ -689,11 +711,14 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	if (viewport_host_)
 	{
 		const std::string_view transition = !play_scene_ ? std::string_view(scene_change_result_.scene_name) : std::string_view{};
-		const engine::IViewportHost::Frame viewport_frame = viewport_host_->beginViewport(play_scene_ != nullptr, fullscreen_play_, {
-			scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path,
-			scene_change_result_.status == ESceneChangeStatus::kPending ? transition : std::string_view{},
-			scene_change_result_.status == ESceneChangeStatus::kLoadFailed ? transition : std::string_view{}
-		}, *current_scene_);
+		const bool can_keep_play_terrain = play_scene_ && play_scene_is_editor_clone_ &&
+			play_scene_->getTerrainSnapshot() != current_scene_->getTerrainSnapshot();
+		const engine::IViewportHost::Frame viewport_frame =
+			viewport_host_->beginViewport(play_scene_ != nullptr, fullscreen_play_, can_keep_play_terrain, {
+				scene_names_, active_scene_name_, settings_->engine_settings.default_scene_name, settings_->engine_settings.data_root_path,
+				scene_change_result_.status == ESceneChangeStatus::kPending ? transition : std::string_view{},
+				scene_change_result_.status == ESceneChangeStatus::kLoadFailed ? transition : std::string_view{}
+			}, *current_scene_);
 		if (!viewport_frame.startup_scene_name.empty())
 		{
 			settings_->engine_settings.default_scene_name = viewport_frame.startup_scene_name;
@@ -711,7 +736,12 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		viewport_visible = size.width > 0 && size.height > 0;
 		resizeViewport(size.width, size.height);
 		using engine::IViewportHost;
-		if (viewport_frame.play_request == IViewportHost::EPlayRequest::kStop ||
+		if (can_keep_play_terrain && viewport_frame.play_request == IViewportHost::EPlayRequest::kStopAndKeepTerrain)
+		{
+			viewport_host_->applyPlayTerrain(*current_scene_, play_scene_->getTerrainSnapshot());
+			stopPlaySession();
+		}
+		else if (viewport_frame.play_request == IViewportHost::EPlayRequest::kStop ||
 			(play_scene_ && input_->isKeyPressed(platform::EKey::kEscape)))
 		{
 			stopPlaySession();

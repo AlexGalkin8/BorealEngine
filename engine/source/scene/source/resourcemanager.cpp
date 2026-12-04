@@ -1,6 +1,6 @@
 #include <engine/scene/resourcemanager.h>
 
-#include <engine/core/asset/modelloader.h>
+#include <engine/core/asset/gltfloader.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/utility/log.h>
 
@@ -61,6 +61,37 @@ public:
 		return inserted.first->second;
 	}
 
+	bool loadTerrainMaterial(const std::string& material_path)
+	{
+		const std::string key = terrainMaterialResourceKey(material_path);
+		if (models_by_path_.contains(key))
+		{
+			return true;
+		}
+
+		asset::LoadedModelData material_file = asset::loadMaterialsFromGltf(material_path);
+		if (material_file.materials.empty())
+		{
+			return false;
+		}
+		const asset::LoadedMaterialData& material = material_file.materials.front();
+		const auto has_texture = [&material_file](int32_t texture_index)
+		{
+			return texture_index < 0 || (static_cast<size_t>(texture_index) < material_file.textures.size() &&
+				!material_file.textures[texture_index].pixel_data.empty());
+		};
+		if (material.alpha_mode != asset::EAlphaMode::kOpaque || material.unlit || material.uses_specular_glossiness ||
+			!has_texture(material.base_color_texture_index) || !has_texture(material.normal_texture_index) ||
+			!has_texture(material.metallic_roughness_texture_index) || !has_texture(material.occlusion_texture_index) ||
+			!has_texture(material.emissive_texture_index))
+		{
+			return false;
+		}
+		material_file.materials.resize(1);
+		models_by_path_.emplace(key, std::move(material_file));
+		return true;
+	}
+
 	LoadedModels takeLoadedModels()
 	{
 		return std::exchange(models_by_path_, {});
@@ -119,6 +150,18 @@ const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string&
 {
 	return impl_->getOrLoadModel(model_name, model_path);
 }
+
+bool ResourceManager::loadTerrainMaterial(const std::string& material_path)
+{
+	return impl_->loadTerrainMaterial(material_path);
+}
+
+
+std::string ResourceManager::terrainMaterialResourceKey(const std::string& material_path)
+{
+	return "terrain material:" + material_path;
+}
+
 
 ResourceManager::LoadedModels ResourceManager::takeLoadedModels() const
 {

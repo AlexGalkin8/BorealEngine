@@ -47,6 +47,7 @@
     <File Path="shaders/diffuse_lighting.hlsli" />
     <File Path="shaders/pbr_lighting.hlsli" />
     <File Path="shaders/deferred_lighting.hlsl" />
+    <File Path="shaders/editor_grid.hlsl" />
     <File Path="shaders/fullscreen_triangle.hlsli" />
     <File Path="shaders/gbuffer.hlsl" />
     <File Path="shaders/forward_translucency.hlsl" />

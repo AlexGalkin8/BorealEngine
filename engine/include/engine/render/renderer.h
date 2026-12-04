@@ -84,6 +84,9 @@ struct ViewportRenderSettings
 	uint32_t isolated_node = UINT32_MAX;
 	uint32_t pick_x = UINT32_MAX;
 	uint32_t pick_y = UINT32_MAX;
+	bool show_world_grid = false;
+	float world_grid_spacing = 1.0f;
+	std::shared_ptr<scene::StaticMeshActor> placement_preview;
 };
 
 struct ViewportPick

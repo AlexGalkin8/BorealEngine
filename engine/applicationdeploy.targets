@@ -22,7 +22,8 @@
       <BorealDeployLevelsArgument Condition="'$(BorealDeployLevels)' != ''">-SceneList &quot;$(BorealDeployLevels)&quot;</BorealDeployLevelsArgument>
     </PropertyGroup>
     <ItemGroup>
-      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli" Exclude="$(BorealShaderRoot)imgui.hlsl" />
+      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli"
+                    Exclude="$(BorealShaderRoot)imgui.hlsl;$(BorealShaderRoot)editor_grid.hlsl" />
     </ItemGroup>
     <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
     <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />

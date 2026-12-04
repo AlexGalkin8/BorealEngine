@@ -59,17 +59,28 @@ struct GBUFFER_OUTPUT
     float4 specular : SV_Target6;
 };
 
-VS_OUTPUT vertexShader(VS_INPUT input)
+VS_OUTPUT vertexShader(VS_INPUT input
+#ifdef BOREAL_FOLIAGE
+    , uint instance_id : SV_InstanceID
+#endif
+)
 {
     VS_OUTPUT output;
+#ifdef BOREAL_FOLIAGE
+    const FoliageInstanceData instance = gFoliageInstances[instance_id];
+    const float4 world_position = transformFoliagePositionToWorldSpace(input.position, instance);
+    output.position = projectMeshWorldPosition(world_position);
+    output.previous_clip_position = gHasMotionHistory != 0 ? mul(gPreviousWorldViewProjection, world_position) : output.position;
+#else
     output.position = transformMeshPositionToClipSpace(input.position);
-    output.texcoord = input.texcoord;
     const float4 world_position = mul(gWorld, float4(input.position, 1.0));
-    output.world_position = world_position.xyz;
-    output.current_clip_position = output.position;
     output.previous_clip_position = gHasMotionHistory != 0
         ? mul(gPreviousWorldViewProjection, float4(input.position, 1.0))
-        : output.current_clip_position;
+        : output.position;
+#endif
+    output.texcoord = input.texcoord;
+    output.world_position = world_position.xyz;
+    output.current_clip_position = output.position;
     output.normal_texcoord = input.normal_texcoord;
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
     output.emissive_texcoord = input.emissive_texcoord;
@@ -83,6 +94,10 @@ VS_OUTPUT vertexShader(VS_INPUT input)
     output.world_normal = world_sign * (input.normal.x * normal_x
         + input.normal.y * cross(world_z, world_x) + input.normal.z * cross(world_x, world_y));
     output.world_tangent = float4(mul((float3x3)gWorld, input.tangent.xyz), input.tangent.w * world_sign);
+#ifdef BOREAL_FOLIAGE
+    output.world_normal = rotateFoliageVector(output.world_normal, instance);
+    output.world_tangent.xyz = rotateFoliageVector(output.world_tangent.xyz, instance);
+#endif
     output.color = input.color;
     return output;
 }
@@ -195,6 +210,7 @@ float calculateSpecularRoughness(float perceptual_roughness, float3 world_normal
 }
 
 
+#ifndef BOREAL_TERRAIN_GBUFFER
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
@@ -220,3 +236,4 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     output.emissive = float4(emissive, unlit ? -1.0 : sampleMaterialOcclusion(gOcclusionTexture, input.occlusion_texcoord));
     return output;
 }
+#endif

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "foliagebrush.h"
 #include "levelpackager.h"
 #include "levelstorage.h"
 
@@ -12,7 +13,9 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 
 struct ImDrawList;
@@ -25,9 +28,11 @@ struct Transform;
 
 namespace scene {
 class StaticMeshActor;
+class Terrain;
 struct DirectionalLight;
 struct ModelNodeTransformOverride;
 struct PointLight;
+struct TerrainMaterial;
 }
 
 
@@ -41,7 +46,8 @@ public:
 	bool confirmClose(const scene::Scene& scene, std::string_view level_name) override;
 	void configureWindow(const platform::IWindow& window) override;
 	void configureGui(float dpi_scale) override;
-	Frame beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene) override;
+	Frame beginViewport(bool playing, bool fullscreen, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene) override;
+	void applyPlayTerrain(scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain) override;
 	bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) override;
 	void getGameViewportOrigin(float& x, float& y) const override { x = viewport_min_.x; y = viewport_min_.y; }
 	render::ViewportRenderSettings getViewportRenderSettings() const override;
@@ -63,7 +69,21 @@ private:
 		kDirectionalLight,
 		kPointLight,
 		kEnvironment,
+		kFog,
 		kCamera,
+		kTerrain,
+	};
+
+	enum class ETerrainTool
+	{
+		kNone,
+		kDigTrench,
+		kRaise,
+		kLower,
+		kSmooth,
+		kFlatten,
+		kCrater,
+		kPaintCover,
 	};
 
 private:
@@ -77,6 +97,26 @@ private:
 		uint64_t revision = 0;
 	};
 
+	struct TerrainStroke
+	{
+		std::shared_ptr<const scene::Terrain> terrain;
+		ETerrainTool tool;
+		std::vector<math::Vector2> points;
+		float radius;
+		float strength;
+		float target_height;
+		uint8_t target_exposure;
+	};
+
+	struct FoliageStroke
+	{
+		std::shared_ptr<const scene::Terrain> terrain;
+		std::shared_ptr<const scene::FoliageLayer> layer;
+		FoliageBrushSettings settings;
+		std::vector<FoliageBrushSegment> segments;
+		bool connected = false;
+	};
+
 	void recordEdit(const char* label, EditAction undo, EditAction redo, bool merge = false);
 	void recordActorTransform(const math::Transform& before, const math::Transform& after, bool gizmo);
 	void recordNodeTransform(const scene::ModelNodeTransformOverride& before, const scene::ModelNodeTransformOverride& after, bool gizmo);
@@ -86,7 +126,7 @@ private:
 	void applyEditHistory(scene::Scene& scene);
 	void setActorFolder(const std::shared_ptr<scene::StaticMeshActor>& actor, size_t folder_id);
 
-	void drawMenuBar(bool playing, const Levels& levels, const scene::Scene& scene, Frame& frame);
+	void drawMenuBar(bool playing, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene, Frame& frame);
 	void drawLevelDialogs(const Levels& levels, const scene::Scene& scene, Frame& frame);
 	void drawLevelLoadingWindow(const Levels& levels, std::string_view requested_scene) const;
 	void drawPackageDialogs(const Levels& levels, const scene::Scene& scene);
@@ -94,15 +134,38 @@ private:
 	bool saveActiveLevel(const scene::Scene& scene);
 	void requestOpenLevel(const std::string& name, Frame& frame);
 	EPlayRequest drawViewportToolbar(bool playing);
+	void drawGridToolbar();
+	void drawObjectToolbar(bool playing);
+	void drawAddSceneObjectMenu(const scene::Scene& scene);
+	void placeSceneObject(scene::Scene& scene, const scene::Camera& viewport_camera);
+	bool hasSceneObject(const scene::Scene& scene, ESceneSelection kind) const;
+	bool chooseSkyEnvironment(scene::Scene& scene);
+	void drawObjectSidebar(scene::Scene& scene, bool playing);
+	void drawPlacementSidebar(scene::Scene& scene);
+	bool loadPlacementModel(scene::Scene& scene, const std::filesystem::path& path);
+	void updateObjectPlacement(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
+	void placeModel(scene::Scene& scene, const math::Vector3& position);
+	void drawFoliageSidebar(scene::Scene& scene);
+	bool loadFoliageModel(scene::Scene& scene, const std::filesystem::path& path);
+	void updateFoliageTool(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
+	void applyFoliageEdit(const char* label, scene::Scene& scene, std::shared_ptr<const scene::FoliageLayer> layer);
+	void drawTerrainSidebar(scene::Scene& scene);
+	void drawHeightmapImport(scene::Scene& scene);
+	void applyTerrainEdit(const char* label, scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain);
+	void drawTerrainMaterial(scene::Scene& scene);
+	void applyTerrainMaterial(scene::Scene& scene, const scene::TerrainMaterial& material);
+	void updateTerrainTool(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
 	bool drawGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera);
 	bool drawModelNodeGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera);
 	void drawPointLightGuides(const scene::Scene& scene, const scene::Camera& camera) const;
 	bool drawPointLightGizmo(scene::PointLight& light, const scene::Camera& camera);
 	bool drawDirectionalLightGuide(scene::DirectionalLight& light, const scene::Camera& camera);
+	bool drawCameraGuide(const scene::Camera& scene_camera, const scene::Camera& viewport_camera, bool interactive);
 	std::shared_ptr<scene::StaticMeshActor> drawOutliner(scene::Scene& scene);
 	void focusSelection(const scene::Scene& scene, scene::Camera& camera) const;
 	void drawLightingFolder(scene::Scene& scene);
 	void drawSceneItem(const char* label, ESceneSelection kind, size_t index = 0);
+	void selectSceneItem(ESceneSelection kind, size_t index = 0);
 	void drawModelFolder(const std::vector<std::shared_ptr<scene::StaticMeshActor>>& actors, size_t folder_id, bool show_all);
 	void drawOutlinerActor(const std::shared_ptr<scene::StaticMeshActor>& actor, std::span<const uint8_t> visible_nodes);
 	void acceptActorDrop(size_t folder_id);
@@ -112,6 +175,7 @@ private:
 	void selectActor(const std::shared_ptr<scene::StaticMeshActor>& actor);
 	void drawDetails(scene::StaticMeshActor& actor);
 	void drawSceneDetails(scene::Scene& scene);
+	void drawCameraDetails(scene::Camera& camera);
 
 private:
 	std::filesystem::path settings_path_;
@@ -122,6 +186,7 @@ private:
 	bool packaging_project_ = false;
 	bool package_status_visible_ = false;
 	std::filesystem::path active_level_path_;
+	std::filesystem::path data_root_;
 	std::weak_ptr<scene::StaticMeshActor> selection_;
 	OutlinerLayout outliner_;
 	std::array<char, 128> folder_name_ = {};
@@ -132,9 +197,11 @@ private:
 	bool folder_dialog_requested_ = false;
 	bool rename_folder_ = false;
 	ESceneSelection scene_selection_ = ESceneSelection::kNone;
+	ESceneSelection scene_object_requested_ = ESceneSelection::kNone;
 	size_t selected_light_index_ = 0;
 	uint32_t selected_node_index_ = asset::ModelNode::kNoParent;
 	std::string model_error_;
+	std::string environment_error_;
 	std::string active_scene_name_;
 	std::string pending_scene_name_;
 	std::string level_to_delete_;
@@ -150,7 +217,40 @@ private:
 	float sidebar_width_ = 340.0f;
 	Size viewport_size_;
 	bool fullscreen_viewport_ = false;
+	bool terrain_editor_active_ = false;
+	bool place_objects_active_ = false;
+	bool placement_preview_visible_ = false;
+	bool placement_waiting_for_cursor_move_ = false;
+	std::shared_ptr<scene::StaticMeshActor> placement_model_;
+	std::string placement_error_;
+	bool foliage_editor_active_ = false;
+	FoliageBrushSettings foliage_brush_;
+	std::optional<FoliageStroke> foliage_stroke_;
+	std::string foliage_error_;
+	int terrain_create_size_ = 0;
+	ETerrainTool terrain_tool_ = ETerrainTool::kNone;
+	float trench_width_ = 3.0f;
+	float trench_depth_ = 1.0f;
+	float sculpt_radius_ = 6.0f;
+	float crater_radius_ = 5.0f;
+	float crater_depth_ = 1.25f;
+	float paint_radius_ = 2.0f;
+	int paint_strength_ = 100;
+	int paint_target_ = 0;
+	float sculpt_strength_ = 2.0f;
+	int smooth_strength_ = 50;
+	int flatten_strength_ = 100;
+	float flatten_target_height_ = 0.0f;
+	bool picking_flatten_height_ = false;
+	std::optional<TerrainStroke> terrain_stroke_;
+	std::vector<uint16_t> heightmap_samples_;
+	std::string heightmap_name_;
+	std::string heightmap_error_;
+	float heightmap_black_ = 0.0f;
+	float heightmap_white_ = 10.0f;
+	std::string terrain_material_error_;
 	bool camera_active_ = false;
+	float viewport_camera_speed_ = -1.0f;
 	bool focus_requested_ = false;
 	bool reveal_selection_ = false;
 	uint32_t pick_x_ = UINT32_MAX;
@@ -159,6 +259,11 @@ private:
 	bool isolate_selected_mesh_ = false;
 	bool show_light_guides_ = true;
 	bool show_shadow_coverage_ = false;
+	bool show_camera_guide_ = true;
+	bool show_world_grid_ = true;
+	bool snap_to_grid_ = true;
+	int world_grid_step_index_ = 2;
+	int grid_snap_step_index_ = 2;
 	ImDrawList* viewport_draw_list_ = nullptr;
 	math::Vector2 viewport_min_;
 	math::Vector2 viewport_max_;
@@ -168,6 +273,8 @@ private:
 	uint64_t saved_edit_revision_ = 0;
 	std::weak_ptr<scene::StaticMeshActor> gesture_actor_;
 	uint32_t gesture_node_ = asset::ModelNode::kNoParent;
+	size_t gesture_light_index_ = SIZE_MAX;
+	uint32_t camera_edit_item_ = 0;
 	bool gesture_open_ = false;
 	bool gesture_gizmo_ = false;
 	bool undo_requested_ = false;

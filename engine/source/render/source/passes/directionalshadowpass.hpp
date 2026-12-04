@@ -64,13 +64,14 @@ private:
 	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 
 	DirectionalShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
-		const StaticMeshPipelines& masked_depth_pipelines,
+		const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
 		IPipelineState& resolve_pipeline, ITexture& shadow_map);
 
 private:
 	IRenderDevice& render_device_;
 	StaticMeshPipelines depth_pipelines_;
 	StaticMeshPipelines masked_depth_pipelines_;
+	StaticMeshPipelines foliage_depth_pipelines_;
 	IPipelineState& resolve_pipeline_;
 	ITexture& shadow_map_;
 	DirectionalShadowSamplingConstants sampling_constants_{};

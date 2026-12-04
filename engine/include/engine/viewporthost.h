@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,6 +23,7 @@ struct ViewportPick;
 namespace scene {
 class Camera;
 class Scene;
+class Terrain;
 }
 
 
@@ -43,6 +45,7 @@ public:
 		kPlay,
 		kPlayFullscreen,
 		kStop,
+		kStopAndKeepTerrain,
 	};
 
 	struct Levels
@@ -69,7 +72,8 @@ public:
 	virtual bool confirmClose(const scene::Scene& scene, std::string_view level_name) = 0;
 	virtual void configureWindow(const platform::IWindow& window) = 0;
 	virtual void configureGui(float dpi_scale) = 0;
-	virtual Frame beginViewport(bool playing, bool fullscreen, const Levels& levels, const scene::Scene& scene) = 0;
+	virtual Frame beginViewport(bool playing, bool fullscreen, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene) = 0;
+	virtual void applyPlayTerrain(scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain) = 0;
 	// The texture can be absent while the viewport is hidden or if allocation failed. Returns whether the camera should receive input.
 	virtual bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) = 0;
 	virtual void getGameViewportOrigin(float& x, float& y) const { x = 0.0f; y = 0.0f; }

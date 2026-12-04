@@ -167,6 +167,30 @@ function Get-LevelForPackage([string]$SceneName) {
     $scene | Add-Member -NotePropertyName models -NotePropertyValue @($models | Where-Object { $_ }) -Force
     $scene | Add-Member -NotePropertyName scene_path -NotePropertyValue $SceneName -Force
 
+    foreach ($layer in @('terrain_material', 'terrain_cover', 'foliage')) {
+        if (-not $scene.PSObject.Properties[$layer]) {
+            continue
+        }
+        $asset_type = 'Terrain material asset'
+        $extensions = @('.gltf', '.glb')
+        if ($layer -eq 'foliage') {
+            $asset_type = 'Foliage model'
+            $extensions += '.obj'
+        }
+        $asset = $scene.$layer.asset
+        if ($asset -isnot [string] -or [string]::IsNullOrWhiteSpace($asset) -or [IO.Path]::IsPathRooted($asset)) {
+            throw "$asset_type must be a data-root-relative model in level '$SceneName'."
+        }
+        $source_prefix = [IO.Path]::GetFullPath($source_data).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        $asset_path = [IO.Path]::GetFullPath((Join-Path $source_data $asset))
+        if (-not $asset_path.StartsWith($source_prefix, [StringComparison]::OrdinalIgnoreCase) -or
+            [IO.Path]::GetExtension($asset_path) -notin $extensions) {
+            throw "$asset_type must stay inside the data root and use a supported extension in level '$SceneName': $asset"
+        }
+        $name = Add-ModelToPackage $asset_path
+        $scene.$layer.asset = "$scene_folder/models/$name"
+    }
+
     if ($scene.environment) {
         $environment = Join-Path $source_data $scene.environment
         Require-File $environment 'environment'

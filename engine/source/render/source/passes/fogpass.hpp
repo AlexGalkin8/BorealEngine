@@ -6,6 +6,7 @@
 namespace scene {
 class Camera;
 struct DirectionalLight;
+struct FogSettings;
 }  // namespace scene
 
 
@@ -25,6 +26,7 @@ struct FogInputs
 {
 	const scene::Camera& camera;
 	const scene::DirectionalLight& directional_light;
+	const scene::FogSettings& fog;
 	const ITexture& opaque_depth;
 	ITexture& scene_color_hdr;
 };

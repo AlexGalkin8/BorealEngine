@@ -1,9 +1,6 @@
 {
   "name": "empty",
   "models": [],
-  "camera": {
-    "type": "fps",
-    "eye": [0, 2, -5],
-    "target": [0, 0, 0]
-  }
+  "camera": null,
+  "directional_light": null
 }

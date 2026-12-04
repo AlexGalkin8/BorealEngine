@@ -4,6 +4,8 @@
 #include <engine/render/interface/common.h>
 
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -12,6 +14,9 @@
 namespace scene {
 struct MeshHandle;
 class ResourceManager;
+class Terrain;
+struct TerrainMaterial;
+struct FoliageLayer;
 }  // namespace scene
 
 
@@ -70,6 +75,30 @@ struct RenderMesh
 	uint32_t index_count = 0;
 };
 
+struct TerrainMeshes
+{
+	std::span<const RenderMesh> meshes;
+	bool changed = false;
+	const RenderMesh* cover = nullptr;
+	float cover_uv_scale = 0.0f;
+};
+
+struct TerrainCoverConstants
+{
+	MaterialConstants material;
+	float uv_scale;
+};
+
+static_assert(sizeof(TerrainCoverConstants) == 15 * sizeof(uint32_t));
+
+struct FoliageInstances
+{
+	const IBuffer* buffer = nullptr;
+	uint32_t count = 0;
+	bool changed = false;
+};
+
+
 class RenderMeshCache
 {
 public:
@@ -78,6 +107,10 @@ public:
 	bool hasFile(const std::string& path) const { return files_.contains(path); }
 	FenceValue prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device);
 	const RenderMesh* getOrCreate(const scene::MeshHandle& mesh);
+	TerrainMeshes prepareTerrain(const scene::Terrain* terrain, const scene::TerrainMaterial& material, const scene::TerrainMaterial& cover,
+		IRenderDevice& render_device, FenceValue last_use);
+	FoliageInstances prepareFoliage(const std::shared_ptr<const scene::Terrain>& terrain,
+		const std::shared_ptr<const scene::FoliageLayer>& layer, FenceValue last_use);
 
 private:
 	struct MaterialTextures
@@ -93,6 +126,15 @@ private:
 		std::vector<MaterialTextures> textures;
 	};
 
+	struct RetiredBuffer
+	{
+		IBuffer* buffer;
+		FenceValue last_use;
+	};
+
+	bool prepareTerrainIndexBuffer();
+	void applyTerrainMaterial(const FileEntry* file);
+	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(asset::LoadedModelData model, ICommandList* commands);
 
 private:
@@ -100,6 +142,19 @@ private:
 	ITexture& default_white_texture_;
 	std::unordered_map<std::string, RenderMesh> render_meshes_;
 	std::unordered_map<std::string, FileEntry> files_;
+	IBuffer* terrain_index_buffer_ = nullptr;
+	const FileEntry* terrain_material_file_ = nullptr;
+	const FileEntry* terrain_cover_file_ = nullptr;
+	RenderMesh terrain_cover_mesh_;
+	float terrain_cover_tile_size_ = 0.0f;
+	float terrain_tile_size_meters_ = 1.0f;
+	std::vector<RenderMesh> terrain_meshes_;
+	std::vector<uint64_t> terrain_chunk_revisions_;
+	std::shared_ptr<const scene::Terrain> foliage_terrain_;
+	std::shared_ptr<const scene::FoliageLayer> foliage_layer_;
+	IBuffer* foliage_instances_buffer_ = nullptr;
+	uint32_t foliage_instance_count_ = 0;
+	std::vector<RetiredBuffer> retired_buffers_;
 };
 
 }  // namespace render

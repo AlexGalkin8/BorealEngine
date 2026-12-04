@@ -18,6 +18,8 @@ public:
 	static std::unique_ptr<ResourceManager> create();
 
     const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path);
+	bool loadTerrainMaterial(const std::string& material_path);
+	static std::string terrainMaterialResourceKey(const std::string& material_path);
 
 	// The imported models are consumed by the renderer when it prepares the scene assets.
 	LoadedModels takeLoadedModels() const;

@@ -3,6 +3,7 @@
 #include "editorworkspace.h"
 #include "projectgenerator.h"
 #include "../../samples/borealshowcase/source/ui/loadingscreen.h"
+#include "../../samples/borealterrain/source/terrainplay.h"
 
 #include <engine/core/utility/utility.h>
 #include <engine/engine.h>
@@ -678,7 +679,7 @@ int runProjectBrowser(std::wstring_view command_line)
 		}
 		else
 		{
-			engine->run(workspace);
+			engine->run(workspace, borealterrain::updateTerrainPlay);
 		}
 		return EXIT_SUCCESS;
 	}

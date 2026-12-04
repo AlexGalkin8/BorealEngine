@@ -81,6 +81,8 @@ public:
 	ESceneChangeStatus requestLevelReset();
 
 	std::string_view getActiveSceneName() const;
+	// Main-thread access from GameUpdate. In Editor Play this is the simulation scene.
+	scene::Scene& getGameScene();
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
 	const std::vector<std::string>& getSceneNames() const { return scene_names_; }
 	render::IRenderDevice& getRenderDevice() const { return *render_device_; }
@@ -129,6 +131,7 @@ private:
 	std::unique_ptr<scene::Scene> play_scene_;
 	std::string play_scene_name_;
 	float editor_exposure_ev_ = 0.0f;
+	bool play_scene_is_editor_clone_ = false;
 	bool fullscreen_play_ = false;
 	bool restore_window_after_play_ = false;
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
