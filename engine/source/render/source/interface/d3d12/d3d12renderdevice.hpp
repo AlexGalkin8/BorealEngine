@@ -38,6 +38,9 @@ public:
 	bool isDirectQueueComplete(FenceValue value) const override;
 	void waitForDirectQueue(FenceValue value) override;
 	void waitGpuIdle() override;
+#ifdef BOREAL_PROFILING
+	void collectGpuTimings() override;
+#endif
 #ifndef BOREAL_DEPLOY
 	DescriptorStatistics getDescriptorStatistics() const override;
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;

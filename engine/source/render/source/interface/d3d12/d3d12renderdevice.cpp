@@ -25,7 +25,8 @@ namespace render {
 #ifndef BOREAL_DEPLOY
 static core::DebugStat& getShaderVisibleAllocationFailureCount()
 {
-	static core::DebugStat& failures = core::DebugStats::registerStat("RHI", "Shader-visible allocation failures", core::EDebugStatType::kPersistent);
+	static core::DebugStat& failures = core::DebugStats::registerStat(
+		"RHI", "Shader-visible allocation failures", core::EDebugStatType::kPersistent, "RHI/Shader-visible allocation failures");
 	return failures;
 }
 #endif
@@ -77,8 +78,10 @@ static void initDxgiDebug(DWORD& out_dxgi_debug_flags)
 		dxgi_info_queue->AddStorageFilterEntries(DXGI_DEBUG_DXGI, &filter);
 	}
 }
+#endif // BOREAL_DEBUG
 
 
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 static bool isWindowsDeveloperModeEnabled()
 {
 	HKEY h_key;
@@ -96,7 +99,7 @@ static bool isWindowsDeveloperModeEnabled()
 	}
 	return false;
 }
-#endif // BOREAL_DEBUG
+#endif
 
 
 static HRESULT initBestGpuAdapter(IDXGIFactory6* dxgi_factory, Microsoft::WRL::ComPtr<IDXGIAdapter4>& out_adapter)
@@ -161,7 +164,7 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	D3D12_ASSERT_RETURN_NULL(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)));
 	SET_D3D12_RESOURCE_DEBUG_NAME(device.Get(), "D3D12RenderDevice::device_");
 
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 	if (isWindowsDeveloperModeEnabled())
 	{
 		device->SetStablePowerState(TRUE);
@@ -205,6 +208,11 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	render_device->copy_queue_    = D3D12CommandQueue<ECommandListType::kCopy>::create(*render_device);
 	ASSERT_MSG_RETURN_NULL(render_device->copy_queue_ != nullptr,    "D3D12RenderDevice: failed to create copy queue wrapper");
 
+#ifdef BOREAL_PROFILING
+	render_device->direct_queue_->setProfiler(creation_desc.profiler);
+	render_device->compute_queue_->setProfiler(creation_desc.profiler);
+	render_device->copy_queue_->setProfiler(creation_desc.profiler);
+#endif
 #ifndef BOREAL_DEPLOY
 	getShaderVisibleAllocationFailureCount();
 #endif
@@ -325,6 +333,16 @@ void D3D12RenderDevice::waitGpuIdle()
 	if (compute_queue_) compute_queue_->waitGpuIdle();
 	if (copy_queue_) copy_queue_->waitGpuIdle();
 }
+
+
+#ifdef BOREAL_PROFILING
+void D3D12RenderDevice::collectGpuTimings()
+{
+	direct_queue_->collectGpuTimings();
+	compute_queue_->collectGpuTimings();
+	copy_queue_->collectGpuTimings();
+}
+#endif
 
 
 #ifndef BOREAL_DEPLOY

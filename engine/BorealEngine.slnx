@@ -81,6 +81,7 @@
     <File Path="shaders/normal_encoding.hlsli" />
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />
+    <File Path="shaders/frame_preview.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

@@ -12,9 +12,11 @@
 
 #include <engine/core/utility/assert.h>
 #include <engine/math/projection.h>
+#include <engine/render/debug/gpuprofiler.h>
 #include <engine/scene/scene.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 
@@ -25,6 +27,9 @@ static constexpr uint32_t kCascadeSize = kShadowMapSize / 2;
 static constexpr float kCascadeBlend = 0.10f;
 static constexpr float kCascadeSplitWeight = 0.65f;
 static constexpr float kCasterPadding = 30.0f;
+
+[[maybe_unused]] static constexpr std::array kCascadeZoneNames = { "Cascade 0", "Cascade 1", "Cascade 2" };
+static_assert(kCascadeZoneNames.size() == kDirectionalShadowCascadeCount);
 
 
 struct ShadowResolveConstants
@@ -154,6 +159,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		const float cascade_far = std::min(light.cascade_shadow_distance, constants.camera_far);
 		if (cascade_far > constants.camera_near)
 		{
+			PROFILE_GPU(commands, "Shadow cascades");
 			commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 			constants.split_depths_and_blend.w = kCascadeBlend;
 			const math::Vector3 direction = light.direction_to_light.normalize();
@@ -161,6 +167,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 			float overlap_near = split_near;
 			for (uint32_t cascade = 0; cascade < kDirectionalShadowCascadeCount; ++cascade)
 			{
+				PROFILE_GPU(commands, kCascadeZoneNames[cascade]);
 				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kDirectionalShadowCascadeCount);
 				const float uniform = std::lerp(constants.camera_near, cascade_far, fraction);
 				const float logarithmic = constants.camera_near * std::pow(cascade_far / constants.camera_near, fraction);
@@ -185,6 +192,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		}
 		else
 		{
+			PROFILE_GPU(commands, "Shadow map");
 			const math::Matrix4x4 projection = buildLightViewProjection(light);
 			storeProjection(constants, 0, projection);
 #ifndef BOREAL_DEPLOY
@@ -222,6 +230,7 @@ math::Matrix4x4 DirectionalShadowPass::buildLightViewProjection(const scene::Dir
 void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal,
 	const ShadowResolveConstants& constants) const
 {
+	PROFILE_GPU(commands, "Shadow resolve");
 	ITexture& output = getOutput();
 	commands.setRenderTarget(output);
 	commands.setPipelineState(resolve_pipeline_);

@@ -99,12 +99,17 @@
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\gputiming.h" />
     <ClInclude Include="..\..\include\engine\core\utility\enum.h" />
     <ClInclude Include="..\..\include\engine\core\utility\log.h" />
     <ClInclude Include="..\..\include\engine\core\utility\utility.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\tracyprofiler.cpp">
+      <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="source\enum.cpp" />
     <ClCompile Include="source\gltfloader.cpp" />
     <ClCompile Include="source\texturemips.cpp" />
@@ -116,6 +121,11 @@
     <ClCompile Include="source\log.cpp" />
     <ClCompile Include="source\jobmanager.cpp" />
     <ClCompile Include="source\utility.cpp" />
+    <ClCompile Include="..\..\third_party\tracy\public\TracyClient.cpp">
+      <ExcludedFromBuild Condition="'$(BorealTracyEnabled)' != 'true'">true</ExcludedFromBuild>
+      <!-- Tracy's ETW code uses __LINE__ in a constant expression, which MSVC Edit and Continue does not support. -->
+      <DebugInformationFormat Condition="'$(Configuration)' == 'Debug'">OldStyle</DebugInformationFormat>
+    </ClCompile>
   </ItemGroup>
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />

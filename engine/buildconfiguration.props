@@ -3,6 +3,11 @@
   <PropertyGroup Condition="'$(BorealUseDebugNames)' == ''">
     <BorealUseDebugNames Condition="'$(Configuration)' == 'Debug'">true</BorealUseDebugNames>
   </PropertyGroup>
+  <PropertyGroup>
+    <BorealUseProfiling Condition="'$(BorealUseProfiling)' == ''">true</BorealUseProfiling>
+    <BorealProfilingEnabled Condition="'$(BorealUseProfiling)' == 'true' And ('$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release')">true</BorealProfilingEnabled>
+    <BorealTracyEnabled Condition="'$(BorealProfilingEnabled)' == 'true' And '$(BorealUseTracy)' == 'true'">true</BorealTracyEnabled>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)' == 'Debug'">
     <ClCompile>
       <PreprocessorDefinitions>BOREAL_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -16,6 +21,17 @@
   <ItemDefinitionGroup Condition="'$(BorealUseDebugNames)' == 'true' And '$(Configuration)' != 'Deploy'">
     <ClCompile>
       <PreprocessorDefinitions>USE_DEBUG_NAMES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(BorealProfilingEnabled)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>BOREAL_PROFILING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(BorealTracyEnabled)' == 'true' And '$(MSBuildProjectName)' == 'core'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)third_party\tracy\public;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>BOREAL_USE_TRACY;TRACY_ENABLE;TRACY_ON_DEMAND;TRACY_ONLY_LOCALHOST;TRACY_NO_BROADCAST;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <!-- Keep Release symbols in library objects so final links do not depend on compiler PDBs. -->

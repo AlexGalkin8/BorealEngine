@@ -99,11 +99,16 @@
     <ClInclude Include="..\..\include\engine\engine.h" />
     <ClInclude Include="..\..\include\engine\viewporthost.h" />
     <ClInclude Include="source\debugmenu.h" />
+    <ClInclude Include="source\profiling\engineprofiler.hpp" />
     <ClInclude Include="..\..\include\engine\commandlinehandler.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\engine.cpp" />
     <ClCompile Include="source\debugmenu.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\profiling\engineprofiler.cpp">
+      <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
+      <AdditionalIncludeDirectories>..\render\source;..\..\include\engine\render;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="source\commandlinehandler.cpp" />
     <ClCompile Include="source\settings.cpp" />
   </ItemGroup>

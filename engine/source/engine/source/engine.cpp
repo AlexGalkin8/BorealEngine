@@ -8,6 +8,10 @@
 #include <engine/scene/fpscamera.h>
 #include <engine/render/interface/gpuresourcemanager.h>
 #endif
+#ifdef BOREAL_PROFILING
+#include "profiling/engineprofiler.hpp"
+#include <engine/core/utility/profilerinterface.h>
+#endif
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
@@ -123,9 +127,15 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 #ifndef BOREAL_DEPLOY
 	render_device_desc.frame_capture = frame_capture;
 #endif
+#ifdef BOREAL_PROFILING
+	render_device_desc.profiler = core::IProfiler::get();
+#endif
 
 	engine->render_device_ = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(render_device_desc);
 	ASSERT_MSG_RETURN_NULL(engine->render_device_ != nullptr, "Failed to create render device");
+#ifdef BOREAL_PROFILING
+	engine->profiler_ = engine::EngineProfiler::create(*engine->render_device_);
+#endif
 
 	platform::IWindow::Desc window_desc = {};
 	window_desc.name = engine->settings_->engine_settings.window_name;
@@ -185,6 +195,12 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 
 void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
+#ifdef BOREAL_PROFILING
+	if (profiler_)
+	{
+		profiler_->prepareRun();
+	}
+#endif
 	is_running_ = true;
 	time_.reset();
 
@@ -221,6 +237,12 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 		}
 #endif
 
+#ifdef BOREAL_PROFILING
+		if (profiler_)
+		{
+			profiler_->applyRenderParameters(*renderer_);
+		}
+#endif
 		frame(game_update, game_overlay);
 	}
 }
@@ -828,9 +850,22 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 #ifndef BOREAL_DEPLOY
 	imgui_backend_->draw(back_buffer, !use_back_buffer);
 #endif
+#ifdef BOREAL_PROFILING
+	if (profiler_)
+	{
+		profiler_->captureFrame(back_buffer);
+	}
+#endif
 	swap_chain_->present();
 #ifndef BOREAL_DEPLOY
 	render_device_->endFrameCapture();
+#ifdef BOREAL_PROFILING
+	if (profiler_)
+	{
+		render_device_->collectGpuTimings();
+	}
+#endif
 	core::DebugStats::endFrame();
 #endif
+	PROFILE_FRAME();
 }

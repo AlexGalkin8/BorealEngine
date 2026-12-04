@@ -7,6 +7,12 @@
     <Filter Include="source">
       <UniqueIdentifier>{50396b47-dd8c-4e04-a616-48899eb51a92}</UniqueIdentifier>
     </Filter>
+    <Filter Include="include\debug">
+      <UniqueIdentifier>{1fe9efcd-eed6-43b9-809b-9af566578935}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\debug">
+      <UniqueIdentifier>{d25de497-71c2-44ef-8b1a-3dafc56719ec}</UniqueIdentifier>
+    </Filter>
     <Filter Include="include\interface">
       <UniqueIdentifier>{9a5d8db3-ce40-491f-b7b6-d8673b926505}</UniqueIdentifier>
     </Filter>
@@ -35,6 +41,12 @@
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\rmluibackend.h">
       <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h">
+      <Filter>include\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\gpucommandlistprofiler.hpp">
+      <Filter>source\debug</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h">
       <Filter>include\interface</Filter>
@@ -379,6 +391,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\commandlist.cpp">
       <Filter>source\interface</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\gpucommandlistprofiler.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12commandlistpool.cpp">
       <Filter>source\interface\d3d12</Filter>

@@ -1,7 +1,6 @@
 #include "debugmenu.h"
 
 #include <engine/core/utility/debugstats.h>
-#include <engine/core/utility/profiler.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/scene.h>
@@ -14,7 +13,7 @@
 
 namespace engine {
 
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 
 struct TimingNode
 {
@@ -115,35 +114,37 @@ struct PassControls
 {
 	const char* name;
 	bool RenderPassSettings::* enabled;
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 	const char* gpu_path = nullptr;
+#endif
 };
 
-#define PASS_TIMING_PATH(name) "/Render frame/Deferred renderer/" name
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#define PASS_TIMING_PATH(name) , "/Render frame/Deferred renderer/" name
+#else
+#define PASS_TIMING_PATH(name)
+#endif
 
 static constexpr PassControls kPasses[] = {
-	{ "Depth prepass", &RenderPassSettings::depth_prepass, PASS_TIMING_PATH("Depth prepass") },
-	{ "G-buffer", &RenderPassSettings::gbuffer, PASS_TIMING_PATH("G-buffer") },
-	{ "Directional shadows", &RenderPassSettings::directional_shadows, PASS_TIMING_PATH("DirectionalShadow") },
-	{ "SSAO", &RenderPassSettings::ambient_occlusion, PASS_TIMING_PATH("Raster SSAO") },
-	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, PASS_TIMING_PATH("DeferredLighting") },
-	{ "Sky", &RenderPassSettings::sky, PASS_TIMING_PATH("Sky") },
-	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections, PASS_TIMING_PATH("Screen-space reflections") },
+	{ "Depth prepass", &RenderPassSettings::depth_prepass PASS_TIMING_PATH("Depth prepass") },
+	{ "G-buffer", &RenderPassSettings::gbuffer PASS_TIMING_PATH("G-buffer") },
+	{ "Directional shadows", &RenderPassSettings::directional_shadows PASS_TIMING_PATH("DirectionalShadow") },
+	{ "SSAO", &RenderPassSettings::ambient_occlusion PASS_TIMING_PATH("Raster SSAO") },
+	{ "Deferred lighting", &RenderPassSettings::deferred_lighting PASS_TIMING_PATH("DeferredLighting") },
+	{ "Sky", &RenderPassSettings::sky PASS_TIMING_PATH("Sky") },
+	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections PASS_TIMING_PATH("Screen-space reflections") },
 	{ "Fog", &RenderPassSettings::fog },
 	{ "Forward translucency", &RenderPassSettings::forward_translucency },
-	{ "Postprocess", &RenderPassSettings::postprocess, PASS_TIMING_PATH("Postprocess") },
-	{ "TAA", &RenderPassSettings::taa, PASS_TIMING_PATH("Postprocess/Raster TAA") },
+	{ "Postprocess", &RenderPassSettings::postprocess PASS_TIMING_PATH("Postprocess") },
+	{ "TAA", &RenderPassSettings::taa PASS_TIMING_PATH("Postprocess/Raster TAA") },
 	{ "Exposure", &RenderPassSettings::exposure },
 	{ "Motion blur", &RenderPassSettings::motion_blur },
 	{ "Depth of field", &RenderPassSettings::depth_of_field },
 	{ "Bloom", &RenderPassSettings::bloom },
 	{ "Lens flare", &RenderPassSettings::lens_flare },
 	{ "Tone mapping", &RenderPassSettings::tone_mapping },
-	{ "FXAA", &RenderPassSettings::fxaa, PASS_TIMING_PATH("Postprocess/FXAA") },
+	{ "FXAA", &RenderPassSettings::fxaa PASS_TIMING_PATH("Postprocess/FXAA") },
 };
-
-static constexpr const char* kComputeSsaoPath = PASS_TIMING_PATH("Compute SSAO");
-
-static constexpr const char* kComputeTaaPath = PASS_TIMING_PATH("Postprocess/Compute TAA");
 
 #undef PASS_TIMING_PATH
 
@@ -242,7 +243,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 }
 
 
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 
 static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings)
 {
@@ -277,7 +278,7 @@ static void drawPassProfile(const char* path, const core::Profiler::Snapshot& ti
 
 
 static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 	, const core::Profiler::Snapshot& timings
 #endif
 )
@@ -303,15 +304,16 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 			renderer.setPassSettings(settings);
 		}
 
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 		ImGui::SeparatorText("Profile");
-#ifdef BOREAL_DEBUG
 		const bool compute_ssao = pass.enabled == &RenderPassSettings::ambient_occlusion
 			&& renderer.getRenderSettings().ambient_occlusion == render::EAmbientOcclusion::kCompute;
 		const bool compute_taa = pass.enabled == &RenderPassSettings::taa
 			&& renderer.getRenderSettings().taa_implementation == render::ETaaImplementation::kCompute;
-		const char* gpu_path = compute_ssao ? kComputeSsaoPath : pass.gpu_path;
-		drawPassProfile(compute_taa ? kComputeTaaPath : gpu_path, timings);
-#else
+		const char* gpu_path = compute_ssao ? "/Render frame/Deferred renderer/Compute SSAO" : pass.gpu_path;
+		drawPassProfile(compute_taa ? "/Render frame/Deferred renderer/Postprocess/Compute TAA" : gpu_path, timings);
+#elif defined(BOREAL_PROFILING)
+		ImGui::SeparatorText("Profile");
 		ImGui::TextDisabled("GPU profiling is available in Debug builds.");
 #endif
 	}
@@ -638,14 +640,14 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	{
 		drawPointLights(scene, show_point_lights_);
 	}
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 	const bool show_profiler = selected_pass_ >= 0 || show_rendering_stats_;
 	const core::Profiler::Snapshot timings = show_profiler ? core::Profiler::getSnapshot() : core::Profiler::Snapshot{};
 #endif
 	if (selected_pass_ >= 0)
 	{
 		const PassControls& pass = kPasses[selected_pass_];
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 		const bool open = drawPassWindow(pass, scene, renderer, timings);
 #else
 		const bool open = drawPassWindow(pass, scene, renderer);
@@ -673,7 +675,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 			{
 				drawDescriptorStatistics(render_device_.getDescriptorStatistics());
 			}
-#ifdef BOREAL_DEBUG
+#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
 			if (ImGui::CollapsingHeader("CPU timings"))
 			{
 				ImGui::PushID("cpu_timings");

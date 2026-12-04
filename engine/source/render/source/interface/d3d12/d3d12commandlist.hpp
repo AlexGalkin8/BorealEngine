@@ -7,7 +7,6 @@
 
 #include <bitset>
 #include <memory>
-#include <string>
 #include <initializer_list>
 #include <vector>
 
@@ -18,6 +17,11 @@ struct ID3D12CommandQueue;
 struct ID3D12RootSignature;
 struct ID3D12QueryHeap;
 struct ID3D12Resource;
+
+namespace core {
+class IProfiler;
+struct GpuQueueTiming;
+}  // namespace core
 
 namespace render {
 class IRenderDevice;
@@ -42,6 +46,16 @@ public:
 
 	ECommandListType getType() const { return type_; }
 	ID3D12GraphicsCommandList* getD3D12CommandList() const { return command_list_; }
+
+#ifdef BOREAL_PROFILING
+	void setProfiler(core::IProfiler* profiler) { profiler_ = profiler; }
+	TimeQuery beginTimeQuery() override;
+	void endTimeQuery(TimeQuery query) override;
+#endif
+#ifndef BOREAL_DEPLOY
+	void beginDebugGroup(const char* name) override;
+	void endDebugGroup() override;
+#endif
 
 	// Resource barriers
 	void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) override;
@@ -106,10 +120,9 @@ private:
 #ifndef BOREAL_DEPLOY
 	void recordDrawStats(uint32_t element_count_per_instance, uint32_t instance_count);
 #endif
-
-#ifdef BOREAL_DEBUG
+#ifdef BOREAL_PROFILING
 	void initGpuTimestamps();
-	void collectGpuTiming();
+	void collectTimestamps(const core::GpuQueueTiming& queue_timing);
 #endif
 
 	void setGpuDebugName() override;
@@ -134,13 +147,16 @@ private:
 	int64_t compute_dispatch_count_ = 0;
 #endif
 
-#ifdef BOREAL_DEBUG
+#ifdef BOREAL_PROFILING
+	static constexpr uint32_t kTimestampsPerQuery = 2;
 	ID3D12QueryHeap* timestamp_heap_ = nullptr;
 	ID3D12Resource* timestamp_readback_ = nullptr;
 	uint64_t timestamp_frequency_ = 0;
-	std::string gpu_timing_path_;
-	uint64_t gpu_timing_order_ = 0;
+	uint32_t time_query_count_ = 0;
+	std::bitset<kMaxTimeQueries> open_time_queries_;
+	bool timestamp_init_attempted_ = false;
 	bool has_timestamp_result_ = false;
+	core::IProfiler* profiler_ = nullptr;
 #endif
 };
 

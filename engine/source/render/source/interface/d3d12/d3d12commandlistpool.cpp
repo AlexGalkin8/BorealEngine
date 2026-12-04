@@ -1,37 +1,25 @@
 #include "d3d12commandlistpool.hpp"
 #include "d3d12commandlist.hpp"
 
-#include <cstdlib>
+#include "interface/fence.hpp"
 
 namespace render {
 
 template<ECommandListType kType>
-D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
+D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name, FenceValue completed_value)
 {
-	if (!executing_command_lists_.empty())
+	if (!executing_command_lists_.empty() && completed_value != kInvalidFenceValue &&
+		executing_command_lists_.front().get().fence_value_ <= completed_value)
 	{
-		const FenceValue completed_value = fence_.getCompletedValue();
-		if (executing_command_lists_.front().get().fence_value_ <= completed_value)
-		{
-			D3D12CommandList& command_list = executing_command_lists_.front().get();
-#ifdef BOREAL_DEBUG
-			// Read all completed timings before recycling a list so one submission appears together in the profiler.
-			while (collected_timing_count_ < executing_command_lists_.size())
-			{
-				D3D12CommandList& completed = executing_command_lists_[collected_timing_count_].get();
-				if (completed.fence_value_ > completed_value)
-				{
-					break;
-				}
-				completed.collectGpuTiming();
-				++collected_timing_count_;
-			}
-			--collected_timing_count_;
+		D3D12CommandList& command_list = executing_command_lists_.front().get();
+#ifdef BOREAL_PROFILING
+		// Acquisition and collection use the same completed fence value.
+		ASSERT_MSG(collected_timing_count_ > 0, "Collect GPU timings before reusing completed command lists");
+		--collected_timing_count_;
 #endif
-			executing_command_lists_.pop_front();
-			command_list.setName(name);
-			return command_list;
-		}
+		executing_command_lists_.pop_front();
+		command_list.setName(name);
+		return command_list;
 	}
 
 	std::unique_ptr<D3D12CommandList> new_list = D3D12CommandList::create(render_device_, kType);
@@ -56,10 +44,31 @@ void D3D12CommandListPool<kType>::release(std::span<const std::reference_wrapper
 }
 
 
+#ifdef BOREAL_PROFILING
 template<ECommandListType kType>
-D3D12CommandListPool<kType>::D3D12CommandListPool(IRenderDevice& render_device, D3D12Fence& fence)
+void D3D12CommandListPool<kType>::collectCompletedGpuTimings(FenceValue completed_value, const core::GpuQueueTiming& queue_timing)
+{
+	if (completed_value == kInvalidFenceValue)
+	{
+		return;
+	}
+	while (collected_timing_count_ < executing_command_lists_.size())
+	{
+		D3D12CommandList& completed = executing_command_lists_[collected_timing_count_].get();
+		if (completed.fence_value_ > completed_value)
+		{
+			break;
+		}
+		completed.collectTimestamps(queue_timing);
+		++collected_timing_count_;
+	}
+}
+#endif
+
+
+template<ECommandListType kType>
+D3D12CommandListPool<kType>::D3D12CommandListPool(IRenderDevice& render_device)
 	: render_device_(render_device)
-	, fence_(fence)
 {
 }
 

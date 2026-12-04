@@ -12,6 +12,10 @@
 #include <memory>
 
 
+namespace core {
+class IProfiler;
+}  // namespace core
+
 namespace platform {
 class IWindow;
 }  // namespace platform
@@ -61,6 +65,10 @@ public:
 #ifndef BOREAL_DEPLOY
 		FrameCaptureSettings frame_capture;
 #endif
+#ifdef BOREAL_PROFILING
+		// Borrowed for the lifetime of the render device.
+		core::IProfiler* profiler = nullptr;
+#endif
 	};
 
 public:
@@ -87,6 +95,9 @@ public:
 	virtual void waitForDirectQueue(FenceValue value) = 0;
 	virtual void waitGpuIdle() = 0;
 
+#ifdef BOREAL_PROFILING
+	virtual void collectGpuTimings() = 0;
+#endif
 #ifndef BOREAL_DEPLOY
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
 	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;

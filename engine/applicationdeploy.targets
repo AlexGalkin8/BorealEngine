@@ -23,7 +23,7 @@
     </PropertyGroup>
     <ItemGroup>
       <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli"
-                    Exclude="$(BorealShaderRoot)imgui.hlsl;$(BorealShaderRoot)editor_grid.hlsl" />
+                    Exclude="$(BorealShaderRoot)imgui.hlsl;$(BorealShaderRoot)editor_grid.hlsl;$(BorealShaderRoot)frame_preview.hlsl" />
     </ItemGroup>
     <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
     <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />

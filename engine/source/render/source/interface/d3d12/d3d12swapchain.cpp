@@ -16,7 +16,7 @@ std::unique_ptr<D3D12SwapChain> D3D12SwapChain::create(D3D12RenderDevice& render
 	swap_chain_desc.Width = window.getWidth();
 	swap_chain_desc.Height = window.getHeight();
 	swap_chain_desc.Format = internal::translateTextureFormatToDxgiFormat(kBackBufferFormat);
-	swap_chain_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	swap_chain_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;
 	swap_chain_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	swap_chain_desc.SampleDesc.Count = 1;
 

@@ -13,6 +13,7 @@ class IBuffer;
 class IPipelineState;
 class ISwapChain;
 class IRenderDevice;
+class GpuCommandListProfiler;
 }  // namespace render
 
 
@@ -94,10 +95,33 @@ enum class EResourceState
 };
 
 
+#ifdef BOREAL_PROFILING
+inline constexpr uint32_t kMaxTimeQueries = 64;
+
+struct TimeQuery
+{
+	static constexpr uint32_t kInvalidIndex = UINT32_MAX;
+	uint32_t index = kInvalidIndex;
+
+	bool isValid() const { return index != kInvalidIndex; }
+};
+#endif
+
+
 class ICommandList : public internal::RenderObject
 {
 public:
 	void setFullscreenViewport(const ITexture& target);
+
+#ifdef BOREAL_PROFILING
+	// Query handles are valid only for the current recording of this command list.
+	virtual TimeQuery beginTimeQuery() = 0;
+	virtual void endTimeQuery(TimeQuery query) = 0;
+#endif
+#ifndef BOREAL_DEPLOY
+	virtual void beginDebugGroup(const char* name) = 0;
+	virtual void endDebugGroup() = 0;
+#endif
 
 	// Resource barriers
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
@@ -144,6 +168,12 @@ protected:
 	IRenderDevice& render_device_;
 	bool is_recording_;
 	ECommandListType type_;
+
+#ifdef BOREAL_PROFILING
+private:
+	friend class GpuCommandListProfiler;
+	std::unique_ptr<GpuCommandListProfiler> gpu_profiler_;
+#endif
 };
 
 }  // namespace render

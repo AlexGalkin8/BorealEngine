@@ -11,8 +11,12 @@
 #include <engine/core/utility/debugstats.h>
 #endif
 
-#ifdef BOREAL_DEBUG
-#include <engine/core/utility/profiler.h>
+#ifdef BOREAL_PROFILING
+#include "debug/gpucommandlistprofiler.hpp"
+
+#include <engine/core/utility/profilerinterface.h>
+
+#include <atomic>
 #endif
 
 #include <algorithm>
@@ -35,12 +39,21 @@ static constexpr utility::EnumMapping<ECommandListType, const char*> kCommandLis
 };
 
 
+#ifdef BOREAL_PROFILING
+static constexpr const char* kGpuQueueNames[] = { "D3D12 Direct", "D3D12 Compute", "D3D12 Copy" };
+static constexpr uint64_t kGpuCalibrationIntervalMs = 1000;
+static std::atomic<uint64_t> next_gpu_queue_id{1};
+#endif
+
+
 #ifndef BOREAL_DEPLOY
 static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_count, int64_t compute_dispatch_count)
 {
-	static core::DebugStat& draw_calls = core::DebugStats::registerStat("RHI", "Draw calls", core::EDebugStatType::kFrameCounter);
-	static core::DebugStat& triangles = core::DebugStats::registerStat("RHI", "Triangles submitted", core::EDebugStatType::kFrameCounter);
-	static core::DebugStat& compute_dispatches = core::DebugStats::registerStat("RHI", "Compute dispatches", core::EDebugStatType::kFrameCounter);
+	static core::DebugStat& draw_calls = core::DebugStats::registerStat("RHI", "Draw calls", core::EDebugStatType::kFrameCounter, "RHI/Draw calls");
+	static core::DebugStat& triangles =
+		core::DebugStats::registerStat("RHI", "Triangles submitted", core::EDebugStatType::kFrameCounter, "RHI/Triangles submitted");
+	static core::DebugStat& compute_dispatches =
+		core::DebugStats::registerStat("RHI", "Compute dispatches", core::EDebugStatType::kFrameCounter, "RHI/Compute dispatches");
 	draw_calls.add(draw_call_count);
 	triangles.add(triangle_count);
 	compute_dispatches.add(compute_dispatch_count);
@@ -63,11 +76,11 @@ std::unique_ptr<D3D12CommandQueue<kType>> D3D12CommandQueue<kType>::create(IRend
 	std::unique_ptr<D3D12Fence> fence = D3D12Fence::create(render_device);
 	ASSERT_MSG_RETURN_NULL(fence, "Failed to create fence for D3D12CommandQueue");
 
-	std::unique_ptr<D3D12CommandListPool<kType>> command_list_pool =
-		D3D12CommandListPool<kType>::create(render_device, *fence);
+	std::unique_ptr<D3D12CommandListPool<kType>> command_list_pool = D3D12CommandListPool<kType>::create(render_device);
 	ASSERT_MSG_RETURN_NULL(command_list_pool, "D3D12RenderDevice: failed to create command list pool");
 
-	return std::unique_ptr<D3D12CommandQueue<kType>>(new D3D12CommandQueue<kType>(command_queue.Detach(), std::move(fence), std::move(command_list_pool)));
+	return std::unique_ptr<D3D12CommandQueue<kType>>(
+		new D3D12CommandQueue<kType>(command_queue.Detach(), std::move(fence), std::move(command_list_pool)));
 }
 
 
@@ -75,7 +88,16 @@ template<ECommandListType kType>
 ICommandList& D3D12CommandQueue<kType>::acquireCommandList(const std::string& name)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
-	return command_list_pool_->acquire(name);
+	const FenceValue completed_value = fence_->getCompletedValue();
+#ifdef BOREAL_PROFILING
+	updateGpuCalibration();
+	command_list_pool_->collectCompletedGpuTimings(completed_value, gpu_queue_timing_);
+#endif
+	D3D12CommandList& command_list = command_list_pool_->acquire(name, completed_value);
+#ifdef BOREAL_PROFILING
+	command_list.setProfiler(profiler_);
+#endif
+	return command_list;
 }
 
 
@@ -98,8 +120,8 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 #endif
 	for (D3D12CommandList& command_list : pending_command_lists_)
 	{
-#ifdef BOREAL_DEBUG
-		command_list.gpu_timing_order_ = core::Profiler::nextTimingOrder();
+#ifdef BOREAL_PROFILING
+		GpuCommandListProfiler::recordSubmissionOrder(command_list);
 #endif
 #ifndef BOREAL_DEPLOY
 		draw_call_count += command_list.draw_call_count_;
@@ -151,13 +173,67 @@ void D3D12CommandQueue<kType>::waitGpuIdle()
 	{
 		fence_->waitValueOnCpu(signal_value);
 	}
+#ifdef BOREAL_PROFILING
+	collectGpuTimings();
+#endif
 }
+
+
+#ifdef BOREAL_PROFILING
+template<ECommandListType kType>
+void D3D12CommandQueue<kType>::setProfiler(core::IProfiler* profiler)
+{
+	ASSERT_MSG_RETURN_VOID(!profiler_, "The profiler must be configured before recording commands");
+	if (!profiler)
+	{
+		return;
+	}
+	if constexpr (kType == ECommandListType::kCopy)
+	{
+		Microsoft::WRL::ComPtr<ID3D12Device> device;
+		D3D12_FEATURE_DATA_D3D12_OPTIONS3 options = {};
+		if (FAILED(command_queue_->GetDevice(IID_PPV_ARGS(&device))) ||
+			FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options, sizeof(options))) ||
+			!options.CopyQueueTimestampQueriesSupported)
+		{
+			return;
+		}
+	}
+	LARGE_INTEGER cpu_frequency = {};
+	if (FAILED(command_queue_->GetTimestampFrequency(&gpu_queue_timing_.gpu_frequency)) || gpu_queue_timing_.gpu_frequency == 0 ||
+		!QueryPerformanceFrequency(&cpu_frequency) || cpu_frequency.QuadPart <= 0)
+	{
+		return;
+	}
+	gpu_queue_timing_.id = next_gpu_queue_id.fetch_add(1, std::memory_order_relaxed);
+	gpu_queue_timing_.api = core::EGpuApi::kD3D12;
+	gpu_queue_timing_.name = kGpuQueueNames[static_cast<size_t>(kType)];
+	gpu_queue_timing_.cpu_frequency = static_cast<uint64_t>(cpu_frequency.QuadPart);
+	profiler_ = profiler;
+}
+
+
+template<ECommandListType kType>
+void D3D12CommandQueue<kType>::collectGpuTimings()
+{
+	const std::lock_guard<std::mutex> lock(submission_mutex_);
+	updateGpuCalibration();
+	command_list_pool_->collectCompletedGpuTimings(fence_->getCompletedValue(), gpu_queue_timing_);
+}
+#endif
 
 
 template<ECommandListType kType>
 D3D12CommandQueue<kType>::~D3D12CommandQueue()
 {
 	waitGpuIdle();
+#ifdef BOREAL_PROFILING
+	if (profiler_)
+	{
+		profiler_->releaseGpuQueue(gpu_queue_timing_.id);
+	}
+#endif
+	command_list_pool_.reset();
 	D3D12_SAFE_RELEASE(command_queue_);
 }
 
@@ -170,8 +246,41 @@ D3D12CommandQueue<kType>::D3D12CommandQueue(
 	: command_queue_(command_queue)
 	, fence_(std::move(fence))
 	, command_list_pool_(std::move(command_list_pool_))
+{}
+
+
+#ifdef BOREAL_PROFILING
+template<ECommandListType kType>
+void D3D12CommandQueue<kType>::updateGpuCalibration()
 {
+	if (!profiler_)
+	{
+		return;
+	}
+	const uint64_t capture_id = profiler_->getCaptureId();
+	if (capture_id == 0)
+	{
+		gpu_queue_timing_.calibration = {};
+		return;
+	}
+	const uint64_t now_ms = GetTickCount64();
+	if (capture_id != gpu_queue_timing_.calibration.capture_id)
+	{
+		gpu_queue_timing_.calibration = {};
+	}
+	else if (now_ms < next_gpu_calibration_ms_)
+	{
+		return;
+	}
+	uint64_t gpu_ticks = 0;
+	uint64_t cpu_ticks = 0;
+	if (SUCCEEDED(command_queue_->GetClockCalibration(&gpu_ticks, &cpu_ticks)))
+	{
+		gpu_queue_timing_.calibration = { capture_id, gpu_ticks, cpu_ticks, profiler_->getCpuTimestamp() };
+	}
+	next_gpu_calibration_ms_ = now_ms + kGpuCalibrationIntervalMs;
 }
+#endif
 
 
 template<ECommandListType kType>

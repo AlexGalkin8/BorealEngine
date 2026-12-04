@@ -3,14 +3,19 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-
-#ifdef BOREAL_DEBUG
-#include <atomic>
 #include <cstdint>
+
+#if defined(BOREAL_PROFILING) && defined(BOREAL_DEBUG)
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
+#endif
+
+#ifdef BOREAL_PROFILING
 #include <string_view>
+
+#include "profilerinterface.h"
 #endif
 
 
@@ -57,6 +62,8 @@ private:
 	bool has_sample_ = false;
 };
 
+
+#ifdef BOREAL_PROFILING
 
 #ifdef BOREAL_DEBUG
 
@@ -188,15 +195,57 @@ private:
 
 #endif
 
-}  // namespace core
-
+class ProfileScope
+{
+public:
+	explicit ProfileScope(std::string_view name, const std::source_location& location = std::source_location::current())
+		: profiler_(IProfiler::get())
+		, zone_(profiler_ ? profiler_->beginCpuZone(name, location) : IProfiler::CpuZone{})
 #ifdef BOREAL_DEBUG
-#define PROFILE_CPU(name) const core::CpuProfileScope cpu_profile_scope(name)
-#define PROFILE_CPU_FUNCTION() PROFILE_CPU(__func__)
+		, debug_scope_(name)
+#endif
+	{}
 
-#else
+	~ProfileScope()
+	{
+		if (zone_.active)
+		{
+			profiler_->endCpuZone(zone_);
+		}
+	}
 
-#define PROFILE_CPU(name) ((void)0)
-#define PROFILE_CPU_FUNCTION() ((void)0)
+	ProfileScope(const ProfileScope&) = delete;
+	ProfileScope& operator=(const ProfileScope&) = delete;
+
+private:
+	IProfiler* profiler_;
+	IProfiler::CpuZone zone_;
+#ifdef BOREAL_DEBUG
+	CpuProfileScope debug_scope_;
+#endif
+};
+
+inline void markProfileFrame()
+{
+	IProfiler* profiler = IProfiler::get();
+	if (profiler)
+	{
+		profiler->markFrame();
+	}
+}
 
 #endif
+
+}  // namespace core
+
+#ifdef BOREAL_PROFILING
+#define PROFILE_CPU(name) const core::ProfileScope cpu_profile_scope(name)
+#define PROFILE_FRAME() core::markProfileFrame()
+
+#else
+#define PROFILE_CPU(name) ((void)0)
+#define PROFILE_FRAME() ((void)0)
+
+#endif
+
+#define PROFILE_CPU_FUNCTION() PROFILE_CPU(__func__)

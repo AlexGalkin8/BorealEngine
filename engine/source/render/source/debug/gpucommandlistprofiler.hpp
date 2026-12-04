@@ -1,0 +1,64 @@
+#pragma once
+
+#include "interface/commandlist.h"
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+
+namespace core {
+class IProfiler;
+struct GpuQueueTiming;
+}  // namespace core
+
+
+namespace render {
+
+class GpuCommandListProfiler final
+{
+public:
+	static void beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups);
+	static void endRecording(ICommandList& commands);
+	static void recordSubmissionOrder(ICommandList& commands);
+	static void collect(ICommandList& commands, const core::GpuQueueTiming& queue, std::span<const uint64_t> timestamps,
+		uint64_t timestamp_frequency);
+
+	static uint64_t beginZone(ICommandList& commands, std::string_view name);
+	static void endZone(ICommandList& commands, uint64_t zone_id);
+
+private:
+	struct Timing
+	{
+		std::string name;
+		TimeQuery query;
+		uint32_t parent_index;
+		int64_t cpu_begin;
+		int64_t cpu_end = 0;
+#ifdef BOREAL_DEBUG
+		std::string path;
+		uint64_t order = 0;
+#endif
+	};
+
+	struct ActiveZone
+	{
+		uint64_t id;
+		uint32_t timing_index;
+	};
+
+private:
+	std::vector<Timing> timings_;
+	std::vector<ActiveZone> active_zones_;
+	core::IProfiler* profiler_ = nullptr;
+	uint64_t capture_id_ = 0;
+	uint64_t automatic_zone_id_ = 0;
+	uint64_t next_zone_id_ = 1;
+	uint32_t cpu_thread_ = 0;
+	uint32_t active_timing_index_ = UINT32_MAX;
+	bool record_timestamps_ = false;
+	bool record_debug_groups_ = false;
+};
+
+}  // namespace render

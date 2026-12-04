@@ -4,6 +4,10 @@
 
 #include <engine/core/utility/assert.h>
 
+#ifdef BOREAL_PROFILING
+#include <engine/core/utility/profilerinterface.h>
+#endif
+
 #include <algorithm>
 #include <memory>
 #include <mutex>
@@ -45,14 +49,15 @@ void DebugStat::set(int64_t value)
 }
 
 
-DebugStat::DebugStat(std::string_view group, std::string_view name, EDebugStatType type)
+DebugStat::DebugStat(std::string_view group, std::string_view name, EDebugStatType type, const char* plot_name)
 	: group_(group)
 	, name_(name)
 	, type_(type)
+	, plot_name_(plot_name)
 {}
 
 
-DebugStat& DebugStats::registerStat(std::string_view group, std::string_view name, EDebugStatType type)
+DebugStat& DebugStats::registerStat(std::string_view group, std::string_view name, EDebugStatType type, const char* plot_name)
 {
 	DebugStatRegistry& registry = getRegistry();
 	const std::lock_guard<std::mutex> lock(registry.mutex);
@@ -70,7 +75,7 @@ DebugStat& DebugStats::registerStat(std::string_view group, std::string_view nam
 		return existing_stat;
 	}
 
-	return **registry.stats.insert(position, std::unique_ptr<DebugStat>(new DebugStat(group, name, type)));
+	return **registry.stats.insert(position, std::unique_ptr<DebugStat>(new DebugStat(group, name, type, plot_name)));
 }
 
 
@@ -78,12 +83,23 @@ void DebugStats::endFrame()
 {
 	DebugStatRegistry& registry = getRegistry();
 	const std::lock_guard<std::mutex> lock(registry.mutex);
+#ifdef BOREAL_PROFILING
+	IProfiler* profiler = IProfiler::get();
+	const bool capture_active = profiler && profiler->getCaptureId() != 0;
+#endif
 	for (const std::unique_ptr<DebugStat>& stat : registry.stats)
 	{
 		if (stat->type_ == EDebugStatType::kFrameCounter)
 		{
 			stat->frame_value_ = stat->value_.exchange(0, std::memory_order_relaxed);
 		}
+#ifdef BOREAL_PROFILING
+		if (capture_active && stat->plot_name_)
+		{
+			const int64_t value = stat->type_ == EDebugStatType::kFrameCounter ? stat->frame_value_ : stat->value_.load(std::memory_order_relaxed);
+			profiler->recordPlot(stat->plot_name_, value);
+		}
+#endif
 	}
 }
 

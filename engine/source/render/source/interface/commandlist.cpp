@@ -1,6 +1,10 @@
 #include "interface/commandlist.h"
 #include "interface/texture.h"
 
+#ifdef BOREAL_PROFILING
+#include "debug/gpucommandlistprofiler.hpp"
+#endif
+
 
 namespace render {
 

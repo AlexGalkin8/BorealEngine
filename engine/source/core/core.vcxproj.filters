@@ -24,6 +24,9 @@
     <Filter Include="source\asset">
       <UniqueIdentifier>{ef50cdc5-93b1-4979-b946-f20b47c164fc}</UniqueIdentifier>
     </Filter>
+    <Filter Include="third_party">
+      <UniqueIdentifier>{e1f0206b-f503-4dce-b52c-f89a100a16c0}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h">
@@ -33,6 +36,12 @@
       <Filter>include\utility</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\gputiming.h">
       <Filter>include\utility</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\utility.h">
@@ -73,6 +82,9 @@
     <ClCompile Include="source\debugstats.cpp">
       <Filter>source\utility</Filter>
     </ClCompile>
+    <ClCompile Include="source\tracyprofiler.cpp">
+      <Filter>source\utility</Filter>
+    </ClCompile>
     <ClCompile Include="source\texturemips.cpp">
       <Filter>source\asset</Filter>
     </ClCompile>
@@ -90,6 +102,9 @@
     </ClCompile>
     <ClCompile Include="source\log.cpp">
       <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\tracy\public\TracyClient.cpp">
+      <Filter>third_party</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

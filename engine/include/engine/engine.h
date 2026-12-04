@@ -36,6 +36,9 @@ enum class EResourceState;
 
 namespace engine {
 class DebugMenu;
+#ifdef BOREAL_PROFILING
+class EngineProfiler;
+#endif
 class IViewportHost;
 }  // namespace engine
 
@@ -125,6 +128,9 @@ private:
 	std::unique_ptr<render::IRenderer> renderer_;
 #ifndef BOREAL_DEPLOY
 	std::unique_ptr<render::ImGuiBackend> imgui_backend_;
+#ifdef BOREAL_PROFILING
+	std::unique_ptr<engine::EngineProfiler> profiler_;
+#endif
 	engine::IViewportHost* viewport_host_ = nullptr;
 	render::ITexture* viewport_texture_ = nullptr;
 	std::unique_ptr<scene::FpsCamera> viewport_camera_;

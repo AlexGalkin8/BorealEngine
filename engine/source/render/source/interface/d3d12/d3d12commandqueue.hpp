@@ -2,6 +2,9 @@
 
 #include "interface/common.h"
 #include "d3d12commandlistpool.hpp"
+#ifdef BOREAL_PROFILING
+#include <engine/core/utility/gputiming.h>
+#endif
 
 #include <memory>
 #include <mutex>
@@ -14,6 +17,10 @@
 struct ID3D12CommandQueue;
 struct ID3D12CommandList;
 
+
+namespace core {
+class IProfiler;
+}  // namespace core
 
 namespace render {
 class ICommandList;
@@ -36,6 +43,11 @@ public:
 
 	void waitValue(FenceValue value);
 	void waitGpuIdle();
+#ifdef BOREAL_PROFILING
+	// Set before recording commands. The profiler must outlive the queue.
+	void setProfiler(core::IProfiler* profiler);
+	void collectGpuTimings();
+#endif
 
 	D3D12Fence& getD3D12Fence() { return *fence_; }
 	ID3D12CommandQueue* getD3D12CommandQueue() const { return command_queue_; }
@@ -48,6 +60,9 @@ private:
 		std::unique_ptr<D3D12Fence>&& fence,
 		std::unique_ptr<D3D12CommandListPool<kType>>&& command_list_pool_);
 
+#ifdef BOREAL_PROFILING
+	void updateGpuCalibration();
+#endif
 	void setGpuDebugName() override;
 
 private:
@@ -55,6 +70,11 @@ private:
 	std::unique_ptr<D3D12Fence> fence_;
 
 	std::unique_ptr<D3D12CommandListPool<kType>> command_list_pool_;
+#ifdef BOREAL_PROFILING
+	core::IProfiler* profiler_ = nullptr;
+	core::GpuQueueTiming gpu_queue_timing_{};
+	uint64_t next_gpu_calibration_ms_ = 0;
+#endif
 
 	std::mutex submission_mutex_;
 	std::vector<std::reference_wrapper<D3D12CommandList>> pending_command_lists_;

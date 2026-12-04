@@ -7,10 +7,16 @@
     <Filter Include="source">
       <UniqueIdentifier>{de0df81e-220d-4107-a2b8-2a35b740bab5}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\profiling">
+      <UniqueIdentifier>{97247bd3-cdce-4a08-9e81-27ad07c113f8}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\debugmenu.h">
       <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\profiling\engineprofiler.hpp">
+      <Filter>source\profiling</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\engine.h">
       <Filter>include</Filter>
@@ -28,6 +34,9 @@
     </ClCompile>
     <ClCompile Include="source\debugmenu.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\profiling\engineprofiler.cpp">
+      <Filter>source\profiling</Filter>
     </ClCompile>
     <ClCompile Include="source\commandlinehandler.cpp">
       <Filter>source</Filter>
