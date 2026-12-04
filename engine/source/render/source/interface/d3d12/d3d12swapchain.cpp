@@ -47,7 +47,7 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 		LOG_WARNING("D3D12SwapChain", "Resize to {}x{} skipped: GetDesc1 failed (HRESULT 0x{:08X}).",
 			width, height, static_cast<uint32_t>(describe_result));
 	}
-	D3D12_ASSERT_RETURN_VOID(describe_result);
+	D3D12_ASSERT_RETURN_VOID(describe_result, "IDXGISwapChain1::GetDesc1");
 
 	if (previous_desc.Width == width && previous_desc.Height == height)
 	{
@@ -63,7 +63,7 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 		LOG_WARNING("D3D12SwapChain", "ResizeBuffers to {}x{} failed (HRESULT 0x{:08X}). Reacquiring previous buffers.",
 			width, height, static_cast<uint32_t>(resize_result));
 	}
-	D3D12_ASSERT(resize_result);
+	D3D12_ASSERT(resize_result, "IDXGISwapChain::ResizeBuffers");
 
 	const bool buffers_acquired = acquireBackBuffers();
 	if (buffers_acquired || FAILED(resize_result))
@@ -78,7 +78,7 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 		LOG_ERROR("D3D12SwapChain", "ResizeBuffers failed while restoring {}x{} (HRESULT 0x{:08X}).",
 			previous_desc.Width, previous_desc.Height, static_cast<uint32_t>(restore_result));
 	}
-	D3D12_ASSERT_RETURN_VOID(restore_result);
+	D3D12_ASSERT_RETURN_VOID(restore_result, "IDXGISwapChain::ResizeBuffers");
 	acquireBackBuffers();
 }
 
@@ -123,7 +123,7 @@ bool D3D12SwapChain::acquireBackBuffers()
 			LOG_ERROR("D3D12SwapChain", "GetBuffer failed for back buffer {} (HRESULT 0x{:08X}).",
 				i, static_cast<uint32_t>(acquire_result));
 		}
-		D3D12_ASSERT_RETURN(acquire_result, false);
+		D3D12_ASSERT_RETURN(acquire_result, false, "IDXGISwapChain::GetBuffer");
 
 		const D3D12_RESOURCE_DESC buffer_desc = resource->GetDesc();
 		ITexture::Desc texture_desc = {};

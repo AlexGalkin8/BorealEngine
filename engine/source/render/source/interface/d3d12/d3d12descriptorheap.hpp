@@ -66,6 +66,14 @@ private:
 class D3D12ShaderVisibleDescriptorHeap final : public utility::NonCopyable
 {
 public:
+	struct Exhaustion
+	{
+		const char* heap_type = nullptr;
+		uint32_t capacity = 0;
+		uint32_t free = 0;
+		uint32_t largest_free_range = 0;
+	};
+
 	struct Range
 	{
 		uint32_t index = UINT32_MAX;
@@ -84,7 +92,7 @@ public:
 	static std::unique_ptr<D3D12ShaderVisibleDescriptorHeap> create(
 		ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t capacity);
 
-	Allocation allocate(uint32_t count);
+	Allocation allocate(uint32_t count, Exhaustion* exhaustion = nullptr);
 	void retire(std::span<const Range> ranges, ECommandListType queue, FenceValue fence_value);
 	void reclaim(ECommandListType queue, FenceValue completed_fence_value);
 

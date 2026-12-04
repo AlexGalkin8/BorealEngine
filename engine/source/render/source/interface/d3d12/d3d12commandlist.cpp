@@ -359,13 +359,18 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::init
 
 	D3D12RenderDevice& render_device = getRenderDevice();
 	const uint32_t count = static_cast<uint32_t>(resources.size());
-	const D3D12ShaderVisibleDescriptorHeap::Allocation allocation = render_device.allocateShaderDescriptors(count);
+	D3D12ShaderVisibleDescriptorHeap::Exhaustion exhaustion;
+	const D3D12ShaderVisibleDescriptorHeap::Allocation allocation =
+		render_device.allocateShaderDescriptors(count, descriptor_exhaustion_logged_ ? nullptr : &exhaustion);
 	if (!allocation.isValid())
 	{
 		if (!descriptor_exhaustion_logged_)
 		{
-			LOG_WARNING("D3D12", "Command list '{}': unable to allocate {} contiguous shader-visible descriptors from a heap of {}.",
-				getName(), count, render_device.getCbvSrvUavDescriptorHeap()->getCapacity());
+			const char* reason = exhaustion.free >= count ? "fragmented" : "insufficient free descriptors";
+			LOG_WARNING("D3D12", "Command list '{}': shader-visible descriptor allocation failed: {} "
+				"(type={}, capacity={}, used={}, free={}, largest free range={}, requested={})",
+				getName(), reason, exhaustion.heap_type, exhaustion.capacity, exhaustion.capacity - exhaustion.free, exhaustion.free,
+				exhaustion.largest_free_range, count);
 			descriptor_exhaustion_logged_ = true;
 		}
 		return;

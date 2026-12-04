@@ -11,6 +11,7 @@
 
 #if defined(BOREAL_DEBUG)
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/utility.h>
 #include <dxgidebug.h>
 #endif
 
@@ -161,40 +162,99 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 	}
 }
 
-}  // namespace internal
-
 #ifdef BOREAL_DEBUG
 
-namespace {
-inline void checkD3D12CallImpl(HRESULT result, const char* expression,
-	const std::source_location& location = std::source_location::current())
+inline std::string translateD3D12ResultToDescription(HRESULT result)
 {
+	constexpr DWORD kDescriptionCapacity = 512;
+	wchar_t description[kDescriptionCapacity];
+	const DWORD message_id = HRESULT_FACILITY(result) == FACILITY_WIN32 ? HRESULT_CODE(result) : static_cast<DWORD>(result);
+	const DWORD length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+		nullptr, message_id, 0, description, kDescriptionCapacity, nullptr);
+	if (length == 0)
+	{
+		return {};
+	}
+
+	const std::wstring_view message(description, length);
+	std::wstring_view first_line = message.substr(0, message.find_first_of(L"\r\n"));
+	while (!first_line.empty() && (first_line.back() == L' ' || first_line.back() == L'\t'))
+	{
+		first_line.remove_suffix(1);
+	}
+	return utility::translateWStringToString(first_line);
+}
+
+
+inline void checkD3D12CallImpl(HRESULT result, const char* expression, const std::source_location& location, std::string_view operation)
+{
+	const DWORD last_error = GetLastError();
+	const std::string description = translateD3D12ResultToDescription(result);
+	const std::string_view call = operation.empty() ? expression : operation;
+	const std::string expression_detail = operation.empty() ? std::string{} : std::format(" [expression: {}]", expression);
 	logging::write(logging::ELogLevel::kError, "D3D12",
-		std::format("{} failed (HRESULT 0x{:08X}) in {}.", expression,
-			static_cast<uint32_t>(result), location.function_name()), location);
+		std::format("{} failed (HRESULT 0x{:08X}){}{}{} [function: {}]", call, static_cast<uint32_t>(result),
+			description.empty() ? "" : ": ", description, expression_detail, location.function_name()), location);
+	SetLastError(last_error);
 	DebugBreak();
 }
 
-}  // namespace
+#endif // BOREAL_DEBUG
 
-#define D3D12_ASSERT(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); } } while (0)
+}  // namespace internal
 
-#define D3D12_ASSERT_RETURN(expr, retValue) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return (retValue); } } while (0)
 
-#define D3D12_ASSERT_RETURN_VOID(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return; } } while (0)
+#ifdef BOREAL_DEBUG
 
-#define D3D12_ASSERT_RETURN_NULL(expr) \
-	do { const HRESULT call_result = (expr); if (FAILED(call_result)) { checkD3D12CallImpl(call_result, #expr); return nullptr; } } while (0)
+#define D3D12_ASSERT(expr, ...) \
+	do \
+	{ \
+		const HRESULT call_result = (expr); \
+		if (FAILED(call_result)) \
+		{ \
+			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+		} \
+	} while (0)
+
+#define D3D12_ASSERT_RETURN(expr, return_value, ...) \
+	do \
+	{ \
+		const HRESULT call_result = (expr); \
+		if (FAILED(call_result)) \
+		{ \
+			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+			return (return_value); \
+		} \
+	} while (0)
+
+#define D3D12_ASSERT_RETURN_VOID(expr, ...) \
+	do \
+	{ \
+		const HRESULT call_result = (expr); \
+		if (FAILED(call_result)) \
+		{ \
+			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+			return; \
+		} \
+	} while (0)
+
+#define D3D12_ASSERT_RETURN_NULL(expr, ...) \
+	do \
+	{ \
+		const HRESULT call_result = (expr); \
+		if (FAILED(call_result)) \
+		{ \
+			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+			return nullptr; \
+		} \
+	} while (0)
 
 #else
 
-#define D3D12_ASSERT(expr) ((void)(expr))
-#define D3D12_ASSERT_RETURN(expr, retValue) do { if (FAILED(expr)) { return (retValue); } } while (0)
-#define D3D12_ASSERT_RETURN_VOID(expr) do { if (FAILED(expr)) { return; } } while (0)
-#define D3D12_ASSERT_RETURN_NULL(expr) do { if (FAILED(expr)) { return nullptr; } } while (0)
+#define D3D12_ASSERT(expr, ...) ((void)(expr))
+#define D3D12_ASSERT_RETURN(expr, return_value, ...) do { if (FAILED(expr)) { return (return_value); } } while (0)
+#define D3D12_ASSERT_RETURN_VOID(expr, ...) do { if (FAILED(expr)) { return; } } while (0)
+#define D3D12_ASSERT_RETURN_NULL(expr, ...) do { if (FAILED(expr)) { return nullptr; } } while (0)
 
 #endif // BOREAL_DEBUG
 

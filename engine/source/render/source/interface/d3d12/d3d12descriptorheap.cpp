@@ -11,6 +11,24 @@ namespace render {
 
 namespace {
 
+const char* translateDescriptorHeapTypeToString(D3D12_DESCRIPTOR_HEAP_TYPE type)
+{
+	switch (type)
+	{
+	case D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV:
+		return "CBV/SRV/UAV";
+	case D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER:
+		return "Sampler";
+	case D3D12_DESCRIPTOR_HEAP_TYPE_RTV:
+		return "RTV";
+	case D3D12_DESCRIPTOR_HEAP_TYPE_DSV:
+		return "DSV";
+	default:
+		return "Unknown";
+	}
+}
+
+
 D3D12_CPU_DESCRIPTOR_HANDLE makeCpuHandle(ID3D12DescriptorHeap* heap, uint32_t descriptor_size, uint32_t descriptor_index)
 {
 	D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
@@ -116,8 +134,10 @@ D3D12DescriptorHeap::Allocation D3D12DescriptorHeap::allocate()
 	}
 	else
 	{
-		ASSERT_MSG_RETURN(last_descriptor_idx_ < heap_capacity_, Allocation{}, "D3D12DescriptorHeap: pool heap is out of descriptors (type=%u, capacity=%u)",
-			static_cast<uint32_t>(heap_->GetDesc().Type), heap_capacity_);
+		ASSERT_MSG_RETURN_EMPTY(last_descriptor_idx_ < heap_capacity_,
+			"D3D12DescriptorHeap: CPU pool is out of descriptors (type=%s, capacity=%u, used=%u, free=%u, requested=1)",
+			heap_ != nullptr ? translateDescriptorHeapTypeToString(heap_->GetDesc().Type) : "Uninitialized",
+			heap_capacity_, last_descriptor_idx_, heap_capacity_ - last_descriptor_idx_);
 		descriptor_index = last_descriptor_idx_++;
 	}
 
@@ -178,7 +198,7 @@ std::unique_ptr<D3D12ShaderVisibleDescriptorHeap> D3D12ShaderVisibleDescriptorHe
 }
 
 
-D3D12ShaderVisibleDescriptorHeap::Allocation D3D12ShaderVisibleDescriptorHeap::allocate(uint32_t count)
+D3D12ShaderVisibleDescriptorHeap::Allocation D3D12ShaderVisibleDescriptorHeap::allocate(uint32_t count, Exhaustion* exhaustion)
 {
 	ASSERT_MSG_RETURN_EMPTY(count > 0, "A descriptor table must contain at least one descriptor");
 	const std::lock_guard<std::mutex> lock(mutex_);
@@ -188,6 +208,17 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12ShaderVisibleDescriptorHeap::a
 	});
 	if (range_it == free_ranges_.end())
 	{
+		if (exhaustion != nullptr)
+		{
+			uint32_t free = 0;
+			uint32_t largest_free_range = 0;
+			for (const Range& range : free_ranges_)
+			{
+				free += range.count;
+				largest_free_range = std::max(largest_free_range, range.count);
+			}
+			*exhaustion = { translateDescriptorHeapTypeToString(heap_->GetDesc().Type), capacity_, free, largest_free_range };
+		}
 		return {};
 	}
 

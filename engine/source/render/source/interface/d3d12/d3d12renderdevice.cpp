@@ -297,18 +297,20 @@ void D3D12RenderDevice::waitGpuIdle()
 }
 
 
-D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDescriptors(uint32_t count)
+D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDescriptors(
+	uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion)
 {
 	D3D12ShaderVisibleDescriptorHeap& heap = *cbv_srv_uav_descriptor_heap_;
-	D3D12ShaderVisibleDescriptorHeap::Allocation allocation = heap.allocate(count);
-	if (allocation.isValid() || count > heap.getCapacity())
+	const bool fits_heap = count <= heap.getCapacity();
+	D3D12ShaderVisibleDescriptorHeap::Allocation allocation = heap.allocate(count, fits_heap ? nullptr : exhaustion);
+	if (!allocation.isValid() && fits_heap)
 	{
-		return allocation;
+		heap.reclaim(ECommandListType::kDirect, direct_queue_->getD3D12Fence().getCompletedValue());
+		heap.reclaim(ECommandListType::kCompute, compute_queue_->getD3D12Fence().getCompletedValue());
+		allocation = heap.allocate(count, exhaustion);
 	}
 
-	heap.reclaim(ECommandListType::kDirect, direct_queue_->getD3D12Fence().getCompletedValue());
-	heap.reclaim(ECommandListType::kCompute, compute_queue_->getD3D12Fence().getCompletedValue());
-	return heap.allocate(count);
+	return allocation;
 }
 
 

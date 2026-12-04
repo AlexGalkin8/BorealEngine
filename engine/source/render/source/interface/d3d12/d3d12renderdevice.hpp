@@ -53,7 +53,7 @@ public:
 	D3D12DescriptorHeap* getCbvSrvUavCpuDescriptorHeap() const { return cbv_srv_uav_cpu_descriptor_heap_.get(); }
 	D3D12ShaderVisibleDescriptorHeap* getCbvSrvUavDescriptorHeap() const { return cbv_srv_uav_descriptor_heap_.get(); }
 
-	D3D12ShaderVisibleDescriptorHeap::Allocation allocateShaderDescriptors(uint32_t count);
+	D3D12ShaderVisibleDescriptorHeap::Allocation allocateShaderDescriptors(uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion);
 
 	~D3D12RenderDevice() override;
 

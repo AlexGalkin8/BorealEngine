@@ -16,7 +16,7 @@ std::unique_ptr<D3D12Fence> D3D12Fence::create(IRenderDevice& render_device)
 	HANDLE event_handle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (!event_handle)
 	{
-		D3D12_ASSERT_RETURN_NULL(HRESULT_FROM_WIN32(GetLastError()));
+		D3D12_ASSERT_RETURN_NULL(HRESULT_FROM_WIN32(GetLastError()), "CreateEventW");
 	}
 
 	return std::unique_ptr<D3D12Fence>(new D3D12Fence(fence.Detach(), event_handle));
