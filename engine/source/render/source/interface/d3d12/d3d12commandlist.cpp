@@ -94,6 +94,12 @@ void D3D12CommandList::beginRecording()
 	failed_compute_descriptor_tables_.reset();
 	failed_descriptor_tables_.reset();
 	descriptor_exhaustion_logged_ = false;
+#ifndef BOREAL_DEPLOY
+	triangle_list_ = false;
+	draw_call_count_ = 0;
+	triangle_count_ = 0;
+	compute_dispatch_count_ = 0;
+#endif
 	if (type_ != ECommandListType::kCopy)
 	{
 		ID3D12DescriptorHeap* descriptor_heaps[] = {
@@ -324,6 +330,9 @@ void D3D12CommandList::setPrimitiveTopology(EPrimitiveTopology topology)
 	case EPrimitiveTopology::kPatch:    d3d12_topology = D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST; break;
 	}
 	command_list_->IASetPrimitiveTopology(d3d12_topology);
+#ifndef BOREAL_DEPLOY
+	triangle_list_ = d3d12_topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+#endif
 }
 
 
@@ -489,6 +498,9 @@ void D3D12CommandList::drawInstanced(uint32_t vertex_count_per_instance, uint32_
 	if (failed_descriptor_tables_.none())
 	{
 		command_list_->DrawInstanced(vertex_count_per_instance, instance_count, start_vertex_location, start_instance_location);
+#ifndef BOREAL_DEPLOY
+		recordDrawStats(vertex_count_per_instance, instance_count);
+#endif
 	}
 }
 
@@ -501,6 +513,9 @@ void D3D12CommandList::drawIndexedInstanced(uint32_t index_count_per_instance, u
 	{
 		command_list_->DrawIndexedInstanced(index_count_per_instance, instance_count,
 			start_index_location, base_vertex_location, start_instance_location);
+#ifndef BOREAL_DEPLOY
+		recordDrawStats(index_count_per_instance, instance_count);
+#endif
 	}
 }
 
@@ -511,6 +526,9 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 	if (failed_compute_descriptor_tables_.none())
 	{
 		command_list_->Dispatch(group_count_x, group_count_y, group_count_z);
+#ifndef BOREAL_DEPLOY
+		++compute_dispatch_count_;
+#endif
 	}
 }
 
@@ -564,6 +582,18 @@ void D3D12CommandList::releaseUploadResources()
 	}
 	upload_resources_.clear();
 }
+
+
+#ifndef BOREAL_DEPLOY
+void D3D12CommandList::recordDrawStats(uint32_t element_count_per_instance, uint32_t instance_count)
+{
+	++draw_call_count_;
+	if (triangle_list_)
+	{
+		triangle_count_ += static_cast<int64_t>(element_count_per_instance / 3) * instance_count;
+	}
+}
+#endif
 
 
 #ifdef BOREAL_DEBUG

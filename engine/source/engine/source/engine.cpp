@@ -3,6 +3,7 @@
 #include "commandlinehandler.h"
 #ifndef BOREAL_DEPLOY
 #include "debugmenu.h"
+#include <engine/core/utility/debugstats.h>
 #include <engine/viewporthost.h>
 #include <engine/scene/fpscamera.h>
 #include <engine/render/interface/gpuresourcemanager.h>
@@ -783,5 +784,6 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	swap_chain_->present();
 #ifndef BOREAL_DEPLOY
 	render_device_->endFrameCapture();
+	core::DebugStats::endFrame();
 #endif
 }

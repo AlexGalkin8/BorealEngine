@@ -14,8 +14,21 @@
 #include <engine/core/utility/utility.h>
 #include <engine/platform/window.h>
 
+#ifndef BOREAL_DEPLOY
+#include <engine/core/utility/debugstats.h>
+#endif
+
 
 namespace render {
+
+#ifndef BOREAL_DEPLOY
+static core::DebugStat& getShaderVisibleAllocationFailureCount()
+{
+	static core::DebugStat& failures = core::DebugStats::registerStat("RHI", "Shader-visible allocation failures", core::EDebugStatType::kPersistent);
+	return failures;
+}
+#endif
+
 
 #ifdef BOREAL_DEBUG
 static void initDebugLayer(bool enable_validation)
@@ -191,6 +204,10 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	render_device->copy_queue_    = D3D12CommandQueue<ECommandListType::kCopy>::create(*render_device);
 	ASSERT_MSG_RETURN_NULL(render_device->copy_queue_ != nullptr,    "D3D12RenderDevice: failed to create copy queue wrapper");
 
+#ifndef BOREAL_DEPLOY
+	getShaderVisibleAllocationFailureCount();
+#endif
+
 	return render_device;
 }
 
@@ -323,6 +340,13 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDe
 		heap.reclaim(ECommandListType::kCompute, compute_queue_->getD3D12Fence().getCompletedValue());
 		allocation = heap.allocate(count, exhaustion);
 	}
+
+#ifndef BOREAL_DEPLOY
+	if (!allocation.isValid())
+	{
+		getShaderVisibleAllocationFailureCount().add(1);
+	}
+#endif
 
 	return allocation;
 }

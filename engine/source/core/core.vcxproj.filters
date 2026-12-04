@@ -32,6 +32,9 @@
     <ClInclude Include="..\..\include\engine\core\utility\assert.h">
       <Filter>include\utility</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\debugstats.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\utility.h">
       <Filter>include\utility</Filter>
     </ClInclude>
@@ -65,6 +68,9 @@
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\utility.cpp">
+      <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debugstats.cpp">
       <Filter>source\utility</Filter>
     </ClCompile>
     <ClCompile Include="source\texturemips.cpp">

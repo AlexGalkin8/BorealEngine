@@ -22,6 +22,17 @@ under directional and point lights. Scene definitions live in
 
 See the [tools guide](tools.md) for command-line commands and GPU capture.
 
+In Debug and Release builds, open **F1 → Render → Rendering statistics → Counters**.
+The **RHI** group shows draw calls, submitted triangles and compute dispatches
+from the last frame submitted by the engine, plus the running total of failed
+shader-visible descriptor allocations. The draw totals include render passes and
+overlays. Triangle counts include instances of triangle-list draws.
+
+Engine code can register named counters by group with `core::DebugStats::registerStat`
+and keep the returned handle for `add` and `set`. Frame counters publish and
+reset at the end of the engine frame. Persistent counters keep their values
+across frames. Deploy builds omit this instrumentation.
+
 In Debug and Release builds, open **F1 → Render → Rendering statistics → Descriptor heaps**
 to see capacity, current use, free slots and peak use since heap creation.
 The shader-visible heap also shows the largest contiguous free range. Its used

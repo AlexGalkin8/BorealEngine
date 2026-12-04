@@ -103,6 +103,10 @@ private:
 	void recordDescriptorTableUsage(FenceValue fence_value);
 	void releaseUploadResources();
 
+#ifndef BOREAL_DEPLOY
+	void recordDrawStats(uint32_t element_count_per_instance, uint32_t instance_count);
+#endif
+
 #ifdef BOREAL_DEBUG
 	void initGpuTimestamps();
 	void collectGpuTiming();
@@ -122,6 +126,13 @@ private:
 	std::bitset<kMaxRootParameters> failed_compute_descriptor_tables_;
 	bool compute_pipeline_bound_ = false;
 	bool descriptor_exhaustion_logged_ = false;
+
+#ifndef BOREAL_DEPLOY
+	bool triangle_list_ = false;
+	int64_t draw_call_count_ = 0;
+	int64_t triangle_count_ = 0;
+	int64_t compute_dispatch_count_ = 0;
+#endif
 
 #ifdef BOREAL_DEBUG
 	ID3D12QueryHeap* timestamp_heap_ = nullptr;

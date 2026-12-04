@@ -7,6 +7,10 @@
 
 #include <engine/core/utility/enum.h>
 
+#ifndef BOREAL_DEPLOY
+#include <engine/core/utility/debugstats.h>
+#endif
+
 #ifdef BOREAL_DEBUG
 #include <engine/core/utility/profiler.h>
 #endif
@@ -29,6 +33,19 @@ static constexpr utility::EnumMapping<ECommandListType, const char*> kCommandLis
 	{ ECommandListType::kCompute, "Compute" },
 	{ ECommandListType::kCopy,    "Copy" }
 };
+
+
+#ifndef BOREAL_DEPLOY
+static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_count, int64_t compute_dispatch_count)
+{
+	static core::DebugStat& draw_calls = core::DebugStats::registerStat("RHI", "Draw calls", core::EDebugStatType::kFrameCounter);
+	static core::DebugStat& triangles = core::DebugStats::registerStat("RHI", "Triangles submitted", core::EDebugStatType::kFrameCounter);
+	static core::DebugStat& compute_dispatches = core::DebugStats::registerStat("RHI", "Compute dispatches", core::EDebugStatType::kFrameCounter);
+	draw_calls.add(draw_call_count);
+	triangles.add(triangle_count);
+	compute_dispatches.add(compute_dispatch_count);
+}
+#endif
 
 
 template<ECommandListType kType>
@@ -74,13 +91,29 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 	command_queue_->ExecuteCommandLists(static_cast<UINT>(d3d12_pending_command_lists_.size()), d3d12_pending_command_lists_.data());
 	
 	const FenceValue signal_value = fence_->signalOnGpu(command_queue_);
+#ifndef BOREAL_DEPLOY
+	int64_t draw_call_count = 0;
+	int64_t triangle_count = 0;
+	int64_t compute_dispatch_count = 0;
+#endif
 	for (D3D12CommandList& command_list : pending_command_lists_)
 	{
 #ifdef BOREAL_DEBUG
 		command_list.gpu_timing_order_ = core::Profiler::nextTimingOrder();
 #endif
+#ifndef BOREAL_DEPLOY
+		draw_call_count += command_list.draw_call_count_;
+		triangle_count += command_list.triangle_count_;
+		compute_dispatch_count += command_list.compute_dispatch_count_;
+#endif
 		command_list.recordDescriptorTableUsage(signal_value);
 	}
+#ifndef BOREAL_DEPLOY
+	if (draw_call_count != 0 || compute_dispatch_count != 0)
+	{
+		recordSubmissionStats(draw_call_count, triangle_count, compute_dispatch_count);
+	}
+#endif
 	command_list_pool_->release(pending_command_lists_, signal_value);
 
 	pending_command_lists_.clear();

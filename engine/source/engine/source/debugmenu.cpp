@@ -1,5 +1,6 @@
 #include "debugmenu.h"
 
+#include <engine/core/utility/debugstats.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
@@ -319,6 +320,52 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 }
 
 
+static void drawDebugStats(const std::vector<core::DebugStatSample>& stats)
+{
+	if (stats.empty())
+	{
+		ImGui::TextDisabled("No counters registered.");
+		return;
+	}
+
+	size_t group_start = 0;
+	while (group_start < stats.size())
+	{
+		const std::string& group = stats[group_start].group;
+		size_t group_end = group_start + 1;
+		while (group_end < stats.size() && stats[group_end].group == group)
+		{
+			++group_end;
+		}
+
+		if (ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			if (ImGui::BeginTable("Counters", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+			{
+				ImGui::TableSetupColumn("Counter", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("Value");
+				ImGui::TableSetupColumn("Sample");
+				ImGui::TableHeadersRow();
+				for (size_t index = group_start; index < group_end; ++index)
+				{
+					const core::DebugStatSample& stat = stats[index];
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(stat.name.c_str());
+					ImGui::TableNextColumn();
+					ImGui::Text("%lld", static_cast<long long>(stat.value));
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(stat.type == core::EDebugStatType::kFrameCounter ? "Last frame" : "Current");
+				}
+				ImGui::EndTable();
+			}
+			ImGui::TreePop();
+		}
+		group_start = group_end;
+	}
+}
+
+
 static void drawDescriptorStatistics(const render::DescriptorStatistics& statistics)
 {
 	if (ImGui::BeginTable("Descriptor heap statistics", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
@@ -613,6 +660,10 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 			ImGui::Text("Frame rate: %.1f FPS (avg %.1f)", frame_rates_.getLatest(), frame_rates_.getAverage());
 			ImGui::Separator();
 			ImGui::Text("Back buffer: %u x %u", render_settings.render_width, render_settings.render_height);
+			if (ImGui::CollapsingHeader("Counters"))
+			{
+				drawDebugStats(core::DebugStats::getSnapshot());
+			}
 			if (ImGui::CollapsingHeader("Descriptor heaps"))
 			{
 				drawDescriptorStatistics(render_device_.getDescriptorStatistics());

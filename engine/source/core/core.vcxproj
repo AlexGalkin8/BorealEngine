@@ -97,12 +97,14 @@
     <ClInclude Include="..\..\include\engine\core\time\time.h" />
     <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h" />
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h" />
     <ClInclude Include="..\..\include\engine\core\utility\enum.h" />
     <ClInclude Include="..\..\include\engine\core\utility\log.h" />
     <ClInclude Include="..\..\include\engine\core\utility\utility.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\enum.cpp" />
     <ClCompile Include="source\gltfloader.cpp" />
     <ClCompile Include="source\texturemips.cpp" />
