@@ -319,6 +319,41 @@ static bool drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 }
 
 
+static void drawDescriptorStatistics(const render::DescriptorStatistics& statistics)
+{
+	if (ImGui::BeginTable("Descriptor heap statistics", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+	{
+		ImGui::TableSetupColumn("Heap", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Capacity");
+		ImGui::TableSetupColumn("Used");
+		ImGui::TableSetupColumn("Free");
+		ImGui::TableSetupColumn("Peak used");
+		ImGui::TableHeadersRow();
+
+		const auto draw_heap = [](const char* name, const render::DescriptorHeapStatistics& heap)
+		{
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(name);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.capacity);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.used);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.capacity - heap.used);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.peak_used);
+		};
+		draw_heap("RTV", statistics.rtv);
+		draw_heap("DSV", statistics.dsv);
+		draw_heap("CBV/SRV/UAV (CPU)", statistics.cpu_cbv_srv_uav);
+		draw_heap("CBV/SRV/UAV (shader-visible)", statistics.shader_visible_cbv_srv_uav);
+		ImGui::EndTable();
+	}
+	ImGui::Text("Largest shader-visible free range: %u", statistics.largest_shader_visible_free_range);
+}
+
+
 static void drawPointLights(scene::Scene& scene, bool& is_open)
 {
 	if (ImGui::Begin("Point lights", &is_open, ImGuiWindowFlags_AlwaysAutoResize))
@@ -578,6 +613,10 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 			ImGui::Text("Frame rate: %.1f FPS (avg %.1f)", frame_rates_.getLatest(), frame_rates_.getAverage());
 			ImGui::Separator();
 			ImGui::Text("Back buffer: %u x %u", render_settings.render_width, render_settings.render_height);
+			if (ImGui::CollapsingHeader("Descriptor heaps"))
+			{
+				drawDescriptorStatistics(render_device_.getDescriptorStatistics());
+			}
 #ifdef BOREAL_DEBUG
 			if (ImGui::CollapsingHeader("CPU timings"))
 			{

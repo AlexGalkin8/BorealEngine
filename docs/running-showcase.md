@@ -22,6 +22,11 @@ under directional and point lights. Scene definitions live in
 
 See the [tools guide](tools.md) for command-line commands and GPU capture.
 
+In Debug and Release builds, open **F1 → Render → Rendering statistics → Descriptor heaps**
+to see capacity, current use, free slots and peak use since heap creation.
+The shader-visible heap also shows the largest contiguous free range. Its used
+count includes descriptors waiting for GPU completion and reclamation.
+
 ## Controls
 
 | Action | Default input |

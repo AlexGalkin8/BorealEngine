@@ -2,9 +2,13 @@
 #include "d3d12common.hpp"
 
 #include <engine/core/utility/assert.h>
+#ifndef BOREAL_DEPLOY
+#include <engine/render/interface/renderdevice.h>
+#endif
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 
 namespace render {
@@ -76,6 +80,9 @@ D3D12DescriptorHeap::D3D12DescriptorHeap(D3D12DescriptorHeap&& other) noexcept
 	, descriptor_size_(other.descriptor_size_)
 	, free_descriptors_idx_(std::move(other.free_descriptors_idx_))
 	, last_descriptor_idx_(other.last_descriptor_idx_)
+#ifndef BOREAL_DEPLOY
+	, peak_used_(std::exchange(other.peak_used_, 0))
+#endif
 {
 	other.heap_ = nullptr;
 	other.heap_capacity_ = 0;
@@ -95,6 +102,9 @@ D3D12DescriptorHeap& D3D12DescriptorHeap::operator=(D3D12DescriptorHeap&& other)
 		descriptor_size_ = other.descriptor_size_;
 		free_descriptors_idx_ = std::move(other.free_descriptors_idx_);
 		last_descriptor_idx_ = other.last_descriptor_idx_;
+#ifndef BOREAL_DEPLOY
+		peak_used_ = std::exchange(other.peak_used_, 0);
+#endif
 
 		other.heap_ = nullptr;
 		other.heap_capacity_ = 0;
@@ -139,6 +149,9 @@ D3D12DescriptorHeap::Allocation D3D12DescriptorHeap::allocate()
 			heap_ != nullptr ? translateDescriptorHeapTypeToString(heap_->GetDesc().Type) : "Uninitialized",
 			heap_capacity_, last_descriptor_idx_, heap_capacity_ - last_descriptor_idx_);
 		descriptor_index = last_descriptor_idx_++;
+#ifndef BOREAL_DEPLOY
+		peak_used_ = std::max(peak_used_, last_descriptor_idx_);
+#endif
 	}
 
 	Allocation alloc{};
@@ -179,6 +192,16 @@ void D3D12DescriptorHeap::reset()
 	}
 	last_descriptor_idx_ = 0;
 }
+
+
+#ifndef BOREAL_DEPLOY
+DescriptorHeapStatistics D3D12DescriptorHeap::getStatistics() const
+{
+	const std::lock_guard<std::mutex> lock(mutex_);
+	const uint32_t used = last_descriptor_idx_ - static_cast<uint32_t>(free_descriptors_idx_.size());
+	return { heap_capacity_, used, peak_used_ };
+}
+#endif
 
 
 std::unique_ptr<D3D12ShaderVisibleDescriptorHeap> D3D12ShaderVisibleDescriptorHeap::create(
@@ -230,6 +253,11 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12ShaderVisibleDescriptorHeap::a
 		free_ranges_.erase(range_it);
 	}
 
+#ifndef BOREAL_DEPLOY
+	used_ += count;
+	peak_used_ = std::max(peak_used_, used_);
+#endif
+
 	return { { index, count }, makeCpuHandle(heap_.Get(), descriptor_size_, index),
 		makeGpuHandle(heap_.Get(), descriptor_size_, index) };
 }
@@ -269,6 +297,20 @@ void D3D12ShaderVisibleDescriptorHeap::reclaim(ECommandListType queue, FenceValu
 }
 
 
+#ifndef BOREAL_DEPLOY
+DescriptorHeapStatistics D3D12ShaderVisibleDescriptorHeap::getStatistics(uint32_t& largest_free_range) const
+{
+	const std::lock_guard<std::mutex> lock(mutex_);
+	largest_free_range = 0;
+	for (const Range& range : free_ranges_)
+	{
+		largest_free_range = std::max(largest_free_range, range.count);
+	}
+	return { capacity_, used_, peak_used_ };
+}
+#endif
+
+
 D3D12ShaderVisibleDescriptorHeap::D3D12ShaderVisibleDescriptorHeap(
 	Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>&& heap, uint32_t capacity, uint32_t descriptor_size)
 	: heap_(std::move(heap))
@@ -300,6 +342,9 @@ void D3D12ShaderVisibleDescriptorHeap::releaseRange(const Range& range)
 		next = free_ranges_.erase(next);
 	}
 	free_ranges_.insert(next, merged);
+#ifndef BOREAL_DEPLOY
+	used_ -= range.count;
+#endif
 }
 
 }  // namespace render

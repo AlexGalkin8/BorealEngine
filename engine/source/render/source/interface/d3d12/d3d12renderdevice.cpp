@@ -297,6 +297,20 @@ void D3D12RenderDevice::waitGpuIdle()
 }
 
 
+#ifndef BOREAL_DEPLOY
+DescriptorStatistics D3D12RenderDevice::getDescriptorStatistics() const
+{
+	DescriptorStatistics statistics;
+	statistics.rtv = rtv_descriptor_heap_->getStatistics();
+	statistics.dsv = dsv_descriptor_heap_->getStatistics();
+	statistics.cpu_cbv_srv_uav = cbv_srv_uav_cpu_descriptor_heap_->getStatistics();
+	statistics.shader_visible_cbv_srv_uav =
+		cbv_srv_uav_descriptor_heap_->getStatistics(statistics.largest_shader_visible_free_range);
+	return statistics;
+}
+#endif
+
+
 D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDescriptors(
 	uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion)
 {

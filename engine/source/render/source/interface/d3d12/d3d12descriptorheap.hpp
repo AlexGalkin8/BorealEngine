@@ -20,6 +20,11 @@ struct ID3D12Device;
 
 namespace render {
 
+#ifndef BOREAL_DEPLOY
+struct DescriptorHeapStatistics;
+#endif
+
+
 class D3D12DescriptorHeap final : public utility::NonCopyable
 {
 public:
@@ -46,6 +51,9 @@ public:
 	ID3D12DescriptorHeap* getHeap() const { return heap_; }
 	uint32_t getDescriptorSize() const { return descriptor_size_; }
 	uint32_t getCapacity() const { return heap_capacity_; }
+#ifndef BOREAL_DEPLOY
+	DescriptorHeapStatistics getStatistics() const;
+#endif
 
 	D3D12_CPU_DESCRIPTOR_HANDLE cpuAt(uint32_t descriptor_index) const;
 
@@ -59,7 +67,10 @@ private:
 
 	std::queue<uint32_t> free_descriptors_idx_;
 	uint32_t last_descriptor_idx_ = 0;
-	std::mutex mutex_;
+#ifndef BOREAL_DEPLOY
+	uint32_t peak_used_ = 0;
+#endif
+	mutable std::mutex mutex_;
 };
 
 
@@ -99,6 +110,9 @@ public:
 	ID3D12DescriptorHeap* getHeap() const { return heap_.Get(); }
 	uint32_t getDescriptorSize() const { return descriptor_size_; }
 	uint32_t getCapacity() const { return capacity_; }
+#ifndef BOREAL_DEPLOY
+	DescriptorHeapStatistics getStatistics(uint32_t& largest_free_range) const;
+#endif
 
 private:
 	struct RetiredRange
@@ -115,7 +129,11 @@ private:
 	uint32_t descriptor_size_;
 	std::vector<Range> free_ranges_;
 	std::array<std::queue<RetiredRange>, static_cast<size_t>(ECommandListType::kCopy) + 1> retired_ranges_;
-	std::mutex mutex_;
+#ifndef BOREAL_DEPLOY
+	uint32_t used_ = 0;
+	uint32_t peak_used_ = 0;
+#endif
+	mutable std::mutex mutex_;
 };
 
 

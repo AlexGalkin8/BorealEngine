@@ -26,6 +26,25 @@ class GpuResourceManager;
 
 namespace render {
 
+#ifndef BOREAL_DEPLOY
+struct DescriptorHeapStatistics
+{
+	uint32_t capacity = 0;
+	uint32_t used = 0;
+	uint32_t peak_used = 0;
+};
+
+struct DescriptorStatistics
+{
+	DescriptorHeapStatistics rtv;
+	DescriptorHeapStatistics dsv;
+	DescriptorHeapStatistics cpu_cbv_srv_uav;
+	DescriptorHeapStatistics shader_visible_cbv_srv_uav;
+	uint32_t largest_shader_visible_free_range = 0;
+};
+#endif
+
+
 class IRenderDevice : public utility::NonCopyable
 {
 	friend class GpuResourceManager;
@@ -65,6 +84,7 @@ public:
 	virtual void waitGpuIdle() = 0;
 
 #ifndef BOREAL_DEPLOY
+	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
 	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;
 	void requestFrameCapture();
 	bool hasFrameCapturer() const { return frame_capturer_ != nullptr; }

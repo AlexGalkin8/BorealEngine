@@ -37,6 +37,7 @@ public:
 	void waitForDirectQueue(FenceValue value) override;
 	void waitGpuIdle() override;
 #ifndef BOREAL_DEPLOY
+	DescriptorStatistics getDescriptorStatistics() const override;
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
 #endif
 
