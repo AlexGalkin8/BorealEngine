@@ -253,7 +253,19 @@ Engine::ESceneChangeStatus Engine::requestSceneChange(std::string_view scene_nam
 
 	scene_change_result_.scene_name = scene_name;
 	scene_change_result_.status = ESceneChangeStatus::kPending;
+	level_reset_requested_ = false;
 	return ESceneChangeStatus::kPending;
+}
+
+
+Engine::ESceneChangeStatus Engine::requestLevelReset()
+{
+	const ESceneChangeStatus status = requestSceneChange(getActiveSceneName());
+	if (status == ESceneChangeStatus::kPending)
+	{
+		level_reset_requested_ = true;
+	}
+	return status;
 }
 
 
@@ -350,7 +362,8 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 
 void Engine::updateSceneChange()
 {
-	if (scene_change_result_.status == ESceneChangeStatus::kPending && scene_change_result_.scene_name == getActiveSceneName())
+	if (!level_reset_requested_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
+		scene_change_result_.scene_name == getActiveSceneName())
 	{
 		scene_change_result_.status = ESceneChangeStatus::kSucceeded;
 	}
@@ -661,10 +674,14 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		debug_menu_->recordFrameTime(static_cast<float>(dt));
 		if (debug_menu_->isVisible())
 		{
-			const std::string selected_scene = debug_menu_->draw(*current_scene_, *renderer_, true);
-			if (!selected_scene.empty())
+			const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
+			if (request.restart_level)
 			{
-				requestSceneChange(selected_scene);
+				requestLevelReset();
+			}
+			else if (!request.scene_name.empty())
+			{
+				requestSceneChange(request.scene_name);
 			}
 		}
 	}

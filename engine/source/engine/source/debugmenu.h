@@ -29,7 +29,14 @@ public:
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
 	void recordFrameTime(float seconds);
-	std::string draw(scene::Scene& scene, render::IRenderer& renderer, bool allow_scene_selection);
+
+	struct SceneRequest
+	{
+		std::string scene_name;
+		bool restart_level = false;
+	};
+
+	SceneRequest draw(scene::Scene& scene, render::IRenderer& renderer);
 
 private:
 	render::IRenderDevice& render_device_;

@@ -77,6 +77,8 @@ public:
 
 	// Main-thread only. An invalid name leaves the latest accepted request intact.
 	ESceneChangeStatus requestSceneChange(std::string_view scene_name);
+	// Main-thread only. Reloads the active scene from its authored data.
+	ESceneChangeStatus requestLevelReset();
 
 	std::string_view getActiveSceneName() const;
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
@@ -136,6 +138,7 @@ private:
 	std::unique_ptr<scene::Scene> current_scene_;
 	std::string active_scene_name_;
 	SceneChangeResult scene_change_result_;
+	bool level_reset_requested_ = false;
 	std::string loading_scene_name_;
 	bool discard_scene_load_ = false;
 	std::unique_ptr<scene::Scene> loaded_scene_;

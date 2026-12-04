@@ -462,10 +462,10 @@ void DebugMenu::recordFrameTime(float seconds)
 }
 
 
-std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bool allow_scene_selection)
+DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
-	std::string selected_scene;
+	SceneRequest scene_request;
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, 5.0f));
 	ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4(0.08f, 0.12f, 0.15f, 1.0f));
 	ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.13f, 0.34f, 0.35f, 1.0f));
@@ -482,14 +482,19 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 			}
 			ImGui::EndMenu();
 		}
-		if (allow_scene_selection && ImGui::BeginMenu("Scene", !scene_names_.empty()))
+		if (ImGui::BeginMenu("Scene", !active_scene_name_.empty() || !scene_names_.empty()))
 		{
+			scene_request.restart_level = ImGui::MenuItem("Restart Level", nullptr, false, !active_scene_name_.empty());
+			if (!scene_names_.empty())
+			{
+				ImGui::Separator();
+			}
 			for (const std::string& scene_name : scene_names_)
 			{
 				const bool active = scene_name == active_scene_name_;
 				if (ImGui::MenuItem(scene_name.c_str(), nullptr, active) && !active)
 				{
-					selected_scene = scene_name;
+					scene_request.scene_name = scene_name;
 				}
 			}
 			ImGui::EndMenu();
@@ -600,7 +605,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 
 	if (!visible_)
 	{
-		return selected_scene;
+		return scene_request;
 	}
 
 	if (show_directional_light_)
@@ -689,7 +694,7 @@ std::string DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer, bo
 	{
 		ImGui::ShowMetricsWindow(&show_imgui_metrics_);
 	}
-	return selected_scene;
+	return scene_request;
 }
 
 }  // namespace engine
