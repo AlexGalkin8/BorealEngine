@@ -5,6 +5,7 @@
 #include <engine/platform/input.h>
 
 #include <windows.h>
+#include <windowsx.h>
 #include <string>
 #include <vector>
 
@@ -236,6 +237,17 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 {
 	switch (uMsg)
 	{
+	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN:
+		if ((lParam & (1L << 30)) == 0)
+		{
+			notifyKeyPress(static_cast<uint32_t>(wParam));
+		}
+		return DefWindowProc(hWnd, uMsg, wParam, lParam);
+	case WM_LBUTTONDOWN:
+	case WM_LBUTTONUP:
+		notifyLeftMouseButton(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)), uMsg == WM_LBUTTONDOWN);
+		return DefWindowProc(hWnd, uMsg, wParam, lParam);
 	case WM_MOUSEWHEEL:
 		notifyMouseWheel(static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA);
 		return 0;

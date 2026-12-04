@@ -25,6 +25,15 @@ static void updateInput(const platform::IInput& input, ImGuiIO& io)
 	float y = 0.0f;
 	const bool focused = input.getMousePosition(x, y);
 	io.AddFocusEvent(focused);
+	if (focused)
+	{
+		// Keep the press and release positions when a short drag falls between frames.
+		for (const platform::LeftMouseButtonEvent& event : input.getLeftMouseButtonEvents())
+		{
+			io.AddMousePosEvent(event.x, event.y);
+			io.AddMouseButtonEvent(0, event.down);
+		}
+	}
 	io.AddMousePosEvent(focused ? x : -FLT_MAX, focused ? y : -FLT_MAX);
 	io.AddMouseButtonEvent(0, input.isKeyDown(EKey::kMouseLeft));
 	io.AddMouseButtonEvent(1, input.isKeyDown(EKey::kMouseRight));

@@ -239,11 +239,20 @@ public:
 
     void getMouseDelta(float& out_dx, float& out_dy) const override;
     bool getMousePosition(float& x, float& y) const override;
+	std::span<const LeftMouseButtonEvent> getLeftMouseButtonEvents() const override { return left_mouse_events_; }
     float getMouseWheel() const override { return mouse_wheel_; }
     std::u16string_view getTextInput() const override { return text_input_; }
     void setMouseLookEnabled(bool enabled) override;
     void accumulateMouseWheel(float delta) { pending_mouse_wheel_ += delta; }
     void appendTextInput(char16_t character) { pending_text_input_.push_back(character); }
+	void appendLeftMouseButton(LeftMouseButtonEvent event) { pending_left_mouse_events_.push_back(event); }
+	void markKeyPress(uint32_t virtual_key)
+	{
+		if (virtual_key < pending_key_presses_.size())
+		{
+			pending_key_presses_[virtual_key] = true;
+		}
+	}
 
     bool isActionDown(const std::string& action) const override;
     bool isActionPressed(const std::string& action) const override;
@@ -258,6 +267,7 @@ private:
 
     std::array<bool, kKeyCount> current_  = {};
     std::array<bool, kKeyCount> previous_ = {};
+	std::array<bool, 256> pending_key_presses_{};
 
     // Raw mouse delta accumulated between update() calls
     long raw_dx_ = 0;
@@ -272,6 +282,8 @@ private:
     float mouse_wheel_ = 0.0f;
     std::u16string pending_text_input_;
     std::u16string text_input_;
+	std::vector<LeftMouseButtonEvent> pending_left_mouse_events_;
+	std::vector<LeftMouseButtonEvent> left_mouse_events_;
 
     HWND hwnd_ = nullptr;
     std::unordered_map<std::string, EKey> action_map_;
@@ -291,12 +303,28 @@ void notifyRawMouseInput(long dx, long dy)
     accumulateRawMouseDelta(dx, dy);
 }
 
+void notifyKeyPress(uint32_t virtual_key)
+{
+	if (g_active_input)
+	{
+		g_active_input->markKeyPress(virtual_key);
+	}
+}
+
 void notifyMouseWheel(float delta)
 {
     if (g_active_input)
     {
         g_active_input->accumulateMouseWheel(delta);
     }
+}
+
+void notifyLeftMouseButton(float x, float y, bool down)
+{
+	if (g_active_input)
+	{
+		g_active_input->appendLeftMouseButton({ x, y, down });
+	}
 }
 
 void notifyTextInput(char16_t character)
@@ -371,12 +399,16 @@ void Win32Input::update()
     pending_mouse_wheel_ = 0.0f;
     text_input_.swap(pending_text_input_);
     pending_text_input_.clear();
+	left_mouse_events_.swap(pending_left_mouse_events_);
+	pending_left_mouse_events_.clear();
 
     for (uint32_t i = 0; i < kKeyCount; ++i)
     {
         const int vk = virtualKeyFromEKey(static_cast<EKey>(i));
-        current_[i] = is_focused && (vk != 0) && ((GetAsyncKeyState(vk) & 0x8000) != 0);
+		// Keep a quick press for one frame even if it was released before polling.
+		current_[i] = is_focused && vk != 0 && ((GetAsyncKeyState(vk) & 0x8000) != 0 || (!previous_[i] && pending_key_presses_[vk]));
     }
+	pending_key_presses_.fill(false);
 
     const bool rmb_down = current_[static_cast<uint32_t>(EKey::kMouseRight)];
     if (rmb_down)
