@@ -19,6 +19,7 @@ class IWindow;
 namespace render {
 class ISwapChain;
 class ICommandList;
+class ITextureReadback;
 class IPipelineStateManager;
 class GpuResourceManager;
 }  // namespace render
@@ -71,12 +72,15 @@ public:
 
 	// Resource creation
 	virtual std::unique_ptr<ISwapChain> createSwapChain(const platform::IWindow& window) = 0;
+	virtual std::unique_ptr<ITextureReadback> createTextureReadback(const ITexture& texture) = 0;
 
 	// Commamd list management
 	// Separate command lists may be recorded concurrently. Each list has one recording thread at a time.
 	virtual ICommandList& acquireCommandList(ECommandListType type, const std::string& name) = 0;
 	virtual void submitCommandList(ICommandList& command_list) = 0;
 	virtual FenceValue executeCommandLists(ECommandListType type) = 0;
+	// The caller transitions the source to CopySrc and waits for the submission fence before mapping.
+	virtual void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) = 0;
 
 	// GPU synchronization
 	virtual bool isDirectQueueComplete(FenceValue value) const = 0;

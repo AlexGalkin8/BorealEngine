@@ -25,12 +25,14 @@ class D3D12RenderDevice final : public IRenderDevice
 
 public:
 	std::unique_ptr<ISwapChain> createSwapChain(const platform::IWindow& window) override;
+	std::unique_ptr<ITextureReadback> createTextureReadback(const ITexture& texture) override;
 
 
 	// Command list management
 	ICommandList& acquireCommandList(ECommandListType type, const std::string& name) override;
 	void submitCommandList(ICommandList& command_list) override;
 	FenceValue executeCommandLists(ECommandListType type) override;
+	void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) override;
 
 	// GPU synchronization
 	bool isDirectQueueComplete(FenceValue value) const override;

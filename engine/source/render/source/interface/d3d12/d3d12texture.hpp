@@ -22,7 +22,7 @@ public:
 	static std::unique_ptr<D3D12Texture> create(D3D12RenderDevice& render_device, const ITexture::Desc& desc);
 	static std::unique_ptr<D3D12Texture> createBackBuffer(D3D12RenderDevice& render_device, const ITexture::Desc& desc, ID3D12Resource2* resource);
 
-	ID3D12Resource2* getResource() { return resource_; }
+	ID3D12Resource2* getResource() const { return resource_; }
 
 	D3D12_CPU_DESCRIPTOR_HANDLE getSrvHandle() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE getUavHandle() const;

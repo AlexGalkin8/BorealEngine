@@ -6,6 +6,7 @@
 #include "d3d12commandqueue.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12texture.hpp"
+#include "d3d12texturereadback.hpp"
 #include "d3d12buffer.hpp"
 #include "pipelinestatemanager.hpp"
 #include "interface/gpuresourcemanager.h"
@@ -218,6 +219,12 @@ std::unique_ptr<ISwapChain> D3D12RenderDevice::createSwapChain(const platform::I
 }
 
 
+std::unique_ptr<ITextureReadback> D3D12RenderDevice::createTextureReadback(const ITexture& texture)
+{
+	return D3D12TextureReadback::create(*this, texture);
+}
+
+
 std::unique_ptr<ITexture> D3D12RenderDevice::createTexture(const ITexture::Desc& desc)
 {
 	return D3D12Texture::create(*this, desc);
@@ -290,6 +297,12 @@ FenceValue D3D12RenderDevice::executeCommandLists(ECommandListType type)
 		return copy_queue_->executePendingCommandLists();
 	}
 	return 0;
+}
+
+
+void D3D12RenderDevice::copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback)
+{
+	static_cast<D3D12TextureReadback&>(readback).copyFrom(commands, texture);
 }
 
 

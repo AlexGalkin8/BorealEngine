@@ -136,6 +136,8 @@
     <ClInclude Include="source\interface\d3d12\d3d12common.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12descriptorheap.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12fence.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12texturereadback.hpp" />
+    <ClInclude Include="..\..\include\engine\render\interface\texturereadback.h" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestate.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestatemanager.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp" />
@@ -201,6 +203,7 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12commandlistpool.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandqueue.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12texturereadback.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12fence.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp" />
