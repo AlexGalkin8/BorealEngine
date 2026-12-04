@@ -12,6 +12,12 @@
     <ClCompile Include="source\scene.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\terrain.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\terrainwalk.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\camera.cpp">
       <Filter>source</Filter>
     </ClCompile>
@@ -33,6 +39,15 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\scene\scene.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\scene\foliage.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\scene\terrain.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\scene\terrainwalk.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\scene\sceneloader.h">
