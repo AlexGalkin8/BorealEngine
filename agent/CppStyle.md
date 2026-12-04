@@ -9,6 +9,7 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 
 - Types: PascalCase (`StaticMeshActor`, `MaterialHandle`, `D3D12Buffer`).
 - Interfaces: `I` prefix (`IBuffer`, `IRenderDevice`).
+  Omit the interface type prefix from file names (`buffer.h`, `renderdevice.h`).
 - Scoped enums usually use `E` (`EBufferUsage`); enumerators use `kVertex`.
   Preserve existing exceptions, such as math/conventions.
 - Functions/methods: lowerCamelCase (`createBuffer`, `setLookAt`).
@@ -27,12 +28,17 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 ## Build defines
 
 - Use `EDITOR` for editor-only code. Define it in `Editor.vcxproj` only, so the editor and game share the same engine library.
-- Use `BOREAL_DEBUG` for engine assertions, validation, and profiling in Debug.
+- Use `BOREAL_DEBUG` for engine assertions and validation in Debug.
 - Use `BOREAL_RELEASE` for optimized engine code in Release and Deploy. Use
   `BOREAL_DEPLOY` for the packaged build's feature exclusions.
+- Use `BOREAL_PROFILING` for profiling code. Keep `PROFILE_CPU`, `PROFILE_GPU`,
+  and `PROFILE_FRAME` calls unconditional in callers.
 - Use `USE_DEBUG_NAMES` for GPU object naming. It is enabled by default in
   Debug and can be enabled in Release with `/p:BorealUseDebugNames=true`.
   Deploy keeps it disabled.
+- Minimize conditional compilation in shared code. Group build guards around
+  a feature's implementation and use no-op entry points when the feature is disabled.
+  Prefer C++ functions and constants where they can replace macros.
 
 ## Formatting
 
@@ -83,6 +89,10 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 
 ## Language and API patterns
 
+- Prefer RAII for resource ownership and scoped state. Use owning locals to clean
+  up partial initialization on failure and construct consumers with validated
+  dependencies. GPU resource managers retain ownership and defer destruction
+  until the relevant queue fences complete.
 - Prefer a static `create()` member on the type or interface as the public
   entry point for object creation, especially when initialization can fail or
   selects a backend. Use constructors and aggregate initialization for simple
