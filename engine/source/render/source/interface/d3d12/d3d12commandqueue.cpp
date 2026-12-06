@@ -286,7 +286,8 @@ void D3D12CommandQueue<kType>::updateGpuCalibration()
 template<ECommandListType kType>
 void D3D12CommandQueue<kType>::setGpuDebugName()
 {
-	SET_D3D12_RESOURCE_DEBUG_NAME(command_queue_, "D3D12CommandQueue<%s>::command_queue_", kCommandListTypeNamesMapping[static_cast<size_t>(kType)].value);
+	SET_D3D12_RESOURCE_DEBUG_NAME(command_queue_, "D3D12CommandQueue<%s>::command_queue_",
+		kCommandListTypeNamesMapping[static_cast<size_t>(kType)].value);
 }
 
 

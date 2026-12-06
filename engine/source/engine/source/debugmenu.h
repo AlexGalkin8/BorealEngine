@@ -2,8 +2,12 @@
 
 #include <engine/core/utility/profiler.h>
 
+#include <memory>
 #include <string>
 #include <vector>
+
+
+struct ImFont;
 
 
 namespace render {
@@ -25,10 +29,23 @@ public:
 	DebugMenu(render::IRenderDevice& render_device, const std::vector<std::string>& scene_names,
 		const std::string& active_scene_name);
 
-	bool isVisible() const { return visible_; }
+	void configureFonts();
+	bool hasVisibleInterface() const;
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
-	void recordFrameTime(float seconds);
+	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
+	void recordFrameTime(float seconds, core::TimingStatistics::Clock::time_point now);
+
+	struct CpuFrameTimes
+	{
+		float before_present_ms;
+		float update_ms;
+		float render_ms;
+		float ui_ms;
+		float present_ms;
+	};
+
+	void recordCpuTimes(const CpuFrameTimes& times);
 
 	struct SceneRequest
 	{
@@ -37,21 +54,38 @@ public:
 	};
 
 	SceneRequest draw(scene::Scene& scene, render::IRenderer& renderer);
+	~DebugMenu();
+
+private:
+	class Statistics;
+
+	struct WindowState
+	{
+		bool open = false;
+		bool pinned = false;
+
+		bool isVisible(bool menu_visible) const { return open && (menu_visible || pinned); }
+		void drawMenuItem(const char* label);
+	};
+
+private:
+	float drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, SceneRequest& scene_request);
 
 private:
 	render::IRenderDevice& render_device_;
 	const std::vector<std::string>& scene_names_;
 	const std::string& active_scene_name_;
+	ImFont* profile_stats_font_ = nullptr;
 
 	bool pause_on_focus_lost_ = false;
 	bool visible_ = false;
-	bool show_directional_light_ = false;
-	bool show_point_lights_ = false;
-	bool show_rendering_stats_ = false;
-	bool show_imgui_metrics_ = false;
-	int selected_pass_ = -1;
+	WindowState directional_light_;
+	WindowState point_lights_;
+	WindowState profile_stats_;
+	WindowState imgui_metrics_;
+	std::vector<WindowState> pass_windows_;
 	core::TimingStatistics frame_times_;
-	core::TimingStatistics frame_rates_;
+	std::unique_ptr<Statistics> statistics_;
 };
 
 }  // namespace engine

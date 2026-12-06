@@ -117,7 +117,8 @@ void D3D12CommandList::beginRecording()
 	has_timestamp_result_ = false;
 	time_query_count_ = 0;
 	open_time_queries_.reset();
-	GpuCommandListProfiler::beginRecording(*this, profiler_, kRecordDebugGroups);
+	collect_gpu_work_ = getRenderDevice().isGpuWorkCollectionEnabled() && !getName().empty();
+	GpuCommandListProfiler::beginRecording(*this, profiler_, kRecordDebugGroups, collect_gpu_work_);
 #endif
 }
 
@@ -715,6 +716,12 @@ void D3D12CommandList::collectTimestamps(const core::GpuQueueTiming& queue_timin
 	const D3D12_RANGE read_range = { 0, timestamp_count * sizeof(uint64_t) };
 	D3D12_ASSERT_RETURN_VOID(timestamp_readback_->Map(0, &read_range, &data));
 	const std::span<const uint64_t> timestamps(static_cast<const uint64_t*>(data), timestamp_count);
+	if (collect_gpu_work_ && timestamp_count >= kTimestampsPerQuery && timestamps[1] >= timestamps[0] && timestamp_frequency_ != 0)
+	{
+		// The command list's automatic zone reserves the first timestamp pair.
+		const double microseconds = 1'000'000.0 * static_cast<double>(timestamps[1] - timestamps[0]) / timestamp_frequency_;
+		getRenderDevice().recordGpuWork(type_, static_cast<uint64_t>(microseconds));
+	}
 	GpuCommandListProfiler::collect(*this, queue_timing, timestamps, timestamp_frequency_);
 	const D3D12_RANGE written_range = { 0, 0 };
 	timestamp_readback_->Unmap(0, &written_range);

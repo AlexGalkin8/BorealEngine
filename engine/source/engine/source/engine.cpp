@@ -170,19 +170,23 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
 
 #ifndef BOREAL_DEPLOY
+	if (!viewport_host)
+	{
+		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
+	}
+
 	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, viewport_host]()
 	{
 		if (viewport_host)
 		{
 			viewport_host->configureGui(engine->window_->getDpiScale());
 		}
+		else
+		{
+			engine->debug_menu_->configureFonts();
+		}
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
-
-	if (!viewport_host)
-	{
-		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
-	}
 #endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
@@ -665,7 +669,15 @@ bool Engine::isPaused() const
 void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
 	PROFILE_CPU_FUNCTION();
+#ifndef BOREAL_DEPLOY
+	using CpuClock = std::chrono::steady_clock;
+	using CpuMilliseconds = std::chrono::duration<float, std::milli>;
+	const CpuClock::time_point cpu_frame_start = CpuClock::now();
+#endif
 	const double dt = time_.tick(0.0, 0.1);
+#ifndef BOREAL_DEPLOY
+	const float actual_frame_seconds = static_cast<float>(time_.getUnclampedDeltaSeconds());
+#endif
 	if (time_.isPaused())
 	{
 		return;
@@ -711,13 +723,14 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 
 #ifndef BOREAL_DEPLOY
+	const CpuClock::time_point cpu_ui_start = CpuClock::now();
 	const uint32_t width = swap_chain_->getWidth();
 	const uint32_t height = swap_chain_->getHeight();
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
 	if (!viewport_host_ && debug_menu_)
 	{
-		debug_menu_->recordFrameTime(static_cast<float>(dt));
-		if (debug_menu_->isVisible())
+		debug_menu_->recordFrameTime(actual_frame_seconds, cpu_frame_start);
+		if (debug_menu_->hasVisibleInterface())
 		{
 			const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
 			if (request.restart_level)
@@ -730,6 +743,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			}
 		}
 	}
+	const CpuClock::time_point cpu_ui_end = CpuClock::now();
 	bool viewport_visible = false;
 	if (viewport_host_)
 	{
@@ -800,10 +814,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 	else
 	{
-		const bool debug_menu_visible = debug_menu_ && debug_menu_->isVisible();
-		const bool mouse_captured = debug_menu_visible && imgui_backend_->wantsMouse();
+		const bool debug_interface_visible = debug_menu_ && debug_menu_->hasVisibleInterface();
+		const bool mouse_captured = debug_interface_visible && imgui_backend_->wantsMouse();
 		input_->setMouseLookEnabled(!mouse_captured && !game_input_captured_);
-		const bool keyboard_captured = debug_menu_visible && imgui_backend_->wantsKeyboard();
+		const bool keyboard_captured = debug_interface_visible && imgui_backend_->wantsKeyboard();
 		current_scene_->update(dt, !mouse_captured && !keyboard_captured && !game_input_captured_);
 	}
 #else
@@ -811,9 +825,14 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	current_scene_->update(dt, !game_input_captured_);
 #endif
 
+#ifndef BOREAL_DEPLOY
+	const CpuClock::time_point cpu_update_end = CpuClock::now();
+#endif
 	render::ITexture& back_buffer = swap_chain_->getCurrentBackBuffer();
 #ifndef BOREAL_DEPLOY
 	render_device_->beginFrameCapture();
+	render_device_->setGpuWorkCollectionEnabled(debug_menu_ && debug_menu_->isShowingProfileStats());
+	const CpuClock::time_point cpu_render_start = CpuClock::now();
 #endif
 	{
 		PROFILE_CPU("Render frame");
@@ -844,12 +863,16 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		}
 #endif
 	}
+#ifndef BOREAL_DEPLOY
+	const CpuClock::time_point cpu_render_end = CpuClock::now();
+#endif
 	if (use_back_buffer && game_overlay)
 	{
 		game_overlay(*this, back_buffer, render::EResourceState::kPresent);
 	}
 #ifndef BOREAL_DEPLOY
 	imgui_backend_->draw(back_buffer, !use_back_buffer);
+	const CpuClock::time_point cpu_overlay_end = CpuClock::now();
 #endif
 #ifdef BOREAL_PROFILING
 	if (profiler_)
@@ -857,11 +880,25 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		profiler_->captureFrame(back_buffer);
 	}
 #endif
+#ifndef BOREAL_DEPLOY
+	const CpuClock::time_point cpu_present_start = CpuClock::now();
+#endif
 	swap_chain_->present();
 #ifndef BOREAL_DEPLOY
+	const CpuClock::time_point cpu_present_end = CpuClock::now();
+	if (debug_menu_)
+	{
+		debug_menu_->recordCpuTimes({
+			CpuMilliseconds(cpu_present_start - cpu_frame_start).count(),
+			CpuMilliseconds((cpu_ui_start - cpu_frame_start) + (cpu_update_end - cpu_ui_end)).count(),
+			CpuMilliseconds(cpu_render_end - cpu_render_start).count(),
+			CpuMilliseconds((cpu_ui_end - cpu_ui_start) + (cpu_overlay_end - cpu_render_end)).count(),
+			CpuMilliseconds(cpu_present_end - cpu_present_start).count(),
+		});
+	}
 	render_device_->endFrameCapture();
 #ifdef BOREAL_PROFILING
-	if (profiler_)
+	if (profiler_ || (debug_menu_ && debug_menu_->isShowingProfileStats()))
 	{
 		render_device_->collectGpuTimings();
 	}

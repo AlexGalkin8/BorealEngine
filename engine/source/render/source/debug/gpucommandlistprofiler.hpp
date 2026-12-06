@@ -19,7 +19,7 @@ namespace render {
 class GpuCommandListProfiler final
 {
 public:
-	static void beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups);
+	static void beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups, bool record_list_time);
 	static void endRecording(ICommandList& commands);
 	static void recordSubmissionOrder(ICommandList& commands);
 	static void collect(ICommandList& commands, const core::GpuQueueTiming& queue, std::span<const uint64_t> timestamps,

@@ -6,6 +6,8 @@
 #include "buffer.h"
 #ifndef BOREAL_DEPLOY
 #include "gpuframecapturer.h"
+
+#include <array>
 #endif
 
 #include <cstdint>
@@ -60,6 +62,14 @@ struct VideoMemoryStatistics
 	VideoMemorySegment local;
 	VideoMemorySegment non_local;
 };
+
+struct GpuQueueWork
+{
+	uint64_t microseconds = 0;
+	uint64_t command_lists = 0;
+};
+
+using GpuWorkStatistics = std::array<GpuQueueWork, 3>;
 #endif
 
 
@@ -115,6 +125,9 @@ public:
 #ifndef BOREAL_DEPLOY
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
 	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
+	virtual uint64_t getAdapterIdentifier() const = 0;
+	virtual GpuWorkStatistics getGpuWorkStatistics() const = 0;
+	virtual void setGpuWorkCollectionEnabled(bool enabled) = 0;
 	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;
 	void requestFrameCapture();
 	bool hasFrameCapturer() const { return frame_capturer_ != nullptr; }

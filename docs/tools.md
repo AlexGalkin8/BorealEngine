@@ -23,6 +23,51 @@ Deploy always excludes profiling. `BorealUseTracy=true` enables the optional
 Tracy provider only in a profiling build. Frame capture tools and debug counters
 remain available in Debug and Release when profiling is disabled.
 
+## Profile Stats
+
+In Showcase, open **F1 → Engine → Profile Stats**. The window shows frame rate,
+CPU frame and render timings, and memory usage without a Tracy connection.
+**Simple** is the default view. It shows averaged frame time, CPU and GPU bars
+on a shared scale, and color-coded usage. FPS, frame time, frame history, and
+the CPU and GPU timing bars share the usage palette. The bars use the FPS
+equivalent of each duration to select their color. Up to 30 FPS is red, 31 to
+89 FPS is orange, and 90 FPS or above is teal. The five-second history shows
+the maximum frame time and plots the slowest frame in each 20 ms interval.
+Hover over the graph to see that frame's number and duration. **Freeze** holds
+the displayed history while the engine keeps collecting frames. **Resume**
+returns to the latest history. The GPU bar shows the largest time among the
+timed queues.
+Expand **Memory** to see the Showcase working set
+against physical RAM and local GPU memory usage against the DXGI budget.
+Select **Advanced** for a frame, CPU, and GPU summary that stays visible across
+the detail tabs:
+
+- **Frame Timing** shows the same five-second history and Freeze control as
+  Simple. The CPU table shows last, average, and peak main-thread times.
+  Before Present includes Update, Render, UI, and any additional frame work.
+  Present is measured separately and can include waits. The GPU table shows
+  average timed work per frame for Direct, Compute, and Copy.
+- **Memory** shows process RAM, local and non-local DXGI usage and budgets,
+  and tracked CPU allocations for GPU resources. The views can overlap.
+- **Counters** shows descriptor heap usage and engine counters.
+- **Timing Trees** shows nested CPU and GPU zones in Debug with profiling enabled.
+
+CPU and GPU usage describe the Showcase
+process. GPU usage is the busiest engine on the adapter selected by Showcase.
+Usage is sampled every 500 ms while the window is visible. If the OS GPU
+counter is unavailable, the window shows a busy estimate from timed D3D12
+command lists on the busiest queue.
+
+With profiling enabled, GPU timing shows completed command-list durations per
+frame over the sample interval, separately for Direct, Compute, and Copy.
+The queues can overlap. Copy timing requires GPU support for copy-queue timestamps.
+
+Use **Pin** in a debug window's title bar to keep it visible when F1 hides the
+menu. The button is highlighted while the window is pinned.
+When the menu is hidden, pinned **Profile Stats** uses a translucent background
+and hides its title bar. Press F1 again to access Pin and Close.
+For the built-in ImGui Metrics window, use **Tools → Pin ImGui Metrics**.
+
 ## Tracy
 
 Use [Tracy 0.14.1](https://github.com/wolfpld/tracy/releases/tag/v0.14.1) to capture

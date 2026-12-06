@@ -13,6 +13,7 @@ public:
         : start_time_(clock::now())
         , last_frame_time_(start_time_)
         , delta_seconds_(0.0)
+        , unclamped_delta_seconds_(0.0)
         , total_seconds_(0.0)
         , paused_(false)
     {
@@ -23,6 +24,7 @@ public:
         start_time_ = clock::now();
         last_frame_time_ = start_time_;
         delta_seconds_ = 0.0;
+        unclamped_delta_seconds_ = 0.0;
         total_seconds_ = 0.0;
         paused_ = false;
     }
@@ -34,6 +36,7 @@ public:
 
         paused_ = true;
         delta_seconds_ = 0.0;
+        unclamped_delta_seconds_ = 0.0;
     }
 
     void resume()
@@ -44,6 +47,7 @@ public:
         paused_ = false;
         last_frame_time_ = clock::now();
         delta_seconds_ = 0.0;
+        unclamped_delta_seconds_ = 0.0;
     }
 
     bool isPaused() const { return paused_; }
@@ -57,7 +61,8 @@ public:
         }
 
         auto now = clock::now();
-        delta_seconds_ = std::chrono::duration<double>(now - last_frame_time_).count();
+        unclamped_delta_seconds_ = std::chrono::duration<double>(now - last_frame_time_).count();
+        delta_seconds_ = unclamped_delta_seconds_;
         last_frame_time_ = now;
 
         if (delta_seconds_ < min_dt)
@@ -70,12 +75,14 @@ public:
     }
 
     double getDeltaSeconds() const { return delta_seconds_; }
+    double getUnclampedDeltaSeconds() const { return unclamped_delta_seconds_; }
     double getTotalSeconds() const { return total_seconds_; }
 
 private:
     clock::time_point start_time_;
     clock::time_point last_frame_time_;
     double delta_seconds_;
+    double unclamped_delta_seconds_;
     double total_seconds_;
     bool paused_;
 };

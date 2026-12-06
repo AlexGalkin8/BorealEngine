@@ -4,6 +4,7 @@
 #include "d3d12commandqueue.hpp"
 #include "interface/renderdevice.h"
 
+#include <atomic>
 #include <vector>
 
 
@@ -48,6 +49,9 @@ public:
 #ifndef BOREAL_DEPLOY
 	DescriptorStatistics getDescriptorStatistics() const override;
 	VideoMemoryStatistics getVideoMemoryStatistics() override;
+	uint64_t getAdapterIdentifier() const override;
+	GpuWorkStatistics getGpuWorkStatistics() const override;
+	void setGpuWorkCollectionEnabled(bool enabled) override;
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
 #endif
 
@@ -68,6 +72,8 @@ public:
 
 #ifndef BOREAL_DEPLOY
 	void profileCommittedResource(ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap) const;
+	bool isGpuWorkCollectionEnabled() const { return collect_gpu_work_.load(std::memory_order_relaxed); }
+	void recordGpuWork(ECommandListType type, uint64_t microseconds);
 #else
 	void profileCommittedResource(ID3D12Resource&, const D3D12_RESOURCE_DESC&, const D3D12_HEAP_PROPERTIES&) const {}
 #endif
@@ -93,6 +99,10 @@ private:
 #ifndef BOREAL_DEPLOY
 	VideoMemoryStatistics video_memory_statistics_;
 	uint64_t next_video_memory_sample_ms_ = 0;
+	std::atomic_bool collect_gpu_work_ = false;
+	// Each queue serializes its timestamp collection. The menu can read these counters concurrently.
+	std::array<std::atomic<uint64_t>, 3> gpu_work_microseconds_{};
+	std::array<std::atomic<uint64_t>, 3> gpu_work_command_lists_{};
 #endif
 
 	std::unique_ptr<D3D12DescriptorHeap> rtv_descriptor_heap_;

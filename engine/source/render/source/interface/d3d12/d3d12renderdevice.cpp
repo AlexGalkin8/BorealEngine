@@ -493,7 +493,29 @@ VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
 }
 
 
+uint64_t D3D12RenderDevice::getAdapterIdentifier() const
+{
+	const LUID id = device_->GetAdapterLuid();
+	return (static_cast<uint64_t>(static_cast<uint32_t>(id.HighPart)) << 32) | id.LowPart;
+}
 
+
+GpuWorkStatistics D3D12RenderDevice::getGpuWorkStatistics() const
+{
+	GpuWorkStatistics statistics;
+	for (size_t index = 0; index < statistics.size(); ++index)
+	{
+		statistics[index] = { gpu_work_microseconds_[index].load(std::memory_order_relaxed),
+			gpu_work_command_lists_[index].load(std::memory_order_relaxed) };
+	}
+	return statistics;
+}
+
+
+void D3D12RenderDevice::setGpuWorkCollectionEnabled(bool enabled)
+{
+	collect_gpu_work_.store(enabled, std::memory_order_relaxed);
+}
 #endif
 
 
@@ -552,6 +574,13 @@ void D3D12RenderDevice::profileCommittedResource(
 	allocation->recordAllocation(profiler, getCommittedResourceMemoryPool(desc, heap), size, cpu_visible);
 }
 
+
+void D3D12RenderDevice::recordGpuWork(ECommandListType type, uint64_t microseconds)
+{
+	const size_t index = static_cast<size_t>(type);
+	gpu_work_microseconds_[index].fetch_add(microseconds, std::memory_order_relaxed);
+	gpu_work_command_lists_[index].fetch_add(1, std::memory_order_relaxed);
+}
 #endif
 
 

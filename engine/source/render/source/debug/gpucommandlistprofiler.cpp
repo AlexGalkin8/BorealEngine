@@ -11,14 +11,14 @@
 
 namespace render {
 
-void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups)
+void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups, bool record_list_time)
 {
 	const uint64_t capture_id = profiler ? profiler->getCaptureId() : 0;
 	bool record_timestamps = capture_id != 0;
 #ifdef BOREAL_DEBUG
 	record_timestamps |= commands.type_ == ECommandListType::kDirect;
 #endif
-	if (!commands.gpu_profiler_ && (record_timestamps || record_debug_groups))
+	if (!commands.gpu_profiler_ && (record_timestamps || record_debug_groups || record_list_time))
 	{
 		commands.gpu_profiler_ = std::make_unique<GpuCommandListProfiler>();
 	}
@@ -32,9 +32,10 @@ void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfi
 	recording.profiler_ = profiler;
 	recording.capture_id_ = capture_id;
 	recording.cpu_thread_ = capture_id ? profiler->getCpuThread() : 0;
-	recording.record_timestamps_ = record_timestamps;
 	recording.record_debug_groups_ = record_debug_groups;
+	recording.record_timestamps_ = record_timestamps || record_list_time;
 	recording.automatic_zone_id_ = beginZone(commands, commands.getName());
+	recording.record_timestamps_ = record_timestamps;
 }
 
 

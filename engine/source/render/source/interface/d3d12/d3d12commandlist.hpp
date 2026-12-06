@@ -156,6 +156,7 @@ private:
 	std::bitset<kMaxTimeQueries> open_time_queries_;
 	bool timestamp_init_attempted_ = false;
 	bool has_timestamp_result_ = false;
+	bool collect_gpu_work_ = false;
 	core::IProfiler* profiler_ = nullptr;
 #endif
 };
