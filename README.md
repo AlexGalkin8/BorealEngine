@@ -86,8 +86,11 @@ git submodule update --init --recursive
 
 ### Build the solution
 
-Install CMake and the Visual Studio **C++ CMake tools for Windows** component,
-then build Assimp from the pinned `engine/third_party/assimp/source` submodule:
+Install CMake 4.2 or newer and the Visual Studio **C++ CMake tools for Windows**
+component. MSBuild builds Assimp from the pinned
+`engine/third_party/assimp/source` submodule when the selected configuration
+has no complete installation. It also builds RmlUi and FreeType as needed.
+To build Assimp ahead of time, use:
 
 ```powershell
 .\scripts\build_assimp.ps1
@@ -119,8 +122,9 @@ Use the checked-in solutions for BorealEngine and Showcase. Generate solutions f
 
 ### Build a Deploy package
 
-Build Release Assimp with `scripts/build_assimp.ps1 -Configuration Release`, then open the sample solution and select
-**Deploy | x64** in Visual Studio and choose **Build Solution**. From Developer PowerShell:
+Open the sample solution, select **Deploy | x64** in Visual Studio, and choose
+**Build Solution**. Deploy uses the Release build of Assimp. From Developer
+PowerShell:
 
 ```powershell
 msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64

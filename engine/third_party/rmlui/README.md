@@ -1,7 +1,7 @@
 # Showcase game UI
 
 Showcase renders the level-transition overlay with RmlUi 6.2 and FreeType 2.13.3.
-The engine's render project builds the pinned sources with CMake 3.25 or newer
+The engine's render project builds the pinned sources with CMake 4.2 or newer
 and the Visual Studio 2026 x64 toolchain. The first build downloads the archives
 and verifies their SHA-256 hashes. The dependency build uses Debug libraries for
 Debug and Release libraries for Release and Deploy.

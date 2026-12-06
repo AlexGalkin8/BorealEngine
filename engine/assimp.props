@@ -2,7 +2,9 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <BorealUseAssimp Condition="'$(BorealUseAssimp)' == ''">true</BorealUseAssimp>
-    <BorealAssimpRoot Condition="'$(BorealAssimpRoot)' == '' And '$(Configuration)' == 'Deploy'">$(MSBuildThisFileDirectory)build\assimp\install\Release</BorealAssimpRoot>
-    <BorealAssimpRoot Condition="'$(BorealAssimpRoot)' == ''">$(MSBuildThisFileDirectory)build\assimp\install\$(Configuration)</BorealAssimpRoot>
+    <BorealAssimpConfiguration Condition="'$(Configuration)' == 'Debug'">Debug</BorealAssimpConfiguration>
+    <BorealAssimpConfiguration Condition="'$(Configuration)' != 'Debug'">Release</BorealAssimpConfiguration>
+    <BorealBundledAssimpRoot>$(MSBuildThisFileDirectory)build\assimp\install\$(BorealAssimpConfiguration)</BorealBundledAssimpRoot>
+    <BorealAssimpRoot Condition="'$(BorealAssimpRoot)' == ''">$(BorealBundledAssimpRoot)</BorealAssimpRoot>
   </PropertyGroup>
 </Project>

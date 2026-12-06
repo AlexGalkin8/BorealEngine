@@ -132,9 +132,15 @@
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Target Name="EnsureAssimpDependency" BeforeTargets="PrepareForBuild" Condition="'$(BorealUseAssimp)' == 'true'">
-    <Error Condition="!Exists('$(BorealAssimpRoot)\include\assimp\Importer.hpp') Or !Exists('$(BorealAssimpRoot)\lib\assimp.lib')"
-      Text="Assimp is missing for $(Configuration). Run scripts/build_assimp.ps1 -Configuration Release for Deploy, or use the matching configuration from the repository root." />
+  <Target Name="EnsureAssimpDependency" BeforeTargets="PrepareForBuild"
+          Condition="'$(BorealUseAssimp)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Exec Condition="'$(BorealAssimpRoot)' == '$(BorealBundledAssimpRoot)' And
+                     (!Exists('$(BorealAssimpRoot)\include\assimp\Importer.hpp') Or
+                      !Exists('$(BorealAssimpRoot)\lib\assimp.lib') Or !Exists('$(BorealAssimpRoot)\bin\assimp.dll'))"
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildProjectDirectory)\..\..\..\scripts\build_assimp.ps1&quot; -Configuration $(BorealAssimpConfiguration)" />
+    <Error Condition="!Exists('$(BorealAssimpRoot)\include\assimp\Importer.hpp') Or
+                      !Exists('$(BorealAssimpRoot)\lib\assimp.lib') Or !Exists('$(BorealAssimpRoot)\bin\assimp.dll')"
+           Text="Assimp $(BorealAssimpConfiguration) is incomplete at '$(BorealAssimpRoot)'. Expected include\assimp\Importer.hpp, lib\assimp.lib, and bin\assimp.dll." />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
