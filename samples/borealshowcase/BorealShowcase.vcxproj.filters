@@ -47,6 +47,21 @@
     <None Include="data\scenes\pbr_materials_test\pbr_materials_test.json">
       <Filter>data\scenes</Filter>
     </None>
+    <None Include="data\scenes\cornell_box\cornell_box.json">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\cornell_box\models\cornell_box.glb">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\cornell_box_spheres\cornell_box_spheres.json">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\cornell_box_spheres\models\cornell_box_spheres.glb">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\environments\cornell_black.hdr">
+      <Filter>data\environments</Filter>
+    </None>
     <None Include="data\scenes\pudge_lighting\pudge_lighting.json">
       <Filter>data\scenes</Filter>
     </None>
@@ -69,6 +84,9 @@
     </Filter>
     <Filter Include="data\scenes">
       <UniqueIdentifier>{d8c00f2f-c9ad-4384-9b24-45e3bfc70c5d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="data\environments">
+      <UniqueIdentifier>{94a2de80-c7d7-46a5-bd56-f51496d6269a}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

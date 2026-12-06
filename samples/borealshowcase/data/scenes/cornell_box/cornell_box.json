@@ -1,0 +1,24 @@
+{
+  "name": "cornell_box",
+  "scene_path": "cornell_box",
+  "environment": "environments/cornell_black.hdr",
+  "exposure_ev": 0.0,
+  "diffuse_ibl_intensity": 0.0,
+  "models": [
+    { "name": "cornell_box.glb", "actor_name": "Cornell Box", "node_transforms": "gltf" }
+  ],
+  "directional_light": null,
+  "point_lights": [
+    { "position": [0.0, 2.43, 0.0], "color": [1.0, 1.0, 1.0], "intensity": 12.0, "radius": 6.0 }
+  ],
+  "camera": {
+    "type": "fps",
+    "eye": [0.0, 1.27, -2.60],
+    "target": [0.0, 1.24, 0.0],
+    "up": [0.0, 1.0, 0.0],
+    "fov_degrees": 60.0,
+    "aspect": 1.7777778,
+    "near": 0.05,
+    "far": 20.0
+  }
+}

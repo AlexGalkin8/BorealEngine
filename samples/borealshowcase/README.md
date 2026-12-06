@@ -1,5 +1,17 @@
 # Boreal Showcase
 
+## Cornell Box
+
+Choose `cornell_box` or `cornell_box_spheres` from **Levels** (F6).
+The two presets use original meshes and share the same red and green walls,
+camera, ceiling light, and manual exposure of 0 EV. The first has two matte
+blocks. The second has a matte sphere and a polished metal sphere for checking
+how reflections differ from diffuse shading under the same lighting.
+
+The ceiling panel is emissive, and a point light supplies the direct lighting.
+Both presets use a black HDR environment so the renderer prepares the BRDF
+lookup required by SSR without adding environment light to the room.
+
 ## Intel Sponza
 
 Intel Sponza is an optional test level. Download the
