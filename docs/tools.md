@@ -40,17 +40,33 @@ timed queues.
 Expand **Memory** to see the Showcase working set
 against physical RAM and local GPU memory usage against the DXGI budget.
 Select **Advanced** for a frame, CPU, and GPU summary that stays visible across
-the detail tabs:
+the detail tabs. **P95** and **P99** use the nearest-rank method across every
+completed frame interval in the last ten seconds. The values update twice per
+second, including while the five-second graph is frozen.
 
 - **Frame Timing** shows the same five-second history and Freeze control as
-  Simple. The CPU table shows last, average, and peak main-thread times.
+  Simple. Click a plotted frame to inspect its Update, Render, UI, and Present
+  CPU times. The selection stays visible when the graph moves on. Use **Clear**
+  to dismiss it. The CPU table shows last, average, and peak main-thread times.
   Before Present includes Update, Render, UI, and any additional frame work.
   Present is measured separately and can include waits. The GPU table shows
   average timed work per frame for Direct, Compute, and Copy.
+  Hover over the colored markers above the plot for scene load and activation
+  events, render-target resizes, and GPU captures started through the engine.
+  Freeze also holds these markers.
 - **Memory** shows process RAM, local and non-local DXGI usage and budgets,
   and tracked CPU allocations for GPU resources. The views can overlap.
+  Select **Mark Baseline** before changing scenes to compare current readings
+  with that snapshot in **Change (MiB)**. The label shows the baseline scene.
+  Mark again to replace the snapshot, or use **Clear Baseline** to remove it.
+  DXGI changes compare usage per segment. Newly registered pools compare
+  against zero, and unavailable readings show a dash.
 - **Counters** shows descriptor heap usage and engine counters.
 - **Timing Trees** shows nested CPU and GPU zones in Debug with profiling enabled.
+  **Last**, **Avg**, and **Peak** show the latest completed sample, the smoothed
+  average, and the maximum since the zone's statistics were initialized or reset.
+  Rows stay in execution order, with the highest **Avg** highlighted within
+  each group of active sibling zones.
 
 CPU and GPU usage describe the Showcase
 process. GPU usage is the busiest engine on the adapter selected by Showcase.

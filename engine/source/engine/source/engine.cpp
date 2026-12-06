@@ -36,6 +36,8 @@
 #include <chrono>
 #ifdef BOREAL_DEPLOY
 #include <filesystem>
+#else
+#include <format>
 #endif
 #include <thread>
 #include <utility>
@@ -208,6 +210,12 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 #endif
 	is_running_ = true;
 	time_.reset();
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_)
+	{
+		debug_menu_->discardPendingFrameTiming();
+	}
+#endif
 
 	while (is_running_)
 	{
@@ -456,6 +464,15 @@ void Engine::updateSceneChange()
 			{
 				scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
 			}
+#ifndef BOREAL_DEPLOY
+			if (debug_menu_)
+			{
+				using EFrameEvent = engine::DebugMenu::EFrameEvent;
+				const EFrameEvent event = scene_change_result_.status == ESceneChangeStatus::kSucceeded
+					? EFrameEvent::kSceneActivated : EFrameEvent::kSceneLoadFailed;
+				debug_menu_->recordFrameEvent(event, loading_scene_name_);
+			}
+#endif
 		}
 		loaded_scene_.reset();
 		scene_upload_fence_ = 0;
@@ -477,6 +494,14 @@ void Engine::updateSceneChange()
 		loading_scene_name_.clear();
 		scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
 	}
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_)
+	{
+		using EFrameEvent = engine::DebugMenu::EFrameEvent;
+		const EFrameEvent event = scene_load_job_ ? EFrameEvent::kSceneLoadScheduled : EFrameEvent::kSceneLoadFailed;
+		debug_menu_->recordFrameEvent(event, scene_change_result_.scene_name);
+	}
+#endif
 }
 
 
@@ -517,12 +542,21 @@ void Engine::handleResize(uint32_t width, uint32_t height)
 		return;
 	}
 
+#ifndef BOREAL_DEPLOY
+	const bool resize_render_targets = render_settings.render_width != output_width || render_settings.render_height != output_height;
+#endif
 	renderer_->resize(output_width, output_height);
 	if (render_settings.render_width != output_width || render_settings.render_height != output_height)
 	{
 		swap_chain_->resize(render_settings.render_width, render_settings.render_height);
 		return;
 	}
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_ && resize_render_targets)
+	{
+		debug_menu_->recordFrameEvent(engine::DebugMenu::EFrameEvent::kRenderTargetsResized, std::format("{} x {}", output_width, output_height));
+	}
+#endif
 
 	if (current_scene_)
 	{
@@ -656,6 +690,12 @@ void Engine::pause()
 
 void Engine::resume()
 {
+#ifndef BOREAL_DEPLOY
+	if (time_.isPaused() && debug_menu_)
+	{
+		debug_menu_->discardPendingFrameTiming();
+	}
+#endif
 	time_.resume();
 }
 
@@ -675,13 +715,16 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	const CpuClock::time_point cpu_frame_start = CpuClock::now();
 #endif
 	const double dt = time_.tick(0.0, 0.1);
-#ifndef BOREAL_DEPLOY
-	const float actual_frame_seconds = static_cast<float>(time_.getUnclampedDeltaSeconds());
-#endif
 	if (time_.isPaused())
 	{
 		return;
 	}
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_)
+	{
+		debug_menu_->recordFrameInterval(static_cast<float>(time_.getUnclampedDeltaSeconds()), cpu_frame_start);
+	}
+#endif
 
 	updateSceneChange();
 
@@ -729,7 +772,6 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
 	if (!viewport_host_ && debug_menu_)
 	{
-		debug_menu_->recordFrameTime(actual_frame_seconds, cpu_frame_start);
 		if (debug_menu_->hasVisibleInterface())
 		{
 			const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
@@ -830,7 +872,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 #endif
 	render::ITexture& back_buffer = swap_chain_->getCurrentBackBuffer();
 #ifndef BOREAL_DEPLOY
-	render_device_->beginFrameCapture();
+	if (render_device_->beginFrameCapture() && debug_menu_)
+	{
+		debug_menu_->recordFrameEvent(engine::DebugMenu::EFrameEvent::kGpuCaptureStarted);
+	}
 	render_device_->setGpuWorkCollectionEnabled(debug_menu_ && debug_menu_->isShowingProfileStats());
 	const CpuClock::time_point cpu_render_start = CpuClock::now();
 #endif

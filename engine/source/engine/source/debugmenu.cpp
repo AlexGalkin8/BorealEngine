@@ -16,6 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <deque>
 #include <format>
 #include <string_view>
 #include <utility>
@@ -163,16 +166,55 @@ public:
 			GetCurrentProcessId(), static_cast<uint32_t>(adapter_id >> 32), static_cast<uint32_t>(adapter_id)))
 	{}
 
-	void recordFrameTime(float milliseconds, core::TimingStatistics::Clock::time_point now)
+	void recordFrameInterval(float milliseconds, core::TimingStatistics::Clock::time_point now)
 	{
+		// Consume the preceding interval even if its iteration skipped rendering.
+		const bool has_cpu_times = std::exchange(cpu_times_pending_, false);
+		if (!std::isfinite(milliseconds) || milliseconds <= 0.0f)
+		{
+			pending_frame_events_.clear();
+			return;
+		}
+		if (!has_cpu_times && pending_frame_events_.empty())
+		{
+			return;
+		}
+
 		const int64_t time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 		latest_frame_bucket_ = time_ms / kFrameHistoryBucketMs;
-		const uint64_t frame_number = ++frame_history_sample_count_;
-		FrameHistoryBucket& bucket = frame_history_[static_cast<size_t>(latest_frame_bucket_ % kFrameHistoryBucketCount)];
-		if (bucket.index != latest_frame_bucket_ || milliseconds > bucket.worst_ms)
+		if (has_cpu_times)
 		{
-			bucket = { latest_frame_bucket_, frame_number, milliseconds };
+			frame_times_.add(milliseconds, now);
+			discardExpiredFrameIntervals(now);
+			frame_intervals_.push_back({ now, milliseconds });
+			FrameHistoryBucket& bucket = frame_history_[static_cast<size_t>(latest_frame_bucket_ % kFrameHistoryBucketCount)];
+			if (bucket.index != latest_frame_bucket_ || milliseconds > bucket.worst_ms)
+			{
+				bucket = { latest_frame_bucket_, frame_count_, milliseconds, pending_cpu_times_ };
+			}
 		}
+		for (FrameEvent& event : pending_frame_events_)
+		{
+			event.bucket_index = latest_frame_bucket_;
+			event.frame_number = has_cpu_times ? frame_count_ : 0;
+			frame_events_.push_back(std::move(event));
+		}
+		pending_frame_events_.clear();
+		while (!frame_events_.empty() && frame_events_.front().bucket_index <= latest_frame_bucket_ - kFrameHistoryBucketCount)
+		{
+			frame_events_.pop_front();
+		}
+	}
+
+	void discardPendingFrameTiming()
+	{
+		cpu_times_pending_ = false;
+		pending_frame_events_.clear();
+	}
+
+	void recordFrameEvent(EFrameEvent type, std::string_view detail)
+	{
+		pending_frame_events_.push_back({ type, std::string(detail) });
 	}
 
 	void recordCpuTimes(const CpuFrameTimes& times)
@@ -183,6 +225,8 @@ public:
 		cpu_render_times_.add(times.render_ms, now);
 		cpu_ui_times_.add(times.ui_ms, now);
 		cpu_present_times_.add(times.present_ms, now);
+		pending_cpu_times_ = times;
+		cpu_times_pending_ = true;
 		++frame_count_;
 	}
 
@@ -227,12 +271,12 @@ public:
 		}
 	}
 
-	void drawSimple(render::IRenderDevice& render_device, float frame_ms)
+	void drawSimple(render::IRenderDevice& render_device)
 	{
 		const float start = ImGui::GetCursorPosX();
 		const float width = ImGui::GetContentRegionAvail().x;
 		const float label_width = ImGui::CalcTextSize("GPU  000.0 ms").x + ImGui::GetStyle().ItemSpacing.x;
-		drawFrameSummary("Frame", frame_ms);
+		drawFrameSummary("Frame", frame_times_.getAverage());
 		drawFrameHistory();
 		ImGui::Separator();
 
@@ -267,7 +311,7 @@ public:
 		}
 	}
 
-	void drawAdvancedSummary(const core::TimingStatistics& frame_times, uint32_t width, uint32_t height)
+	void drawAdvancedSummary(uint32_t width, uint32_t height)
 	{
 		advanced_size_ = ImGui::GetWindowSize();
 		const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -284,7 +328,7 @@ public:
 
 			ImGui::TableNextColumn();
 			ImGui::TextDisabled("FRAME");
-			const float latest_ms = frame_times.getLatest();
+			const float latest_ms = frame_times_.getLatest();
 			if (latest_ms > 0.0f)
 			{
 				ImGui::TextColored(getFrameTimeColor(latest_ms), "%.0f FPS", 1000.0f / latest_ms);
@@ -296,7 +340,7 @@ public:
 				ImGui::TextDisabled("-- FPS");
 			}
 			ImGui::SetItemTooltip("Latest frame interval, including time spent in Present.");
-			const float average_ms = frame_times.getAverage();
+			const float average_ms = frame_times_.getAverage();
 			if (average_ms > 0.0f)
 			{
 				ImGui::TextDisabled("Avg  %.2f ms", average_ms);
@@ -319,12 +363,14 @@ public:
 			ImGui::EndTable();
 		}
 		ImGui::PopStyleVar();
+		drawFramePercentiles();
 		ImGui::Spacing();
 	}
 
 	void drawAdvancedTimings()
 	{
-		drawFrameHistory(4.0f);
+		drawFrameHistory(true);
+		drawSelectedFrame();
 		ImGui::Spacing();
 
 		if (ImGui::GetContentRegionAvail().x < 600.0f)
@@ -345,32 +391,67 @@ public:
 		}
 	}
 
-	void drawAdvancedMemory(render::IRenderDevice& render_device) const
+	void drawAdvancedMemory(render::IRenderDevice& render_device, const std::string& scene_name)
 	{
+		const bool mark_baseline = drawProfileButton("Mark Baseline");
+		const render::VideoMemoryStatistics video_memory = render_device.getVideoMemoryStatistics();
+		std::vector<core::DebugStatSample> allocations = core::DebugStats::getSnapshot();
+		std::erase_if(allocations, [](const core::DebugStatSample& stat) { return stat.type != core::EDebugStatType::kMemory; });
+		if (mark_baseline)
+		{
+			process_memory_ = readProcessMemory(GetCurrentProcess());
+			memory_baseline_ = { process_memory_, video_memory, allocations, scene_name, true };
+		}
+		ImGui::SetItemTooltip("Save the displayed memory readings for comparison.");
+		if (memory_baseline_.marked)
+		{
+			ImGui::SameLine();
+			if (drawProfileButton("Clear Baseline"))
+			{
+				memory_baseline_ = {};
+			}
+			else
+			{
+				ImGui::SameLine();
+				ImGui::TextDisabled("Baseline: %s", memory_baseline_.scene_name.c_str());
+			}
+		}
+
+		const int delta_column = memory_baseline_.marked ? 1 : 0;
 		ImGui::SeparatorText("Process RAM");
-		if (ImGui::BeginTable("Process memory", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+		if (ImGui::BeginTable("Process memory", 2 + delta_column, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 		{
 			ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("Size (MiB)");
+			if (memory_baseline_.marked)
+			{
+				ImGui::TableSetupColumn("Change (MiB)");
+			}
 			ImGui::TableHeadersRow();
-			drawProcessMemory("Working set", working_set_, "Showcase memory currently resident in physical RAM.");
-			drawProcessMemory("Private bytes", private_bytes_, "Committed memory reserved for Showcase alone, including nonresident memory.");
+			drawProcessMemory("Working set", process_memory_.working_set, memory_baseline_.process.working_set,
+				"Showcase memory currently resident in physical RAM.");
+			drawProcessMemory("Private bytes", process_memory_.private_bytes, memory_baseline_.process.private_bytes,
+				"Memory committed exclusively to Showcase, including nonresident memory.");
 			ImGui::EndTable();
 		}
 
 		ImGui::SeparatorText("GPU memory / DXGI budgets");
-		if (ImGui::BeginTable("GPU memory", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+		if (ImGui::BeginTable("GPU memory", 4 + delta_column, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 		{
 			ImGui::TableSetupColumn("Segment", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("Used (MiB)");
+			if (memory_baseline_.marked)
+			{
+				ImGui::TableSetupColumn("Change (MiB)");
+			}
 			ImGui::TableSetupColumn("Budget (MiB)");
 			ImGui::TableSetupColumn("Budget used");
 			ImGui::TableHeadersRow();
-			const render::VideoMemoryStatistics memory = render_device.getVideoMemoryStatistics();
-			drawVideoMemory("Local", memory.local);
-			drawVideoMemory("Non-local", memory.non_local);
+			drawVideoMemory("Local", video_memory.local, memory_baseline_.video.local);
+			drawVideoMemory("Non-local", video_memory.non_local, memory_baseline_.video.non_local);
 			ImGui::EndTable();
 		}
+		drawTrackedMemory(allocations);
 	}
 
 	void drawModeButton()
@@ -391,6 +472,102 @@ public:
 	}
 
 private:
+	struct ProcessMemory
+	{
+		uint64_t working_set = 0;
+		uint64_t private_bytes = 0;
+		bool available = false;
+	};
+
+	struct MemoryBaseline
+	{
+		ProcessMemory process;
+		render::VideoMemoryStatistics video;
+		std::vector<core::DebugStatSample> allocations;
+		std::string scene_name;
+		bool marked = false;
+	};
+
+	static constexpr std::chrono::seconds kFramePercentileWindow{ 10 };
+	static constexpr std::chrono::milliseconds kFramePercentileRefresh{ 500 };
+
+	struct FrameInterval
+	{
+		core::TimingStatistics::Clock::time_point recorded_at;
+		float milliseconds;
+	};
+
+	struct FramePercentiles
+	{
+		float p95_ms = 0.0f;
+		float p99_ms = 0.0f;
+		size_t sample_count = 0;
+	};
+
+	void discardExpiredFrameIntervals(core::TimingStatistics::Clock::time_point now)
+	{
+		const core::TimingStatistics::Clock::time_point cutoff = now - kFramePercentileWindow;
+		while (!frame_intervals_.empty() && frame_intervals_.front().recorded_at < cutoff)
+		{
+			frame_intervals_.pop_front();
+		}
+	}
+
+	void updateFramePercentiles(core::TimingStatistics::Clock::time_point now)
+	{
+		if (now < next_frame_percentile_refresh_)
+		{
+			return;
+		}
+		next_frame_percentile_refresh_ = now + kFramePercentileRefresh;
+		discardExpiredFrameIntervals(now);
+
+		frame_percentiles_ = {};
+		frame_percentile_samples_.clear();
+		if (frame_intervals_.empty())
+		{
+			return;
+		}
+		for (const FrameInterval& frame : frame_intervals_)
+		{
+			frame_percentile_samples_.push_back(frame.milliseconds);
+		}
+		const size_t sample_count = frame_percentile_samples_.size();
+		const auto select_percentile = [this, sample_count](size_t percentile)
+		{
+			// Convert the one-based nearest rank to a zero-based index.
+			const size_t index = (sample_count * percentile + 99) / 100 - 1;
+			const std::vector<float>::iterator sample = frame_percentile_samples_.begin() + static_cast<std::ptrdiff_t>(index);
+			std::nth_element(frame_percentile_samples_.begin(), sample, frame_percentile_samples_.end());
+			return *sample;
+		};
+		frame_percentiles_ = { select_percentile(95), select_percentile(99), sample_count };
+	}
+
+	void drawFramePercentiles()
+	{
+		updateFramePercentiles(core::TimingStatistics::Clock::now());
+		ImGui::TextDisabled("Frame time (10 s)");
+		ImGui::SameLine(0.0f, 16.0f);
+		drawFramePercentile(95, frame_percentiles_.p95_ms);
+		ImGui::SameLine(0.0f, 16.0f);
+		drawFramePercentile(99, frame_percentiles_.p99_ms);
+	}
+
+	void drawFramePercentile(unsigned int percentile, float milliseconds) const
+	{
+		ImGui::Text("P%u", percentile);
+		ImGui::SameLine();
+		if (frame_percentiles_.sample_count == 0)
+		{
+			ImGui::TextDisabled("-- ms");
+			return;
+		}
+		ImGui::TextColored(getFrameTimeColor(milliseconds), "%.2f ms", milliseconds);
+		ImGui::SetItemTooltip("At least %u%% of the %zu sampled frame intervals took this long or less.",
+			percentile, frame_percentiles_.sample_count);
+	}
+
 	static void drawAverageTime(float milliseconds, const char* label, const char* description)
 	{
 		if (milliseconds >= 0.0f)
@@ -440,6 +617,43 @@ private:
 		ImGui::EndTable();
 	}
 
+	void drawSelectedFrame()
+	{
+		if (selected_frame_.frame_number == 0)
+		{
+			ImGui::TextDisabled("Click the graph to inspect a frame.");
+			return;
+		}
+
+		ImGui::Text("Selected frame #%llu", static_cast<unsigned long long>(selected_frame_.frame_number));
+		ImGui::SameLine();
+		ImGui::TextColored(getFrameTimeColor(selected_frame_.worst_ms), "%.2f ms", selected_frame_.worst_ms);
+		ImGui::SetItemTooltip("Interval until the next engine tick, including work outside the CPU phases below.");
+		ImGui::SameLine();
+		if (drawProfileButton("Clear"))
+		{
+			selected_frame_ = {};
+			return;
+		}
+
+		constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg;
+		if (ImGui::BeginTable("Selected frame CPU phases", 4, kFlags))
+		{
+			const CpuFrameTimes& cpu = selected_frame_.cpu;
+			const auto draw_phase = [](const char* label, float milliseconds)
+			{
+				ImGui::TableNextColumn();
+				ImGui::TextDisabled("%s", label);
+				ImGui::Text("%.2f ms", milliseconds);
+			};
+			draw_phase("Update", cpu.update_ms);
+			draw_phase("Render", cpu.render_ms);
+			draw_phase("UI", cpu.ui_ms);
+			draw_phase("Present", cpu.present_ms);
+			ImGui::EndTable();
+		}
+	}
+
 	void drawGpuQueueTimes() const
 	{
 		ImGui::SeparatorText("GPU queues");
@@ -480,9 +694,37 @@ private:
 		int64_t index = -1;
 		uint64_t frame_number = 0;
 		float worst_ms = 0.0f;
+		CpuFrameTimes cpu = {};
 	};
 
 	using FrameHistory = std::array<FrameHistoryBucket, kFrameHistoryBucketCount>;
+
+	struct FrameEvent
+	{
+		EFrameEvent type;
+		std::string detail;
+		int64_t bucket_index = -1;
+		uint64_t frame_number = 0;
+	};
+
+	struct FrameEventStyle
+	{
+		const char* label;
+		ImVec4 color;
+	};
+
+	static FrameEventStyle getFrameEventStyle(EFrameEvent type)
+	{
+		switch (type)
+		{
+		case EFrameEvent::kSceneLoadScheduled: return { "Scene load scheduled", ImVec4(0.54f, 0.75f, 0.97f, 1.0f) };
+		case EFrameEvent::kSceneActivated: return { "Scene activated", kNormalMetricColor };
+		case EFrameEvent::kSceneLoadFailed: return { "Scene load failed", kCriticalMetricColor };
+		case EFrameEvent::kRenderTargetsResized: return { "Render targets resized", kElevatedMetricColor };
+		case EFrameEvent::kGpuCaptureStarted: return { "GPU capture started", ImVec4(0.78f, 0.65f, 0.95f, 1.0f) };
+		}
+		return { "Frame event", ImVec4(1.0f, 1.0f, 1.0f, 1.0f) };
+	}
 
 	static ImVec4 getFrameRateColor(float fps)
 	{
@@ -512,7 +754,59 @@ private:
 		return bucket.index == index ? bucket : FrameHistoryBucket{};
 	}
 
-	void drawFrameHistory(float height_in_lines = 3.0f)
+	static void drawFrameEventMarkers(const std::deque<FrameEvent>& events, int64_t first_bucket, float width)
+	{
+		const ImVec2 origin = ImGui::GetCursorScreenPos();
+		const float height = ImGui::GetTextLineHeight() * 0.85f;
+		ImGui::Dummy(ImVec2(width, height));
+
+		ImDrawList& draw_list = *ImGui::GetWindowDrawList();
+		const ImVec2 end(origin.x + width, origin.y + height);
+		draw_list.AddRectFilled(origin, end, ImGui::GetColorU32(ImGuiCol_FrameBg, 0.55f));
+
+		const float segment_width = width / kFrameHistoryBucketCount;
+		const auto get_x = [=](const FrameEvent& event)
+		{
+			return origin.x + segment_width * (static_cast<float>(event.bucket_index - first_bucket) + 0.5f);
+		};
+		draw_list.PushClipRect(origin, end, true);
+		for (const FrameEvent& event : events)
+		{
+			const float x = get_x(event);
+			const ImU32 color = ImGui::GetColorU32(getFrameEventStyle(event.type).color);
+			draw_list.AddTriangleFilled(ImVec2(x - 4.0f, origin.y + 2.0f), ImVec2(x + 4.0f, origin.y + 2.0f), ImVec2(x, end.y - 1.0f), color);
+		}
+		draw_list.PopClipRect();
+		if (!ImGui::IsItemHovered())
+		{
+			return;
+		}
+
+		const float mouse_x = ImGui::GetMousePos().x;
+		const auto is_near_cursor = [&](const FrameEvent& event) { return std::abs(get_x(event) - mouse_x) <= 6.0f; };
+		const std::deque<FrameEvent>::const_iterator hovered = std::find_if(events.begin(), events.end(), is_near_cursor);
+		if (hovered == events.end() || !ImGui::BeginTooltip())
+		{
+			return;
+		}
+		for (std::deque<FrameEvent>::const_iterator event = hovered; event != events.end() && is_near_cursor(*event); ++event)
+		{
+			const FrameEventStyle style = getFrameEventStyle(event->type);
+			ImGui::TextColored(style.color, "%s", style.label);
+			if (event->frame_number != 0)
+			{
+				ImGui::SameLine();
+				ImGui::TextDisabled("Frame #%llu", static_cast<unsigned long long>(event->frame_number));
+			}
+			if (!event->detail.empty())
+			{
+				ImGui::TextUnformatted(event->detail.c_str());
+			}
+		}
+		ImGui::EndTooltip();
+	}
+
+	void drawFrameHistory(bool selectable = false)
 	{
 		const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
 		ImGui::TextUnformatted("Frame history (5 s)");
@@ -526,6 +820,7 @@ private:
 			else
 			{
 				frozen_frame_history_ = frame_history_;
+				frozen_frame_events_ = frame_events_;
 				frozen_frame_bucket_ = latest_frame_bucket_;
 			}
 		}
@@ -553,15 +848,37 @@ private:
 		{
 			return;
 		}
+		if (selectable)
+		{
+			drawFrameEventMarkers(frozen ? frozen_frame_events_ : frame_events_, first, width);
+		}
 
 		const ImVec2 origin = ImGui::GetCursorScreenPos();
-		const float height = height_in_lines * ImGui::GetTextLineHeight();
-		ImGui::Dummy(ImVec2(width, height));
+		const float height = (selectable ? 4.0f : 3.0f) * ImGui::GetTextLineHeight();
+		if (selectable)
+		{
+			ImGui::InvisibleButton("##InspectFrame", ImVec2(width, height));
+		}
+		else
+		{
+			ImGui::Dummy(ImVec2(width, height));
+		}
+		const bool select_frame = selectable && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+		const bool hovered = ImGui::IsItemHovered();
 		ImDrawList& draw_list = *ImGui::GetWindowDrawList();
 		draw_list.AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), ImGui::GetColorU32(ImGuiCol_FrameBg));
 
 		const float segment_width = width / kFrameHistoryBucketCount;
 		const float scale = (std::max)(1.0f, worst_ms * kTimingScaleHeadroom);
+		const auto get_point = [=](int offset, float time_ms)
+		{
+			return ImVec2(origin.x + segment_width * (static_cast<float>(offset) + 0.5f),
+				origin.y + (height - 1.0f) * (1.0f - time_ms / scale));
+		};
+		const ImVec2 mouse = ImGui::GetMousePos();
+		int hovered_offset = hovered ? std::clamp(static_cast<int>((mouse.x - origin.x) / segment_width), 0, kFrameHistoryBucketCount - 1) : -1;
+		constexpr float kPickRadius = 8.0f;
+		float closest_distance_squared = kPickRadius * kPickRadius;
 		constexpr int kMaxLineGapMs = 200;
 		ImVec2 previous_point;
 		int previous_offset = -1;
@@ -573,8 +890,18 @@ private:
 			{
 				continue;
 			}
-			const ImVec2 point(origin.x + segment_width * (static_cast<float>(offset) + 0.5f),
-				origin.y + (height - 1.0f) * (1.0f - time_ms / scale));
+			const ImVec2 point = get_point(offset, time_ms);
+			if (selectable && hovered)
+			{
+				const float dx = point.x - mouse.x;
+				const float dy = point.y - mouse.y;
+				const float distance_squared = dx * dx + dy * dy;
+				if (distance_squared < closest_distance_squared)
+				{
+					closest_distance_squared = distance_squared;
+					hovered_offset = offset;
+				}
+			}
 			const ImU32 color = ImGui::GetColorU32(getFrameTimeColor(time_ms));
 			if (previous_offset >= 0 && (offset - previous_offset) * kFrameHistoryBucketMs <= kMaxLineGapMs)
 			{
@@ -591,19 +918,27 @@ private:
 			previous_point = point;
 			previous_offset = offset;
 		}
-		draw_list.PopClipRect();
-
-		if (ImGui::IsItemHovered())
+		const FrameHistoryBucket hovered_frame = hovered ? getFrameBucket(history, first + hovered_offset) : FrameHistoryBucket{};
+		if (select_frame && hovered_frame.frame_number != 0)
 		{
-			const int offset = std::clamp(static_cast<int>((ImGui::GetMousePos().x - origin.x) / segment_width), 0, kFrameHistoryBucketCount - 1);
-			const FrameHistoryBucket sample = getFrameBucket(history, first + offset);
-			if (sample.frame_number != 0)
-			{
-				const float seconds_from_end = (kFrameHistoryBucketCount - 1 - offset) * (kFrameHistoryBucketMs / 1000.0f);
-				ImGui::SetTooltip("Frame #%llu  /  %.2f ms\n%.2f s %s\nSlowest frame in this %d ms interval",
-					static_cast<unsigned long long>(sample.frame_number), sample.worst_ms, seconds_from_end, frozen ? "before freeze" : "ago",
-					kFrameHistoryBucketMs);
-			}
+			selected_frame_ = hovered_frame;
+		}
+		if (selectable && selected_frame_.frame_number != 0 && selected_frame_.index >= first && selected_frame_.index <= latest &&
+			getFrameBucket(history, selected_frame_.index).frame_number == selected_frame_.frame_number)
+		{
+			const int offset = static_cast<int>(selected_frame_.index - first);
+			const ImVec2 point = get_point(offset, selected_frame_.worst_ms);
+			const ImU32 color = ImGui::GetColorU32(kNormalMetricColor);
+			draw_list.AddLine(ImVec2(point.x, origin.y), ImVec2(point.x, origin.y + height), color);
+			draw_list.AddCircle(point, 4.0f, color, 0, 1.5f);
+		}
+		draw_list.PopClipRect();
+		if (hovered_frame.frame_number != 0 && (!selectable || hovered_frame.frame_number != selected_frame_.frame_number))
+		{
+			const float seconds_from_end = (kFrameHistoryBucketCount - 1 - hovered_offset) * (kFrameHistoryBucketMs / 1000.0f);
+			ImGui::SetTooltip("Frame #%llu  /  %.2f ms\n%.2f s %s\nSlowest frame in this %d ms interval",
+				static_cast<unsigned long long>(hovered_frame.frame_number), hovered_frame.worst_ms, seconds_from_end,
+				frozen ? "before freeze" : "ago", kFrameHistoryBucketMs);
 		}
 	}
 
@@ -684,26 +1019,58 @@ private:
 	{
 		ImGui::Separator();
 		const float bar_left = ImGui::GetCursorPosX() + ImGui::CalcTextSize("GPU local  000.0 / 000.0 GiB").x + ImGui::GetStyle().ItemSpacing.x;
-		drawMemoryMeter("RAM", working_set_, process_memory_available_ ? physical_memory_ : 0, bar_left,
+		drawMemoryMeter("RAM", process_memory_.working_set, process_memory_.available ? physical_memory_ : 0, bar_left,
 			"Showcase working set relative to total system RAM.");
 		const render::VideoMemorySegment local = render_device.getVideoMemoryStatistics().local;
 		drawMemoryMeter("GPU local", local.usage, local.available ? local.budget : 0, bar_left, "Local GPU memory usage relative to the DXGI budget.");
 	}
 
-	void drawProcessMemory(const char* label, uint64_t bytes, const char* description) const
+	static void drawMemoryChange(double bytes, double baseline_bytes, bool comparable)
+	{
+		if (!comparable)
+		{
+			ImGui::TextDisabled("--");
+			ImGui::SetItemTooltip("One of the readings is unavailable.");
+			return;
+		}
+
+		const double change_mib = std::round((bytes - baseline_bytes) / kBytesPerMiB * 100.0) / 100.0;
+		if (change_mib == 0.0)
+		{
+			ImGui::TextDisabled("0.00");
+		}
+		else
+		{
+			ImGui::TextColored(change_mib > 0.0 ? kElevatedMetricColor : kNormalMetricColor, "%+.2f", change_mib);
+		}
+		ImGui::SetItemTooltip("Baseline: %.2f MiB", baseline_bytes / kBytesPerMiB);
+	}
+
+	static void drawMemorySize(uint64_t bytes, bool available)
+	{
+		if (available)
+		{
+			ImGui::Text("%.2f", bytes / kBytesPerMiB);
+		}
+		else
+		{
+			ImGui::TextDisabled("--");
+		}
+	}
+
+	void drawProcessMemory(const char* label, uint64_t bytes, uint64_t baseline_bytes, const char* description) const
 	{
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn();
 		ImGui::TextUnformatted(label);
 		ImGui::SetItemTooltip("%s", description);
 		ImGui::TableNextColumn();
-		if (process_memory_available_)
+		drawMemorySize(bytes, process_memory_.available);
+		if (memory_baseline_.marked)
 		{
-			ImGui::Text("%.1f", bytes / kBytesPerMiB);
-		}
-		else
-		{
-			ImGui::TextDisabled("--");
+			ImGui::TableNextColumn();
+			drawMemoryChange(static_cast<double>(bytes), static_cast<double>(baseline_bytes),
+				process_memory_.available && memory_baseline_.process.available);
 		}
 	}
 
@@ -721,42 +1088,84 @@ private:
 		}
 	}
 
-	static void drawVideoMemory(const char* label, const render::VideoMemorySegment& segment)
+	void drawVideoMemory(const char* label, const render::VideoMemorySegment& segment, const render::VideoMemorySegment& baseline) const
 	{
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn();
 		ImGui::TextUnformatted(label);
 		ImGui::TableNextColumn();
-		if (segment.available)
+		drawMemorySize(segment.usage, segment.available);
+		if (memory_baseline_.marked)
 		{
-			ImGui::Text("%.1f", segment.usage / kBytesPerMiB);
 			ImGui::TableNextColumn();
-			ImGui::Text("%.1f", segment.budget / kBytesPerMiB);
-			ImGui::TableNextColumn();
-			if (segment.budget > 0)
-			{
-				const double usage = 100.0 * static_cast<double>(segment.usage) / static_cast<double>(segment.budget);
-				ImGui::TextColored(getUsageColor(usage), "%.1f%%", usage);
-				return;
-			}
+			drawMemoryChange(static_cast<double>(segment.usage), static_cast<double>(baseline.usage), segment.available && baseline.available);
+		}
+		ImGui::TableNextColumn();
+		drawMemorySize(segment.budget, segment.available);
+		ImGui::TableNextColumn();
+		if (segment.available && segment.budget > 0)
+		{
+			const double usage = 100.0 * static_cast<double>(segment.usage) / static_cast<double>(segment.budget);
+			ImGui::TextColored(getUsageColor(usage), "%.1f%%", usage);
+		}
+		else
+		{
 			ImGui::TextDisabled("--");
+		}
+	}
+
+	void drawTrackedMemory(const std::vector<core::DebugStatSample>& allocations) const
+	{
+		ImGui::SeparatorText("CPU allocations for GPU resources");
+		if (allocations.empty())
+		{
+			ImGui::TextDisabled("No tracked allocations.");
 			return;
 		}
-		ImGui::TextDisabled("--");
-		ImGui::TableNextColumn();
-		ImGui::TextDisabled("--");
-		ImGui::TableNextColumn();
-		ImGui::TextDisabled("--");
+		const int column_count = memory_baseline_.marked ? 3 : 2;
+		if (!ImGui::BeginTable("Tracked memory", column_count, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+		{
+			return;
+		}
+		ImGui::TableSetupColumn("Counter", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Size (MiB)");
+		if (memory_baseline_.marked)
+		{
+			ImGui::TableSetupColumn("Change (MiB)");
+		}
+		ImGui::TableHeadersRow();
+		for (const core::DebugStatSample& stat : allocations)
+		{
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(stat.name.c_str());
+			ImGui::TableNextColumn();
+			ImGui::Text("%.2f", stat.value / kBytesPerMiB);
+			if (memory_baseline_.marked)
+			{
+				const std::vector<core::DebugStatSample>& baseline = memory_baseline_.allocations;
+				const auto same_pool = [&stat](const core::DebugStatSample& entry) { return entry.group == stat.group && entry.name == stat.name; };
+				const std::vector<core::DebugStatSample>::const_iterator match = std::find_if(baseline.begin(), baseline.end(), same_pool);
+				const double baseline_bytes = match == baseline.end() ? 0.0 : static_cast<double>(match->value);
+				ImGui::TableNextColumn();
+				drawMemoryChange(static_cast<double>(stat.value), baseline_bytes, true);
+			}
+		}
+		ImGui::EndTable();
+	}
+
+	static ProcessMemory readProcessMemory(HANDLE process)
+	{
+		PROCESS_MEMORY_COUNTERS_EX memory = {};
+		memory.cb = sizeof(memory);
+		const bool available = K32GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
+		return { memory.WorkingSetSize, memory.PrivateUsage, available };
 	}
 
 	void sample(render::IRenderDevice& render_device, uint64_t now_ms)
 	{
 		const HANDLE process = GetCurrentProcess();
-		PROCESS_MEMORY_COUNTERS_EX memory = {};
-		memory.cb = sizeof(memory);
-		process_memory_available_ = K32GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
-		working_set_ = memory.WorkingSetSize;
-		private_bytes_ = memory.PrivateUsage;
+		process_memory_ = readProcessMemory(process);
 		MEMORYSTATUSEX system_memory = {};
 		system_memory.dwLength = sizeof(system_memory);
 		physical_memory_ = GlobalMemoryStatusEx(&system_memory) ? system_memory.ullTotalPhys : 0;
@@ -849,6 +1258,7 @@ private:
 
 private:
 	const std::wstring gpu_instance_prefix_;
+	core::TimingStatistics frame_times_;
 	core::TimingStatistics cpu_frame_times_;
 	core::TimingStatistics cpu_update_times_;
 	core::TimingStatistics cpu_render_times_;
@@ -861,20 +1271,28 @@ private:
 	std::array<double, 3> gpu_work_ms_{ -1.0, -1.0, -1.0 };
 	FrameHistory frame_history_{};
 	FrameHistory frozen_frame_history_{};
+	std::deque<FrameInterval> frame_intervals_;
+	std::vector<float> frame_percentile_samples_;
+	FramePercentiles frame_percentiles_;
+	core::TimingStatistics::Clock::time_point next_frame_percentile_refresh_{};
+	std::deque<FrameEvent> frame_events_;
+	std::deque<FrameEvent> frozen_frame_events_;
+	std::vector<FrameEvent> pending_frame_events_;
+	FrameHistoryBucket selected_frame_;
+	CpuFrameTimes pending_cpu_times_ = {};
 	int64_t latest_frame_bucket_ = -1;
 	int64_t frozen_frame_bucket_ = -1;
-	uint64_t frame_history_sample_count_ = 0;
 	uint64_t last_sample_ms_ = 0;
 	uint64_t previous_cpu_ticks_ = 0;
 	uint64_t frame_count_ = 0;
 	uint64_t previous_frame_count_ = 0;
-	size_t working_set_ = 0;
-	size_t private_bytes_ = 0;
+	ProcessMemory process_memory_;
+	MemoryBaseline memory_baseline_;
 	uint64_t physical_memory_ = 0;
 	double cpu_usage_ = -1.0;
 	double gpu_usage_ = -1.0;
 	double gpu_busy_estimate_ = -1.0;
-	bool process_memory_available_ = false;
+	bool cpu_times_pending_ = false;
 	ImVec2 advanced_size_ = ImVec2(710.0f, 490.0f);
 	bool advanced_ = false;
 	bool restore_advanced_size_ = false;
@@ -891,38 +1309,96 @@ struct TimingNode
 };
 
 
-static void drawTimingNode(const TimingNode& node, core::TimingStatistics::Clock::time_point now)
+static void drawTimingValue(float milliseconds, bool measured, bool highlight)
 {
-	const core::TimingStatistics* history = node.history;
-	const bool is_leaf = node.children.empty();
-	const ImGuiTreeNodeFlags flags = is_leaf ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen : ImGuiTreeNodeFlags_None;
-	const bool stale = history && !history->isActive(now);
-	if (stale)
+	char label[32] = "--";
+	if (measured)
 	{
-		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		std::snprintf(label, sizeof(label), "%.3f", milliseconds);
 	}
-	const bool open = history
-		? ImGui::TreeNodeEx(node.name.c_str(), flags, "%s  %.3f ms  (avg %.3f)", node.name.c_str(), history->getLatest(), history->getAverage())
-		: ImGui::TreeNodeEx(node.name.c_str(), flags);
-	if (stale)
+	const float space = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x;
+	if (space > 0.0f)
 	{
-		ImGui::PopStyleColor();
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + space);
 	}
-	if (!open || is_leaf)
+	if (!measured)
 	{
-		return;
+		ImGui::TextDisabled("%s", label);
+	}
+	else if (highlight)
+	{
+		ImGui::TextColored(kElevatedMetricColor, "%s", label);
+		ImGui::SetItemTooltip("Highest average among active sibling zones.");
+	}
+	else
+	{
+		ImGui::TextUnformatted(label);
+	}
+}
+
+
+static void drawTimingRows(const std::vector<TimingNode>& nodes, core::TimingStatistics::Clock::time_point now)
+{
+	constexpr ImVec4 kHighlightColor(kElevatedMetricColor.x, kElevatedMetricColor.y, kElevatedMetricColor.z, 0.14f);
+	float max_sibling_average = 0.0f;
+	size_t active_siblings = 0;
+	for (const TimingNode& node : nodes)
+	{
+		if (node.history && node.history->isActive(now))
+		{
+			max_sibling_average = (std::max)(max_sibling_average, node.history->getAverage());
+			++active_siblings;
+		}
 	}
 
-	for (const TimingNode& child : node.children)
+	for (const TimingNode& node : nodes)
 	{
-		drawTimingNode(child, now);
+		const core::TimingStatistics* history = node.history;
+		const bool active = history && history->isActive(now);
+		const bool stale = history && !active;
+		const bool highlight = active && active_siblings > 1 && max_sibling_average > 0.0f && history->getAverage() == max_sibling_average;
+		const bool is_leaf = node.children.empty();
+		const ImGuiTreeNodeFlags leaf_flags = is_leaf ? ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen : ImGuiTreeNodeFlags_None;
+
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		if (highlight)
+		{
+			ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(kHighlightColor));
+		}
+		if (stale)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		}
+		const bool expanded = ImGui::TreeNodeEx(node.name.c_str(), leaf_flags | ImGuiTreeNodeFlags_SpanAvailWidth);
+		const std::array<float, 3> values = history
+			? std::array{ history->getLatest(), history->getAverage(), history->getMaximum() } : std::array<float, 3>{};
+		for (int index = 0; index < static_cast<int>(values.size()); ++index)
+		{
+			ImGui::TableSetColumnIndex(index + 1);
+			drawTimingValue(values[index], history != nullptr, highlight && index == 1);
+		}
+		if (stale)
+		{
+			ImGui::PopStyleColor();
+		}
+		if (expanded && !is_leaf)
+		{
+			drawTimingRows(node.children, now);
+			ImGui::TreePop();
+		}
 	}
-	ImGui::TreePop();
 }
 
 
 static void drawTimingTree(const core::Profiler::Timings& timings)
 {
+	if (timings.empty())
+	{
+		ImGui::TextDisabled("No timing samples.");
+		return;
+	}
+
 	using TimingEntry = core::Profiler::Timings::value_type;
 	std::vector<const TimingEntry*> entries;
 	entries.reserve(timings.size());
@@ -966,10 +1442,17 @@ static void drawTimingTree(const core::Profiler::Timings& timings)
 			path.remove_prefix(separator + 1);
 		}
 	}
-	const core::TimingStatistics::Clock::time_point now = core::TimingStatistics::Clock::now();
-	for (const TimingNode& child : root.children)
+	constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+	if (ImGui::BeginTable("Timing zones", 4, kFlags))
 	{
-		drawTimingNode(child, now);
+		const float time_column_width = ImGui::CalcTextSize("00000.000").x;
+		ImGui::TableSetupColumn("Zone", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_IndentEnable);
+		ImGui::TableSetupColumn("Last (ms)", ImGuiTableColumnFlags_WidthFixed, time_column_width);
+		ImGui::TableSetupColumn("Avg (ms)", ImGuiTableColumnFlags_WidthFixed, time_column_width);
+		ImGui::TableSetupColumn("Peak (ms)", ImGuiTableColumnFlags_WidthFixed, time_column_width);
+		ImGui::TableHeadersRow();
+		drawTimingRows(root.children, core::TimingStatistics::Clock::now());
+		ImGui::EndTable();
 	}
 }
 
@@ -1188,7 +1671,7 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 }
 
 
-static void drawDebugStats(const std::vector<core::DebugStatSample>& stats, bool memory)
+static void drawDebugCounters(const std::vector<core::DebugStatSample>& stats)
 {
 	bool has_group = false;
 	size_t group_start = 0;
@@ -1201,23 +1684,19 @@ static void drawDebugStats(const std::vector<core::DebugStatSample>& stats, bool
 			++group_end;
 		}
 
-		if ((stats[group_start].type == core::EDebugStatType::kMemory) != memory)
+		if (stats[group_start].type == core::EDebugStatType::kMemory)
 		{
 			group_start = group_end;
 			continue;
 		}
 		has_group = true;
-		if (memory || ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+		if (ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			const int column_count = memory ? 2 : 3;
-			if (ImGui::BeginTable("Counters", column_count, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+			if (ImGui::BeginTable("Counters", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 			{
 				ImGui::TableSetupColumn("Counter", ImGuiTableColumnFlags_WidthStretch);
-				ImGui::TableSetupColumn(memory ? "Size (MiB)" : "Value");
-				if (!memory)
-				{
-					ImGui::TableSetupColumn("Sample");
-				}
+				ImGui::TableSetupColumn("Value");
+				ImGui::TableSetupColumn("Sample");
 				ImGui::TableHeadersRow();
 				for (size_t index = group_start; index < group_end; ++index)
 				{
@@ -1226,29 +1705,19 @@ static void drawDebugStats(const std::vector<core::DebugStatSample>& stats, bool
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(stat.name.c_str());
 					ImGui::TableNextColumn();
-					if (memory)
-					{
-						ImGui::Text("%.2f", stat.value / kBytesPerMiB);
-					}
-					else
-					{
-						ImGui::Text("%lld", static_cast<long long>(stat.value));
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(stat.type == core::EDebugStatType::kFrameCounter ? "Last frame" : "Current");
-					}
+					ImGui::Text("%lld", static_cast<long long>(stat.value));
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(stat.type == core::EDebugStatType::kFrameCounter ? "Last frame" : "Current");
 				}
 				ImGui::EndTable();
 			}
-			if (!memory)
-			{
-				ImGui::TreePop();
-			}
+			ImGui::TreePop();
 		}
 		group_start = group_end;
 	}
 	if (!has_group)
 	{
-		ImGui::TextDisabled("%s", memory ? "No tracked allocations." : "No counters registered.");
+		ImGui::TextDisabled("No counters registered.");
 	}
 }
 
@@ -1365,14 +1834,21 @@ bool DebugMenu::hasVisibleInterface() const
 }
 
 
-void DebugMenu::recordFrameTime(float seconds, core::TimingStatistics::Clock::time_point now)
+void DebugMenu::recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now)
 {
-	if (seconds > 0.0f)
-	{
-		const float milliseconds = seconds * 1000.0f;
-		frame_times_.add(milliseconds, now);
-		statistics_->recordFrameTime(milliseconds, now);
-	}
+	statistics_->recordFrameInterval(seconds * 1000.0f, now);
+}
+
+
+void DebugMenu::discardPendingFrameTiming()
+{
+	statistics_->discardPendingFrameTiming();
+}
+
+
+void DebugMenu::recordFrameEvent(EFrameEvent type, std::string_view detail)
+{
+	statistics_->recordFrameEvent(type, detail);
 }
 
 
@@ -1459,11 +1935,11 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 			statistics_->update(render_device_);
 			if (!advanced)
 			{
-				statistics_->drawSimple(render_device_, frame_times_.getAverage());
+				statistics_->drawSimple(render_device_);
 			}
 			else
 			{
-				statistics_->drawAdvancedSummary(frame_times_, render_settings.render_width, render_settings.render_height);
+				statistics_->drawAdvancedSummary(render_settings.render_width, render_settings.render_height);
 				ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.15f, 0.17f, 0.18f, 1.0f));
 				ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.26f, 0.37f, 0.36f, 1.0f));
 				ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.19f, 0.27f, 0.26f, 1.0f));
@@ -1483,9 +1959,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 					{
 						if (ImGui::BeginChild("Memory details"))
 						{
-							statistics_->drawAdvancedMemory(render_device_);
-							ImGui::SeparatorText("CPU allocations for GPU resources");
-							drawDebugStats(core::DebugStats::getSnapshot(), true);
+							statistics_->drawAdvancedMemory(render_device_, active_scene_name_);
 						}
 						ImGui::EndChild();
 						ImGui::EndTabItem();
@@ -1497,7 +1971,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 							ImGui::SeparatorText("Descriptor heaps");
 							drawDescriptorStatistics(render_device_.getDescriptorStatistics());
 							ImGui::SeparatorText("Engine counters");
-							drawDebugStats(core::DebugStats::getSnapshot(), false);
+							drawDebugCounters(core::DebugStats::getSnapshot());
 						}
 						ImGui::EndChild();
 						ImGui::EndTabItem();

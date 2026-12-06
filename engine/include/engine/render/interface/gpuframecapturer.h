@@ -39,7 +39,7 @@ public:
 	virtual ~IGpuFrameCapturer() = default;
 
 	void requestFrameCapture();
-	void beginFrameCapture();
+	bool beginFrameCapture();
 	void endFrameCapture();
 
 private:

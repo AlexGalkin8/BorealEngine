@@ -64,12 +64,9 @@ void IRenderDevice::requestFrameCapture()
 }
 
 
-void IRenderDevice::beginFrameCapture()
+bool IRenderDevice::beginFrameCapture()
 {
-    if (frame_capturer_)
-    {
-        frame_capturer_->beginFrameCapture();
-    }
+	return frame_capturer_ && frame_capturer_->beginFrameCapture();
 }
 
 

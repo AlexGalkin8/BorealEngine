@@ -36,8 +36,12 @@ public:
 private:
 	bool startCapture() override
 	{
+		if (api_.IsFrameCapturing())
+		{
+			return false;
+		}
 		api_.StartFrameCapture(nullptr, nullptr);
-		return true;
+		return api_.IsFrameCapturing() != 0;
 	}
 
 	void finishCapture() override

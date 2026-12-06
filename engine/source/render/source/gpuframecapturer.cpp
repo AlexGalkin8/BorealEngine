@@ -24,12 +24,15 @@ void IGpuFrameCapturer::requestFrameCapture()
 }
 
 
-void IGpuFrameCapturer::beginFrameCapture()
+bool IGpuFrameCapturer::beginFrameCapture()
 {
-	if (frame_capture_state_ == EFrameCaptureState::kRequested)
+	if (frame_capture_state_ != EFrameCaptureState::kRequested)
 	{
-		frame_capture_state_ = startCapture() ? EFrameCaptureState::kCapturing : EFrameCaptureState::kIdle;
+		return false;
 	}
+	const bool started = startCapture();
+	frame_capture_state_ = started ? EFrameCaptureState::kCapturing : EFrameCaptureState::kIdle;
+	return started;
 }
 
 

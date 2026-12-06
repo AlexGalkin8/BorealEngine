@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 
@@ -34,7 +35,19 @@ public:
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
-	void recordFrameTime(float seconds, core::TimingStatistics::Clock::time_point now);
+	void recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now);
+	void discardPendingFrameTiming();
+
+	enum class EFrameEvent
+	{
+		kSceneLoadScheduled,
+		kSceneActivated,
+		kSceneLoadFailed,
+		kRenderTargetsResized,
+		kGpuCaptureStarted,
+	};
+
+	void recordFrameEvent(EFrameEvent type, std::string_view detail = {});
 
 	struct CpuFrameTimes
 	{
@@ -84,7 +97,6 @@ private:
 	WindowState profile_stats_;
 	WindowState imgui_metrics_;
 	std::vector<WindowState> pass_windows_;
-	core::TimingStatistics frame_times_;
 	std::unique_ptr<Statistics> statistics_;
 };
 
