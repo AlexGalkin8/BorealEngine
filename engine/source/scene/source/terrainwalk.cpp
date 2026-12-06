@@ -41,8 +41,12 @@ void moveTerrainWalker(const Terrain& terrain, TerrainWalkState& state, const ma
 		return;
 	}
 
-	const math::Vector2 position{ state.feet.x, state.feet.z };
 	const float half_extent = terrain.getSizeMeters() * 0.5f;
+	const math::Vector2 start{ std::isfinite(state.feet.x) ? state.feet.x : 0.0f, std::isfinite(state.feet.z) ? state.feet.z : 0.0f };
+	const math::Vector2 position = clampToTerrain(start, half_extent);
+	// A replacement terrain can have smaller bounds than the previous surface.
+	state.feet.x = position.x;
+	state.feet.z = position.y;
 	const math::Vector2 travel = clampToTerrain(position + displacement, half_extent) - position;
 	const float travel_length = travel.length();
 	const int spatial_steps = static_cast<int>(std::ceil(travel_length / kHorizontalStep));
