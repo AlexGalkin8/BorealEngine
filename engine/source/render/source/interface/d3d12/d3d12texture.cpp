@@ -167,6 +167,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 
 	D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CreateCommittedResource(
 		&HeapProps, D3D12_HEAP_FLAG_NONE, &resource_desc, initial_state, clear_value_ptr, IID_PPV_ARGS(&resource)));
+	render_device.profileCommittedResource(*resource.Get(), resource_desc, HeapProps);
 
 	D3D12OwnedDescriptor rtv_descriptor = {};
 	D3D12OwnedDescriptor dsv_descriptor = {};
@@ -311,6 +312,7 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 	Microsoft::WRL::ComPtr<ID3D12Resource> upload;
 	D3D12_ASSERT_RETURN_VOID(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
 		&buffer, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload)));
+	render_device_->profileCommittedResource(*upload.Get(), buffer, heap);
 	void* mapped = nullptr;
 	D3D12_RANGE read_range{0, 0};
 	D3D12_ASSERT_RETURN_VOID(upload->Map(0, &read_range, &mapped));

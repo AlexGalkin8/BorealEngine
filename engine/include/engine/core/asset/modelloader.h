@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/asset/assetallocator.h>
 #include <engine/core/asset/modelnode.h>
 
 #include <cstdint>
@@ -24,8 +25,8 @@ struct LoadedMeshData
 		float occlusion_texcoord[2];
 	};
 
-	std::vector<Vertex> vertices;
-	std::vector<uint32_t> indices;
+	AssetVector<Vertex, EAssetMemoryPool::kMesh> vertices;
+	AssetVector<uint32_t, EAssetMemoryPool::kMesh> indices;
 };
 
 struct LoadedTextureData
@@ -37,9 +38,9 @@ struct LoadedTextureData
 	int32_t width = 0;
 	int32_t height = 0;
 	int32_t component_count = 0;
-	std::vector<uint8_t> pixel_data;
-	std::vector<uint8_t> srgb_mips;
-	std::vector<uint8_t> linear_mips;
+	TexturePixels pixel_data;
+	TexturePixels srgb_mips;
+	TexturePixels linear_mips;
 };
 
 enum class EAlphaMode : uint8_t

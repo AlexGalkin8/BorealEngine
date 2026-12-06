@@ -9,6 +9,10 @@
 #include <dxcapi.h>
 #include <wrl/client.h>
 
+#ifdef BOREAL_PROFILING
+#include <wrl/implements.h>
+#endif
+
 #if defined(BOREAL_DEBUG)
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>

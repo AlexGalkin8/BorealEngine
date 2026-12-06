@@ -865,6 +865,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		render_device_->collectGpuTimings();
 	}
+	if (profiler_)
+	{
+		profiler_->collectMemoryStatistics();
+	}
 #endif
 	core::DebugStats::endFrame();
 #endif

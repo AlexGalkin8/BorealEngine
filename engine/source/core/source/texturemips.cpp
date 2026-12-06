@@ -33,7 +33,7 @@ std::vector<MaterialTextureUsage> getMaterialTextureUsage(const LoadedModelData&
 }
 
 
-std::vector<uint8_t> packTexturePixels(const LoadedTextureData& texture)
+TexturePixels packTexturePixels(const LoadedTextureData& texture)
 {
 	if (texture.width <= 0 || texture.height <= 0 || (texture.component_count != 3 && texture.component_count != 4))
 	{
@@ -49,10 +49,10 @@ std::vector<uint8_t> packTexturePixels(const LoadedTextureData& texture)
 	const uint8_t* source = texture.pixel_data.data();
 	if (texture.component_count == 4)
 	{
-		return std::vector<uint8_t>(source, source + source_size);
+		return TexturePixels(source, source + source_size);
 	}
 
-	std::vector<uint8_t> pixels(count * 4);
+	TexturePixels pixels(count * 4);
 	for (size_t i = 0; i < count; ++i)
 	{
 		pixels[i * 4] = source[i * 3];
@@ -88,7 +88,7 @@ struct SrgbMipLookup
 };
 
 
-void appendTextureMips(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, bool srgb)
+void appendTextureMips(TexturePixels& pixels, uint32_t width, uint32_t height, bool srgb)
 {
 	static const SrgbMipLookup lookup;
 	size_t source_offset = 0;

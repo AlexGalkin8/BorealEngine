@@ -12,6 +12,9 @@ struct IDXGIFactory6;
 struct IDXGIAdapter4;
 struct ID3D12DescriptorHeap;
 struct ID3D12CommandQueue;
+struct ID3D12Resource;
+struct D3D12_RESOURCE_DESC;
+struct D3D12_HEAP_PROPERTIES;
 
 
 namespace render {
@@ -40,9 +43,11 @@ public:
 	void waitGpuIdle() override;
 #ifdef BOREAL_PROFILING
 	void collectGpuTimings() override;
+	void collectMemoryStatistics() override;
 #endif
 #ifndef BOREAL_DEPLOY
 	DescriptorStatistics getDescriptorStatistics() const override;
+	VideoMemoryStatistics getVideoMemoryStatistics() override;
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
 #endif
 
@@ -61,6 +66,12 @@ public:
 
 	D3D12ShaderVisibleDescriptorHeap::Allocation allocateShaderDescriptors(uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion);
 
+#ifndef BOREAL_DEPLOY
+	void profileCommittedResource(ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap) const;
+#else
+	void profileCommittedResource(ID3D12Resource&, const D3D12_RESOURCE_DESC&, const D3D12_HEAP_PROPERTIES&) const {}
+#endif
+
 	~D3D12RenderDevice() override;
 
 private:
@@ -75,6 +86,14 @@ private:
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;
+#ifdef BOREAL_PROFILING
+	core::IProfiler* profiler_ = nullptr;
+	uint64_t last_memory_sample_ms_ = 0;
+#endif
+#ifndef BOREAL_DEPLOY
+	VideoMemoryStatistics video_memory_statistics_;
+	uint64_t next_video_memory_sample_ms_ = 0;
+#endif
 
 	std::unique_ptr<D3D12DescriptorHeap> rtv_descriptor_heap_;
 	std::unique_ptr<D3D12DescriptorHeap> dsv_descriptor_heap_;

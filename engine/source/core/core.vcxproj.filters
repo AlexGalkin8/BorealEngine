@@ -41,6 +41,9 @@
     <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h">
       <Filter>include\utility</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\profiledmutex.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\gputiming.h">
       <Filter>include\utility</Filter>
     </ClInclude>
@@ -49,6 +52,9 @@
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\time\time.h">
       <Filter>include\time</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\asset\assetallocator.h">
+      <Filter>include\asset</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\core\asset\texturemips.h">
       <Filter>include\asset</Filter>

@@ -90,6 +90,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\core\asset\gltfloader.h" />
+    <ClInclude Include="..\..\include\engine\core\asset\assetallocator.h" />
     <ClInclude Include="..\..\include\engine\core\asset\modelloader.h" />
     <ClInclude Include="..\..\include\engine\core\asset\texturemips.h" />
     <ClInclude Include="..\..\include\engine\core\asset\modelnode.h" />
@@ -99,6 +100,7 @@
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\profiledmutex.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h" />
     <ClInclude Include="..\..\include\engine\core\utility\gputiming.h" />
     <ClInclude Include="..\..\include\engine\core\utility\enum.h" />

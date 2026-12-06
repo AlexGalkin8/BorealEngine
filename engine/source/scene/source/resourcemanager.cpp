@@ -12,7 +12,7 @@ namespace scene {
 
 static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTextureUsage usage)
 {
-	std::vector<uint8_t> pixels = asset::packTexturePixels(texture);
+	asset::TexturePixels pixels = asset::packTexturePixels(texture);
 	if (pixels.empty())
 	{
 		return;
@@ -30,7 +30,7 @@ static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTex
 	{
 		texture.linear_mips = std::move(pixels);
 	}
-	std::vector<uint8_t>().swap(texture.pixel_data);
+	asset::TexturePixels{}.swap(texture.pixel_data);
 
 	const uint32_t width = static_cast<uint32_t>(texture.width);
 	const uint32_t height = static_cast<uint32_t>(texture.height);

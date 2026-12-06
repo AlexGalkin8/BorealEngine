@@ -199,12 +199,40 @@ class ProfileScope
 {
 public:
 	explicit ProfileScope(std::string_view name, const std::source_location& location = std::source_location::current())
+		: ProfileScope(name, 0, location)
+	{}
+
+	ProfileScope(std::string_view name, uint32_t callstack_depth, const std::source_location& location = std::source_location::current())
 		: profiler_(IProfiler::get())
-		, zone_(profiler_ ? profiler_->beginCpuZone(name, location) : IProfiler::CpuZone{})
+		, zone_(profiler_ ? profiler_->beginCpuZone(name, location, callstack_depth) : IProfiler::CpuZone{})
 #ifdef BOREAL_DEBUG
 		, debug_scope_(name)
 #endif
 	{}
+
+	void setText(std::string_view text) const
+	{
+		if (zone_.active)
+		{
+			profiler_->setCpuZoneText(zone_, text);
+		}
+	}
+
+	void setValue(uint64_t value) const
+	{
+		if (zone_.active)
+		{
+			profiler_->setCpuZoneValue(zone_, value);
+		}
+	}
+
+	void setColor(uint32_t rgb) const
+	{
+		if (zone_.active)
+		{
+			profiler_->setCpuZoneColor(zone_, rgb);
+		}
+	}
 
 	~ProfileScope()
 	{
@@ -240,10 +268,18 @@ inline void markProfileFrame()
 
 #ifdef BOREAL_PROFILING
 #define PROFILE_CPU(name) const core::ProfileScope cpu_profile_scope(name)
+#define PROFILE_CPU_CALLSTACK(name, depth) const core::ProfileScope cpu_profile_scope(name, depth)
+#define PROFILE_CPU_TEXT(text) cpu_profile_scope.setText(text)
+#define PROFILE_CPU_VALUE(value) cpu_profile_scope.setValue(value)
+#define PROFILE_CPU_COLOR(rgb) cpu_profile_scope.setColor(rgb)
 #define PROFILE_FRAME() core::markProfileFrame()
 
 #else
 #define PROFILE_CPU(name) ((void)0)
+#define PROFILE_CPU_CALLSTACK(name, depth) ((void)0)
+#define PROFILE_CPU_TEXT(text) ((void)0)
+#define PROFILE_CPU_VALUE(value) ((void)0)
+#define PROFILE_CPU_COLOR(rgb) ((void)0)
 #define PROFILE_FRAME() ((void)0)
 
 #endif

@@ -31,8 +31,8 @@ static ITexture* createTextureFromLoadedTextureData(
 	ETextureFormat format, ICommandList* commands)
 {
 	const bool srgb = format == ETextureFormat::kRGBA8_Unorm_Srgb;
-	const std::vector<uint8_t>& prepared_mips = srgb ? loaded_texture.srgb_mips : loaded_texture.linear_mips;
-	std::vector<uint8_t> fallback_mips;
+	const asset::TexturePixels& prepared_mips = srgb ? loaded_texture.srgb_mips : loaded_texture.linear_mips;
+	asset::TexturePixels fallback_mips;
 	if (prepared_mips.empty())
 	{
 		ModelUploadTimer packing_timer(&ModelUploadTimings::pixel_packing_ms);
@@ -47,7 +47,7 @@ static ITexture* createTextureFromLoadedTextureData(
 		asset::appendTextureMips(fallback_mips, static_cast<uint32_t>(loaded_texture.width), static_cast<uint32_t>(loaded_texture.height), srgb);
 	}
 
-	const std::vector<uint8_t>& pixels = prepared_mips.empty() ? fallback_mips : prepared_mips;
+	const asset::TexturePixels& pixels = prepared_mips.empty() ? fallback_mips : prepared_mips;
 	ASSERT_MSG_RETURN_NULL(pixels.size() <= std::numeric_limits<uint32_t>::max(), "Material mip chain exceeds the upload size limit");
 
 	ITexture::Desc texture_desc = {};

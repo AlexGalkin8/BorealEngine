@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/core/asset/assetallocator.h>
+
 #include <cstdint>
 #include <vector>
 
@@ -18,7 +20,7 @@ struct MaterialTextureUsage
 
 
 std::vector<MaterialTextureUsage> getMaterialTextureUsage(const LoadedModelData& model);
-std::vector<uint8_t> packTexturePixels(const LoadedTextureData& texture);
-void appendTextureMips(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, bool srgb);
+TexturePixels packTexturePixels(const LoadedTextureData& texture);
+void appendTextureMips(TexturePixels& pixels, uint32_t width, uint32_t height, bool srgb);
 
 }  // namespace asset

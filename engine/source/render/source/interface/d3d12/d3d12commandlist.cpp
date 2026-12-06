@@ -695,6 +695,7 @@ void D3D12CommandList::initGpuTimestamps()
 	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
 	D3D12_ASSERT_RETURN_VOID(device.getD3D12Device()->CreateCommittedResource(&heap_desc, D3D12_HEAP_FLAG_NONE,
 		&readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+	device.profileCommittedResource(*readback.Get(), readback_desc, heap_desc);
 
 	timestamp_readback_ = readback.Detach();
 	timestamp_heap_ = query_heap.Detach();

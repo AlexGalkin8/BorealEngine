@@ -69,6 +69,12 @@ Tracy adds an **SSR disabled** or **SSR enabled** message when the engine applie
 the request. At a fixed camera position, compare the GPU timeline around these
 messages to see when the SSR passes stop and resume.
 
+The same menu includes **DXGI Memory Plots**, a checkbox that controls DXGI
+sampling, and **Frame Image FPS (1-10)**, an integer limit for preview capture.
+The preview defaults to 10 FPS. Inputs are clamped to the range shown, and a
+new connection receives the last applied values. The SSR and frame image
+triggers remain available.
+
 ### Frame previews
 
 Hover over a sampled frame on the main **Frames** track to see the scene and UI
@@ -81,18 +87,89 @@ Open **Trace parameters** from the Wi-Fi icon and use **Disable Frame Images** o
 **Enable Frame Images** during capture. The setting stays in effect until changed
 or the engine restarts.
 
+### Memory
+
+Open **Memory** in Tracy and select a pool. The **D3D12 textures** and
+**D3D12 buffers** pools contain committed resources on default heaps.
+**D3D12 upload** includes staging buffers and CPU-writable buffers, and
+**D3D12 readback** includes buffers used for GPU-to-CPU copies.
+
+**CPU mesh data** tracks imported vertex and index storage. **CPU texture
+data** tracks decoded pixel storage and packed mip chains, including container
+capacity. These pools cover allocations owned by the engine's model data and
+texture preparation code.
+
+Each capture starts with the live allocations, then records changes as
+resources are created and destroyed. Resource sizes come from
+`GetResourceAllocationInfo` and include D3D12 allocation alignment. The
+D3D12 pools cover committed resources created by the engine and use synthetic
+IDs in the allocation table.
+
+The **DXGI/** plots show process usage and the OS-provided budget for the local
+and non-local adapter memory segments, sampled every 250 ms during a capture.
+They publish bytes and use Tracy's memory format for display.
+Use these plots alongside the D3D12 allocation lifetimes to inspect memory
+pressure during a scene transition.
+
 ### Profiler integration
 
-`IProfiler` is the shared entry point for CPU zones, GPU timings, frame markers,
-plots, messages, and images. `PROFILE_CPU` and the engine both select the active
-profiler through `IProfiler::get()`. The engine supplies that same instance to
-the render device. The RHI records GPU timestamps and publishes completed samples
-with queue calibration after the submission fence. The Tracy implementation in
-`core` translates both CPU and GPU events into the same capture.
+`IProfiler` is the shared entry point for CPU zones, GPU timings, memory events,
+frame markers, plots, messages, and images. `PROFILE_CPU` and the engine both
+select the active profiler through `IProfiler::get()`. The engine supplies that
+same instance to the render device. The RHI records GPU timestamps and publishes
+completed samples with queue calibration after the submission fence. The Tracy
+implementation in `core` translates CPU, GPU, and memory events into the same capture.
 
 The engine profiler owns `FramePreview`. It records the downsample and texture
 readback through the RHI and sends the completed pixels to `IProfiler`. The
 texture readback API is also available to clients that do not use a profiler.
+
+Use `IProfiler::configurePlot` before publishing samples to set a plot's
+display format. Use the same static name for configuration and samples.
+Memory plots take bytes, percentage plots take percentage points, and plots
+with no explicit configuration display plain numbers.
+
+### Capture metadata and CPU zone annotations
+
+Open **Trace info** in Tracy to see the engine name and build configuration.
+To include a release label or revision, build with
+`/p:BorealEngineVersion=your-version`.
+
+Within the innermost active `PROFILE_CPU` scope, use `PROFILE_CPU_TEXT(text)`,
+`PROFILE_CPU_VALUE(value)`, or `PROFILE_CPU_COLOR(rgb)` to attach a string,
+an unsigned 64-bit value, or a color in `0xRRGGBB` format. Text and values
+appear in the zone details. The color applies to the zone on the timeline.
+The annotation macros compile out along with `PROFILE_CPU`.
+
+### Named intervals
+
+Use `IProfiler::registerSectionCategory` to name a category and
+`beginSection` / `endSection` to record an interval on the timeline.
+Use **Options → Draw sections** to display the intervals.
+Intervals can span multiple frames, overlap, and finish on another thread.
+Pass the returned handle to `endSection` once. Each handle belongs to the
+capture in which it was created, and category names carry across reconnects.
+These APIs are available in profiling builds.
+
+### Mutex events
+
+Construct a `core::ProfiledMutex` from
+`<engine/core/utility/profiledmutex.h>` with a static name. Use it with
+`std::lock_guard`, `std::unique_lock`, or `std::condition_variable_any`.
+Enable **Options → Draw locks** in Tracy to see waits, acquisitions,
+and releases. Successful `try_lock` calls appear as acquisitions.
+The wrapper uses a standard mutex in all builds. Deploy removes the
+profiling calls and storage.
+
+### Selective call stacks
+
+Use `PROFILE_CPU_CALLSTACK(name, depth)` to attach a call stack to one CPU zone.
+For a selected allocation, pass the depth as the fourth argument of
+`IProfiler::recordMemoryAllocation`. A depth of zero is the default for both
+APIs. Tracy accepts up to 62 frames in this integration. Each capture
+records allocation stacks for new allocations made during that connection.
+The initial snapshot of live allocations contains allocation sizes and pool
+names. The CPU macro compiles out along with the other profiling macros.
 
 ### GPU zones inside a pass
 

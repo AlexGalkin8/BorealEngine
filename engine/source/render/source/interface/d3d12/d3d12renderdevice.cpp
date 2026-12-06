@@ -17,10 +17,90 @@
 
 #ifndef BOREAL_DEPLOY
 #include <engine/core/utility/debugstats.h>
+
+#include <limits>
+#endif
+
+#ifdef BOREAL_PROFILING
+#include <engine/core/utility/profilerinterface.h>
 #endif
 
 
 namespace render {
+
+#ifndef BOREAL_DEPLOY
+namespace {
+
+constexpr GUID kMemoryProfileData = { 0xb7f4a187, 0xdf88, 0x4626, { 0xba, 0xad, 0x96, 0xd2, 0xc4, 0x83, 0xe7, 0x9c } };
+
+struct MemorySegmentPlots
+{
+	VideoMemorySegment VideoMemoryStatistics::*segment;
+	const char* usage;
+	const char* budget;
+};
+
+constexpr MemorySegmentPlots kMemorySegmentPlots[] = {
+	{ &VideoMemoryStatistics::local, "DXGI/Local usage", "DXGI/Local budget" },
+	{ &VideoMemoryStatistics::non_local, "DXGI/Non-local usage", "DXGI/Non-local budget" },
+};
+
+class D3D12MemoryAllocation final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IUnknown>
+{
+public:
+	void recordAllocation([[maybe_unused]] core::IProfiler* profiler, const char* pool, uint64_t size, bool cpu_visible)
+	{
+		if (cpu_visible)
+		{
+			stat_ = &core::DebugStats::registerStat("CPU memory for GPU resources", pool, core::EDebugStatType::kMemory);
+			size_ = static_cast<int64_t>(size);
+			stat_->add(size_);
+		}
+#ifdef BOREAL_PROFILING
+		profiler_ = profiler;
+		if (profiler_)
+		{
+			profiler_->recordMemoryAllocation(pool, this, size);
+		}
+#endif
+	}
+
+	~D3D12MemoryAllocation() override
+	{
+		if (stat_)
+		{
+			stat_->add(-size_);
+		}
+#ifdef BOREAL_PROFILING
+		if (profiler_)
+		{
+			profiler_->recordMemoryFree(this);
+		}
+#endif
+	}
+
+private:
+	core::DebugStat* stat_ = nullptr;
+	int64_t size_ = 0;
+#ifdef BOREAL_PROFILING
+	core::IProfiler* profiler_ = nullptr;
+#endif
+};
+
+
+const char* getCommittedResourceMemoryPool(const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap)
+{
+	switch (heap.Type)
+	{
+	case D3D12_HEAP_TYPE_UPLOAD: return "D3D12 upload";
+	case D3D12_HEAP_TYPE_READBACK: return "D3D12 readback";
+	default: return desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? "D3D12 buffers" : "D3D12 textures";
+	}
+}
+
+}  // namespace
+#endif
+
 
 #ifndef BOREAL_DEPLOY
 static core::DebugStat& getShaderVisibleAllocationFailureCount()
@@ -209,9 +289,18 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	ASSERT_MSG_RETURN_NULL(render_device->copy_queue_ != nullptr,    "D3D12RenderDevice: failed to create copy queue wrapper");
 
 #ifdef BOREAL_PROFILING
+	render_device->profiler_ = creation_desc.profiler;
 	render_device->direct_queue_->setProfiler(creation_desc.profiler);
 	render_device->compute_queue_->setProfiler(creation_desc.profiler);
 	render_device->copy_queue_->setProfiler(creation_desc.profiler);
+	if (creation_desc.profiler)
+	{
+		for (const MemorySegmentPlots& segment : kMemorySegmentPlots)
+		{
+			creation_desc.profiler->configurePlot(segment.usage, core::EProfilePlotFormat::kMemory);
+			creation_desc.profiler->configurePlot(segment.budget, core::EProfilePlotFormat::kMemory);
+		}
+	}
 #endif
 #ifndef BOREAL_DEPLOY
 	getShaderVisibleAllocationFailureCount();
@@ -342,6 +431,34 @@ void D3D12RenderDevice::collectGpuTimings()
 	compute_queue_->collectGpuTimings();
 	copy_queue_->collectGpuTimings();
 }
+
+
+void D3D12RenderDevice::collectMemoryStatistics()
+{
+	if (!profiler_ || profiler_->getCaptureId() == 0)
+	{
+		return;
+	}
+
+	constexpr uint64_t kMemorySampleIntervalMs = 250;
+	const uint64_t now_ms = GetTickCount64();
+	if (now_ms - last_memory_sample_ms_ < kMemorySampleIntervalMs)
+	{
+		return;
+	}
+	last_memory_sample_ms_ = now_ms;
+
+	const VideoMemoryStatistics statistics = getVideoMemoryStatistics();
+	for (const MemorySegmentPlots& plots : kMemorySegmentPlots)
+	{
+		const VideoMemorySegment& segment = statistics.*plots.segment;
+		if (segment.available)
+		{
+			profiler_->recordPlot(plots.usage, static_cast<int64_t>(segment.usage));
+			profiler_->recordPlot(plots.budget, static_cast<int64_t>(segment.budget));
+		}
+	}
+}
 #endif
 
 
@@ -356,6 +473,27 @@ DescriptorStatistics D3D12RenderDevice::getDescriptorStatistics() const
 		cbv_srv_uav_descriptor_heap_->getStatistics(statistics.largest_shader_visible_free_range);
 	return statistics;
 }
+
+
+VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
+{
+	const uint64_t now_ms = GetTickCount64();
+	if (now_ms >= next_video_memory_sample_ms_)
+	{
+		const auto query_segment = [this](DXGI_MEMORY_SEGMENT_GROUP group)
+		{
+			DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+			const HRESULT result = adapter_->QueryVideoMemoryInfo(0, group, &info);
+			return VideoMemorySegment{ info.CurrentUsage, info.Budget, SUCCEEDED(result) };
+		};
+		video_memory_statistics_ = { query_segment(DXGI_MEMORY_SEGMENT_GROUP_LOCAL), query_segment(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) };
+		next_video_memory_sample_ms_ = now_ms + 250;
+	}
+	return video_memory_statistics_;
+}
+
+
+
 #endif
 
 
@@ -381,6 +519,40 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDe
 
 	return allocation;
 }
+
+
+#ifndef BOREAL_DEPLOY
+void D3D12RenderDevice::profileCommittedResource(
+	ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap) const
+{
+	const bool cpu_visible = heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK;
+	core::IProfiler* profiler = nullptr;
+#ifdef BOREAL_PROFILING
+	profiler = profiler_;
+#endif
+	if (!cpu_visible && !profiler)
+	{
+		return;
+	}
+
+	const uint64_t size = device_->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+	if (size == 0 || size == (std::numeric_limits<uint64_t>::max)())
+	{
+		return;
+	}
+
+	const Microsoft::WRL::ComPtr<D3D12MemoryAllocation> allocation = Microsoft::WRL::Make<D3D12MemoryAllocation>();
+	if (!allocation)
+	{
+		return;
+	}
+
+	// The native resource releases this marker after its final reference, including references held by upload commands.
+	D3D12_ASSERT_RETURN_VOID(resource.SetPrivateDataInterface(kMemoryProfileData, allocation.Get()), "Failed to attach memory profiling data");
+	allocation->recordAllocation(profiler, getCommittedResourceMemoryPool(desc, heap), size, cpu_visible);
+}
+
+#endif
 
 
 D3D12RenderDevice::D3D12RenderDevice()
@@ -441,6 +613,7 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
 	D3D12_ASSERT_RETURN(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
 		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)), 0.0f);
+	profileCommittedResource(*readback.Get(), desc, heap);
 
 	ICommandList& commands = acquireCommandList(ECommandListType::kDirect, "Read viewport object ID");
 	D3D12CommandList& d3d12_commands = static_cast<D3D12CommandList&>(commands);

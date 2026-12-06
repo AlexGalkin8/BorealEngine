@@ -38,6 +38,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CreateCommittedResource(
 		&heap_props, D3D12_HEAP_FLAG_NONE, &resource_desc,
 		initial_state, nullptr, IID_PPV_ARGS(&resource)));
+	render_device.profileCommittedResource(*resource.Get(), resource_desc, heap_props);
 
 	D3D12OwnedDescriptor srv_descriptor;
 	D3D12OwnedDescriptor cbv_descriptor;

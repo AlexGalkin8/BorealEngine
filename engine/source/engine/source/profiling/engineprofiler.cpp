@@ -30,15 +30,19 @@ constexpr uint16_t kPreviewWidth = 320;
 constexpr uint16_t kPreviewHeight = 180;
 constexpr render::ETextureFormat kPreviewFormat = render::ETextureFormat::kRGBA8_Unorm;
 constexpr size_t kPreviewRowPitch = kPreviewWidth * 4;
-constexpr std::chrono::milliseconds kImageInterval{100};
+constexpr int32_t kDefaultFrameImageFps = 10;
 
 constexpr uint32_t kDisableSsr = 0;
 constexpr uint32_t kEnableSsr = 1;
 constexpr uint32_t kDisableFrameImages = 2;
 constexpr uint32_t kEnableFrameImages = 3;
+constexpr uint32_t kDxgiMemoryPlots = 4;
+constexpr uint32_t kFrameImageFps = 5;
 constexpr uint32_t kNoSsrRequest = UINT32_MAX;
 std::atomic<uint32_t> profiler_ssr_request{kNoSsrRequest};
 std::atomic<bool> frame_images_enabled{true};
+std::atomic<bool> dxgi_memory_plots_enabled{true};
+std::atomic<int32_t> frame_image_fps{kDefaultFrameImageFps};
 
 }  // namespace
 
@@ -48,7 +52,7 @@ class EngineProfiler::FramePreview final
 public:
 	static std::unique_ptr<FramePreview> create(render::IRenderDevice& render_device);
 
-	void update(core::IProfiler& profiler, render::ITexture& back_buffer, bool enabled);
+	void update(core::IProfiler& profiler, render::ITexture& back_buffer, bool enabled, std::chrono::milliseconds interval);
 
 	~FramePreview();
 
@@ -120,14 +124,15 @@ std::unique_ptr<EngineProfiler::FramePreview> EngineProfiler::FramePreview::crea
 }
 
 
-void EngineProfiler::FramePreview::update(core::IProfiler& profiler, render::ITexture& back_buffer, bool enabled)
+void EngineProfiler::FramePreview::update(core::IProfiler& profiler, render::ITexture& back_buffer, bool enabled,
+	std::chrono::milliseconds interval)
 {
 	const uint64_t capture_id = enabled ? profiler.getCaptureId() : 0;
 	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 	if (capture_id != capture_id_)
 	{
 		capture_id_ = capture_id;
-		next_image_time_ = now + kImageInterval;
+		next_image_time_ = now + interval;
 		for (Readback& readback : readbacks_)
 		{
 			readback.capture_id = 0;
@@ -143,7 +148,7 @@ void EngineProfiler::FramePreview::update(core::IProfiler& profiler, render::ITe
 
 	submitImage(back_buffer, readback, capture_id);
 	next_readback_ = (next_readback_ + 1) % readbacks_.size();
-	next_image_time_ = now + kImageInterval;
+	next_image_time_ = now + interval;
 }
 
 
@@ -250,18 +255,37 @@ void EngineProfiler::prepareRun()
 	static std::once_flag registered;
 	std::call_once(registered, [this]()
 	{
-		profiler_.registerTriggers({
+#ifdef BOREAL_DEBUG
+		profiler_.recordApplicationInfo("BorealEngine | Debug");
+#else
+		profiler_.recordApplicationInfo("BorealEngine | Release");
+#endif
+#ifdef BOREAL_ENGINE_VERSION
+		profiler_.recordApplicationInfo("Engine version: " BOREAL_ENGINE_VERSION);
+#endif
+		profiler_.registerParameters({
 			{ kDisableSsr, "Disable SSR" }, { kEnableSsr, "Enable SSR" },
-			{ kDisableFrameImages, "Disable Frame Images" }, { kEnableFrameImages, "Enable Frame Images" }
-		}, [](uint32_t index)
+			{ kDisableFrameImages, "Disable Frame Images" }, { kEnableFrameImages, "Enable Frame Images" },
+			{ kDxgiMemoryPlots, "DXGI Memory Plots", core::EProfileParameterType::kBool, 1 },
+			{ kFrameImageFps, "Frame Image FPS (1-10)", core::EProfileParameterType::kInt, kDefaultFrameImageFps, 1, 10 }
+		}, [](uint32_t id, int32_t value)
 		{
-			if (index == kDisableSsr || index == kEnableSsr)
+			switch (id)
 			{
-				profiler_ssr_request.store(index, std::memory_order_relaxed);
-			}
-			else if (index == kDisableFrameImages || index == kEnableFrameImages)
-			{
-				frame_images_enabled.store(index == kEnableFrameImages, std::memory_order_relaxed);
+			case kDisableSsr:
+			case kEnableSsr:
+				profiler_ssr_request.store(id, std::memory_order_relaxed);
+				break;
+			case kDisableFrameImages:
+			case kEnableFrameImages:
+				frame_images_enabled.store(id == kEnableFrameImages, std::memory_order_relaxed);
+				break;
+			case kDxgiMemoryPlots:
+				dxgi_memory_plots_enabled.store(value != 0, std::memory_order_relaxed);
+				break;
+			case kFrameImageFps:
+				frame_image_fps.store(value, std::memory_order_relaxed);
+				break;
 			}
 		});
 	});
@@ -301,7 +325,17 @@ void EngineProfiler::captureFrame(render::ITexture& back_buffer)
 	}
 	if (frame_preview_)
 	{
-		frame_preview_->update(profiler_, back_buffer, enabled);
+		const int32_t fps = frame_image_fps.load(std::memory_order_relaxed);
+		const std::chrono::milliseconds interval{ (1000 + fps - 1) / fps };
+		frame_preview_->update(profiler_, back_buffer, enabled, interval);
+	}
+}
+
+void EngineProfiler::collectMemoryStatistics() const
+{
+	if (dxgi_memory_plots_enabled.load(std::memory_order_relaxed))
+	{
+		render_device_.collectMemoryStatistics();
 	}
 }
 

@@ -25,6 +25,7 @@ public:
 	void applyRenderParameters(render::IRenderer& renderer) const;
 	// The back buffer is in Present state and the frame marker has not been recorded yet.
 	void captureFrame(render::ITexture& back_buffer);
+	void collectMemoryStatistics() const;
 
 	~EngineProfiler();
 

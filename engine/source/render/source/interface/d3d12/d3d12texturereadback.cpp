@@ -37,6 +37,7 @@ std::unique_ptr<D3D12TextureReadback> D3D12TextureReadback::create(D3D12RenderDe
 	Microsoft::WRL::ComPtr<ID3D12Resource> buffer;
 	D3D12_ASSERT_RETURN_NULL(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
 		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(buffer.GetAddressOf())));
+	render_device.profileCommittedResource(*buffer.Get(), buffer_desc, heap);
 	return std::unique_ptr<D3D12TextureReadback>(new D3D12TextureReadback(buffer.Detach(), texture_desc, layout.Footprint.RowPitch, size));
 }
 

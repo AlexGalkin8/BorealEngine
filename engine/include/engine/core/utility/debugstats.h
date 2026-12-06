@@ -14,7 +14,8 @@ namespace core {
 enum class EDebugStatType
 {
 	kFrameCounter,
-	kPersistent
+	kPersistent,
+	kMemory
 };
 
 

@@ -47,6 +47,19 @@ struct DescriptorStatistics
 	DescriptorHeapStatistics shader_visible_cbv_srv_uav;
 	uint32_t largest_shader_visible_free_range = 0;
 };
+
+struct VideoMemorySegment
+{
+	uint64_t usage = 0;
+	uint64_t budget = 0;
+	bool available = false;
+};
+
+struct VideoMemoryStatistics
+{
+	VideoMemorySegment local;
+	VideoMemorySegment non_local;
+};
 #endif
 
 
@@ -66,7 +79,7 @@ public:
 		FrameCaptureSettings frame_capture;
 #endif
 #ifdef BOREAL_PROFILING
-		// Borrowed for the lifetime of the render device.
+		// Borrows the profiler until the device and all resources it creates are destroyed.
 		core::IProfiler* profiler = nullptr;
 #endif
 	};
@@ -97,9 +110,11 @@ public:
 
 #ifdef BOREAL_PROFILING
 	virtual void collectGpuTimings() = 0;
+	virtual void collectMemoryStatistics() = 0;
 #endif
 #ifndef BOREAL_DEPLOY
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
+	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
 	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;
 	void requestFrameCapture();
 	bool hasFrameCapturer() const { return frame_capturer_ != nullptr; }
