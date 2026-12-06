@@ -2,6 +2,9 @@
 
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
+#ifdef BOREAL_PROFILING
+#include <engine/core/utility/profilerinterface.h>
+#endif
 
 #include <algorithm>
 #include <iterator>
@@ -34,6 +37,36 @@ CommandLineHandler CommandLineHandler::fromProcess()
 }
 
 
+#ifndef BOREAL_DEPLOY
+void CommandLineHandler::launchStartupTools(const StartupOptions& options)
+{
+	if (options.tracy_executable.empty())
+	{
+		return;
+	}
+
+#ifdef BOREAL_PROFILING
+	if (core::IProfiler::get())
+	{
+		SHELLEXECUTEINFOW launch = {};
+		launch.cbSize = sizeof(launch);
+		launch.fMask = SEE_MASK_FLAG_NO_UI;
+		launch.lpFile = options.tracy_executable.c_str();
+		launch.lpParameters = L"-a 127.0.0.1 -p 8086";
+		launch.nShow = SW_SHOWNORMAL;
+		if (!ShellExecuteExW(&launch))
+		{
+			const DWORD error = GetLastError();
+			LOG_WARNING("Tracy", "Could not launch '{}' (Win32 error {}).", utility::translateWStringToString(options.tracy_executable), error);
+		}
+		return;
+	}
+#endif
+	LOG_WARNING("Tracy", "Build with BorealUseTracy=true and profiling enabled to launch Tracy.");
+}
+#endif
+
+
 CommandLineHandler::CommandLineHandler(std::vector<std::wstring> argv)
 	: arguments_(std::move(argv))
 {
@@ -46,7 +79,7 @@ CommandLineHandler::CommandLineHandler(std::vector<std::wstring> argv)
 
 
 #ifndef BOREAL_DEPLOY
-static bool parseCaptureToolOptions(const std::vector<std::wstring>& arguments, render::FrameCaptureSettings& options)
+static bool parseToolOptions(const std::vector<std::wstring>& arguments, std::wstring& tool_path, render::FrameCaptureSettings* frame_capture)
 {
 	const auto tool = std::find(arguments.begin(), arguments.end(), L"--tool");
 	const auto options_begin = std::next(tool, 2);
@@ -58,27 +91,27 @@ static bool parseCaptureToolOptions(const std::vector<std::wstring>& arguments, 
 	{
 		if (*option == L"tool-path")
 		{
-			if (!options.tool_path.empty() || ++option == options_end || option->empty() ||
+			if (!tool_path.empty() || ++option == options_end || option->empty() ||
 				*option == L"tool-path" || *option == L"open-capture-tool")
 			{
-				LOG_ERROR("Startup", "tool-path expects one path to the selected tool library.");
+				LOG_ERROR("Startup", "tool-path expects one path to the selected tool.");
 				return false;
 			}
-			options.tool_path = *option;
+			tool_path = *option;
 		}
-		else if (*option == L"open-capture-tool")
+		else if (*option == L"open-capture-tool" && frame_capture)
 		{
-			if (options.open_mode != render::ECaptureToolOpenMode::kNone ||
+			if (frame_capture->open_mode != render::ECaptureToolOpenMode::kNone ||
 				++option == options_end || (*option != L"live" && *option != L"capture"))
 			{
 				LOG_ERROR("Startup", "open-capture-tool expects one value: live or capture.");
 				return false;
 			}
-			options.open_mode = *option == L"live" ? render::ECaptureToolOpenMode::kLive : render::ECaptureToolOpenMode::kCapture;
+			frame_capture->open_mode = *option == L"live" ? render::ECaptureToolOpenMode::kLive : render::ECaptureToolOpenMode::kCapture;
 		}
 		else
 		{
-			LOG_ERROR("Startup", "Unknown capture tool parameter: {}.", utility::translateWStringToString(*option));
+			LOG_ERROR("Startup", "Unknown tool parameter: {}.", utility::translateWStringToString(*option));
 			return false;
 		}
 	}
@@ -112,9 +145,9 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 	std::wstring tool_name;
 	const ECommandLineOptionResult tool_option = command_line.consumeOption(L"--tool", tool_name);
 	if (tool_option != ECommandLineOptionResult::kAbsent &&
-		(tool_option != ECommandLineOptionResult::kFound || (tool_name != L"renderdoc" && tool_name != L"pix")))
+		(tool_option != ECommandLineOptionResult::kFound || (tool_name != L"renderdoc" && tool_name != L"pix" && tool_name != L"tracy")))
 	{
-		LOG_ERROR("Startup", "--tool expects one supported capture tool: renderdoc or pix.");
+		LOG_ERROR("Startup", "--tool expects one supported tool: renderdoc, pix, or tracy.");
 		return false;
 	}
 
@@ -123,8 +156,21 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 		return true;
 	}
 
+	if (tool_name == L"tracy")
+	{
+		if (!parseToolOptions(arguments_, options.tracy_executable, nullptr))
+		{
+			return false;
+		}
+		if (options.tracy_executable.empty())
+		{
+			options.tracy_executable = L"tracy-profiler.exe";
+		}
+		return true;
+	}
+
 	options.frame_capture.tool = tool_name == L"pix" ? render::ECaptureTool::kPix : render::ECaptureTool::kRenderDoc;
-	if (!parseCaptureToolOptions(arguments_, options.frame_capture))
+	if (!parseToolOptions(arguments_, options.frame_capture.tool_path, &options.frame_capture))
 	{
 		return false;
 	}

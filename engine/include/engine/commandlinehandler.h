@@ -28,11 +28,15 @@ public:
 		std::wstring settings_file_path = L"data/settings.json";
 #ifndef BOREAL_DEPLOY
 		render::FrameCaptureSettings frame_capture;
+		std::wstring tracy_executable;
 #endif
 	};
 
 
 	static CommandLineHandler fromProcess();
+#ifndef BOREAL_DEPLOY
+	static void launchStartupTools(const StartupOptions& options);
+#endif
 
 	explicit CommandLineHandler(std::vector<std::wstring> argv);
 

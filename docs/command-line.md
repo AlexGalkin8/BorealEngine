@@ -6,7 +6,7 @@ a prefix.
 | Command | Behavior |
 |---|---|
 | `--settings <path>` | Loads the specified settings file. The default is `data/settings.json`. |
-| `--tool <name> [options]` | Enables a tool and passes it the following parameters. See [GPU capture tools](gpu-capture-tools.md) for supported tools and parameters. |
+| `--tool <name> [options]` | Enables RenderDoc, PIX, or Tracy. See [GPU capture tools](gpu-capture-tools.md) and [Tracy](tools.md#tracy). |
 
 A tool's parameters end at the next startup command or at the end of the
 argument list. Quote paths that contain spaces. A standalone `--` ends startup

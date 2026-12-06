@@ -46,6 +46,20 @@ The engine publishes each GPU zone once its submission fence has completed.
 
 `BorealUseTracy` is also available in Debug.
 
+To start the viewer automatically with Showcase, pass `--tool tracy`. The
+viewer connects to the client at `127.0.0.1:8086`. Windows looks for
+`tracy-profiler.exe` if no path is given. Use `tool-path` to select a specific
+viewer executable:
+
+```text
+--tool tracy tool-path "C:\Tools\Tracy\tracy-profiler.exe"
+```
+
+For F5, put the same arguments in the Showcase project's **Debugging > Command
+Arguments**. The build still needs `BorealUseTracy=true`. If the build lacks the
+Tracy client or the viewer fails to launch, Showcase logs a warning and starts
+normally.
+
 ### Switching SSR during a capture
 
 While connected, click the Wi-Fi icon in the Tracy toolbar and expand **Trace

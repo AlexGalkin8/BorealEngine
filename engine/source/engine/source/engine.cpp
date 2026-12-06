@@ -71,6 +71,7 @@ std::unique_ptr<Engine> Engine::create()
 #ifdef BOREAL_DEPLOY
 	return create(utility::translateWStringToString(options.settings_file_path));
 #else
+	engine::CommandLineHandler::launchStartupTools(options);
 	return create(utility::translateWStringToString(options.settings_file_path), options.frame_capture);
 #endif
 }
