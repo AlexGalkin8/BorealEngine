@@ -982,6 +982,11 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 			? resolveModelPath(scene_path, model_entry.model_name, data_root_path) : model_entry.model_path;
 		const std::string resolved_model_name = model_entry.model_name;
 		const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(resolved_model_name, resolved_model_path);
+		if (loaded_model.primitives.empty())
+		{
+			LOG_ERROR("Scene", "Could not load model '{}' for scene '{}'.", resolved_model_path, scene_name);
+			return nullptr;
+		}
 
 		math::Transform model_transform = math::Transform::identity();
 		model_transform.position = model_entry.position;
