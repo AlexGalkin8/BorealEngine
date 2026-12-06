@@ -23,6 +23,7 @@ class PostprocessPass;
 class DeferredLightingPass;
 class ScreenSpaceReflectionsPass;
 class ITexture;
+class FrameTargetResize;
 class RenderMeshCache;
 class EnvironmentLightingCache;
 }  // namespace render
@@ -55,8 +56,8 @@ public:
 private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	void initTextures();
-	void initResizableTextures(uint32_t width, uint32_t height);
+	bool initTextures();
+	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool initPipelineStates();
 
 	void depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);

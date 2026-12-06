@@ -47,7 +47,8 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	}
 
 	IPipelineStateManager& pipeline_state_manager = deferred_renderer->pipeline_state_manager_;
-	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, pipeline_state_manager, render_settings.ambient_occlusion);
+	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, pipeline_state_manager,
+		render_settings.ambient_occlusion);
 	if (!deferred_renderer->ambient_occlusion_pass_)
 	{
 		return nullptr;
@@ -84,7 +85,11 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 		return nullptr;
 	}
 
-	deferred_renderer->initTextures();
+	if (!deferred_renderer->initTextures())
+	{
+		LOG_ERROR("DeferredRenderer", "Failed to allocate initial textures for {}x{}.", render_settings.render_width, render_settings.render_height);
+		return nullptr;
+	}
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
 	deferred_renderer->render_mesh_cache_ = std::make_unique<RenderMeshCache>(resource_manager, *deferred_renderer->default_white_texture_);
 	deferred_renderer->environment_lighting_cache_ = std::make_unique<EnvironmentLightingCache>(resource_manager);
@@ -421,11 +426,16 @@ void DeferredRenderer::resize(uint32_t width, uint32_t height)
 		return;
 	}
 
-	initResizableTextures(width, height);
-	if (render_settings_.render_width != width || render_settings_.render_height != height)
+	FrameTargetResize targets(render_device_.getResourceManager());
+	allocateResizableTextures(width, height, targets);
+	if (!targets.apply())
 	{
 		LOG_WARNING("DeferredRenderer", "Resize to {}x{} skipped: failed to allocate the replacement frame targets.", width, height);
+		return;
 	}
+	render_settings_.render_width = width;
+	render_settings_.render_height = height;
+	invalidateMotionHistory();
 }
 
 
@@ -485,45 +495,34 @@ DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSet
 {}
 
 
-void DeferredRenderer::initTextures()
+bool DeferredRenderer::initTextures()
 {
-	GpuResourceManager& resource_manager = render_device_.getResourceManager();
-	ITexture::Desc white_desc = {};
-	white_desc.width = 1;
-	white_desc.height = 1;
-	white_desc.format = ETextureFormat::kRGBA8_Unorm;
-	ITexture* white_texture = resource_manager.createTexture(white_desc);
-	if (!white_texture)
-	{
-		return;
-	}
+	FrameTargetResize targets(render_device_.getResourceManager());
+	ITexture::Desc desc = {};
+	desc.width = 1;
+	desc.height = 1;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	targets.allocate(default_white_texture_, desc, "DefaultWhiteTexture");
+	desc.cube = true;
+	targets.allocate(default_black_cube_, desc, "DefaultBlackCube");
+	allocateResizableTextures(render_settings_.render_width, render_settings_.render_height, targets);
 
-	initResizableTextures(render_settings_.render_width, render_settings_.render_height);
-	if (!depth_texture_)
+	if (!targets.apply())
 	{
-		resource_manager.releaseTexture(*white_texture);
-		return;
+		return false;
 	}
 
 	static constexpr uint8_t kWhitePixel[4] = { 255, 255, 255, 255 };
-	white_texture->uploadPixels(kWhitePixel, sizeof(kWhitePixel));
-	default_white_texture_ = white_texture;
-
-	ITexture::Desc cube_desc = white_desc;
-	cube_desc.cube = true;
-	default_black_cube_ = resource_manager.createTexture(cube_desc);
-	if (default_black_cube_)
-	{
-		static constexpr uint8_t kBlackFaces[6 * 4] = {};
-		default_black_cube_->uploadPixels(kBlackFaces, sizeof(kBlackFaces));
-	}
+	static constexpr uint8_t kBlackFaces[6 * 4] = {};
+	default_white_texture_->uploadPixels(kWhitePixel, sizeof(kWhitePixel));
+	default_black_cube_->uploadPixels(kBlackFaces, sizeof(kBlackFaces));
+	invalidateMotionHistory();
+	return true;
 }
 
 
-void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
+void DeferredRenderer::allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	FrameTargetResize targets(render_device_.getResourceManager());
-
 	ITexture::Desc desc = {};
 	desc.width = width;
 	desc.height = height;
@@ -553,13 +552,6 @@ void DeferredRenderer::initResizableTextures(uint32_t width, uint32_t height)
 	deferred_lighting_pass_->resize(width, height, targets);
 	screen_space_reflections_pass_->resize(width, height, targets);
 	postprocess_pass_->resize(width, height, targets);
-
-	if (targets.apply())
-	{
-		render_settings_.render_width = width;
-		render_settings_.render_height = height;
-		invalidateMotionHistory();
-	}
 }
 
 
