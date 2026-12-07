@@ -1,0 +1,145 @@
+#include "fullscreen_triangle.hlsli"
+#include "hemisphere_sampling.hlsli"
+#include "normal_encoding.hlsli"
+#include "screen_space_noise.hlsli"
+#include "screen_space_trace.hlsli"
+#include "ssgi_material.hlsli"
+
+Texture2D<float> gDepth : register(t0);
+Texture2D<float4> gWorldNormal : register(t1);
+Texture2D<float4> gOpaqueLighting : register(t2);
+Texture2D<float4> gBaseColor : register(t3);
+Texture2D<float2> gMaterial : register(t4);
+Texture2D<float2> gGeometricNormal : register(t5);
+Texture2D<float4> gEmissive : register(t6);
+Texture2D<float4> gSpecular : register(t7);
+
+cbuffer GlobalIlluminationConstants : register(b0)
+{
+    float4x4 gInverseViewProjection;
+    float4x4 gViewProjection;
+    float gNearPlane;
+    float gFarPlane;
+    uint gNoisePattern;
+    uint gRayCount;
+}
+
+// Десять проб по 10 см ограничивают дальность луча одним метром.
+static const float kStepLength = 0.10;
+static const uint kProbeCount = 10;
+static const uint kRefinementSteps = 5;
+static const float kHitThickness = 0.03;
+static const float kOriginBias = 0.01;
+static const float kGoldenAngleFraction = 0.38196601125;
+
+float3 traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, ScreenSpaceTraceView trace_view)
+{
+    float previous_distance = 0.0;
+    bool previous_in_front = false;
+    // Ищем переход от свободного пространства за видимую поверхность.
+    for (uint step = 1; step <= kProbeCount; ++step)
+    {
+        const float distance = float(step) * kStepLength;
+        ScreenSpaceProbe probe;
+        const bool valid = sampleScreenSpaceDepth(gDepth, trace_view, ray_origin + ray_direction * distance, probe) && probe.has_surface;
+        if (valid && previous_in_front && probe.depth_delta >= 0.0)
+        {
+            // Уточняем интервал смены знака перед чтением освещения с поверхности.
+            ScreenSpaceHit hit;
+            if (refineScreenSpaceHit(gDepth, trace_view, ray_origin, ray_direction,
+                previous_distance, distance, probe, kRefinementSteps, kHitThickness, hit))
+            {
+                const int2 hit_pixel = int2(hit.uv * trace_view.dimensions);
+                const int3 hit_coordinates = int3(hit_pixel, 0);
+                // Читаем свет с видимой стороны попадания и пропускаем сам пиксель-приёмник.
+                if (any(hit_pixel != receiver_pixel) &&
+                    dot(decodeOctahedralNormal(gGeometricNormal.Load(hit_coordinates)), ray_direction) < 0.0)
+                {
+                    // Берём HDR из того же текселя, глубину которого проверили при уточнении.
+                    // Этот буфер сформирован до SSGI, поэтому учитываем одно переотражение.
+                    return gOpaqueLighting.Load(hit_coordinates).rgb;
+                }
+            }
+        }
+
+        // После фона или выхода за кадр начинаем поиск пары проб заново.
+        previous_in_front = valid && probe.depth_delta < 0.0;
+        previous_distance = distance;
+    }
+
+    return 0.0;
+}
+
+float3 getSsgiDiffuseReflectance(int3 pixel)
+{
+    // В альфе emissive хранится материальный AO. Отрицательное значение обозначает Unlit.
+    const float occlusion = gEmissive.Load(pixel).a;
+    if (occlusion <= 0.0)
+    {
+        return 0.0;
+    }
+
+    return calculateSsgiDiffuseReflectance(gBaseColor.Load(pixel).rgb, gMaterial.Load(pixel).g, gSpecular.Load(pixel), occlusion);
+}
+
+float3 sampleSsgiDirection(uint ray_index, float inverse_ray_count, float rotation, float3 tangent, float3 bitangent, float3 world_normal)
+{
+    // Равные интервалы u покрывают равные площади диска. Золотой угол разносит лучи по азимуту.
+    const float u = (float(ray_index) + 0.5) * inverse_ray_count;
+    const float radius = sqrt(u);
+    const float angle = 2.0 * kPi * frac(float(ray_index) * kGoldenAngleFraction + rotation);
+    float sine, cosine;
+    sincos(angle, sine, cosine);
+
+    // Поднимаем точку диска на единичную полусферу и переводим направление в мировые координаты.
+    return tangent * (radius * cosine) + bitangent * (radius * sine) + world_normal * sqrt(1.0 - u);
+}
+
+float4 pixelShader(float4 position : SV_POSITION) : SV_Target
+{
+    const int3 pixel = int3(int2(position.xy), 0);
+    const float depth = gDepth.Load(pixel);
+    if (depth >= 1.0)
+    {
+        return 0.0;
+    }
+
+    const float3 normal = gWorldNormal.Load(pixel).xyz;
+    const float3 diffuse_reflectance = getSsgiDiffuseReflectance(pixel);
+    if (dot(normal, normal) <= 0.0 || all(diffuse_reflectance <= 0.0))
+    {
+        return 0.0;
+    }
+
+    uint width, height;
+    gDepth.GetDimensions(width, height);
+    const float2 dimensions = float2(width, height);
+    const float3 world_position = reconstructWorldPosition(position.xy, depth, dimensions, gInverseViewProjection);
+    const float3 world_normal = normalize(normal);
+    const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel));
+    // Смещаем начало по геометрической нормали, чтобы первая проба вышла из поверхности.
+    const float3 ray_origin = world_position + face_normal * kOriginBias;
+    const ScreenSpaceTraceView trace_view = { gViewProjection, dimensions, gNearPlane, gFarPlane };
+
+    float3 tangent, bitangent;
+    buildOrthonormalBasis(world_normal, tangent, bitangent);
+    // Vary the orientation of the same ray pattern across the screen.
+    const float rotation = sampleScreenSpaceNoise(pixel.xy, gNoisePattern);
+    const float inverse_ray_count = 1.0 / float(gRayCount);
+
+    float3 incoming_lighting = 0.0;
+    for (uint ray_index = 0; ray_index < gRayCount; ++ray_index)
+    {
+        const float3 ray_direction = sampleSsgiDirection(ray_index, inverse_ray_count, rotation, tangent, bitangent, world_normal);
+        // Нормаль материала задаёт выборку, геометрическая нормаль отсекает лучи внутрь меша.
+        if (dot(ray_direction, face_normal) > 0.0)
+        {
+            incoming_lighting += traceSsgiRay(ray_origin, ray_direction, pixel.xy, trace_view);
+        }
+    }
+
+    // Плотность выборки cos / pi сокращается с таким же множителем в ламбертовском интеграле.
+    // Усредняем по всем лучам, чтобы промахи уменьшали вклад. Цвет приёмника применим после фильтра.
+    // Альфа отмечает валидный приёмник, чтобы фильтр учитывал и чёрные пиксели, у которых все лучи промахнулись.
+    return float4(incoming_lighting * inverse_ray_count, 1.0);
+}

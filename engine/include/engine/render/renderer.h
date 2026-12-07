@@ -51,6 +51,7 @@ enum class EDebugRenderView : uint32_t
 	kDirectOnly = 11,
 	kDiffuseIblOnly = 12,
 	kShadowVisibility = 13,
+	kIndirectOnly = 14,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -74,6 +75,7 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
 	{ "Direct Only", EDebugRenderView::kDirectOnly },
 	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
+	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
 
@@ -110,6 +112,12 @@ enum class EAmbientOcclusion
 	kCompute,
 };
 
+enum class EScreenSpaceNoisePattern : uint32_t
+{
+	kIgn = 0,
+	kBlueNoise2D = 1,
+};
+
 enum class ETaaImplementation
 {
 	kRaster,
@@ -122,6 +130,10 @@ enum class ETaaDebugView : uint32_t
 	kHistoryWeight,
 	kHistoryDecision,
 };
+
+inline constexpr uint32_t kMinSsgiRayCount = 4;
+inline constexpr uint32_t kDefaultSsgiRayCount = 8;
+inline constexpr uint32_t kMaxSsgiRayCount = 32;
 
 inline constexpr float kMinSsrTraceDistance = 0.05f;
 inline constexpr float kDefaultSsrTraceDistance = 3.2f;
@@ -141,6 +153,7 @@ struct RenderPassSettings
 	bool ambient_occlusion = true;
 	bool ambient_occlusion_blur = true;
 	bool deferred_lighting = true;
+	bool screen_space_global_illumination = true;
 	bool specular_anti_aliasing = true;
 	bool sky = true;
 	bool screen_space_reflections = true;
@@ -163,6 +176,8 @@ struct RenderPassSettings
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
+	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
+	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
 	float ssr_max_trace_distance = kDefaultSsrTraceDistance;
 };
 

@@ -50,6 +50,9 @@
     <File Path="shaders/editor_grid.hlsl" />
     <File Path="shaders/fullscreen_triangle.hlsli" />
     <File Path="shaders/gbuffer.hlsl" />
+    <File Path="shaders/blue_noise_2d.hlsli" />
+    <File Path="shaders/screen_space_noise.hlsli" />
+    <File Path="shaders/hemisphere_sampling.hlsli" />
     <File Path="shaders/forward_translucency.hlsl" />
     <File Path="shaders/gbuffer_base_color.hlsl" />
     <File Path="shaders/imgui.hlsl" />
@@ -69,7 +72,13 @@
     <File Path="shaders/directional_shadow_depth.hlsl" />
     <File Path="shaders/shadow_resolve.hlsl" />
     <File Path="shaders/screen_space_reflections.hlsl" />
+    <File Path="shaders/screen_space_trace.hlsli" />
     <File Path="shaders/ssr_composite.hlsl" />
+    <File Path="shaders/screen_space_global_illumination.hlsl" />
+    <File Path="shaders/screen_space_filter.hlsli" />
+    <File Path="shaders/ssgi_filter.hlsl" />
+    <File Path="shaders/ssgi_material.hlsli" />
+    <File Path="shaders/ssgi_composite.hlsl" />
     <File Path="shaders/ssao_raster.hlsl" />
     <File Path="shaders/ssao_blur.hlsl" />
     <File Path="shaders/ssao_blur_compute.hlsl" />

@@ -34,6 +34,17 @@
   <Project Path="BorealShowcase.vcxproj" Id="cc02ac99-ab90-4f95-979b-661b4b18be1a">
     <BuildDependency Project="../../engine/source/engine/engine.vcxproj" />
   </Project>
+  <Folder Name="/shaders/">
+    <File Path="../../engine/shaders/blue_noise_2d.hlsli" />
+    <File Path="../../engine/shaders/screen_space_noise.hlsli" />
+    <File Path="../../engine/shaders/hemisphere_sampling.hlsli" />
+    <File Path="../../engine/shaders/screen_space_global_illumination.hlsl" />
+    <File Path="../../engine/shaders/screen_space_filter.hlsli" />
+    <File Path="../../engine/shaders/screen_space_trace.hlsli" />
+    <File Path="../../engine/shaders/ssgi_filter.hlsl" />
+    <File Path="../../engine/shaders/ssgi_material.hlsli" />
+    <File Path="../../engine/shaders/ssgi_composite.hlsl" />
+  </Folder>
   <Folder Name="/third_party/">
     <Project Path="../../engine/third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />
   </Folder>

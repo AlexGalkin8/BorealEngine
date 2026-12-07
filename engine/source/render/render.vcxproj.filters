@@ -126,6 +126,9 @@
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\screenspaceglobalilluminationpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -285,6 +288,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\screenspaceglobalilluminationpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp">

@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <deque>
 #include <format>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -1483,6 +1484,8 @@ static constexpr PassControls kPasses[] = {
 	{ "Point shadows", &RenderPassSettings::point_shadows PASS_TIMING_PATH("PointShadow") },
 	{ "SSAO", &RenderPassSettings::ambient_occlusion PASS_TIMING_PATH("Raster SSAO") },
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting PASS_TIMING_PATH("DeferredLighting") },
+	{ "Screen-space global illumination", &RenderPassSettings::screen_space_global_illumination
+		PASS_TIMING_PATH("Screen-space global illumination") },
 	{ "Sky", &RenderPassSettings::sky PASS_TIMING_PATH("Sky") },
 	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections PASS_TIMING_PATH("Screen-space reflections") },
 	{ "Fog", &RenderPassSettings::fog },
@@ -1499,6 +1502,48 @@ static constexpr PassControls kPasses[] = {
 };
 
 #undef PASS_TIMING_PATH
+
+
+static bool drawScreenSpaceNoisePattern(render::EScreenSpaceNoisePattern& pattern)
+{
+	int selected = static_cast<int>(pattern);
+	if (!ImGui::Combo("Noise pattern", &selected, "IGN\0" "2D Blue Noise\0"))
+	{
+		return false;
+	}
+	pattern = static_cast<render::EScreenSpaceNoisePattern>(selected);
+	return true;
+}
+
+
+static bool drawSampleCount(const char* label, uint32_t& count, std::span<const uint32_t> options)
+{
+	char preview[16];
+	std::snprintf(preview, sizeof(preview), "%u", count);
+	if (!ImGui::BeginCombo(label, count == 0 ? "Auto" : preview))
+	{
+		return false;
+	}
+
+	bool changed = false;
+	for (const uint32_t option : options)
+	{
+		char option_label[16];
+		std::snprintf(option_label, sizeof(option_label), "%u", option);
+		const bool selected = option == count;
+		if (ImGui::Selectable(option == 0 ? "Auto" : option_label, selected) && !selected)
+		{
+			count = option;
+			changed = true;
+		}
+		if (selected)
+		{
+			ImGui::SetItemDefaultFocus();
+		}
+	}
+	ImGui::EndCombo();
+	return changed;
+}
 
 
 static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
@@ -1543,6 +1588,12 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
+	}
+	else if (pass.enabled == &RenderPassSettings::screen_space_global_illumination)
+	{
+		changed |= drawScreenSpaceNoisePattern(settings.ssgi_noise_pattern);
+		constexpr uint32_t kRayCounts[] = { render::kMinSsgiRayCount, 8, 16, render::kMaxSsgiRayCount };
+		changed |= drawSampleCount("Ray count", settings.ssgi_ray_count, kRayCounts);
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{

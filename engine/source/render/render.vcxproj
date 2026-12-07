@@ -125,6 +125,7 @@
     <ClInclude Include="source\passes\motionblurpass.hpp" />
     <ClInclude Include="source\passes\depthoffieldpass.hpp" />
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp" />
+    <ClInclude Include="source\passes\screenspaceglobalilluminationpass.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointshadowpass.hpp" />
@@ -177,6 +178,7 @@
     <ClCompile Include="source\passes\motionblurpass.cpp" />
     <ClCompile Include="source\passes\depthoffieldpass.cpp" />
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
+    <ClCompile Include="source\passes\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp" />
     <ClCompile Include="source\passes\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointshadowpass.cpp" />
