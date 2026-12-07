@@ -53,12 +53,17 @@ public:
 	uint32_t getCapacity() const { return heap_capacity_; }
 #ifndef BOREAL_DEPLOY
 	DescriptorHeapStatistics getStatistics() const;
+	void resetPeakUsage();
 #endif
 
 	D3D12_CPU_DESCRIPTOR_HANDLE cpuAt(uint32_t descriptor_index) const;
 
 private:
 	D3D12DescriptorHeap(ID3D12DescriptorHeap* heap, uint32_t capacity, uint32_t descriptor_size);
+#ifndef BOREAL_DEPLOY
+	// Called with mutex_ held.
+	uint32_t getUsedDescriptorCount() const;
+#endif
 
 private:
 	ID3D12DescriptorHeap* heap_ = nullptr;
@@ -112,6 +117,7 @@ public:
 	uint32_t getCapacity() const { return capacity_; }
 #ifndef BOREAL_DEPLOY
 	DescriptorHeapStatistics getStatistics(uint32_t& largest_free_range) const;
+	void resetPeakUsage();
 #endif
 
 private:

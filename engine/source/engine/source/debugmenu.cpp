@@ -1671,8 +1671,23 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 }
 
 
+static void drawCounterValue(int64_t value)
+{
+	char label[24];
+	std::snprintf(label, sizeof(label), "%lld", static_cast<long long>(value));
+	const float space = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x;
+	if (space > 0.0f)
+	{
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + space);
+	}
+	ImGui::TextUnformatted(label);
+}
+
+
 static void drawDebugCounters(const std::vector<core::DebugStatSample>& stats)
 {
+	const float value_width = ImGui::CalcTextSize("-9223372036854775808").x;
+	const float sample_width = ImGui::CalcTextSize("Last frame").x;
 	bool has_group = false;
 	size_t group_start = 0;
 	while (group_start < stats.size())
@@ -1695,8 +1710,8 @@ static void drawDebugCounters(const std::vector<core::DebugStatSample>& stats)
 			if (ImGui::BeginTable("Counters", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 			{
 				ImGui::TableSetupColumn("Counter", ImGuiTableColumnFlags_WidthStretch);
-				ImGui::TableSetupColumn("Value");
-				ImGui::TableSetupColumn("Sample");
+				ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, value_width);
+				ImGui::TableSetupColumn("Sample", ImGuiTableColumnFlags_WidthFixed, sample_width);
 				ImGui::TableHeadersRow();
 				for (size_t index = group_start; index < group_end; ++index)
 				{
@@ -1705,7 +1720,7 @@ static void drawDebugCounters(const std::vector<core::DebugStatSample>& stats)
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(stat.name.c_str());
 					ImGui::TableNextColumn();
-					ImGui::Text("%lld", static_cast<long long>(stat.value));
+					drawCounterValue(stat.value);
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(stat.type == core::EDebugStatType::kFrameCounter ? "Last frame" : "Current");
 				}
@@ -1726,11 +1741,12 @@ static void drawDescriptorStatistics(const render::DescriptorStatistics& statist
 {
 	if (ImGui::BeginTable("Descriptor heap statistics", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 	{
+		const float count_width = (std::max)(ImGui::CalcTextSize("4294967295").x, ImGui::CalcTextSize("Peak used").x);
 		ImGui::TableSetupColumn("Heap", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Capacity");
-		ImGui::TableSetupColumn("Used");
-		ImGui::TableSetupColumn("Free");
-		ImGui::TableSetupColumn("Peak used");
+		ImGui::TableSetupColumn("Capacity", ImGuiTableColumnFlags_WidthFixed, count_width);
+		ImGui::TableSetupColumn("Used", ImGuiTableColumnFlags_WidthFixed, count_width);
+		ImGui::TableSetupColumn("Free", ImGuiTableColumnFlags_WidthFixed, count_width);
+		ImGui::TableSetupColumn("Peak used", ImGuiTableColumnFlags_WidthFixed, count_width);
 		ImGui::TableHeadersRow();
 
 		const auto draw_heap = [](const char* name, const render::DescriptorHeapStatistics& heap)
@@ -1739,13 +1755,13 @@ static void drawDescriptorStatistics(const render::DescriptorStatistics& statist
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(name);
 			ImGui::TableNextColumn();
-			ImGui::Text("%u", heap.capacity);
+			drawCounterValue(heap.capacity);
 			ImGui::TableNextColumn();
-			ImGui::Text("%u", heap.used);
+			drawCounterValue(heap.used);
 			ImGui::TableNextColumn();
-			ImGui::Text("%u", heap.capacity - heap.used);
+			drawCounterValue(heap.capacity - heap.used);
 			ImGui::TableNextColumn();
-			ImGui::Text("%u", heap.peak_used);
+			drawCounterValue(heap.peak_used);
 		};
 		draw_heap("RTV", statistics.rtv);
 		draw_heap("DSV", statistics.dsv);
@@ -1969,6 +1985,11 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 						if (ImGui::BeginChild("Counter details"))
 						{
 							ImGui::SeparatorText("Descriptor heaps");
+							if (drawProfileButton("Reset Peaks"))
+							{
+								render_device_.resetDescriptorPeaks();
+							}
+							ImGui::SetItemTooltip("Start tracking descriptor heap peaks from current usage.");
 							drawDescriptorStatistics(render_device_.getDescriptorStatistics());
 							ImGui::SeparatorText("Engine counters");
 							drawDebugCounters(core::DebugStats::getSnapshot());

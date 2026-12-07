@@ -512,6 +512,15 @@ GpuWorkStatistics D3D12RenderDevice::getGpuWorkStatistics() const
 }
 
 
+void D3D12RenderDevice::resetDescriptorPeaks()
+{
+	rtv_descriptor_heap_->resetPeakUsage();
+	dsv_descriptor_heap_->resetPeakUsage();
+	cbv_srv_uav_cpu_descriptor_heap_->resetPeakUsage();
+	cbv_srv_uav_descriptor_heap_->resetPeakUsage();
+}
+
+
 void D3D12RenderDevice::setGpuWorkCollectionEnabled(bool enabled)
 {
 	collect_gpu_work_.store(enabled, std::memory_order_relaxed);

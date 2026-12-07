@@ -51,6 +51,7 @@ public:
 	VideoMemoryStatistics getVideoMemoryStatistics() override;
 	uint64_t getAdapterIdentifier() const override;
 	GpuWorkStatistics getGpuWorkStatistics() const override;
+	void resetDescriptorPeaks() override;
 	void setGpuWorkCollectionEnabled(bool enabled) override;
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
 #endif

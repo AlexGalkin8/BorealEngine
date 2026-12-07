@@ -127,6 +127,7 @@ public:
 	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
 	virtual uint64_t getAdapterIdentifier() const = 0;
 	virtual GpuWorkStatistics getGpuWorkStatistics() const = 0;
+	virtual void resetDescriptorPeaks() = 0;
 	virtual void setGpuWorkCollectionEnabled(bool enabled) = 0;
 	virtual float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) = 0;
 	void requestFrameCapture();

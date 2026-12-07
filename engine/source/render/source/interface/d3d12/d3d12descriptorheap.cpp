@@ -149,10 +149,10 @@ D3D12DescriptorHeap::Allocation D3D12DescriptorHeap::allocate()
 			heap_ != nullptr ? translateDescriptorHeapTypeToString(heap_->GetDesc().Type) : "Uninitialized",
 			heap_capacity_, last_descriptor_idx_, heap_capacity_ - last_descriptor_idx_);
 		descriptor_index = last_descriptor_idx_++;
-#ifndef BOREAL_DEPLOY
-		peak_used_ = std::max(peak_used_, last_descriptor_idx_);
-#endif
 	}
+#ifndef BOREAL_DEPLOY
+	peak_used_ = std::max(peak_used_, getUsedDescriptorCount());
+#endif
 
 	Allocation alloc{};
 	alloc.index = descriptor_index;
@@ -198,8 +198,20 @@ void D3D12DescriptorHeap::reset()
 DescriptorHeapStatistics D3D12DescriptorHeap::getStatistics() const
 {
 	const std::lock_guard<std::mutex> lock(mutex_);
-	const uint32_t used = last_descriptor_idx_ - static_cast<uint32_t>(free_descriptors_idx_.size());
-	return { heap_capacity_, used, peak_used_ };
+	return { heap_capacity_, getUsedDescriptorCount(), peak_used_ };
+}
+
+
+void D3D12DescriptorHeap::resetPeakUsage()
+{
+	const std::lock_guard<std::mutex> lock(mutex_);
+	peak_used_ = getUsedDescriptorCount();
+}
+
+
+uint32_t D3D12DescriptorHeap::getUsedDescriptorCount() const
+{
+	return last_descriptor_idx_ - static_cast<uint32_t>(free_descriptors_idx_.size());
 }
 #endif
 
@@ -307,6 +319,13 @@ DescriptorHeapStatistics D3D12ShaderVisibleDescriptorHeap::getStatistics(uint32_
 		largest_free_range = std::max(largest_free_range, range.count);
 	}
 	return { capacity_, used_, peak_used_ };
+}
+
+
+void D3D12ShaderVisibleDescriptorHeap::resetPeakUsage()
+{
+	const std::lock_guard<std::mutex> lock(mutex_);
+	peak_used_ = used_;
 }
 #endif
 

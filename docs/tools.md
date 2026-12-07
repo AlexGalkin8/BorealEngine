@@ -62,6 +62,8 @@ second, including while the five-second graph is frozen.
   DXGI changes compare usage per segment. Newly registered pools compare
   against zero, and unavailable readings show a dash.
 - **Counters** shows descriptor heap usage and engine counters.
+  **Reset Peaks** sets each descriptor heap's **Peak used** to its current
+  usage. Subsequent allocations can raise the peak again.
 - **Timing Trees** shows nested CPU and GPU zones in Debug with profiling enabled.
   **Last**, **Avg**, and **Peak** show the latest completed sample, the smoothed
   average, and the maximum since the zone's statistics were initialized or reset.
