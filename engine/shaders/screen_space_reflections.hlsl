@@ -88,12 +88,8 @@ ReflectionHit refineReflectionHit(float3 ray_origin, float3 ray_direction, float
     return hit;
 }
 
-ReflectionHit traceReflection(float3 world_position, float3 world_normal, float roughness, float2 dimensions)
+ReflectionHit traceReflection(float3 world_position, float3 world_normal, float roughness_weight, float2 dimensions)
 {
-    const float roughness_weight = 1.0 - smoothstep(0.25, 0.55, roughness);
-    if (roughness_weight <= 0.0)
-        return (ReflectionHit)0;
-
     const float3 to_camera = normalize(gCameraPosition - world_position);
     const float3 normal = normalize(world_normal);
     const float3 ray_direction = reflect(-to_camera, normal);
@@ -139,12 +135,16 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     if (depth >= 1.0)
         return 0.0;
 
+    const float roughness = gMaterial.Load(pixel).r;
+    const float roughness_weight = 1.0 - smoothstep(0.25, 0.55, roughness);
+    if (roughness_weight <= 0.0)
+        return 0.0;
+
     uint width, height;
     gDepth.GetDimensions(width, height);
     const float2 dimensions = float2(width, height);
     const float3 world_position = reconstructWorldPosition(position.xy, depth, dimensions, gInverseViewProjection);
     const float3 world_normal = gWorldNormal.Load(pixel).xyz;
-    const float roughness = gMaterial.Load(pixel).r;
-    const ReflectionHit hit = traceReflection(world_position, world_normal, roughness, dimensions);
+    const ReflectionHit hit = traceReflection(world_position, world_normal, roughness_weight, dimensions);
     return float4(hit.uv, hit.distance, hit.confidence);
 }
