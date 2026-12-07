@@ -1,5 +1,7 @@
 #pragma once
 
+#include "win32handle.hpp"
+
 #include <filesystem>
 #include <span>
 #include <string>
@@ -12,7 +14,6 @@ class LevelPackager
 {
 public:
 	explicit LevelPackager(const std::filesystem::path& project);
-	~LevelPackager();
 
 	LevelPackager(const LevelPackager&) = delete;
 	LevelPackager& operator=(const LevelPackager&) = delete;
@@ -41,8 +42,8 @@ private:
 	std::wstring level_name_;
 	std::wstring scene_list_;
 	std::string status_;
-	void* process_ = nullptr;
-	void* discovery_output_ = nullptr;
+	Win32Handle process_;
+	Win32Handle discovery_output_;
 	bool succeeded_ = false;
 };
 

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <fstream>
+#include <utility>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -26,7 +27,7 @@ std::filesystem::path findVswhere()
 }
 
 
-HANDLE launchHidden(const std::filesystem::path& executable, const std::filesystem::path& working_directory,
+Win32Handle launchHidden(const std::filesystem::path& executable, const std::filesystem::path& working_directory,
 	std::wstring_view arguments, HANDLE output = nullptr, HANDLE input = nullptr)
 {
 	STARTUPINFOW startup = {};
@@ -43,10 +44,10 @@ HANDLE launchHidden(const std::filesystem::path& executable, const std::filesyst
 	if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, output != nullptr, CREATE_NO_WINDOW,
 		nullptr, working_directory.c_str(), &startup, &child))
 	{
-		return nullptr;
+		return {};
 	}
-	CloseHandle(child.hThread);
-	return child.hProcess;
+	const Win32Handle thread = adoptWin32Handle(child.hThread);
+	return adoptWin32Handle(child.hProcess);
 }
 
 
@@ -81,19 +82,6 @@ LevelPackager::LevelPackager(const std::filesystem::path& project)
 			solution_ = std::move(solution);
 			break;
 		}
-	}
-}
-
-
-LevelPackager::~LevelPackager()
-{
-	if (process_)
-	{
-		CloseHandle(process_);
-	}
-	if (discovery_output_)
-	{
-		CloseHandle(discovery_output_);
 	}
 }
 
@@ -166,46 +154,42 @@ void LevelPackager::start(std::string_view startup_level, std::span<const std::s
 		status_ = "Could not prepare Visual Studio discovery.";
 		return;
 	}
-	const HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
-	if (input != INVALID_HANDLE_VALUE && SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0))
+	Win32Handle read_pipe = adoptWin32Handle(reader);
+	const Win32Handle write_pipe = adoptWin32Handle(writer);
+	const Win32Handle input = adoptWin32Handle(
+		CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr));
+	if (input && SetHandleInformation(read_pipe.get(), HANDLE_FLAG_INHERIT, 0))
 	{
 		process_ = launchHidden(vswhere, project_directory_,
-			L"-latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\\Current\\Bin\\amd64\\MSBuild.exe -utf8", writer, input);
+			L"-latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\\Current\\Bin\\amd64\\MSBuild.exe -utf8",
+			write_pipe.get(), input.get());
 	}
-	if (input != INVALID_HANDLE_VALUE)
-	{
-		CloseHandle(input);
-	}
-	CloseHandle(writer);
 	if (!process_)
 	{
-		CloseHandle(reader);
 		status_ = "Could not run Visual Studio discovery.";
 		return;
 	}
-	discovery_output_ = reader;
+	discovery_output_ = std::move(read_pipe);
 	status_ = "Finding MSBuild...";
 }
 
 
 void LevelPackager::update()
 {
-	if (!process_ || WaitForSingleObject(process_, 0) == WAIT_TIMEOUT)
+	if (!process_ || WaitForSingleObject(process_.get(), 0) == WAIT_TIMEOUT)
 	{
 		return;
 	}
 
 	DWORD exit_code = EXIT_FAILURE;
-	GetExitCodeProcess(process_, &exit_code);
-	CloseHandle(process_);
-	process_ = nullptr;
+	GetExitCodeProcess(process_.get(), &exit_code);
+	process_.reset();
 	if (discovery_output_)
 	{
 		std::array<char, 4096> bytes = {};
 		DWORD count = 0;
-		ReadFile(discovery_output_, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr);
-		CloseHandle(discovery_output_);
-		discovery_output_ = nullptr;
+		ReadFile(discovery_output_.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr);
+		discovery_output_.reset();
 		std::string path(bytes.data(), count);
 		const size_t line_end = path.find_first_of("\r\n");
 		if (line_end != std::string::npos)

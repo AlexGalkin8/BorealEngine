@@ -63,6 +63,9 @@
     <ClCompile Include="source\projectgenerator.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\win32handle.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClInclude Include="source\editorworkspace.h">
       <Filter>source</Filter>
     </ClInclude>
@@ -85,6 +88,9 @@
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\projectgenerator.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\win32handle.hpp">
       <Filter>source</Filter>
     </ClInclude>
     <None Include="templates\game.slnx.in">

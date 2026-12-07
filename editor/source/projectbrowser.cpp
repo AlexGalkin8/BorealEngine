@@ -2,6 +2,7 @@
 
 #include "editorworkspace.h"
 #include "projectgenerator.h"
+#include "win32handle.hpp"
 #include "../../samples/borealshowcase/source/ui/loadingscreen.h"
 #include "../../samples/borealterrain/source/terrainplay.h"
 
@@ -211,6 +212,8 @@ fs::path openProjectFile(const fs::path& editor_directory)
 		showProjectError(L"Could not prepare the project file dialog.");
 		return {};
 	}
+	Win32Handle read_pipe = adoptWin32Handle(reader);
+	Win32Handle write_pipe = adoptWin32Handle(writer);
 
 	// Run the shell dialog in its own process so its first-chance exceptions stay outside the editor debugger.
 	SIZE_T attribute_size = 0;
@@ -233,13 +236,15 @@ fs::path openProjectFile(const fs::path& editor_directory)
 		}
 		DeleteProcThreadAttributeList(startup.lpAttributeList);
 	}
-	CloseHandle(writer);
+	// Keep only the child writer open so the reader can detect EOF.
+	write_pipe.reset();
 	if (!launched)
 	{
-		CloseHandle(reader);
 		showProjectError(L"Could not start the project file dialog.");
 		return {};
 	}
+	const Win32Handle child_process = adoptWin32Handle(child.hProcess);
+	const Win32Handle child_thread = adoptWin32Handle(child.hThread);
 
 	std::wstring path(kProjectPathCapacity, L'\0');
 	DWORD total_read = 0;
@@ -248,7 +253,7 @@ fs::path openProjectFile(const fs::path& editor_directory)
 	while (total_read < capacity)
 	{
 		DWORD bytes_read = 0;
-		if (!ReadFile(reader, reinterpret_cast<char*>(path.data()) + total_read, capacity - total_read, &bytes_read, nullptr))
+		if (!ReadFile(read_pipe.get(), reinterpret_cast<char*>(path.data()) + total_read, capacity - total_read, &bytes_read, nullptr))
 		{
 			read_failed = GetLastError() != ERROR_BROKEN_PIPE;
 			break;
@@ -259,12 +264,10 @@ fs::path openProjectFile(const fs::path& editor_directory)
 		}
 		total_read += bytes_read;
 	}
-	CloseHandle(reader);
-	WaitForSingleObject(child.hProcess, INFINITE);
+	read_pipe.reset();
+	WaitForSingleObject(child_process.get(), INFINITE);
 	DWORD exit_code = EXIT_FAILURE;
-	GetExitCodeProcess(child.hProcess, &exit_code);
-	CloseHandle(child.hThread);
-	CloseHandle(child.hProcess);
+	GetExitCodeProcess(child_process.get(), &exit_code);
 	if (read_failed || exit_code != EXIT_SUCCESS || total_read % sizeof(wchar_t) != 0)
 	{
 		showProjectError(L"Could not read the project file dialog result.");
