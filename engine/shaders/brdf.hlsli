@@ -31,14 +31,9 @@ float distributionGGX(float n_dot_h, float alpha)
     return alpha_squared / (kPi * denominator * denominator);
 }
 
-float maskingSmithGGX(float n_dot_direction, float alpha)
+// The direct BRDF supplies cosines in (0, 1] and a positive alpha.
+float maskingSmithGGX(float cos_theta, float alpha)
 {
-    const float cos_theta = saturate(n_dot_direction);
-    if (cos_theta == 0.0)
-    {
-        return 0.0;
-    }
-
     const float cos_theta_squared = cos_theta * cos_theta;
     const float alpha_squared = alpha * alpha;
     const float projected_roughness = sqrt(cos_theta_squared + alpha_squared * (1.0 - cos_theta_squared));
