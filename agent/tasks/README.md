@@ -32,6 +32,7 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [036 — Reduce build times](036-build-time-optimization.md) | Planned. |
 | [037 — Visual Studio Deploy configuration](037-deploy-build.md) | Implemented. Local build and package smoke tests passed. |
 | [038 — RmlUi Designer](038-rmlui-designer.md) | Planned. |
+| [040 — Cornell Box indirect lighting comparison](040-cornell-gi-comparison.md) | In progress. Reference captures and comparison procedure. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.
