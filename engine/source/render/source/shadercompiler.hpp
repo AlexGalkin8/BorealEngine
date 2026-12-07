@@ -3,8 +3,10 @@
 #include "interface/common.h"
 #include "interface/pipelinestatedesc.hpp"
 
+#include <filesystem>
 #include <span>
 #include <string>
+#include <vector>
 
 
 namespace render {
@@ -15,14 +17,21 @@ public:
 	virtual ~IShaderReflection() = default;
 };
 
+struct ShaderCompileOptions
+{
+	bool hot_reload = false;
+	std::vector<std::filesystem::path>* dependencies = nullptr;
+};
+
 class IShaderCompiler
 {
 public:
 	virtual std::unique_ptr<IShader> compile(
 		EShaderType type,
 		const std::string& source,
-		std::wstring_view entryPoint,
-		std::span<const ShaderDefine> defines) const = 0;
+		std::wstring_view entry_point,
+		std::span<const ShaderDefine> defines,
+		ShaderCompileOptions options = {}) const = 0;
 
 	virtual ~IShaderCompiler();
 

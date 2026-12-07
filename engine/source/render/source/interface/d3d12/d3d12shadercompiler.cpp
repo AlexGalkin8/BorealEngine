@@ -11,36 +11,6 @@
 #include <fstream>
 
 
-static const std::filesystem::path& getShaderDirectory()
-{
-	static const std::filesystem::path directory = []()
-	{
-		const std::filesystem::path executable_directory(utility::getExecutableDirectory());
-		const std::filesystem::path staged_path = executable_directory / L"shaders";
-#ifndef BOREAL_DEPLOY
-		std::error_code error;
-		if (!std::filesystem::is_directory(staged_path, error))
-		{
-			for (std::filesystem::path parent = executable_directory; !parent.empty(); parent = parent.parent_path())
-			{
-				const std::filesystem::path source_path = parent / L"engine/shaders";
-				if (std::filesystem::is_directory(source_path, error))
-				{
-					return source_path;
-				}
-				if (parent == parent.root_path())
-				{
-					break;
-				}
-			}
-		}
-#endif
-		return staged_path;
-	}();
-	return directory;
-}
-
-
 namespace render {
 
 static const wchar_t* translateShaderTypeToDxcTargetProfile(EShaderType type)
@@ -76,24 +46,31 @@ static std::string getDxcDiagnostics(IDxcResult* result)
 }
 
 
-static std::string loadShaderSourceFromFile(const std::string& source)
+static std::filesystem::path resolveShaderPath(std::filesystem::path shader_name)
 {
-	std::filesystem::path shader_name(source);
 	if (!shader_name.has_extension())
 	{
 		shader_name += ".hlsl";
 	}
-	const std::filesystem::path shader_path = getShaderDirectory() / shader_name;
-	std::ifstream shader_file(shader_path, std::ios::binary | std::ios::ate);
-	ASSERT_MSG_RETURN_EMPTY(shader_file.is_open(), L"Failed to open shader source file: %s", shader_path.c_str());
+	return (D3D12ShaderCompiler::getShaderDirectory() / shader_name).lexically_normal();
+}
 
-	const std::streamoff file_size = shader_file.tellg();
-	ASSERT_MSG_RETURN_EMPTY(file_size > 0, L"Failed to determine shader source size: %s", shader_path.c_str());
-	std::string shader_source(static_cast<size_t>(file_size), '\0');
-	shader_file.seekg(0, std::ios::beg);
-	shader_file.read(shader_source.data(), file_size);
-	ASSERT_MSG_RETURN_EMPTY(shader_file, L"Failed to read shader source file: %s", shader_path.c_str());
-	return shader_source;
+
+static bool loadShaderSourceFromFile(const std::filesystem::path& path, std::string& source, std::vector<std::filesystem::path>* dependencies)
+{
+	if (dependencies)
+	{
+		dependencies->push_back(path);
+	}
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	const std::streamoff size = file.tellg();
+	if (size < 0)
+	{
+		return false;
+	}
+	source.resize(static_cast<size_t>(size));
+	file.seekg(0);
+	return static_cast<bool>(file.read(source.data(), size));
 }
 
 
@@ -110,8 +87,9 @@ public:
 		return --counter;
 	}
 
-	IncludeHandler(IDxcUtils* dxcUtils)
-		: mDxcUtils(dxcUtils)
+	IncludeHandler(IDxcUtils& utils, std::vector<std::filesystem::path>* dependencies)
+		: utils_(utils)
+		, dependencies_(dependencies)
 	{
 	}
 
@@ -122,20 +100,21 @@ public:
 
 	HRESULT STDMETHODCALLTYPE LoadSource(_In_ LPCWSTR pFilename, _COM_Outptr_ IDxcBlob** ppIncludeSource) override
 	{
-		const std::string file_name = utility::translateWStringToString(pFilename);
-
-		std::string shader_source = loadShaderSourceFromFile(file_name);
-		if (shader_source.empty())
+		*ppIncludeSource = nullptr;
+		std::string shader_source;
+		if (!loadShaderSourceFromFile(resolveShaderPath(pFilename), shader_source, dependencies_))
 		{
 			return E_FAIL;
 		}
 
-		HRESULT hr = mDxcUtils->CreateBlob(shader_source.data(), (UINT32)shader_source.size(), CP_UTF8, (IDxcBlobEncoding**)ppIncludeSource);
-
-		return hr;
+		Microsoft::WRL::ComPtr<IDxcBlobEncoding> include;
+		const HRESULT result = utils_.CreateBlob(shader_source.data(), static_cast<UINT32>(shader_source.size()), CP_UTF8, &include);
+		*ppIncludeSource = include.Detach();
+		return result;
 	}
 private:
-	IDxcUtils* mDxcUtils = nullptr;
+	IDxcUtils& utils_;
+	std::vector<std::filesystem::path>* dependencies_;
 	ULONG counter = 0;
 };
 
@@ -175,21 +154,90 @@ std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_d
 std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 	EShaderType type,
 	const std::string& source,
-	std::wstring_view entryPoint, 
-	std::span<const ShaderDefine> defines) const
+	std::wstring_view entry_point,
+	std::span<const ShaderDefine> defines,
+	ShaderCompileOptions options) const
 {
-	std::unique_ptr<IShader> result;
+	std::string error;
+	std::unique_ptr<IShader> shader = compileShader(type, source, entry_point, defines, options, error);
+#ifndef BOREAL_DEPLOY
+	if (!shader && options.hot_reload)
+	{
+		LOG_ERROR("DXC", "Failed to reload shader '{}' ({}): {}", source, utility::translateWStringToString(entry_point), error);
+		return nullptr;
+	}
+#endif
+	ASSERT_MSG_RETURN_NULL(shader, "Failed to compile shader '%s': %s", source.c_str(), error.c_str());
+	return shader;
+}
 
-	ASSERT_MSG_RETURN(!source.empty(), result, "Shader source name cannot be empty");
-	ASSERT_MSG_RETURN(!entryPoint.empty(), result, "Shader entry point cannot be empty");
 
-	// Build compiler arguments
+const std::filesystem::path& D3D12ShaderCompiler::getShaderDirectory()
+{
+	static const std::filesystem::path directory = []()
+	{
+		const std::filesystem::path executable_directory(utility::getExecutableDirectory());
+		const std::filesystem::path staged_path = executable_directory / L"shaders";
+#ifndef BOREAL_DEPLOY
+		std::error_code error;
+		if (!std::filesystem::is_directory(staged_path, error))
+		{
+			for (std::filesystem::path parent = executable_directory; !parent.empty(); parent = parent.parent_path())
+			{
+				const std::filesystem::path source_path = parent / L"engine/shaders";
+				if (std::filesystem::is_directory(source_path, error))
+				{
+					return source_path;
+				}
+				if (parent == parent.root_path())
+				{
+					break;
+				}
+			}
+		}
+#endif
+		return staged_path;
+	}();
+	return directory;
+}
+
+
+D3D12ShaderCompiler::~D3D12ShaderCompiler()
+{
+	D3D12_SAFE_RELEASE(compiler_);
+	D3D12_SAFE_RELEASE(utils_);
+}
+
+
+D3D12ShaderCompiler::D3D12ShaderCompiler(IDxcCompiler3* compiler, IDxcUtils* utils, HMODULE lib, bool generate_debug_info)
+	: IShaderCompiler(generate_debug_info)
+	, lib_(lib)
+	, compiler_(compiler)
+	, utils_(utils)
+{
+}
+
+
+std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, const std::string& source, std::wstring_view entry_point,
+	std::span<const ShaderDefine> defines, ShaderCompileOptions options, std::string& error) const
+{
+	if (source.empty() || entry_point.empty())
+	{
+		error = "Shader source name and entry point must be specified.";
+		return nullptr;
+	}
+	const std::filesystem::path shader_path = resolveShaderPath(source);
+	std::string shader_source;
+	if (!loadShaderSourceFromFile(shader_path, shader_source, options.dependencies))
+	{
+		error = "Could not read the shader source file.";
+		return nullptr;
+	}
+
+	const std::wstring entry_name(entry_point);
 	std::vector<LPCWSTR> arguments;
-	std::vector<std::wstring> wide_strings;  // Keep references alive
-
-	// Entry point
 	arguments.push_back(L"-E");
-	arguments.push_back(entryPoint.data());
+	arguments.push_back(entry_name.c_str());
 
 	arguments.push_back(L"-T");
 	arguments.push_back(translateShaderTypeToDxcTargetProfile(type));
@@ -208,71 +256,60 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 	arguments.push_back(L"-Od");
 #endif
 
-	// Defines
+	std::vector<std::wstring> wide_strings;
 	wide_strings.reserve(defines.size());
-	for (const auto& define : defines)
+	for (const ShaderDefine& define : defines)
 	{
 		wide_strings.push_back(define.name + L"=" + define.value);
 		arguments.push_back(L"-D");
 		arguments.push_back(wide_strings.back().c_str());
 	}
 
-	std::string shader_source = loadShaderSourceFromFile(source);
-	ASSERT_MSG_RETURN(!shader_source.empty(), result, "Failed to load shader source file: %s", source.c_str());
-
 	DxcBuffer dxc_shader_source = {};
 	dxc_shader_source.Size = shader_source.size();
 	dxc_shader_source.Ptr = shader_source.data();
 	dxc_shader_source.Encoding = DXC_CP_UTF8;
 
-	IncludeHandler includeHandler(utils_);
+	IncludeHandler include_handler(*utils_, options.dependencies);
 
 	Microsoft::WRL::ComPtr<IDxcResult> compile_result;
-	D3D12_ASSERT_RETURN_NULL(compiler_->Compile(
+	const HRESULT compile_call = compiler_->Compile(
 		&dxc_shader_source,
 		arguments.data(),
 		static_cast<UINT32>(arguments.size()),
-		&includeHandler,
-		IID_PPV_ARGS(&compile_result)));
+		&include_handler,
+		IID_PPV_ARGS(&compile_result));
+	if (FAILED(compile_call))
+	{
+		error = std::format("DXC invocation failed (HRESULT 0x{:08X}).", static_cast<uint32_t>(compile_call));
+		return nullptr;
+	}
 
-	// Check compilation status
-	HRESULT compile_status;
-	D3D12_ASSERT_RETURN_NULL(compile_result->GetStatus(&compile_status));
+	HRESULT compile_status = E_FAIL;
+	const HRESULT status_call = compile_result->GetStatus(&compile_status);
 	const std::string diagnostics = getDxcDiagnostics(compile_result.Get());
-	ASSERT_MSG_RETURN_NULL(SUCCEEDED(compile_status), "Failed to compile shader '%s': %s", source.c_str(),
-		diagnostics.empty() ? "No compiler diagnostics." : diagnostics.c_str());
+	if (FAILED(status_call) || FAILED(compile_status))
+	{
+		error = diagnostics.empty() ? "No compiler diagnostics." : diagnostics;
+		return nullptr;
+	}
 	if (!diagnostics.empty())
 	{
 		LOG_WARNING("DXC", "Shader '{}': {}", source, diagnostics);
 	}
 
-	// Get compiled object
 	Microsoft::WRL::ComPtr<IDxcBlob> bytecode;
-	D3D12_ASSERT_RETURN_NULL(compile_result->GetResult(&bytecode));
+	if (FAILED(compile_result->GetResult(&bytecode)) || !bytecode || bytecode->GetBufferSize() == 0)
+	{
+		error = "Shader compilation produced empty bytecode.";
+		return nullptr;
+	}
 
 	const uint8_t* data = static_cast<const uint8_t*>(bytecode->GetBufferPointer());
-	size_t size = bytecode->GetBufferSize();
-	ASSERT_MSG_RETURN(data && size > 0, result, "Shader compilation produced empty bytecode for: %s", source.c_str());
-
+	const size_t size = bytecode->GetBufferSize();
 	std::unique_ptr<D3D12ShaderReflection> reflection = D3D12ShaderReflection::create(utils_, compile_result.Get());
 
 	return std::unique_ptr<IShader>(new IShader(std::vector<uint8_t>(data, data + size), std::move(reflection)));
-}
-
-
-D3D12ShaderCompiler::~D3D12ShaderCompiler()
-{
-	D3D12_SAFE_RELEASE(compiler_);
-	D3D12_SAFE_RELEASE(utils_);
-}
-
-
-D3D12ShaderCompiler::D3D12ShaderCompiler(IDxcCompiler3* compiler, IDxcUtils* utils, HMODULE lib, bool generate_debug_info)
-	:IShaderCompiler(generate_debug_info)
-	, compiler_(compiler)
-	, utils_(utils)
-	, lib_(lib)
-{
 }
 
 
@@ -290,10 +327,16 @@ std::unique_ptr<D3D12ShaderReflection> D3D12ShaderReflection::create(IDxcUtils* 
 		reflection_buffer.Encoding = 0;
 
 		Microsoft::WRL::ComPtr<ID3D12ShaderReflection> shader_reflection;
-		utils->CreateReflection(&reflection_buffer, IID_PPV_ARGS(&shader_reflection));
+		if (FAILED(utils->CreateReflection(&reflection_buffer, IID_PPV_ARGS(&shader_reflection))))
+		{
+			return nullptr;
+		}
 
 		D3D12_SHADER_DESC shader_desc;
-		shader_reflection->GetDesc(&shader_desc);
+		if (FAILED(shader_reflection->GetDesc(&shader_desc)))
+		{
+			return nullptr;
+		}
 
 		// Input parameters
 		std::vector<D3D12_SIGNATURE_PARAMETER_DESC> input_parameters(shader_desc.InputParameters);

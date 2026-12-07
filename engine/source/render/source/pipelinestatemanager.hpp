@@ -2,6 +2,7 @@
 
 #include "interface/common.h"
 #include "interface/pipelinestatedesc.hpp"
+#include "shadercompiler.hpp"
 
 #include <memory>
 #include <unordered_map>
@@ -44,8 +45,8 @@ protected:
 	PipelineStateKey makePipelineStateKey(const ComputePipelineDesc& desc);
 	PipelineStateKey makePipelineStateKey(const MeshPipelineDesc& desc);
 
-	GraphicsCompiledShaders compileGraphicsShaders(const GraphicsPipelineDesc& desc);
-	ComputeCompiledShaders compileComputeShaders(const ComputePipelineDesc& desc);
+	GraphicsCompiledShaders compileShaders(const GraphicsPipelineDesc& desc, ShaderCompileOptions options = {});
+	ComputeCompiledShaders compileShaders(const ComputePipelineDesc& desc, ShaderCompileOptions options = {});
 	MeshCompiledShaders compileMeshShaders(const MeshPipelineDesc& desc);
 
 	virtual std::unique_ptr<IPipelineState> createPipelineStateInternal(const GraphicsPipelineDesc& desc) = 0;

@@ -3,10 +3,13 @@
 #include "interface/renderdevice.h"
 #include "interface/shader.hpp"
 
+#include <engine/core/utility/log.h>
+
 #include <array>
 #include <vector>
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 
 namespace render {
@@ -430,8 +433,50 @@ static D3D12_ROOT_SIGNATURE_DESC translateResourceLayoutStateToD3D12RootSignatur
 	root_signature_desc.pParameters = d3d12_root_parameters.data();
 	root_signature_desc.NumStaticSamplers = static_cast<UINT>(kStaticSamplers.size());
 	root_signature_desc.pStaticSamplers = kStaticSamplers.data();
-	root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 	return root_signature_desc;
+}
+
+
+static bool checkPipelineCreation(HRESULT result, [[maybe_unused]] bool hot_reload, [[maybe_unused]] const std::string& shader_name,
+	[[maybe_unused]] const char* operation)
+{
+#ifndef BOREAL_DEPLOY
+	if (hot_reload && FAILED(result))
+	{
+		LOG_ERROR("ShaderReload", "{} failed for '{}' (HRESULT 0x{:08X}).", operation, shader_name, static_cast<uint32_t>(result));
+		return false;
+	}
+#endif
+	D3D12_ASSERT_RETURN(result, false, operation);
+	return true;
+}
+
+
+static Microsoft::WRL::ComPtr<ID3D12RootSignature> createRootSignature(ID3D12Device9& device, const ResourceLayoutState& layout,
+	D3D12_ROOT_SIGNATURE_FLAGS flags, bool hot_reload, const std::string& shader_name)
+{
+	DescriptorRangesStorage descriptor_ranges = {};
+	RootParametersStorage root_parameters = {};
+	D3D12_ROOT_SIGNATURE_DESC desc = translateResourceLayoutStateToD3D12RootSignatureDesc(root_parameters, descriptor_ranges, layout);
+	desc.Flags = flags;
+
+	Microsoft::WRL::ComPtr<ID3DBlob> serialized_root_signature;
+	Microsoft::WRL::ComPtr<ID3DBlob> error_blob;
+	const HRESULT serialize_result = D3D12SerializeRootSignature(
+		&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_root_signature, &error_blob);
+	if (!checkPipelineCreation(serialize_result, hot_reload, shader_name, "D3D12SerializeRootSignature"))
+	{
+		return {};
+	}
+
+	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature;
+	const HRESULT root_result = device.CreateRootSignature(0, serialized_root_signature->GetBufferPointer(),
+		serialized_root_signature->GetBufferSize(), IID_PPV_ARGS(&root_signature));
+	if (!checkPipelineCreation(root_result, hot_reload, shader_name, "CreateRootSignature"))
+	{
+		return {};
+	}
+	return root_signature;
 }
 
 
@@ -451,6 +496,15 @@ D3D12PipelineState::~D3D12PipelineState()
 }
 
 
+#ifndef BOREAL_DEPLOY
+void D3D12PipelineState::swapNativeState(D3D12PipelineState& replacement)
+{
+	std::swap(pipeline_state_, replacement.pipeline_state_);
+	std::swap(root_signature_, replacement.root_signature_);
+}
+#endif
+
+
 void D3D12PipelineState::setGpuDebugNameImpl(const std::string& name)
 {
 	SET_D3D12_RESOURCE_DEBUG_NAME(pipeline_state_, name);
@@ -463,13 +517,20 @@ void D3D12PipelineState::setGpuDebugNameImpl(const std::string& name)
 #pragma region GraphicsPipelineState
 
 std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
-	ID3D12Device9* device, const GraphicsPipelineDesc& desc, const GraphicsCompiledShaders& shaders)
+	ID3D12Device9* device, const GraphicsPipelineDesc& desc, const GraphicsCompiledShaders& shaders, bool hot_reload)
 {
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC d3d12_desc = {};
 
+	const EGraphicsShaderStage stages = desc.shader_state.shader_stages;
+	const auto missing_stage = [stages](EGraphicsShaderStage stage, const std::unique_ptr<IShader>& shader)
+	{
+		return (stages & stage) != EGraphicsShaderStage::kNone && (!shader || shader->empty());
+	};
 	if (!shaders.vertex_shader || shaders.vertex_shader->empty() ||
-		((desc.shader_state.shader_stages & EGraphicsShaderStage::kPixel) != EGraphicsShaderStage::kNone &&
-			(!shaders.pixel_shader || shaders.pixel_shader->empty())))
+		missing_stage(EGraphicsShaderStage::kPixel, shaders.pixel_shader) ||
+		missing_stage(EGraphicsShaderStage::kHull, shaders.hull_shader) ||
+		missing_stage(EGraphicsShaderStage::kDomain, shaders.domain_shader) ||
+		missing_stage(EGraphicsShaderStage::kGeometry, shaders.geometry_shader))
 	{
 		return nullptr;
 	}
@@ -505,24 +566,21 @@ std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
 	d3d12_desc.DSVFormat = internal::translateTextureFormatToDxgiFormat(desc.output_merger_state.depth_stencil.format);
 	d3d12_desc.SampleDesc = { 1, 0 };  // Default to no multisampling
 
-	DescriptorRangesStorage d3d12_descriptor_ranges = {};
-	RootParametersStorage d3d12_root_parameters = {};
-	D3D12_ROOT_SIGNATURE_DESC d3d12_root_signature_desc = translateResourceLayoutStateToD3D12RootSignatureDesc(
-		d3d12_root_parameters, d3d12_descriptor_ranges, desc.resource_layout_state);
-
-	Microsoft::WRL::ComPtr<ID3DBlob> serialized_root_signature;
-	Microsoft::WRL::ComPtr<ID3DBlob> error_blob;
-	D3D12_ASSERT_RETURN_NULL(D3D12SerializeRootSignature(
-		&d3d12_root_signature_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_root_signature, &error_blob));
-
-	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature;
-	D3D12_ASSERT_RETURN_NULL(device->CreateRootSignature(0, serialized_root_signature->GetBufferPointer(),
-		serialized_root_signature->GetBufferSize(), IID_PPV_ARGS(&root_signature)));
+	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature = createRootSignature(*device, desc.resource_layout_state,
+		D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT, hot_reload, desc.shader_state.shader_name);
+	if (!root_signature)
+	{
+		return nullptr;
+	}
 
 	d3d12_desc.pRootSignature = root_signature.Get();
 
 	Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_state;
-	D3D12_ASSERT_RETURN_NULL(device->CreateGraphicsPipelineState(&d3d12_desc, IID_PPV_ARGS(&pipeline_state)));
+	const HRESULT pipeline_result = device->CreateGraphicsPipelineState(&d3d12_desc, IID_PPV_ARGS(&pipeline_state));
+	if (!checkPipelineCreation(pipeline_result, hot_reload, desc.shader_state.shader_name, "CreateGraphicsPipelineState"))
+	{
+		return nullptr;
+	}
 
 	return std::unique_ptr<D3D12GraphicsPipelineState>(new D3D12GraphicsPipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
 }
@@ -541,30 +599,30 @@ D3D12GraphicsPipelineState::D3D12GraphicsPipelineState(
 #pragma region ComputePipelineState
 
 std::unique_ptr<D3D12ComputePipelineState> D3D12ComputePipelineState::create(
-	ID3D12Device9* device, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders)
+	ID3D12Device9* device, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders, bool hot_reload)
 {
-	ASSERT_MSG_RETURN_NULL(shaders.compute_shader, "Compute pipeline requires a compiled shader");
+	if (hot_reload && (!shaders.compute_shader || shaders.compute_shader->empty()))
+	{
+		return nullptr;
+	}
+	ASSERT_MSG_RETURN_NULL(shaders.compute_shader && !shaders.compute_shader->empty(), "Compute pipeline requires a compiled shader");
 
-	DescriptorRangesStorage descriptor_ranges = {};
-	RootParametersStorage root_parameters = {};
-	D3D12_ROOT_SIGNATURE_DESC root_signature_desc = translateResourceLayoutStateToD3D12RootSignatureDesc(
-		root_parameters, descriptor_ranges, desc.resource_layout_state);
-	root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
-
-	Microsoft::WRL::ComPtr<ID3DBlob> serialized_root_signature;
-	Microsoft::WRL::ComPtr<ID3DBlob> error_blob;
-	D3D12_ASSERT_RETURN_NULL(D3D12SerializeRootSignature(
-		&root_signature_desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized_root_signature, &error_blob));
-
-	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature;
-	D3D12_ASSERT_RETURN_NULL(device->CreateRootSignature(0, serialized_root_signature->GetBufferPointer(),
-		serialized_root_signature->GetBufferSize(), IID_PPV_ARGS(&root_signature)));
+	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature = createRootSignature(*device, desc.resource_layout_state,
+		D3D12_ROOT_SIGNATURE_FLAG_NONE, hot_reload, desc.shader_state.shader_name);
+	if (!root_signature)
+	{
+		return nullptr;
+	}
 
 	D3D12_COMPUTE_PIPELINE_STATE_DESC native_desc = {};
 	native_desc.pRootSignature = root_signature.Get();
 	native_desc.CS = { shaders.compute_shader->getBytecodeData(), shaders.compute_shader->getBytecodeSize() };
 	Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_state;
-	D3D12_ASSERT_RETURN_NULL(device->CreateComputePipelineState(&native_desc, IID_PPV_ARGS(&pipeline_state)));
+	const HRESULT pipeline_result = device->CreateComputePipelineState(&native_desc, IID_PPV_ARGS(&pipeline_state));
+	if (!checkPipelineCreation(pipeline_result, hot_reload, desc.shader_state.shader_name, "CreateComputePipelineState"))
+	{
+		return nullptr;
+	}
 	return std::unique_ptr<D3D12ComputePipelineState>(new D3D12ComputePipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
 }
 

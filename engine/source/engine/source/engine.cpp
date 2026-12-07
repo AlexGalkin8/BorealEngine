@@ -720,6 +720,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		return;
 	}
 #ifndef BOREAL_DEPLOY
+	render_device_->reloadChangedShaders();
 	if (debug_menu_)
 	{
 		debug_menu_->recordFrameInterval(static_cast<float>(time_.getUnclampedDeltaSeconds()), cpu_frame_start);

@@ -123,6 +123,8 @@ public:
 	virtual void collectMemoryStatistics() = 0;
 #endif
 #ifndef BOREAL_DEPLOY
+	// Call on the render owner between frames, with no command lists being recorded or awaiting submission.
+	virtual void reloadChangedShaders() = 0;
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
 	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
 	virtual uint64_t getAdapterIdentifier() const = 0;

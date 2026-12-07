@@ -9,6 +9,21 @@ for the working directory and runtime dependencies.
 - [GPU capture tools](gpu-capture-tools.md) covers RenderDoc and PIX setup, frame capture,
   and opening the capture interface.
 
+## Shader Hot Reload
+
+With Showcase or Boreal Editor running in Debug or Release, save an HLSL file
+under `engine/shaders`. The engine checks the source files and the includes
+used by active graphics and compute pipelines four times per second. If the
+executable has a sibling `shaders` directory, edit the files there instead.
+
+The engine builds replacements with the existing pipeline layouts and shader
+defines. A successful update waits for outstanding GPU work and makes the new
+pipelines visible to the next frame. This can briefly pause rendering. On a
+compile or PSO error, the existing pipelines keep running and the Output window
+shows the diagnostics. Save a correction to retry. Changes that require new C++
+bindings or pipeline layout changes still require an application rebuild.
+Deploy excludes Hot Reload.
+
 ## Profiling builds
 
 Debug and Release builds define `BOREAL_PROFILING` by default. Set

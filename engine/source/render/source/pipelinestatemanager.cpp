@@ -194,7 +194,7 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 }
 
 
-GraphicsCompiledShaders IPipelineStateManager::compileGraphicsShaders(const GraphicsPipelineDesc& desc)
+GraphicsCompiledShaders IPipelineStateManager::compileShaders(const GraphicsPipelineDesc& desc, ShaderCompileOptions options)
 {
 	ASSERT_MSG_RETURN_EMPTY(!desc.shader_state.shader_name.empty(), "Shader name is required for creating graphics pipeline state");
 
@@ -208,7 +208,7 @@ GraphicsCompiledShaders IPipelineStateManager::compileGraphicsShaders(const Grap
 		translateShaderStageToShaderType(EGraphicsShaderStage::kVertex),
 		desc.shader_state.shader_name,
 		translateShaderStageToShaderEntryPoint(EGraphicsShaderStage::kVertex),
-		desc.shader_state.defines);
+		desc.shader_state.defines, options);
 
 	if ((shader_stages & EGraphicsShaderStage::kPixel) != EGraphicsShaderStage::kNone)
 	{
@@ -216,7 +216,7 @@ GraphicsCompiledShaders IPipelineStateManager::compileGraphicsShaders(const Grap
 			translateShaderStageToShaderType(EGraphicsShaderStage::kPixel),
 			desc.shader_state.shader_name,
 			translateShaderStageToShaderEntryPoint(EGraphicsShaderStage::kPixel),
-			desc.shader_state.defines);
+			desc.shader_state.defines, options);
 	}
 
 	if ((shader_stages & EGraphicsShaderStage::kHull) != EGraphicsShaderStage::kNone &&
@@ -226,13 +226,13 @@ GraphicsCompiledShaders IPipelineStateManager::compileGraphicsShaders(const Grap
 			translateShaderStageToShaderType(EGraphicsShaderStage::kHull),
 			desc.shader_state.shader_name,
 			translateShaderStageToShaderEntryPoint(EGraphicsShaderStage::kHull),
-			desc.shader_state.defines);
+			desc.shader_state.defines, options);
 
 		compiled_shaders.domain_shader = shader_compiler_->compile(
 			translateShaderStageToShaderType(EGraphicsShaderStage::kDomain),
 			desc.shader_state.shader_name,
 			translateShaderStageToShaderEntryPoint(EGraphicsShaderStage::kDomain),
-			desc.shader_state.defines);
+			desc.shader_state.defines, options);
 	}
 
 	if ((shader_stages & EGraphicsShaderStage::kGeometry) != EGraphicsShaderStage::kNone)
@@ -241,21 +241,21 @@ GraphicsCompiledShaders IPipelineStateManager::compileGraphicsShaders(const Grap
 			translateShaderStageToShaderType(EGraphicsShaderStage::kGeometry),
 			desc.shader_state.shader_name,
 			translateShaderStageToShaderEntryPoint(EGraphicsShaderStage::kGeometry),
-			desc.shader_state.defines);
+			desc.shader_state.defines, options);
 	}
 
 	return compiled_shaders;
 }
 
 
-ComputeCompiledShaders IPipelineStateManager::compileComputeShaders(const ComputePipelineDesc& desc)
+ComputeCompiledShaders IPipelineStateManager::compileShaders(const ComputePipelineDesc& desc, ShaderCompileOptions options)
 {
 	ComputeCompiledShaders compiled_shaders = {};
 	compiled_shaders.compute_shader = shader_compiler_->compile(
 		translateShaderStageToShaderType(EComputeShaderStage::kCompute),
 		desc.shader_state.shader_name,
 		L"computeShader",
-		desc.shader_state.defines);
+		desc.shader_state.defines, options);
 	return compiled_shaders;
 }
 

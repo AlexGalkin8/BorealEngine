@@ -16,6 +16,8 @@
 #include <engine/platform/window.h>
 
 #ifndef BOREAL_DEPLOY
+#include "d3d12pipelinestatemanager.hpp"
+
 #include <engine/core/utility/debugstats.h>
 
 #include <limits>
@@ -463,6 +465,12 @@ void D3D12RenderDevice::collectMemoryStatistics()
 
 
 #ifndef BOREAL_DEPLOY
+void D3D12RenderDevice::reloadChangedShaders()
+{
+	static_cast<D3D12PipelineStateManager&>(*pipeline_state_manager_).reloadChangedShaders();
+}
+
+
 DescriptorStatistics D3D12RenderDevice::getDescriptorStatistics() const
 {
 	DescriptorStatistics statistics;

@@ -47,6 +47,7 @@ public:
 	void collectMemoryStatistics() override;
 #endif
 #ifndef BOREAL_DEPLOY
+	void reloadChangedShaders() override;
 	DescriptorStatistics getDescriptorStatistics() const override;
 	VideoMemoryStatistics getVideoMemoryStatistics() override;
 	uint64_t getAdapterIdentifier() const override;

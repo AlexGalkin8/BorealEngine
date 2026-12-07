@@ -2,6 +2,7 @@
 
 #include "shadercompiler.hpp"
 
+#include <filesystem>
 #include <string>
 #include <memory>
 #include <vector>
@@ -34,13 +35,18 @@ public:
 	std::unique_ptr<IShader> compile(
 		EShaderType type,
 		const std::string& source,
-		std::wstring_view entryPoint,
-		std::span<const ShaderDefine> defines) const override;
+		std::wstring_view entry_point,
+		std::span<const ShaderDefine> defines,
+		ShaderCompileOptions options = {}) const override;
+
+	static const std::filesystem::path& getShaderDirectory();
 
 	~D3D12ShaderCompiler() override;
 
 private:
 	D3D12ShaderCompiler(IDxcCompiler3* compiler, IDxcUtils* utils, HMODULE lib, bool generate_debug_info);
+	std::unique_ptr<IShader> compileShader(EShaderType type, const std::string& source, std::wstring_view entry_point,
+		std::span<const ShaderDefine> defines, ShaderCompileOptions options, std::string& error) const;
 
 private:
 	HMODULE lib_;
