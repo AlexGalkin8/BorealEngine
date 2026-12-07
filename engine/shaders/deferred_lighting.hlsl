@@ -20,13 +20,14 @@ Texture2D<float> gShadowVisibility : register(t8);
 Texture2D<float2> gGeometricNormal : register(t9);
 Texture2D<float4> gEmissive : register(t10);
 Texture2D<float4> gSpecular : register(t11);
+TextureCube<float> gPointShadowMaps[4] : register(t12);
 
 struct PointLight
 {
     float3 position;
     float radius;
     float3 light_gain;
-    float padding;
+    float shadow_near_plane;
 };
 
 cbuffer Lighting : register(b0)
@@ -52,6 +53,30 @@ static const uint kLightingPBR = 2;
 // Match LightingConstants flags in deferredlightingpass.cpp.
 static const uint kSpecularAntiAliasing = 1u;
 static const uint kIsolateLighting = 2u;
+
+bool isPointLightVisible(uint shadow_index, float3 from_light, float3 face_normal, float n_dot_l, float near_plane, float far_plane)
+{
+    static const float kPointShadowNormalBiasTexels = 1.5;
+    static const float kPointShadowDepthBiasScale = 0.1;
+    uint face_width, face_height;
+    gPointShadowMaps[shadow_index].GetDimensions(face_width, face_height);
+    const float3 original_distance = abs(from_light);
+    const float face_distance = max(original_distance.x, max(original_distance.y, original_distance.z));
+    const float texel_width = 2.0 * face_distance / float(face_width);
+    // Compare at a point offset from the rasterized face, with more offset at grazing angles.
+    from_light += face_normal * (kPointShadowNormalBiasTexels * texel_width * (1.0 - saturate(n_dot_l)));
+    // Each face stores perspective depth along its axis.
+    const float3 axis_distance = abs(from_light);
+    const float depth_bias = near_plane * kPointShadowDepthBiasScale;
+    const float receiver_depth = max(axis_distance.x, max(axis_distance.y, axis_distance.z)) - depth_bias;
+    if (receiver_depth <= near_plane)
+    {
+        return true;
+    }
+    const float projected_depth = far_plane * (receiver_depth - near_plane) / (receiver_depth * (far_plane - near_plane));
+    const float stored_depth = gPointShadowMaps[shadow_index].SampleLevel(gPointClampSampler, from_light, 0.0);
+    return projected_depth <= stored_depth;
+}
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
     float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance)
@@ -173,8 +198,16 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         {
             continue;
         }
-
         const float3 light_dir = to_light * rsqrt(distance_squared);
+        if (light.shadow_near_plane > 0.0)
+        {
+            const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
+            if (!isPointLightVisible(index, -to_light, face_normal, dot(face_normal, light_dir), light.shadow_near_plane, light.radius))
+            {
+                continue;
+            }
+        }
+
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
         lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
             light.light_gain * attenuation);

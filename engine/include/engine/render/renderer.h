@@ -137,6 +137,7 @@ struct RenderPassSettings
 	bool depth_prepass = true;
 	bool gbuffer = true;
 	bool directional_shadows = true;
+	bool point_shadows = true;
 	bool ambient_occlusion = true;
 	bool ambient_occlusion_blur = true;
 	bool deferred_lighting = true;

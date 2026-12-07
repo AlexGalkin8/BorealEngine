@@ -274,12 +274,12 @@ void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_
 }
 
 
-void D3D12CommandList::setDepthStencil(ITexture& depth_stencil)
+void D3D12CommandList::setDepthStencil(ITexture& depth_stencil, uint32_t array_slice)
 {
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(depth_stencil);
-	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(), "Depth texture has no DSV descriptor");
+	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(array_slice), "Depth texture has no DSV for array slice %u", array_slice);
 
-	const D3D12_CPU_DESCRIPTOR_HANDLE dsv_handle = d3d12_texture.getDsvHandle();
+	const D3D12_CPU_DESCRIPTOR_HANDLE dsv_handle = d3d12_texture.getDsvHandle(array_slice);
 	command_list_->OMSetRenderTargets(0, nullptr, FALSE, &dsv_handle);
 }
 
@@ -294,17 +294,17 @@ void D3D12CommandList::clearRenderTarget(ITexture& render_target, float r, float
 }
 
 
-void D3D12CommandList::clearDepthStencil(ITexture& depth_stencil, float depth, uint8_t stencil)
+void D3D12CommandList::clearDepthStencil(ITexture& depth_stencil, float depth, uint8_t stencil, uint32_t array_slice)
 {
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(depth_stencil);
-	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(), "CommandList: depth texture has no DSV descriptor");
+	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(array_slice), "Depth texture has no DSV for array slice %u", array_slice);
 
 	D3D12_CLEAR_FLAGS clear_flags = D3D12_CLEAR_FLAG_DEPTH;
 	if (depth_stencil.getDesc().format == ETextureFormat::D24_Unorm_S8_Uint)
 	{
 		clear_flags |= D3D12_CLEAR_FLAG_STENCIL;
 	}
-	command_list_->ClearDepthStencilView(d3d12_texture.getDsvHandle(), clear_flags, depth, stencil, 0, nullptr);
+	command_list_->ClearDepthStencilView(d3d12_texture.getDsvHandle(array_slice), clear_flags, depth, stencil, 0, nullptr);
 }
 
 

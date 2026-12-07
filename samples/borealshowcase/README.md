@@ -12,6 +12,11 @@ The ceiling panel is emissive, and a point light supplies the direct lighting.
 Both presets use a black HDR environment so the renderer prepares the BRDF
 lookup required by SSR without adding environment light to the room.
 
+In `cornell_box_spheres`, the ceiling point light casts hard shadows using a
+512 × 512 depth cubemap per light. Press F1 and toggle **Render > Passes >
+Point shadows** for an A/B comparison. Use **Render > Lights > Point lights**
+to move the source or toggle **Cast shadows** on that light.
+
 In `cornell_box_spheres`, use **Render > Passes > Screen-space reflections**
 to toggle SSR. With the default camera, compare the colored walls on the metal
 sphere. Move the camera sideways to test reflections as their source leaves the

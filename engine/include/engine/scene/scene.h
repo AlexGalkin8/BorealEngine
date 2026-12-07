@@ -58,6 +58,7 @@ struct PointLight
 	float intensity = 2.0f;
 	float radius = 3.0f;
 	bool enabled = true;
+	bool casts_shadows = false;
 };
 
 

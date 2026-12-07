@@ -1480,6 +1480,7 @@ static constexpr PassControls kPasses[] = {
 	{ "Depth prepass", &RenderPassSettings::depth_prepass PASS_TIMING_PATH("Depth prepass") },
 	{ "G-buffer", &RenderPassSettings::gbuffer PASS_TIMING_PATH("G-buffer") },
 	{ "Directional shadows", &RenderPassSettings::directional_shadows PASS_TIMING_PATH("DirectionalShadow") },
+	{ "Point shadows", &RenderPassSettings::point_shadows PASS_TIMING_PATH("PointShadow") },
 	{ "SSAO", &RenderPassSettings::ambient_occlusion PASS_TIMING_PATH("Raster SSAO") },
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting PASS_TIMING_PATH("DeferredLighting") },
 	{ "Sky", &RenderPassSettings::sky PASS_TIMING_PATH("Sky") },
@@ -1784,6 +1785,7 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned)
 			ImGui::SeparatorText(("Point light " + std::to_string(index + 1)).c_str());
 			scene::PointLight& light = lights[index];
 			ImGui::Checkbox("Enabled", &light.enabled);
+			ImGui::Checkbox("Cast shadows", &light.casts_shadows);
 			float position[] = { light.position.x, light.position.y, light.position.z };
 			if (ImGui::DragFloat3("Position", position, 0.05f))
 			{

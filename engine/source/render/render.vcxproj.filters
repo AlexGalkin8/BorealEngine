@@ -132,6 +132,9 @@
     <ClInclude Include="source\passes\directionalshadowpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\pointshadowpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\ambientocclusionpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -288,6 +291,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\directionalshadowpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\pointshadowpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\ambientocclusionpass.cpp">

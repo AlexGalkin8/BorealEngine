@@ -9,6 +9,7 @@
 #include "passes/deferredlightingpass.hpp"
 #include "passes/ambientocclusionpass.hpp"
 #include "passes/directionalshadowpass.hpp"
+#include "passes/pointshadowpass.hpp"
 #include "passes/skypass.hpp"
 #include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
@@ -81,6 +82,11 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	}
 	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, pipeline_state_manager);
 	if (!deferred_renderer->directional_shadow_pass_)
+	{
+		return nullptr;
+	}
+	deferred_renderer->point_shadow_pass_ = PointShadowPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->point_shadow_pass_)
 	{
 		return nullptr;
 	}
@@ -216,6 +222,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		draws.opaque);
 
 	const EDebugRenderView debug_view = render_settings_.debug_view;
+	const bool use_point_shadows = passes.point_shadows && passes.deferred_lighting && passes.gbuffer &&
+		debug_view != EDebugRenderView::kDiffuseIblOnly;
+	const PointShadowMaps point_shadow_maps =
+		use_point_shadows ? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque) : PointShadowMaps{};
+
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
 		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly;
@@ -240,7 +251,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			*default_black_cube_,
 			environment.diffuse_irradiance,
 			environment.specular_radiance,
-			specular_brdf_lut
+			specular_brdf_lut,
+			point_shadow_maps
 		};
 
 		deferred_lighting_pass_->execute(

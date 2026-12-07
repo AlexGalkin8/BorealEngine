@@ -19,6 +19,7 @@ class ISkyPass;
 class IFogPass;
 class IAmbientOcclusionPass;
 class DirectionalShadowPass;
+class PointShadowPass;
 class PostprocessPass;
 class DeferredLightingPass;
 class ScreenSpaceReflectionsPass;
@@ -70,6 +71,7 @@ private:
 
 private:
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
+	std::unique_ptr<PointShadowPass> point_shadow_pass_;
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<ISkyPass> sky_pass_;

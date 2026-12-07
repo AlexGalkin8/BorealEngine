@@ -420,6 +420,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	{
 		point_lights.push_back({
 			{ "enabled", light.enabled },
+			{ "casts_shadows", light.casts_shadows },
 			{ "position", writeVector(light.position) },
 			{ "color", writeVector(light.color) },
 			{ "intensity", light.intensity },

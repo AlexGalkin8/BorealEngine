@@ -14,6 +14,9 @@ namespace render {
 
 namespace {
 
+constexpr uint16_t kCubeFaceCount = 6;
+
+
 bool createRtvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, D3D12OwnedDescriptor& out_descriptor)
 {
 	ASSERT_MSG_RETURN(resource != nullptr, false, "RTV resource is null");
@@ -33,7 +36,8 @@ bool createRtvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 }
 
 
-bool createDsvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, DXGI_FORMAT format, D3D12OwnedDescriptor& out_descriptor)
+bool createDsvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, DXGI_FORMAT format, bool cube, uint32_t array_slice,
+	D3D12OwnedDescriptor& out_descriptor)
 {
 	ASSERT_MSG_RETURN(resource != nullptr, false, "D3D12Texture: DSV resource is null");
 
@@ -42,9 +46,17 @@ bool createDsvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 
 	D3D12_DEPTH_STENCIL_VIEW_DESC dsv_desc = {};
 	dsv_desc.Format = format;
-	dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 	dsv_desc.Flags = D3D12_DSV_FLAG_NONE;
-	dsv_desc.Texture2D.MipSlice = 0;
+	if (cube)
+	{
+		dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+		dsv_desc.Texture2DArray.FirstArraySlice = array_slice;
+		dsv_desc.Texture2DArray.ArraySize = 1;
+	}
+	else
+	{
+		dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+	}
 	render_device.getD3D12Device()->CreateDepthStencilView(resource, &dsv_desc, dsv_allocation.cpu);
 
 	out_descriptor.reset(render_device.getDsvDescriptorHeap(), dsv_allocation);
@@ -97,8 +109,10 @@ bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& reso
 
 std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_device, const ITexture::Desc& desc)
 {
+	const bool is_depth_texture = isDepthTextureFormat(desc.format);
+	const bool shader_readable_depth = desc.format == ETextureFormat::D32_Float;
 	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
-		!desc.render_target && !isDepthTextureFormat(desc.format)), "Invalid sampled cubemap descriptor");
+		!desc.render_target && (!is_depth_texture || shader_readable_depth)), "Invalid cubemap descriptor");
 
 	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
 
@@ -113,7 +127,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	resource_desc.Alignment = 0;
 	resource_desc.Width = static_cast<UINT64>(desc.width);
 	resource_desc.Height = static_cast<UINT>(desc.height);
-	resource_desc.DepthOrArraySize = static_cast<UINT16>(desc.cube ? 6 : desc.depth);
+	resource_desc.DepthOrArraySize = desc.cube ? kCubeFaceCount : static_cast<UINT16>(desc.depth);
 	resource_desc.MipLevels = static_cast<UINT16>(desc.mipCount);
 	resource_desc.Format = internal::translateTextureFormatToDxgiFormat(desc.format);
 	resource_desc.SampleDesc.Count = 1;
@@ -123,7 +137,6 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	resource_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
 
 	const DXGI_FORMAT view_format = resource_desc.Format;
-	const bool shader_readable_depth = desc.format == ETextureFormat::D32_Float;
 	if (shader_readable_depth)
 	{
 		resource_desc.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -133,7 +146,6 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	D3D12_CLEAR_VALUE* clear_value_ptr = nullptr;
 	D3D12_CLEAR_VALUE clear_value = {};
 
-	const bool is_depth_texture = isDepthTextureFormat(desc.format);
 	if (is_depth_texture)
 	{
 		resource_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
@@ -170,17 +182,22 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	render_device.profileCommittedResource(*resource.Get(), resource_desc, HeapProps);
 
 	D3D12OwnedDescriptor rtv_descriptor = {};
-	D3D12OwnedDescriptor dsv_descriptor = {};
+	std::vector<D3D12OwnedDescriptor> dsv_descriptors;
 	D3D12OwnedDescriptor srv_descriptor = {};
 
 	if (is_depth_texture)
 	{
-		ASSERT_MSG_RETURN_NULL(createDsvDescriptor(render_device, resource.Get(), view_format, dsv_descriptor),
-			"Failed to create DSV descriptor for depth texture");
+		const uint32_t dsv_count = desc.cube ? kCubeFaceCount : 1u;
+		dsv_descriptors.resize(dsv_count);
+		for (uint32_t array_slice = 0; array_slice < dsv_count; ++array_slice)
+		{
+			ASSERT_MSG_RETURN_NULL(createDsvDescriptor(render_device, resource.Get(), view_format, desc.cube, array_slice,
+				dsv_descriptors[array_slice]), "Failed to create DSV descriptor for depth texture");
+		}
 		if (shader_readable_depth)
 		{
-			ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, DXGI_FORMAT_R32_FLOAT, srv_descriptor),
-				"Failed to create depth SRV descriptor");
+			ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, DXGI_FORMAT_R32_FLOAT,
+				srv_descriptor, desc.cube), "Failed to create depth SRV descriptor");
 		}
 	}
 	else
@@ -204,7 +221,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		resource.Detach(),
 		std::move(srv_descriptor),
 		std::move(rtv_descriptor),
-		std::move(dsv_descriptor),
+		std::move(dsv_descriptors),
 		std::move(uav_descriptor)));
 	texture->render_device_ = &render_device;
 	return texture;
@@ -216,7 +233,6 @@ std::unique_ptr<D3D12Texture> D3D12Texture::createBackBuffer(D3D12RenderDevice& 
 	ASSERT_MSG_RETURN_NULL(resource != nullptr, "Back buffer resource is null");
 
 	D3D12OwnedDescriptor rtv_descriptor = {};
-	D3D12OwnedDescriptor dsv_descriptor = {};
 	D3D12OwnedDescriptor srv_descriptor = {};
 
 	ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource, rtv_descriptor), "Failed to create RTV descriptor for texture");
@@ -245,11 +261,10 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getRtvHandle() const
 }
 
 
-D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getDsvHandle() const
+D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getDsvHandle(uint32_t array_slice) const
 {
-	ASSERT_MSG_RETURN(dsv_descriptor_.has_value(), D3D12_CPU_DESCRIPTOR_HANDLE{},
-		"D3D12Texture: attempted to get DSV handle from a texture that doesn't have a DSV descriptor");
-	return dsv_descriptor_->getCpuHandle();
+	ASSERT_MSG_RETURN(hasDsv(array_slice), D3D12_CPU_DESCRIPTOR_HANDLE{}, "Depth texture has no DSV for array slice %u", array_slice);
+	return dsv_descriptors_[array_slice].getCpuHandle();
 }
 
 
@@ -258,13 +273,13 @@ D3D12Texture::D3D12Texture(
 	ID3D12Resource2* resource,
 	D3D12OwnedDescriptor&& srv_descriptor,
 	D3D12OwnedDescriptor&& rtv_descriptor,
-	std::optional<D3D12OwnedDescriptor>&& dsv_descriptor,
+	std::vector<D3D12OwnedDescriptor>&& dsv_descriptors,
 	D3D12OwnedDescriptor&& uav_descriptor)
 	: ITexture(desc)
 	, resource_(resource)
 	, srv_descriptor_(std::move(srv_descriptor))
 	, rtv_descriptor_(std::move(rtv_descriptor))
-	, dsv_descriptor_(std::move(dsv_descriptor))
+	, dsv_descriptors_(std::move(dsv_descriptors))
 	, uav_descriptor_(std::move(uav_descriptor))
 {
 }

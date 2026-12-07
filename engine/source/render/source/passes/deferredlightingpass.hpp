@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pointshadowpass.hpp"
+
 #include <cstdint>
 #include <memory>
 
@@ -37,6 +39,7 @@ struct DeferredLightingInputs
 	const ITexture* diffuse_irradiance;
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
+	const PointShadowMaps& point_shadow_maps;
 };
 
 

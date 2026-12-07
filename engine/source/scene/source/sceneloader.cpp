@@ -945,6 +945,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 
 		PointLight& light = point_lights.emplace_back();
 		extractBoolValue(light_object, "enabled", light.enabled);
+		extractBoolValue(light_object, "casts_shadows", light.casts_shadows);
 		extractVector3Value(light_object, "position", light.position);
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);

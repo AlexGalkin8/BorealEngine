@@ -33,7 +33,7 @@ struct PointLightConstants
 	float position[3];
 	float radius;
 	float light_gain[3];
-	float padding;
+	float shadow_near_plane;
 };
 
 struct LightingConstants
@@ -52,6 +52,7 @@ constexpr uint32_t kSpecularAntiAliasing = 1u;
 constexpr uint32_t kIsolateLighting = 2u;
 
 static_assert(sizeof(LightingConstants) == 63 * sizeof(uint32_t));
+static_assert(scene::kMaxPointLights == 4);
 
 }  // namespace
 
@@ -60,7 +61,8 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 {
 	GraphicsPipelineDesc lighting_desc = {};
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
-	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 12 } });
+	lighting_desc.resource_layout_state[0] =
+		RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 12 + scene::kMaxPointLights } });
 	lighting_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(LightingConstants) / sizeof(uint32_t));
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -131,14 +133,20 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			continue;
 		}
 
-		constants.point_lights[constants.point_light_count++] = {
+		const uint32_t slot = constants.point_light_count++;
+		constants.point_lights[slot] = {
 			{ point.position.x, point.position.y, point.position.z }, point.radius,
 			{ std::max(point.color.x, 0.0f) * point.intensity,
 			  std::max(point.color.y, 0.0f) * point.intensity,
-			  std::max(point.color.z, 0.0f) * point.intensity }, 0.0f,
+			  std::max(point.color.z, 0.0f) * point.intensity }, inputs.point_shadow_maps[slot].near_plane,
 		};
 	}
 
+	const auto shadow_resource = [&inputs](uint32_t slot)
+	{
+		const ITexture* texture = inputs.point_shadow_maps[slot].texture;
+		return DescriptorResource::textureSRV(texture ? texture : &inputs.black_cube_fallback);
+	};
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
 	command_list.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
@@ -163,7 +171,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		DescriptorResource::textureSRV(&inputs.ambient_occlusion),
 		DescriptorResource::textureSRV(&inputs.shadow_visibility),
 		DescriptorResource::textureSRV(&inputs.geometric_normal), DescriptorResource::textureSRV(&inputs.emissive),
-		DescriptorResource::textureSRV(&inputs.specular) });
+		DescriptorResource::textureSRV(&inputs.specular),
+		shadow_resource(0), shadow_resource(1), shadow_resource(2), shadow_resource(3) });
 	command_list.setGraphicsRoot32BitConstants(1, sizeof(LightingConstants) / sizeof(uint32_t), &constants);
 	command_list.draw(3, 0);
 	if (output_specular)

@@ -3978,6 +3978,16 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		ImGui::Text("Point Light %zu", selected_light_index_ + 1);
 		scene::PointLight& light = lights[selected_light_index_];
 		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
+		const bool casts_shadows = light.casts_shadows;
+		if (ImGui::Checkbox("Cast shadows", &light.casts_shadows))
+		{
+			const size_t index = selected_light_index_;
+			const bool enabled = light.casts_shadows;
+			recordEdit("Toggle Point Light Shadows",
+				[index, casts_shadows](scene::Scene& target) { target.getPointLights()[index].casts_shadows = casts_shadows; },
+				[index, enabled](scene::Scene& target) { target.getPointLights()[index].casts_shadows = enabled; });
+			scene_modified_ = true;
+		}
 		scene_modified_ |= drawVectorControl("Position", light.position, 0.05f);
 		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		scene_modified_ |= ImGui::DragFloat("Radius", &light.radius, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
