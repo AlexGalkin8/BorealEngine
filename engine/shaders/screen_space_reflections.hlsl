@@ -1,4 +1,6 @@
 #include "fullscreen_triangle.hlsli"
+#include "screen_space_noise.hlsli"
+#include "screen_space_trace.hlsli"
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
@@ -12,6 +14,8 @@ cbuffer ReflectionConstants : register(b0)
     float gNearPlane;
     float gFarPlane;
     float gMaxTraceDistance;
+    uint gNoisePattern;
+    uint gStepCount;
 }
 
 struct ReflectionHit
@@ -23,101 +27,59 @@ struct ReflectionHit
 };
 
 static const float kOriginBias = 0.01;
-static const float kStepLength = 0.05;
+static const float kAutoStepLength = 0.05;
 static const float kDistanceFadeStartFraction = 0.75;
 
 static const float kHitThickness = 0.03;
 static const float kDepthFadeStart = kHitThickness * 0.5;
 static const uint kRefinementSteps = 5;
 
-struct ReflectionProbe
-{
-    float2 uv;
-    float depth_delta;
-    bool has_surface;
-};
-
-bool sampleReflectionProbe(float3 position, float2 dimensions, out ReflectionProbe probe)
-{
-    probe = (ReflectionProbe)0;
-    const float4 clip = mul(gViewProjection, float4(position, 1.0));
-    if (clip.w <= 0.0)
-        return false;
-
-    const float3 ndc = perspectiveDivide(clip);
-    probe.uv = ndcToUv(ndc.xy);
-    if (any(probe.uv < 0.0) || any(probe.uv >= 1.0) || ndc.z < 0.0 || ndc.z > 1.0)
-        return false;
-
-    const int2 pixel = int2(probe.uv * dimensions);
-    const float surface_depth = gDepth.Load(int3(pixel, 0));
-    probe.has_surface = surface_depth < 1.0;
-    if (probe.has_surface)
-    {
-        // Perspective clip W is the probe's view-space Z in the current projection.
-        probe.depth_delta = clip.w - linearizeDepth(surface_depth, gNearPlane, gFarPlane);
-    }
-    return true;
-}
-
-ReflectionHit refineReflectionHit(float3 ray_origin, float3 ray_direction, float2 dimensions,
-    float front_distance, float back_distance, ReflectionProbe back_probe)
-{
-    for (uint step = 0; step < kRefinementSteps; ++step)
-    {
-        const float distance = (front_distance + back_distance) * 0.5;
-        ReflectionProbe probe;
-        if (!sampleReflectionProbe(ray_origin + ray_direction * distance, dimensions, probe) || !probe.has_surface)
-            return (ReflectionHit)0;
-
-        if (probe.depth_delta < 0.0)
-        {
-            front_distance = distance;
-        }
-        else
-        {
-            back_distance = distance;
-            back_probe = probe;
-        }
-    }
-
-    if (back_probe.depth_delta > kHitThickness)
-        return (ReflectionHit)0;
-
-    const ReflectionHit hit = { back_probe.uv, back_distance, 1.0, back_probe.depth_delta };
-    return hit;
-}
-
-ReflectionHit traceReflection(float3 world_position, float3 world_normal, float roughness_weight, float2 dimensions)
+ReflectionHit traceReflection(float3 world_position, float3 world_normal, float roughness_weight, float2 dimensions, int2 receiver_pixel)
 {
     const float3 to_camera = normalize(gCameraPosition - world_position);
     const float3 normal = normalize(world_normal);
     const float3 ray_direction = reflect(-to_camera, normal);
     const float3 ray_origin = world_position + normal * kOriginBias;
-    const uint max_steps = uint(ceil(gMaxTraceDistance / kStepLength));
+    const ScreenSpaceTraceView trace_view = { gViewProjection, dimensions, gNearPlane, gFarPlane };
+    const bool automatic_steps = gStepCount == 0;
+    const uint max_steps = automatic_steps ? uint(ceil(gMaxTraceDistance / kAutoStepLength)) : gStepCount;
+    // Keep a nearby probe to bracket hits when the manual spacing is coarse.
+    const float first_probe_distance = min(gMaxTraceDistance / float(max_steps), kAutoStepLength);
+    const float step_length = automatic_steps ? kAutoStepLength : (gMaxTraceDistance - first_probe_distance) / float(max(1u, max_steps - 1u));
     const float distance_fade_start = gMaxTraceDistance * kDistanceFadeStartFraction;
+    const float probe_phase = sampleScreenSpaceNoise(receiver_pixel, gNoisePattern) - 0.5;
     float previous_distance = 0.0;
     bool previous_sample_in_front = false;
 
     for (uint step = 1; step <= max_steps; ++step)
     {
-        const float distance = min(float(step) * kStepLength, gMaxTraceDistance);
-        ReflectionProbe probe;
-        if (!sampleReflectionProbe(ray_origin + ray_direction * distance, dimensions, probe))
+        const bool end_of_trace = step == max_steps;
+        const float nominal_distance = automatic_steps ? float(step) * kAutoStepLength :
+            first_probe_distance + float(step - 1) * step_length;
+        float distance = end_of_trace ? gMaxTraceDistance : min(nominal_distance, gMaxTraceDistance);
+        if (step > 1 && !end_of_trace)
+        {
+            // Keep the near-origin guard and trace endpoint fixed when shifting the interior probes.
+            distance += probe_phase * min(step_length, gMaxTraceDistance - distance);
+        }
+        ScreenSpaceProbe probe;
+        if (!sampleScreenSpaceDepth(gDepth, trace_view, ray_origin + ray_direction * distance, probe))
             break;
 
         if (previous_sample_in_front && probe.has_surface && probe.depth_delta >= 0.0)
         {
-            ReflectionHit hit = refineReflectionHit(ray_origin, ray_direction, dimensions, previous_distance, distance, probe);
-            if (hit.confidence > 0.0)
+            ScreenSpaceHit hit;
+            if (refineScreenSpaceHit(gDepth, trace_view, ray_origin, ray_direction,
+                previous_distance, distance, probe, kRefinementSteps, kHitThickness, hit))
             {
                 const float2 edge = min(hit.uv, 1.0 - hit.uv);
                 const float edge_weight = smoothstep(0.0, 0.05, min(edge.x, edge.y));
                 // Fade marginal hits toward the environment before reaching either trace limit.
-                const float depth_weight = 1.0 - smoothstep(kDepthFadeStart, kHitThickness, hit.depth_error);
+                const float depth_weight = 1.0 - smoothstep(kDepthFadeStart, kHitThickness, hit.depth_delta);
                 const float distance_weight = 1.0 - smoothstep(distance_fade_start, gMaxTraceDistance, hit.distance);
-                hit.confidence = roughness_weight * edge_weight * depth_weight * distance_weight;
-                return hit;
+                const float confidence = roughness_weight * edge_weight * depth_weight * distance_weight;
+                const ReflectionHit reflection = { hit.uv, hit.distance, confidence, hit.depth_delta };
+                return reflection;
             }
         }
 
@@ -145,6 +107,6 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     const float2 dimensions = float2(width, height);
     const float3 world_position = reconstructWorldPosition(position.xy, depth, dimensions, gInverseViewProjection);
     const float3 world_normal = gWorldNormal.Load(pixel).xyz;
-    const ReflectionHit hit = traceReflection(world_position, world_normal, roughness_weight, dimensions);
+    const ReflectionHit hit = traceReflection(world_position, world_normal, roughness_weight, dimensions, pixel.xy);
     return float4(hit.uv, hit.distance, hit.confidence);
 }

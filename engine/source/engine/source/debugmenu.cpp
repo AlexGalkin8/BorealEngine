@@ -1581,6 +1581,9 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		{
 			renderer.setAmbientOcclusion(implementation == 1 ? EAmbientOcclusion::kCompute : EAmbientOcclusion::kRaster);
 		}
+		changed |= drawScreenSpaceNoisePattern(settings.ssao_noise_pattern);
+		constexpr uint32_t kSampleCounts[] = { render::kMinSsaoSampleCount, 16, 24, render::kMaxSsaoSampleCount };
+		changed |= drawSampleCount("Sample count", settings.ssao_sample_count, kSampleCounts);
 		changed |= ImGui::Checkbox("Blur", &settings.ambient_occlusion_blur);
 		changed |= ImGui::SliderFloat("Radius", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -1597,6 +1600,10 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{
+		changed |= drawScreenSpaceNoisePattern(settings.ssr_noise_pattern);
+		constexpr uint32_t kStepCounts[] = { render::kAutoSsrStepCount, render::kMinSsrStepCount, 32, 64, 128, render::kMaxSsrStepCount };
+		changed |= drawSampleCount("Trace steps", settings.ssr_step_count, kStepCounts);
+		ImGui::SetItemTooltip("Auto uses a 5 cm step. Fixed counts distribute probes over the trace distance.");
 		changed |= ImGui::DragFloat("Max Trace Distance", &settings.ssr_max_trace_distance, 0.05f,
 			render::kMinSsrTraceDistance, render::kMaxSsrTraceDistance, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 	}

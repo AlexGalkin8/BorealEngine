@@ -304,7 +304,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool trace_reflections = show_reflections || composite_reflections;
 	if (trace_reflections)
 	{
-		screen_space_reflections_pass_->execute(camera, { depth_texture, *gbuffer_normal_, *gbuffer_material_ }, passes.ssr_max_trace_distance);
+		screen_space_reflections_pass_->execute(camera, { depth_texture, *gbuffer_normal_, *gbuffer_material_ },
+			passes.ssr_max_trace_distance, passes.ssr_noise_pattern, passes.ssr_step_count);
 	}
 	ITexture& opaque_color_hdr = composite_reflections
 		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, deferred_lighting_pass_->getSpecularIbl(),

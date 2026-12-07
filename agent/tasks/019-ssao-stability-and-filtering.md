@@ -19,9 +19,12 @@ mask also shows edges from individual depth samples.
 
 ## Compute implementation
 
-- Select Raster or Compute in Render → Passes → SSAO. The sample settings
-  can also select compute with `{ "ambient_occlusion": "compute" }` in the
-  renderer section.
+- Select Raster or Compute in Render → Passes → SSAO. Compute is the default.
+  The sample settings can select either backend with `"ambient_occlusion": "compute"`
+  or `"ambient_occlusion": "raster"` in the renderer section.
+- **Noise pattern** selects **IGN** or **2D Blue Noise** for either backend.
+  Both options rotate the same kernel using a screen-space sample per pixel.
+- **Sample count** selects 8, 16, 24, or 32 probes for either backend. The default is 32.
 - Both modes share the 32-probe kernel in
   [ssao_sampling.hlsli](../../engine/shaders/ssao_sampling.hlsli) and the
   depth- and normal-aware filter in
@@ -45,3 +48,18 @@ An isolated 1920 × 1080 compute blur benchmark on the RTX 3070 Ti Laptop GPU
 measured median GPU times of 0.357 ms with direct texture reads and 0.336 ms
 with the shared tile. Each of three Debug x64 runs used 32 samples per variant
 with GPU-based validation disabled. Broader camera-motion testing is pending.
+
+The 1920 × 1080 fixed-camera check in `cornell_box_spheres` switched IGN → 2D Blue Noise → IGN
+in one renderer. The raw and filtered SSAO views changed with the pattern and reproduced their
+original output byte-for-byte after switching back, in both Raster and Compute.
+
+The 1920 × 1080 probe-count check in the same scene exercised all four counts in Raster and
+Compute, with and without the blur. Each lower count changed the output. Returning to 32
+restored the starting capture byte-for-byte. Logs are under `engine/build/checks/sample-counts-runtime/`.
+
+The 1920 × 1080 preset comparison used both backends, both noise patterns, all four sample counts,
+and the spatial filter in Cornell Box Spheres and `test_pbr_material`. Compute with 32 samples and IGN
+was selected. The filtered masks for both backends differed by at most five 8-bit pixels across a five-pose sequence.
+In Cornell Box Spheres, the median GPU time of the 32-sample IGN pass including blur was 1.35 ms in Compute
+and 1.56 ms in Raster. The 24-sample Compute pass took 1.30 ms, and its contact-mask error relative to the mean
+of both 32-sample variants was higher in both scenes. The full matrix is under `engine/build/checks/screen-space-defaults/results/`.

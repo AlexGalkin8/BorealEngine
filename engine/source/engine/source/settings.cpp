@@ -147,7 +147,12 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 		settings->engine_settings.window_height = height;
 	}
 
-	if (extractStringValue(text, "ambient_occlusion") == "compute")
+	const std::string ambient_occlusion = extractStringValue(text, "ambient_occlusion");
+	if (ambient_occlusion == "raster")
+	{
+		settings->render_settings.ambient_occlusion = render::EAmbientOcclusion::kRaster;
+	}
+	else if (ambient_occlusion == "compute")
 	{
 		settings->render_settings.ambient_occlusion = render::EAmbientOcclusion::kCompute;
 	}

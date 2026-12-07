@@ -131,10 +131,17 @@ enum class ETaaDebugView : uint32_t
 	kHistoryDecision,
 };
 
+inline constexpr uint32_t kMinSsaoSampleCount = 8;
+inline constexpr uint32_t kMaxSsaoSampleCount = 32;
+
 inline constexpr uint32_t kMinSsgiRayCount = 4;
 inline constexpr uint32_t kDefaultSsgiRayCount = 8;
 inline constexpr uint32_t kMaxSsgiRayCount = 32;
 
+inline constexpr uint32_t kAutoSsrStepCount = 0;
+inline constexpr uint32_t kMinSsrStepCount = 16;
+inline constexpr uint32_t kDefaultSsrStepCount = 128;
+inline constexpr uint32_t kMaxSsrStepCount = 256;
 inline constexpr float kMinSsrTraceDistance = 0.05f;
 inline constexpr float kDefaultSsrTraceDistance = 3.2f;
 inline constexpr float kMaxSsrTraceDistance = 20.0f;
@@ -176,8 +183,12 @@ struct RenderPassSettings
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
+	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
+	EScreenSpaceNoisePattern ssao_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
+	EScreenSpaceNoisePattern ssr_noise_pattern = EScreenSpaceNoisePattern::kIgn;
+	uint32_t ssr_step_count = kDefaultSsrStepCount;
 	float ssr_max_trace_distance = kDefaultSsrTraceDistance;
 };
 
@@ -187,7 +198,7 @@ struct RenderSettings
 	uint32_t render_height = 0;
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	ELightingModel lighting_model = ELightingModel::kPBR;
-	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kRaster;
+	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kCompute;
 	ETaaImplementation taa_implementation = ETaaImplementation::kRaster;
 	RenderPassSettings passes;
 };

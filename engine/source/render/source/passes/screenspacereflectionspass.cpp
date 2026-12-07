@@ -27,9 +27,11 @@ struct ReflectionConstants
 	float near_plane;
 	float far_plane;
 	float max_trace_distance;
+	EScreenSpaceNoisePattern noise_pattern;
+	uint32_t step_count;
 };
 
-static_assert(sizeof(ReflectionConstants) == 38 * sizeof(uint32_t));
+static_assert(sizeof(ReflectionConstants) == 40 * sizeof(uint32_t));
 
 }  // namespace
 
@@ -73,14 +75,16 @@ void ScreenSpaceReflectionsPass::resize(uint32_t width, uint32_t height, FrameTa
 }
 
 
-void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs, float max_trace_distance) const
+void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs,
+	float max_trace_distance, EScreenSpaceNoisePattern noise_pattern, uint32_t step_count) const
 {
 	PROFILE_CPU("Screen-space reflections");
 	const float trace_distance = std::isfinite(max_trace_distance)
 		? std::clamp(max_trace_distance, kMinSsrTraceDistance, kMaxSsrTraceDistance) : kDefaultSsrTraceDistance;
+	const uint32_t trace_step_count = step_count == kAutoSsrStepCount ? kAutoSsrStepCount : std::clamp(step_count, kMinSsrStepCount, kMaxSsrStepCount);
 	const ReflectionConstants constants = {
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getPosition(),
-		camera.getNearPlane(), camera.getFarPlane(), trace_distance
+		camera.getNearPlane(), camera.getFarPlane(), trace_distance, noise_pattern, trace_step_count
 	};
 
 	ITexture& hits = *hit_texture_;

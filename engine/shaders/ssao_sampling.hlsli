@@ -1,6 +1,8 @@
 #include "shader_constants.hlsli"
 #include "space_transform.hlsli"
 #include "ssao_constants.hlsli"
+#include "hemisphere_sampling.hlsli"
+#include "screen_space_noise.hlsli"
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
@@ -8,9 +10,9 @@ Texture2D<float4> gWorldNormal : register(t1);
 static const float kNormalBias = 0.12;
 static const float kStrength = 2.0;
 static const float kViewportFadePixels = 16.0;
-static const uint kSampleCount = 32;
+static const uint kKernelSampleCount = 32;
 // Stagger azimuth, elevation and radius to avoid repeated projected silhouettes.
-static const float3 kHemisphereSamples[kSampleCount] =
+static const float3 kHemisphereSamples[kKernelSampleCount] =
 {
     float3( 0.1519,  0.0000,  0.0191), float3(-0.0918,  0.0841,  0.1063),
     float3( 0.0064, -0.0732,  0.1613), float3( 0.1027,  0.1339,  0.0934),
@@ -30,19 +32,22 @@ static const float3 kHemisphereSamples[kSampleCount] =
     float3(-0.8171,  0.2154,  0.4267), float3( 0.3320, -0.5163,  0.7667)
 };
 
-float interleavedGradientNoise(int2 pixel)
+// Each row takes one probe from each successive group of four, with azimuths spread around the hemisphere.
+static const uint kStratifiedSampleOrder[kKernelSampleCount] =
 {
-    return frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
-}
+    2, 5, 11, 14, 17, 20, 26, 29,
+    1, 6,  9, 15, 16, 21, 25, 31,
+    0, 7,  8, 12, 19, 23, 24, 30,
+    3, 4, 10, 13, 18, 22, 27, 28
+};
 
 float calculateAmbientVisibility(int2 pixel, uint2 dimensions, float3 world_position, float3 world_normal)
 {
     // Build the hemisphere from world axes so camera movement does not rotate the sample pattern.
-    const float3 axis = abs(world_normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    const float3 tangent = normalize(cross(axis, world_normal));
-    const float3 bitangent = cross(world_normal, tangent);
+    float3 tangent, bitangent;
+    buildOrthonormalBasis(world_normal, tangent, bitangent);
     // Rotate the kernel per pixel so the blur receives fine noise instead of repeated contours.
-    const float noise = interleavedGradientNoise(pixel);
+    const float noise = sampleScreenSpaceNoise(pixel, gNoisePattern);
     float rotation_sine, rotation_cosine;
     sincos(noise * (2.0 * kPi), rotation_sine, rotation_cosine);
     const float3 rotated_tangent = tangent * rotation_cosine + bitangent * rotation_sine;
@@ -53,9 +58,10 @@ float calculateAmbientVisibility(int2 pixel, uint2 dimensions, float3 world_posi
     float occlusion = 0.0;
 
     [loop]
-    for (uint index = 0; index < kSampleCount; ++index)
+    for (uint index = 0; index < gSampleCount; ++index)
     {
-        const float3 offset = kHemisphereSamples[index];
+        const uint sample_index = gSampleCount == kKernelSampleCount ? index : kStratifiedSampleOrder[index];
+        const float3 offset = kHemisphereSamples[sample_index];
         const float3 direction = rotated_tangent * offset.x + rotated_bitangent * offset.y + world_normal * offset.z;
         const float4 clip = mul(gViewProjection, float4(world_position + gRadius * direction, 1.0));
         if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w)
@@ -92,7 +98,7 @@ float calculateAmbientVisibility(int2 pixel, uint2 dimensions, float3 world_posi
         occlusion += normal_weight * range_weight * edge_weight;
     }
 
-    return saturate(1.0 - occlusion * (kStrength / kSampleCount));
+    return saturate(1.0 - occlusion * (kStrength / gSampleCount));
 }
 
 float evaluateAmbientVisibility(int2 pixel, uint2 dimensions)

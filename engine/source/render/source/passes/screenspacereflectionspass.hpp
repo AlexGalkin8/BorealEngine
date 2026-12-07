@@ -11,6 +11,7 @@ class Camera;
 
 namespace render {
 
+enum class EScreenSpaceNoisePattern : uint32_t;
 class FrameTargetResize;
 class IPipelineState;
 class IPipelineStateManager;
@@ -34,7 +35,8 @@ public:
 	const ITexture& getHitTexture() const { return *hit_texture_; }
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	void execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs, float max_trace_distance) const;
+	void execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs,
+		float max_trace_distance, EScreenSpaceNoisePattern noise_pattern, uint32_t step_count) const;
 	ITexture& composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response) const;
 
 private:

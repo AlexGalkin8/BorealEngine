@@ -12,6 +12,8 @@
 #include <engine/core/utility/profiler.h>
 #include <engine/scene/camera.h>
 
+#include <algorithm>
+
 
 namespace render {
 
@@ -50,7 +52,9 @@ public:
 	{
 		PROFILE_CPU("Raster SSAO");
 		const AmbientOcclusionConstants constants = {
-			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), passes.ssao_radius, passes.ssao_power
+			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),
+			passes.ssao_radius, passes.ssao_power, passes.ssao_noise_pattern,
+			std::clamp(passes.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
 		};
 		ITexture& target = *raw_output_;
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Raster SSAO");

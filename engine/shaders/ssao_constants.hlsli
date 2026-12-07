@@ -7,6 +7,8 @@ cbuffer AmbientOcclusion : register(b0)
     float4x4 gViewProjection;
     float gRadius;
     float gVisibilityPower;
+    uint gNoisePattern;
+    uint gSampleCount;
 }
 
 #endif
