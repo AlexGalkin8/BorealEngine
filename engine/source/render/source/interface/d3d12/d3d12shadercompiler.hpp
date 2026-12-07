@@ -8,9 +8,7 @@
 #include <vector>
 
 
-struct IDxcCompiler3;
 struct IDxcUtils;
-struct IDxcValidator;
 struct IDxcResult;
 
 
@@ -44,14 +42,14 @@ public:
 	~D3D12ShaderCompiler() override;
 
 private:
-	D3D12ShaderCompiler(IDxcCompiler3* compiler, IDxcUtils* utils, HMODULE lib, bool generate_debug_info);
+	struct DxcState;
+
+	D3D12ShaderCompiler(std::unique_ptr<DxcState> state, bool generate_debug_info);
 	std::unique_ptr<IShader> compileShader(EShaderType type, const std::string& source, std::wstring_view entry_point,
 		std::span<const ShaderDefine> defines, ShaderCompileOptions options, std::string& error) const;
 
 private:
-	HMODULE lib_;
-	IDxcCompiler3* compiler_;
-	IDxcUtils* utils_;
+	std::unique_ptr<DxcState> state_;
 };
 
 }  // namespace render

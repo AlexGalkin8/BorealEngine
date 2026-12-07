@@ -21,6 +21,37 @@ struct ModelUploadTimings
 };
 
 
+#ifndef BOREAL_DEPLOY
+class ModelUploadTimingScope
+{
+public:
+	explicit ModelUploadTimingScope(ModelUploadTimings& timings)
+		: previous_(ModelUploadTimings::current)
+	{
+		ModelUploadTimings::current = &timings;
+	}
+
+	~ModelUploadTimingScope() { finish(); }
+
+	ModelUploadTimingScope(const ModelUploadTimingScope&) = delete;
+	ModelUploadTimingScope& operator=(const ModelUploadTimingScope&) = delete;
+
+	void finish()
+	{
+		if (active_)
+		{
+			ModelUploadTimings::current = previous_;
+			active_ = false;
+		}
+	}
+
+private:
+	ModelUploadTimings* previous_;
+	bool active_ = true;
+};
+#endif
+
+
 class ModelUploadTimer
 {
 public:

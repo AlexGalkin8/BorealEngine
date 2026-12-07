@@ -21,6 +21,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 
 namespace render {
@@ -258,7 +259,41 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 		terrain_chunk_revisions_.reserve(chunk_count);
 	}
 	retired_buffers_.reserve(retired_buffers_.size() + (initialize ? terrain_meshes_.size() : dirty_count));
-	std::array<IBuffer*, kMaxChunkCount> replacements{};
+	class TerrainBufferReplacements
+	{
+	public:
+		explicit TerrainBufferReplacements(GpuResourceManager& resources)
+			: resources_(resources)
+		{}
+
+		~TerrainBufferReplacements()
+		{
+			for (IBuffer* buffer : buffers_)
+			{
+				if (buffer)
+				{
+					resources_.releaseBuffer(*buffer);
+				}
+			}
+		}
+
+		TerrainBufferReplacements(const TerrainBufferReplacements&) = delete;
+		TerrainBufferReplacements& operator=(const TerrainBufferReplacements&) = delete;
+
+		IBuffer* allocate(uint32_t chunk, const IBuffer::Desc& desc)
+		{
+			IBuffer* buffer = resources_.createBuffer(desc);
+			buffers_[chunk] = buffer;
+			return buffer;
+		}
+
+		IBuffer* take(uint32_t chunk) { return std::exchange(buffers_[chunk], nullptr); }
+
+	private:
+		GpuResourceManager& resources_;
+		std::array<IBuffer*, kMaxChunkCount> buffers_{};
+	};
+	TerrainBufferReplacements replacements(resources_);
 	IBuffer::Desc vertex_desc{};
 	vertex_desc.size = vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
 	for (const uint32_t chunk : dirty)
@@ -291,22 +326,14 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 				vertex.color[3] = static_cast<float>(terrain->getExposure()[sample_z * stride + sample_x]) / 255.0f;
 			}
 		}
-		IBuffer* vertex_buffer = resources_.createBuffer(vertex_desc);
+		IBuffer* vertex_buffer = replacements.allocate(chunk, vertex_desc);
 		if (!vertex_buffer)
 		{
-			for (IBuffer* replacement : replacements)
-			{
-				if (replacement)
-				{
-					resources_.releaseBuffer(*replacement);
-				}
-			}
 			LOG_ERROR("Render", "Could not allocate terrain chunk ({}, {}) vertices.", chunk_x, chunk_z);
 			return result(cover_changed);
 		}
 		SET_RENDER_OBJECT_DEBUG_NAME(*vertex_buffer, "Terrain chunk ({}, {}) vertices", chunk_x, chunk_z);
 		vertex_buffer->upload(vertices.data(), vertex_desc.size);
-		replacements[chunk] = vertex_buffer;
 	}
 
 	// Publish all changed chunks together so shared edges use the same snapshot.
@@ -330,7 +357,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 		{
 			retired_buffers_.push_back({ mesh.vertex_buffer, last_use });
 		}
-		mesh.vertex_buffer = replacements[chunk];
+		mesh.vertex_buffer = replacements.take(chunk);
 		terrain_chunk_revisions_[chunk] = revisions[chunk];
 	}
 	if (initialize || material_changed)

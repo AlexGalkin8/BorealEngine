@@ -9,6 +9,8 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <type_traits>
+#include <utility>
 
 
 namespace render {
@@ -118,36 +120,39 @@ private:
 	ULONG counter = 0;
 };
 
+struct D3D12ShaderCompiler::DxcState
+{
+	struct ModuleDeleter
+	{
+		void operator()(HMODULE module) const { FreeLibrary(module); }
+	};
+
+	// Keep the DLL loaded until the DXC interfaces have been released.
+	std::unique_ptr<std::remove_pointer_t<HMODULE>, ModuleDeleter> module;
+	Microsoft::WRL::ComPtr<IDxcCompiler3> compiler;
+	Microsoft::WRL::ComPtr<IDxcUtils> utils;
+};
+
+
 std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_debug_info)
 {
+	std::unique_ptr<DxcState> state = std::make_unique<DxcState>();
 #ifdef BOREAL_DEPLOY
 	const std::filesystem::path library = std::filesystem::path(utility::getExecutableDirectory()) / L"dxcompiler.dll";
-	HMODULE lib = LoadLibraryExW(library.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+	state->module.reset(LoadLibraryExW(library.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
 #else
-	HMODULE lib = LoadLibraryW(L"dxcompiler.dll");
+	state->module.reset(LoadLibraryW(L"dxcompiler.dll"));
 #endif
-	ASSERT_MSG_RETURN_NULL(lib, L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
+	ASSERT_MSG_RETURN_NULL(state->module, L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
 
-	struct LibGuard
-	{
-		HMODULE lib_ = nullptr;
-		LibGuard(HMODULE& lib) : lib_(lib) {}
-		~LibGuard() { if (lib_) FreeLibrary(lib_); }
-	} guard(lib);
-
-	DxcCreateInstanceProc dxc_create_instance_func = (DxcCreateInstanceProc)GetProcAddress(lib, "DxcCreateInstance");
+	const DxcCreateInstanceProc dxc_create_instance_func =
+		reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(state->module.get(), "DxcCreateInstance"));
 	ASSERT_MSG_RETURN_NULL(dxc_create_instance_func, "Failed to get DxcCreateInstance function address");
 
-	Microsoft::WRL::ComPtr<IDxcCompiler3> compiler;
-	D3D12_ASSERT_RETURN_NULL(dxc_create_instance_func(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)));
+	D3D12_ASSERT_RETURN_NULL(dxc_create_instance_func(CLSID_DxcCompiler, IID_PPV_ARGS(&state->compiler)));
+	D3D12_ASSERT_RETURN_NULL(dxc_create_instance_func(CLSID_DxcUtils, IID_PPV_ARGS(&state->utils)));
 
-	Microsoft::WRL::ComPtr<IDxcUtils> utils;
-	D3D12_ASSERT_RETURN_NULL(dxc_create_instance_func(CLSID_DxcUtils, IID_PPV_ARGS(&utils)));
-
-	guard.lib_ = nullptr;  // Release guard ownership since we have successfully created the compiler and utils
-
-	return std::unique_ptr<D3D12ShaderCompiler>(
-		new D3D12ShaderCompiler(compiler.Detach(), utils.Detach(), lib, generate_debug_info));
+	return std::unique_ptr<D3D12ShaderCompiler>(new D3D12ShaderCompiler(std::move(state), generate_debug_info));
 }
 
 
@@ -202,18 +207,12 @@ const std::filesystem::path& D3D12ShaderCompiler::getShaderDirectory()
 }
 
 
-D3D12ShaderCompiler::~D3D12ShaderCompiler()
-{
-	D3D12_SAFE_RELEASE(compiler_);
-	D3D12_SAFE_RELEASE(utils_);
-}
+D3D12ShaderCompiler::~D3D12ShaderCompiler() = default;
 
 
-D3D12ShaderCompiler::D3D12ShaderCompiler(IDxcCompiler3* compiler, IDxcUtils* utils, HMODULE lib, bool generate_debug_info)
+D3D12ShaderCompiler::D3D12ShaderCompiler(std::unique_ptr<DxcState> state, bool generate_debug_info)
 	: IShaderCompiler(generate_debug_info)
-	, lib_(lib)
-	, compiler_(compiler)
-	, utils_(utils)
+	, state_(std::move(state))
 {
 }
 
@@ -270,10 +269,10 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 	dxc_shader_source.Ptr = shader_source.data();
 	dxc_shader_source.Encoding = DXC_CP_UTF8;
 
-	IncludeHandler include_handler(*utils_, options.dependencies);
+	IncludeHandler include_handler(*state_->utils.Get(), options.dependencies);
 
 	Microsoft::WRL::ComPtr<IDxcResult> compile_result;
-	const HRESULT compile_call = compiler_->Compile(
+	const HRESULT compile_call = state_->compiler->Compile(
 		&dxc_shader_source,
 		arguments.data(),
 		static_cast<UINT32>(arguments.size()),
@@ -307,7 +306,7 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 
 	const uint8_t* data = static_cast<const uint8_t*>(bytecode->GetBufferPointer());
 	const size_t size = bytecode->GetBufferSize();
-	std::unique_ptr<D3D12ShaderReflection> reflection = D3D12ShaderReflection::create(utils_, compile_result.Get());
+	std::unique_ptr<D3D12ShaderReflection> reflection = D3D12ShaderReflection::create(state_->utils.Get(), compile_result.Get());
 
 	return std::unique_ptr<IShader>(new IShader(std::vector<uint8_t>(data, data + size), std::move(reflection)));
 }

@@ -106,14 +106,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const RenderPassSettings& passes = render_settings_.passes;
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings upload_timings;
-	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
-	ModelUploadTimings::current = &upload_timings;
+	ModelUploadTimingScope prepare_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
 #endif
 	[[maybe_unused]] const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
-	ModelUploadTimings::current = previous_timings;
+	prepare_timing_scope.finish();
 #endif
 
 	const scene::Terrain* terrain = scene.getTerrain();
@@ -156,7 +155,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 #ifndef BOREAL_DEPLOY
-	ModelUploadTimings::current = &upload_timings;
+	ModelUploadTimingScope draw_list_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
 #endif
 	ActorWorldTransforms current_actor_transforms;
@@ -178,7 +177,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		draws.opaque.emplace_back(mesh, math::Matrix4x4::identity(), terrain_motion);
 	}
 #ifndef BOREAL_DEPLOY
-	ModelUploadTimings::current = previous_timings;
+	draw_list_timing_scope.finish();
 	if (upload_fence != 0)
 	{
 		const std::chrono::steady_clock::duration draw_list_time = std::chrono::steady_clock::now() - draw_list_start;
@@ -349,13 +348,12 @@ FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 {
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings upload_timings;
-	ModelUploadTimings* previous_timings = ModelUploadTimings::current;
-	ModelUploadTimings::current = &upload_timings;
+	ModelUploadTimingScope upload_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
 	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 #ifndef BOREAL_DEPLOY
-	ModelUploadTimings::current = previous_timings;
+	upload_timing_scope.finish();
 	if (fence != 0)
 	{
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
