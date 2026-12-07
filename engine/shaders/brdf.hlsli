@@ -5,6 +5,7 @@
 
 static const float kDielectricF0 = 0.04;
 static const float kMinPbrRoughness = 0.05; // A finite roughness keeps GGX evaluable for mirror-like materials.
+static const float kMinSpecularNdotV = 1e-4;
 static const float kMinSpecularDenominator = 1e-6;
 
 float3 fresnelSchlick(float3 f0, float v_dot_h)
@@ -53,11 +54,12 @@ float geometrySmithGGX(float n_dot_v, float n_dot_l, float alpha)
 // The caller applies incident radiance, attenuation, and N dot L.
 float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0)
 {
-    const float n_dot_v = saturate(dot(normal, view_dir));
+    // The shading normal can face away at a visible silhouette. Evaluate GGX at a grazing angle there.
+    const float n_dot_v = clamp(dot(normal, view_dir), kMinSpecularNdotV, 1.0);
     const float n_dot_l = saturate(dot(normal, light_dir));
     const float3 half_sum = view_dir + light_dir;
     const float half_length_squared = dot(half_sum, half_sum);
-    if (n_dot_v == 0.0 || n_dot_l == 0.0 || half_length_squared <= kMinHalfVectorLengthSquared)
+    if (n_dot_l == 0.0 || half_length_squared <= kMinHalfVectorLengthSquared)
     {
         return 0.0;
     }
