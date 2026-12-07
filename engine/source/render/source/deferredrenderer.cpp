@@ -216,8 +216,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		render_settings_.debug_view == EDebugRenderView::kShadowMap,
 		draws.opaque);
 
+	const EDebugRenderView debug_view = render_settings_.debug_view;
+	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
+	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
+		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly;
+	const bool use_diffuse_ibl = show_diffuse_ibl && passes.deferred_lighting && passes.gbuffer &&
+		render_settings_.lighting_model == ELightingModel::kPBR && environment.diffuse_irradiance && scene.getDiffuseIblIntensity() > 0.0f;
 	const ITexture* ambient_visibility = default_white_texture_;
-	if (passes.ambient_occlusion)
+	if (passes.ambient_occlusion && (show_ambient_occlusion || use_diffuse_ibl))
 	{
 		ambient_occlusion_pass_->execute(camera, depth_texture, *gbuffer_normal_, passes);
 		ambient_visibility = &ambient_occlusion_pass_->getOutput(passes.ambient_occlusion_blur);
