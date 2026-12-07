@@ -35,6 +35,7 @@ public:
 	static std::unique_ptr<IWindow> create(const Desc& desc);
 
 	IWindow(const Desc& desc, WindowHandle handle);
+	// Destroy the window on the thread that created its native handle.
 	~IWindow();
 
 	// Returns false when quit message was received.
@@ -58,11 +59,13 @@ public:
 	bool canClose() const;
 
 private:
+	struct WindowClass;
 	struct WindowPlacement;
 
 	std::function<bool()> close_callback_;
 	Desc desc_;
 	WindowHandle handle_;
+	std::unique_ptr<WindowClass> window_class_;
 	std::unique_ptr<WindowPlacement> windowed_placement_;
 	bool has_pending_resize_ = false;
 };

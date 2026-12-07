@@ -6,10 +6,27 @@
 
 #include <windows.h>
 #include <windowsx.h>
+
+#include <atomic>
 #include <string>
 #include <vector>
 
+
 namespace platform {
+
+struct IWindow::WindowClass final : utility::NonCopyable
+{
+	~WindowClass()
+	{
+		if (atom != 0 && !UnregisterClassW(MAKEINTATOM(atom), instance))
+		{
+			ASSERT_FAIL(L"Failed to unregister window class. Message: %s", utility::getWinApiLastErrorString().c_str());
+		}
+	}
+
+	HINSTANCE instance = nullptr;
+	ATOM atom = 0;
+};
 
 struct IWindow::WindowPlacement
 {
@@ -21,52 +38,37 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 std::unique_ptr<IWindow> IWindow::create(const Desc& desc)
 {
-	std::wstring class_name = desc.name + L" window class";
+	std::unique_ptr<IWindow> window = std::make_unique<IWindow>(desc, nullptr);
+	window->window_class_ = std::make_unique<WindowClass>();
+	WindowClass& window_class = *window->window_class_;
+	window_class.instance = GetModuleHandleW(nullptr);
+	ASSERT_MSG_RETURN_NULL(window_class.instance, L"Failed to get window instance. Message: %s", utility::getWinApiLastErrorString().c_str());
 
-	HINSTANCE hinstance = NULL;
-	ASSERT_MSG_RETURN_NULL(GetModuleHandleEx(0, NULL, &hinstance),
-		L"Error getting window handle. Message: %s", utility::getWinApiLastErrorString().c_str());
-
-	WNDCLASSEX windowClass = { 0 };
-	windowClass.cbSize = sizeof(WNDCLASSEX);
-	windowClass.hIconSm = NULL;
-	windowClass.lpfnWndProc = (WNDPROC)WindowProc;
-	windowClass.lpszClassName = class_name.c_str();
-	windowClass.hInstance = hinstance;
-	windowClass.lpszMenuName = NULL;
-	windowClass.style = 0;
-	windowClass.hIcon = LoadIcon(NULL, IDI_WINLOGO);
-	windowClass.hCursor = LoadCursor(NULL, IDC_ARROW);
-	windowClass.hbrBackground = NULL;
-	windowClass.cbClsExtra = 0;
-	windowClass.cbWndExtra = 0;
-
-	ASSERT_MSG_RETURN_NULL(RegisterClassEx(&windowClass),
+	static std::atomic<uint64_t> next_class_id = 0;
+	const std::wstring class_name = L"BorealEngine window class " + std::to_wstring(next_class_id.fetch_add(1, std::memory_order_relaxed));
+	WNDCLASSEXW window_class_desc = { sizeof(WNDCLASSEXW) };
+	window_class_desc.lpfnWndProc = WindowProc;
+	window_class_desc.lpszClassName = class_name.c_str();
+	window_class_desc.hInstance = window_class.instance;
+	window_class_desc.hIcon = LoadIcon(nullptr, IDI_WINLOGO);
+	window_class_desc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	window_class.atom = RegisterClassExW(&window_class_desc);
+	ASSERT_MSG_RETURN_NULL(window_class.atom != 0,
 		L"Failed to register window class. Message: %s", utility::getWinApiLastErrorString().c_str());
 
 	RECT window_rect = { 0, 0, static_cast<LONG>(desc.width), static_cast<LONG>(desc.height) };
 	ASSERT_MSG_RETURN_NULL(AdjustWindowRectEx(&window_rect, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_OVERLAPPEDWINDOW),
 		"Error on adjust window rect");
 
-	HWND handle = CreateWindowEx(
-		0,                   // Optional window styles.
-		class_name.c_str(),  // Window class
-		desc.name.c_str(),   // Window text
-		WS_OVERLAPPEDWINDOW, // Window style
-		CW_USEDEFAULT,       // x
-		CW_USEDEFAULT,       // y
-		CW_USEDEFAULT,       // width
-		CW_USEDEFAULT,       // height
-		NULL,                // Parent window
-		NULL,                // Menu
-		hinstance,           // Instance handle
-		NULL                 // Additional application data
-	);
-
+	const HWND handle = CreateWindowExW(0, MAKEINTATOM(window_class.atom), desc.name.c_str(), WS_OVERLAPPEDWINDOW,
+		CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, window_class.instance, nullptr);
 	ASSERT_MSG_RETURN_NULL(handle, L"Failed to create window. Message: %s", utility::getWinApiLastErrorString().c_str());
 
-	auto window = std::make_unique<IWindow>(desc, handle);
-	SetWindowLongPtr(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window.get()));
+	window->handle_ = handle;
+	SetLastError(ERROR_SUCCESS);
+	const LONG_PTR previous_window_data = SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window.get()));
+	ASSERT_MSG_RETURN_NULL(previous_window_data != 0 || GetLastError() == ERROR_SUCCESS,
+		L"Failed to attach window data. Message: %s", utility::getWinApiLastErrorString().c_str());
 
 	ShowWindow(handle, SW_SHOW);
 
@@ -75,24 +77,28 @@ std::unique_ptr<IWindow> IWindow::create(const Desc& desc)
 
 
 IWindow::IWindow(const Desc& desc, WindowHandle handle)
-	: handle_(handle)
-	, desc_(desc)
+	: desc_(desc)
+	, handle_(handle)
 {
 }
 
 
 IWindow::~IWindow()
 {
-	HWND hwnd = static_cast<HWND>(handle_);
-	if (!hwnd)
+	const HWND hwnd = static_cast<HWND>(handle_);
+	if (!hwnd || !IsWindow(hwnd))
 	{
 		return;
 	}
 
-	if (!IsWindow(hwnd))
+	if (window_class_)
 	{
-		handle_ = nullptr;
-		return;
+		// An externally closed HWND can be reused before its wrapper is released.
+		if (GetClassLongPtrW(hwnd, GCW_ATOM) != window_class_->atom)
+		{
+			return;
+		}
+		SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 	}
 
 	if (!DestroyWindow(hwnd))
@@ -283,7 +289,11 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 		return DefWindowProc(hWnd, uMsg, wParam, lParam);
 	}
 	case WM_DESTROY:
-		PostQuitMessage(0);
+		// Owner-driven teardown detaches the wrapper first and may be followed by a new window on this thread.
+		if (GetWindowLongPtr(hWnd, GWLP_USERDATA) != 0)
+		{
+			PostQuitMessage(0);
+		}
 		break;
 	case WM_MOVE:
 		break;
