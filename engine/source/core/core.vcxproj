@@ -125,8 +125,6 @@
     <ClCompile Include="source\utility.cpp" />
     <ClCompile Include="..\..\third_party\tracy\public\TracyClient.cpp">
       <ExcludedFromBuild Condition="'$(BorealTracyEnabled)' != 'true'">true</ExcludedFromBuild>
-      <!-- Tracy's ETW code uses __LINE__ in a constant expression, which MSVC Edit and Continue does not support. -->
-      <DebugInformationFormat Condition="'$(Configuration)' == 'Debug'">OldStyle</DebugInformationFormat>
     </ClCompile>
   </ItemGroup>
   <Import Project="..\..\buildconfiguration.props" />

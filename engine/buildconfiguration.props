@@ -39,8 +39,8 @@
       <PreprocessorDefinitions>BOREAL_USE_TRACY;TRACY_ENABLE;TRACY_ON_DEMAND;TRACY_ONLY_LOCALHOST;TRACY_NO_BROADCAST;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
-  <!-- Keep Release symbols in library objects so final links do not depend on compiler PDBs. -->
-  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' And '$(ConfigurationType)' == 'StaticLibrary'">
+  <!-- Keep debug symbols in library objects to avoid shared compiler PDB locks. -->
+  <ItemDefinitionGroup Condition="('$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release') And '$(ConfigurationType)' == 'StaticLibrary'">
     <ClCompile>
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
     </ClCompile>
