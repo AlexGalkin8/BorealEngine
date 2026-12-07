@@ -12,6 +12,12 @@ The ceiling panel is emissive, and a point light supplies the direct lighting.
 Both presets use a black HDR environment so the renderer prepares the BRDF
 lookup required by SSR without adding environment light to the room.
 
+In `cornell_box_spheres`, use **Render > Passes > Screen-space reflections**
+to toggle SSR. With the default camera, compare the colored walls on the metal
+sphere. Move the camera sideways to test reflections as their source leaves the
+screen. For diffuse GI, keep the camera fixed and compare the shaded side of
+the matte sphere, the floor near the walls, and the lower back wall.
+
 ## Intel Sponza
 
 Intel Sponza is an optional test level. Download the
