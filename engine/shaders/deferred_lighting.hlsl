@@ -54,28 +54,59 @@ static const uint kLightingPBR = 2;
 static const uint kSpecularAntiAliasing = 1u;
 static const uint kIsolateLighting = 2u;
 
-bool isPointLightVisible(uint shadow_index, float3 from_light, float3 face_normal, float n_dot_l, float near_plane, float far_plane)
+float getCubeFaceDepth(float3 direction)
+{
+    const float3 axis_distance = abs(direction);
+    return max(axis_distance.x, max(axis_distance.y, axis_distance.z));
+}
+
+float calculatePointShadowVisibility(uint shadow_index, float3 from_light, float3 face_normal, float n_dot_l, float near_plane, float far_plane)
 {
     static const float kPointShadowNormalBiasTexels = 1.5;
     static const float kPointShadowDepthBiasScale = 0.1;
+    static const float kMinReceiverPlaneProjection = 0.05;
+
     uint face_width, face_height;
     gPointShadowMaps[shadow_index].GetDimensions(face_width, face_height);
-    const float3 original_distance = abs(from_light);
-    const float face_distance = max(original_distance.x, max(original_distance.y, original_distance.z));
+    const float face_distance = getCubeFaceDepth(from_light);
     const float texel_width = 2.0 * face_distance / float(face_width);
     // Compare at a point offset from the rasterized face, with more offset at grazing angles.
     from_light += face_normal * (kPointShadowNormalBiasTexels * texel_width * (1.0 - saturate(n_dot_l)));
-    // Each face stores perspective depth along its axis.
-    const float3 axis_distance = abs(from_light);
+
+    // Offset directions in a frame that stays the same when the dominant cube face changes.
+    const float3 ray_direction = normalize(from_light);
+    const float3 axis = abs(ray_direction.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 tangent_step = normalize(cross(axis, ray_direction)) * texel_width;
+    const float3 bitangent_step = cross(ray_direction, tangent_step);
+    const float receiver_plane_distance = dot(face_normal, from_light);
+    const float2 plane_slopes = float2(dot(face_normal, tangent_step), dot(face_normal, bitangent_step));
+    const float min_plane_distance = kMinReceiverPlaneProjection * face_distance;
+    const float min_plane_distance_squared = min_plane_distance * min_plane_distance;
     const float depth_bias = near_plane * kPointShadowDepthBiasScale;
-    const float receiver_depth = max(axis_distance.x, max(axis_distance.y, axis_distance.z)) - depth_bias;
-    if (receiver_depth <= near_plane)
+    const float projection_scale = far_plane / (far_plane - near_plane);
+
+    float visibility = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
     {
-        return true;
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            const float3 tap_direction = from_light + x * tangent_step + y * bitangent_step;
+            // Move each comparison to the receiver plane. Dampen the correction for nearly parallel rays.
+            const float plane_offset = dot(plane_slopes, float2(x, y));
+            const float tap_plane_distance = receiver_plane_distance + plane_offset;
+            const float inverse_plane_distance = tap_plane_distance / max(tap_plane_distance * tap_plane_distance, min_plane_distance_squared);
+            const float ray_scale = 1.0 - plane_offset * inverse_plane_distance;
+
+            // Adjacent faces encode depth along different axes, so project using the face selected by this tap.
+            const float receiver_depth = getCubeFaceDepth(tap_direction) * ray_scale - depth_bias;
+            const float projected_depth = saturate(projection_scale * (1.0 - near_plane / max(receiver_depth, near_plane)));
+            const float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            visibility += gPointShadowMaps[shadow_index].SampleCmpLevelZero(gShadowSampler, tap_direction, projected_depth) * weight;
+        }
     }
-    const float projected_depth = far_plane * (receiver_depth - near_plane) / (receiver_depth * (far_plane - near_plane));
-    const float stored_depth = gPointShadowMaps[shadow_index].SampleLevel(gPointClampSampler, from_light, 0.0);
-    return projected_depth <= stored_depth;
+    return visibility / 16.0;
 }
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
@@ -199,10 +230,13 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             continue;
         }
         const float3 light_dir = to_light * rsqrt(distance_squared);
+        float visibility = 1.0;
         if (light.shadow_near_plane > 0.0)
         {
             const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
-            if (!isPointLightVisible(index, -to_light, face_normal, dot(face_normal, light_dir), light.shadow_near_plane, light.radius))
+            visibility = calculatePointShadowVisibility(index, -to_light, face_normal, dot(face_normal, light_dir),
+                light.shadow_near_plane, light.radius);
+            if (visibility == 0.0)
             {
                 continue;
             }
@@ -210,7 +244,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
 
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
         lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
-            light.light_gain * attenuation);
+            light.light_gain * (visibility * attenuation));
     }
     return float4(lighting + emissive, albedo.a);
 }
