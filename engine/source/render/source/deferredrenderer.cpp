@@ -163,9 +163,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	const EDebugRenderView debug_view = render_settings_.debug_view;
-	const bool show_indirect = debug_view == EDebugRenderView::kIndirectOnly;
+	const bool show_raw_indirect = debug_view == EDebugRenderView::kSsgiRaw;
+	const bool show_indirect = show_raw_indirect || debug_view == EDebugRenderView::kIndirectOnly;
 	const bool isolate_lighting = show_indirect || debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly;
-	const bool render_indirect = passes.screen_space_global_illumination && passes.deferred_lighting && passes.gbuffer &&
+	const bool use_indirect = passes.deferred_lighting && passes.gbuffer &&
 		(show_indirect || debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR);
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
@@ -234,10 +235,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		debug_view != EDebugRenderView::kDiffuseIblOnly;
 	const PointShadowMaps point_shadow_maps =
 		use_point_shadows ? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque) : PointShadowMaps{};
+	const bool use_ssgi = use_indirect && passes.screen_space_global_illumination;
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
-		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly || render_indirect;
+		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly || use_ssgi;
 	const bool use_diffuse_ibl = show_diffuse_ibl && passes.deferred_lighting && passes.gbuffer &&
 		render_settings_.lighting_model == ELightingModel::kPBR && environment.diffuse_irradiance && scene.getDiffuseIblIntensity() > 0.0f;
 	const ITexture* ambient_visibility = default_white_texture_;
@@ -265,7 +267,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 		deferred_lighting_pass_->execute(
 			scene, camera, render_settings_.lighting_model, lighting_inputs,
-			*scene_lighting_hdr_, passes.specular_anti_aliasing, composite_reflections, render_settings_.debug_view);
+			*scene_lighting_hdr_, passes, composite_reflections, use_ssgi, debug_view);
 	}
 	else
 	{
@@ -277,20 +279,24 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		render_device_.submitCommandList(commands);
 	}
 
-	if (render_indirect)
+	if (use_ssgi)
 	{
 		screen_space_global_illumination_pass_->execute(camera, {
-			depth_texture, *gbuffer_normal_, *scene_lighting_hdr_, *gbuffer_base_color_, *gbuffer_material_,
-			*gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_
-		}, passes.ssgi_noise_pattern, passes.ssgi_ray_count);
+			depth_texture, *gbuffer_normal_, deferred_lighting_pass_->getSsgiSourceLighting(), *gbuffer_base_color_, *gbuffer_material_,
+			*gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_
+		}, previous_view_projection_, passes, render_settings_.lighting_model);
 		if (!show_indirect)
 		{
 			screen_space_global_illumination_pass_->composite(*scene_lighting_hdr_);
 		}
 	}
-	else if (show_indirect)
+	else
 	{
-		screen_space_global_illumination_pass_->clearOutput();
+		screen_space_global_illumination_pass_->invalidateHistory();
+		if (show_indirect)
+		{
+			screen_space_global_illumination_pass_->clearOutput(show_raw_indirect);
+		}
 	}
 
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
@@ -338,8 +344,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
 	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
+	const ITexture& indirect_output = screen_space_global_illumination_pass_->getOutput(show_raw_indirect);
 	const PostprocessInputs postprocess_inputs = {
-		show_indirect ? screen_space_global_illumination_pass_->getOutput() : scene_color_hdr,
+		show_indirect ? indirect_output : scene_color_hdr,
 		depth_texture,
 		*gbuffer_base_color_,
 		*gbuffer_normal_,
@@ -449,6 +456,7 @@ void DeferredRenderer::invalidateMotionHistory()
 	rendered_foliage_last_frame_ = false;
 	previous_actor_transforms_.clear();
 	postprocess_pass_->invalidateTaaHistory();
+	screen_space_global_illumination_pass_->invalidateHistory();
 }
 
 

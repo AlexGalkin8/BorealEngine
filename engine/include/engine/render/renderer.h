@@ -52,6 +52,7 @@ enum class EDebugRenderView : uint32_t
 	kDiffuseIblOnly = 12,
 	kShadowVisibility = 13,
 	kIndirectOnly = 14,
+	kSsgiRaw = 15,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -75,6 +76,7 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
 	{ "Direct Only", EDebugRenderView::kDirectOnly },
 	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
+	{ "SSGI raw", EDebugRenderView::kSsgiRaw },
 	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
@@ -137,6 +139,9 @@ inline constexpr uint32_t kMaxSsaoSampleCount = 32;
 inline constexpr uint32_t kMinSsgiRayCount = 4;
 inline constexpr uint32_t kDefaultSsgiRayCount = 8;
 inline constexpr uint32_t kMaxSsgiRayCount = 32;
+inline constexpr float kMinSsgiTraceDistance = 0.2f;
+inline constexpr float kDefaultSsgiTraceDistance = 1.0f;
+inline constexpr float kMaxSsgiTraceDistance = 3.0f;
 
 inline constexpr uint32_t kAutoSsrStepCount = 0;
 inline constexpr uint32_t kMinSsrStepCount = 16;
@@ -186,7 +191,9 @@ struct RenderPassSettings
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
 	EScreenSpaceNoisePattern ssao_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
+	bool ssgi_temporal = true;
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
+	float ssgi_max_trace_distance = kDefaultSsgiTraceDistance;
 	EScreenSpaceNoisePattern ssr_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	uint32_t ssr_step_count = kDefaultSsrStepCount;
 	float ssr_max_trace_distance = kDefaultSsrTraceDistance;

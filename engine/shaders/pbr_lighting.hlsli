@@ -50,9 +50,12 @@ float3 correctSpecularNormal(float3 normal, float3 face_normal, float3 view_dir)
     return corrected_normal;
 }
 
-float3 calculatePBRLighting(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0, float n_dot_l)
+float3 calculatePBRLighting(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0, float n_dot_l,
+    out float3 diffuse)
 {
-    return evaluateCookTorranceBRDF(normal, view_dir, light_dir, diffuse_color, roughness, f0) * n_dot_l;
+    const float3 response = evaluateCookTorranceBRDF(normal, view_dir, light_dir, diffuse_color, roughness, f0, diffuse);
+    diffuse *= n_dot_l;
+    return response * n_dot_l;
 }
 
 float3 calculateDiffuseIBL(float3 irradiance_over_pi, float3 albedo, float diffuse_weight)

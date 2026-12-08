@@ -70,12 +70,24 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the deferred lighting pipeline");
 
+	GraphicsPipelineDesc ssgi_desc = lighting_desc;
+	ssgi_desc.shader_state.addDefine(L"SSGI_SOURCE", L"1");
+	ssgi_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	IPipelineState* ssgi_pipeline_state = pipeline_state_manager.createPipelineState(ssgi_desc);
+	ASSERT_MSG_RETURN_NULL(ssgi_pipeline_state, "Failed to create the deferred lighting SSGI pipeline");
+
 	lighting_desc.shader_state.addDefine(L"SSR_COMPOSITION", L"1");
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	IPipelineState* reflection_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
 	ASSERT_MSG_RETURN_NULL(reflection_pipeline_state, "Failed to create the deferred lighting reflection pipeline");
-	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device, *pipeline_state, *reflection_pipeline_state));
+
+	lighting_desc.shader_state.addDefine(L"SSGI_SOURCE", L"1");
+	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	IPipelineState* reflection_ssgi_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	ASSERT_MSG_RETURN_NULL(reflection_ssgi_pipeline_state, "Failed to create the deferred lighting reflection and SSGI pipeline");
+	return std::unique_ptr<DeferredLightingPass>(new DeferredLightingPass(render_device,
+		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state }));
 }
 
 
@@ -88,19 +100,20 @@ void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetRe
 	desc.render_target = true;
 	targets.allocate(specular_ibl_, desc, "SsrSpecularIbl");
 	targets.allocate(specular_response_, desc, "SsrSpecularResponse");
+	targets.allocate(ssgi_source_lighting_, desc, "SsgiSourceLighting");
 }
 
 
 void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-	const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular,
-	EDebugRenderView debug_view) const
+	const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
+	bool output_ssgi_source, EDebugRenderView debug_view) const
 {
 	const scene::DirectionalLight& light = scene.getDirectionalLight();
 	LightingConstants constants = {};
 	constants.directional.lighting_model = lighting_model;
 	const bool direct_only = debug_view == EDebugRenderView::kDirectOnly;
 	const bool diffuse_ibl_only = debug_view == EDebugRenderView::kDiffuseIblOnly;
-	constants.flags = (specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u);
+	constants.flags = (passes.specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u);
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();
@@ -150,17 +163,35 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
 	command_list.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	if (output_ssgi_source)
+	{
+		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	}
 	if (output_specular)
 	{
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
+		if (output_ssgi_source)
+		{
+			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_ });
+			command_list.setPipelineState(pipelines_.reflection_ssgi);
+		}
+		else
+		{
+			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
+			command_list.setPipelineState(pipelines_.reflection);
+		}
+	}
+	else if (output_ssgi_source)
+	{
+		command_list.setRenderTargets({ &lighting_target, ssgi_source_lighting_ });
+		command_list.setPipelineState(pipelines_.lighting_ssgi);
 	}
 	else
 	{
 		command_list.setRenderTarget(lighting_target);
+		command_list.setPipelineState(pipelines_.lighting);
 	}
-	command_list.setPipelineState(output_specular ? reflection_pipeline_state_ : pipeline_state_);
 	command_list.setFullscreenViewport(lighting_target);
 	command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&inputs.albedo),
 		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
@@ -180,16 +211,19 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 		command_list.transitionTexture(*specular_response_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	}
+	if (output_ssgi_source)
+	{
+		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	}
 	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	command_list.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 	render_device_.submitCommandList(command_list);
 }
 
 
-DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& reflection_pipeline_state)
+DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, const PipelineStates& pipelines)
 	: render_device_(render_device)
-	, pipeline_state_(pipeline_state)
-	, reflection_pipeline_state_(reflection_pipeline_state)
+	, pipelines_(pipelines)
 {}
 
 

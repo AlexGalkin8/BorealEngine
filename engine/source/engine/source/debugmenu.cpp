@@ -1603,9 +1603,12 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_global_illumination)
 	{
+		changed |= ImGui::Checkbox("Temporal accumulation", &settings.ssgi_temporal);
 		changed |= drawScreenSpaceNoisePattern(settings.ssgi_noise_pattern);
 		constexpr uint32_t kRayCounts[] = { render::kMinSsgiRayCount, 8, 16, render::kMaxSsgiRayCount };
 		changed |= drawSampleCount("Ray count", settings.ssgi_ray_count, kRayCounts);
+		changed |= ImGui::DragFloat("Max Trace Distance", &settings.ssgi_max_trace_distance, 0.1f,
+			render::kMinSsgiTraceDistance, render::kMaxSsgiTraceDistance, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{

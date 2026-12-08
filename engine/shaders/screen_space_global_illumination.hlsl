@@ -7,7 +7,7 @@
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
-Texture2D<float4> gOpaqueLighting : register(t2);
+Texture2D<float4> gSsgiSourceLighting : register(t2);
 Texture2D<float4> gBaseColor : register(t3);
 Texture2D<float2> gMaterial : register(t4);
 Texture2D<float2> gGeometricNormal : register(t5);
@@ -22,24 +22,25 @@ cbuffer GlobalIlluminationConstants : register(b0)
     float gFarPlane;
     uint gNoisePattern;
     uint gRayCount;
+    float gMaxTraceDistance;
+    uint gSequenceFrame;
 }
 
-// Десять проб по 10 см ограничивают дальность луча одним метром.
 static const float kStepLength = 0.10;
-static const uint kProbeCount = 10;
 static const uint kRefinementSteps = 5;
 static const float kHitThickness = 0.03;
 static const float kOriginBias = 0.01;
 static const float kGoldenAngleFraction = 0.38196601125;
 
-float3 traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, ScreenSpaceTraceView trace_view)
+float3 traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, ScreenSpaceTraceView trace_view,
+    uint probe_count, bool origin_in_front)
 {
     float previous_distance = 0.0;
-    bool previous_in_front = false;
+    bool previous_in_front = origin_in_front;
     // Ищем переход от свободного пространства за видимую поверхность.
-    for (uint step = 1; step <= kProbeCount; ++step)
+    for (uint step = 1; step <= probe_count; ++step)
     {
-        const float distance = float(step) * kStepLength;
+        const float distance = min(float(step) * kStepLength, gMaxTraceDistance);
         ScreenSpaceProbe probe;
         const bool valid = sampleScreenSpaceDepth(gDepth, trace_view, ray_origin + ray_direction * distance, probe) && probe.has_surface;
         if (valid && previous_in_front && probe.depth_delta >= 0.0)
@@ -57,7 +58,7 @@ float3 traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel
                 {
                     // Берём HDR из того же текселя, глубину которого проверили при уточнении.
                     // Этот буфер сформирован до SSGI, поэтому учитываем одно переотражение.
-                    return gOpaqueLighting.Load(hit_coordinates).rgb;
+                    return gSsgiSourceLighting.Load(hit_coordinates).rgb;
                 }
             }
         }
@@ -120,12 +121,18 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     // Смещаем начало по геометрической нормали, чтобы первая проба вышла из поверхности.
     const float3 ray_origin = world_position + face_normal * kOriginBias;
     const ScreenSpaceTraceView trace_view = { gViewProjection, dimensions, gNearPlane, gFarPlane };
+    // All rays share the origin. It brackets near hits when the first marched probe is already behind a surface.
+    ScreenSpaceProbe origin_probe;
+    const bool origin_in_front = sampleScreenSpaceDepth(gDepth, trace_view, ray_origin, origin_probe) &&
+        origin_probe.has_surface && origin_probe.depth_delta < 0.0;
 
     float3 tangent, bitangent;
     buildOrthonormalBasis(world_normal, tangent, bitangent);
-    // Vary the orientation of the same ray pattern across the screen.
-    const float rotation = sampleScreenSpaceNoise(pixel.xy, gNoisePattern);
+    // Rotate the pattern each frame so the temporal filter can integrate different directions.
+    const float rotation = sampleScreenSpaceNoise(pixel.xy, gNoisePattern) + frac(float(gSequenceFrame) * kGoldenAngleFraction);
     const float inverse_ray_count = 1.0 / float(gRayCount);
+    // Use complete steps so changing the range does not change the probe spacing.
+    const uint probe_count = uint(gMaxTraceDistance * (1.0 / kStepLength));
 
     float3 incoming_lighting = 0.0;
     for (uint ray_index = 0; ray_index < gRayCount; ++ray_index)
@@ -134,7 +141,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         // Нормаль материала задаёт выборку, геометрическая нормаль отсекает лучи внутрь меша.
         if (dot(ray_direction, face_normal) > 0.0)
         {
-            incoming_lighting += traceSsgiRay(ray_origin, ray_direction, pixel.xy, trace_view);
+            incoming_lighting += traceSsgiRay(ray_origin, ray_direction, pixel.xy, trace_view, probe_count, origin_in_front);
         }
     }
 

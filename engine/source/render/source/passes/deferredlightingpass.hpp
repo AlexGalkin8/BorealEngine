@@ -21,6 +21,7 @@ class IRenderDevice;
 class ITexture;
 enum class EDebugRenderView : uint32_t;
 enum class ELightingModel : uint32_t;
+struct RenderPassSettings;
 
 
 struct DeferredLightingInputs
@@ -50,21 +51,30 @@ public:
 
 	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
 	const ITexture& getSpecularResponse() const { return *specular_response_; }
+	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
-		const DeferredLightingInputs& inputs, ITexture& lighting_target, bool specular_anti_aliasing, bool output_specular,
-		EDebugRenderView debug_view) const;
+		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
+		bool output_ssgi_source, EDebugRenderView debug_view) const;
 
 private:
-	DeferredLightingPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& reflection_pipeline_state);
+	struct PipelineStates
+	{
+		IPipelineState& lighting;
+		IPipelineState& lighting_ssgi;
+		IPipelineState& reflection;
+		IPipelineState& reflection_ssgi;
+	};
+
+	DeferredLightingPass(IRenderDevice& render_device, const PipelineStates& pipelines);
 
 private:
 	IRenderDevice& render_device_;
-	IPipelineState& pipeline_state_;
-	IPipelineState& reflection_pipeline_state_;
+	PipelineStates pipelines_;
 	ITexture* specular_ibl_ = nullptr;
 	ITexture* specular_response_ = nullptr;
+	ITexture* ssgi_source_lighting_ = nullptr;
 };
 
 }  // namespace render

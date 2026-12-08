@@ -110,29 +110,38 @@ float calculatePointShadowVisibility(uint shadow_index, float3 from_light, float
 }
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
-    float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance)
+    float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance, out float3 diffuse)
 {
+    diffuse = 0.0;
     const float n_dot_l = saturate(dot(normal, light_dir));
     if (n_dot_l == 0.0)
     {
         return 0.0;
     }
 
+    float3 response;
     switch (lighting_model)
     {
     case kLightingBlinnPhong:
-        return incident_radiance * calculateBlinnPhongLighting(normal, view_dir, light_dir, albedo, n_dot_l);
+        response = calculateBlinnPhongLighting(normal, view_dir, light_dir, albedo, n_dot_l, diffuse);
+        break;
     case kLightingPBR:
-        return incident_radiance * calculatePBRLighting(normal, view_dir, light_dir, diffuse_color, roughness, f0, n_dot_l);
+        response = calculatePBRLighting(normal, view_dir, light_dir, diffuse_color, roughness, f0, n_dot_l, diffuse);
+        break;
     default:
-        return incident_radiance * calculateDiffuseLighting(albedo, n_dot_l);
+        diffuse = calculateDiffuseLighting(albedo, n_dot_l);
+        response = diffuse;
+        break;
     }
+    diffuse *= incident_radiance;
+    return incident_radiance * response;
 }
 
-float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response)
+float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response, out float3 ssgi_source)
 {
     specular_ibl = 0.0;
     specular_response = 0.0;
+    ssgi_source = 0.0;
     const int3 pixel_position = int3(int2(position.xy), 0);
     const float4 albedo = gAlbedo.Load(pixel_position);
     const float4 normal_data = gWorldNormal.Load(pixel_position);
@@ -151,6 +160,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float3 emissive = (gLightingFlags & kIsolateLighting) != 0 ? 0.0 : emissive_and_occlusion.rgb;
     if (normal_length_squared <= 0.0)
     {
+        ssgi_source = emissive;
         return float4(emissive, albedo.a);
     }
 
@@ -184,6 +194,8 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         const float ibl_diffuse_weight = use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0);
         lighting = gDiffuseIblIntensity * ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }
+    // Specular radiance evaluated for the camera does not describe what the SSGI ray sees at the hit.
+    ssgi_source = lighting * emissive_and_occlusion.a;
 
 #ifdef SSR_COMPOSITION
     if (lighting_model == kLightingPBR)
@@ -214,8 +226,11 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
 
     if (gHasDirectionalLight != 0)
     {
-        lighting += gShadowVisibility.SampleLevel(gPointClampSampler, screen_uv, 0.0) *
-            evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, diffuse_color, material.r, f0, gLightGain);
+        const float visibility = gShadowVisibility.SampleLevel(gPointClampSampler, screen_uv, 0.0);
+        float3 diffuse;
+        lighting += visibility * evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, diffuse_color,
+            material.r, f0, gLightGain, diffuse);
+        ssgi_source += visibility * diffuse;
     }
 
     for (uint index = 0; index < gPointLightCount; ++index)
@@ -243,31 +258,42 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         }
 
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
+        float3 diffuse;
         lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
-            light.light_gain * (visibility * attenuation));
+            light.light_gain * (visibility * attenuation), diffuse);
+        ssgi_source += diffuse;
     }
+    ssgi_source += emissive;
     return float4(lighting + emissive, albedo.a);
 }
 
-#ifdef SSR_COMPOSITION
 struct LightingOutput
 {
     float4 lighting : SV_Target0;
+#ifdef SSR_COMPOSITION
     float4 specular_ibl : SV_Target1;
     float4 specular_response : SV_Target2;
+#endif
+#ifdef SSGI_SOURCE
+#ifdef SSR_COMPOSITION
+    float4 ssgi_source : SV_Target3;
+#else
+    float4 ssgi_source : SV_Target1;
+#endif
+#endif
 };
 
 LightingOutput pixelShader(float4 position : SV_POSITION)
 {
-    float3 specular_ibl, specular_response;
-    const float4 color = shadeDeferred(position, gLightingModel, specular_ibl, specular_response);
-    const LightingOutput output = { color, float4(specular_ibl, 0.0), float4(specular_response, 0.0) };
+    float3 specular_ibl, specular_response, ssgi_source;
+    LightingOutput output;
+    output.lighting = shadeDeferred(position, gLightingModel, specular_ibl, specular_response, ssgi_source);
+#ifdef SSR_COMPOSITION
+    output.specular_ibl = float4(specular_ibl, 0.0);
+    output.specular_response = float4(specular_response, 0.0);
+#endif
+#ifdef SSGI_SOURCE
+    output.ssgi_source = float4(ssgi_source, 0.0);
+#endif
     return output;
 }
-#else
-float4 pixelShader(float4 position : SV_POSITION) : SV_Target
-{
-    float3 specular_ibl, specular_response;
-    return shadeDeferred(position, gLightingModel, specular_ibl, specular_response);
-}
-#endif
