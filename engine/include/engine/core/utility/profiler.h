@@ -5,14 +5,11 @@
 #include <cmath>
 #include <cstdint>
 
-#if defined(BOREAL_PROFILING) && defined(BOREAL_DEBUG)
+#ifdef BOREAL_PROFILING
 #include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
-#endif
-
-#ifdef BOREAL_PROFILING
 #include <string_view>
 
 #include "profilerinterface.h"
@@ -45,6 +42,8 @@ public:
 		has_sample_ = true;
 	}
 
+	void resetMaximum() { maximum_ = latest_; }
+
 	float getLatest() const { return latest_; }
 	float getAverage() const { return average_; }
 	float getMaximum() const { return maximum_; }
@@ -65,8 +64,6 @@ private:
 
 #ifdef BOREAL_PROFILING
 
-#ifdef BOREAL_DEBUG
-
 class Profiler
 {
 public:
@@ -84,6 +81,10 @@ public:
 		Timings gpu;
 	};
 
+	static bool isLocalTimingEnabled() { return local_timing_enabled_.load(std::memory_order_relaxed); }
+
+	static void setLocalTimingEnabled(bool enabled) { local_timing_enabled_.store(enabled, std::memory_order_relaxed); }
+
 	static uint64_t nextTimingOrder()
 	{
 		static std::atomic<uint64_t> next_order{0};
@@ -92,6 +93,10 @@ public:
 
 	static void recordCpu(std::string_view name, double milliseconds, uint64_t order)
 	{
+		if (!isLocalTimingEnabled())
+		{
+			return;
+		}
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
 		recordTiming(profiler.timings_.cpu, name, milliseconds, order);
@@ -99,6 +104,10 @@ public:
 
 	static void recordGpu(std::string_view name, double milliseconds, uint64_t order)
 	{
+		if (!isLocalTimingEnabled())
+		{
+			return;
+		}
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
 		recordTiming(profiler.timings_.gpu, name, milliseconds, order);
@@ -129,6 +138,12 @@ private:
 		return profiler;
 	}
 
+#ifdef BOREAL_DEBUG
+	inline static std::atomic<bool> local_timing_enabled_{true};
+#else
+	inline static std::atomic<bool> local_timing_enabled_{false};
+#endif
+
 	std::mutex mutex_;
 	Snapshot timings_;
 };
@@ -138,16 +153,25 @@ class CpuProfileScope
 {
 public:
 	explicit CpuProfileScope(std::string_view name)
-		: path_(makePath(name))
-		, parent_(current_scope_)
-		, start_(Clock::now())
-	, order_(Profiler::nextTimingOrder())
+		: is_recording_(Profiler::isLocalTimingEnabled())
 	{
+		if (!is_recording_)
+		{
+			return;
+		}
+		path_ = makePath(name);
+		parent_ = current_scope_;
+		start_ = Clock::now();
+		order_ = Profiler::nextTimingOrder();
 		current_scope_ = this;
 	}
 
 	~CpuProfileScope()
 	{
+		if (!is_recording_)
+		{
+			return;
+		}
 		const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start_;
 		current_scope_ = parent_;
 		Profiler::recordCpu(path_, elapsed.count(), order_);
@@ -188,12 +212,12 @@ private:
 
 	inline static thread_local const CpuProfileScope* current_scope_ = nullptr;
 	std::string path_;
-	const CpuProfileScope* parent_;
+	const CpuProfileScope* parent_ = nullptr;
 	Clock::time_point start_;
-	uint64_t order_;
+	uint64_t order_ = 0;
+	const bool is_recording_;
 };
 
-#endif
 
 class ProfileScope
 {
@@ -205,9 +229,7 @@ public:
 	ProfileScope(std::string_view name, uint32_t callstack_depth, const std::source_location& location = std::source_location::current())
 		: profiler_(IProfiler::get())
 		, zone_(profiler_ ? profiler_->beginCpuZone(name, location, callstack_depth) : IProfiler::CpuZone{})
-#ifdef BOREAL_DEBUG
-		, debug_scope_(name)
-#endif
+		, local_scope_(name)
 	{}
 
 	void setText(std::string_view text) const
@@ -248,9 +270,7 @@ public:
 private:
 	IProfiler* profiler_;
 	IProfiler::CpuZone zone_;
-#ifdef BOREAL_DEBUG
-	CpuProfileScope debug_scope_;
-#endif
+	CpuProfileScope local_scope_;
 };
 
 inline void markProfileFrame()

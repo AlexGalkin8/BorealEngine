@@ -63,6 +63,7 @@ second, including while the five-second graph is frozen.
   Simple. Click a plotted frame to inspect its Update, Render, UI, and Present
   CPU times. The selection stays visible when the graph moves on. Use **Clear**
   to dismiss it. The CPU table shows last, average, and peak main-thread times.
+  **Reset Peaks** starts tracking each main-thread peak from its latest sample.
   Before Present includes Update, Render, UI, and any additional frame work.
   Present is measured separately and can include waits. The GPU table shows
   average timed work per frame for Direct, Compute, and Copy.
@@ -79,11 +80,17 @@ second, including while the five-second graph is frozen.
 - **Counters** shows descriptor heap usage and engine counters.
   **Reset Peaks** sets each descriptor heap's **Peak used** to its current
   usage. Subsequent allocations can raise the peak again.
-- **Timing Trees** shows nested CPU and GPU zones in Debug with profiling enabled.
+- **Timing Trees** shows nested CPU and GPU zones in Debug and Release with profiling enabled.
   **Last**, **Avg**, and **Peak** show the latest completed sample, the smoothed
   average, and the maximum since the zone's statistics were initialized or reset.
   Rows stay in execution order, with the highest **Avg** highlighted within
   each group of active sibling zones.
+
+With **Engine → Collect detailed timings** checked, Release collects zones while
+**Timing Trees** or a pass profile is visible, including pinned windows. In Debug,
+collection also runs with those windows closed. Uncheck the menu item to stop
+collecting detailed timings for both views. Frame summaries and Tracy continue
+collecting independently.
 
 CPU and GPU usage describe the Showcase
 process. GPU usage is the busiest engine on the adapter selected by Showcase.

@@ -35,6 +35,9 @@ public:
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
+#ifdef BOREAL_PROFILING
+	bool shouldCollectDetailedTimings() const;
+#endif
 	void recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now);
 	void discardPendingFrameTiming();
 
@@ -82,6 +85,9 @@ private:
 	};
 
 private:
+#ifdef BOREAL_PROFILING
+	bool hasVisiblePassProfile() const;
+#endif
 	float drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, SceneRequest& scene_request);
 
 private:
@@ -92,6 +98,10 @@ private:
 
 	bool pause_on_focus_lost_ = false;
 	bool visible_ = false;
+#ifdef BOREAL_PROFILING
+	bool detailed_timings_enabled_ = true;
+	bool timing_trees_visible_ = false;
+#endif
 	WindowState directional_light_;
 	WindowState point_lights_;
 	WindowState profile_stats_;

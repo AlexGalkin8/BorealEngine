@@ -708,6 +708,12 @@ bool Engine::isPaused() const
 
 void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
+#ifdef BOREAL_PROFILING
+	if (debug_menu_)
+	{
+		core::Profiler::setLocalTimingEnabled(debug_menu_->shouldCollectDetailedTimings());
+	}
+#endif
 	PROFILE_CPU_FUNCTION();
 #ifndef BOREAL_DEPLOY
 	using CpuClock = std::chrono::steady_clock;
@@ -944,7 +950,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 	render_device_->endFrameCapture();
 #ifdef BOREAL_PROFILING
-	if (profiler_ || (debug_menu_ && debug_menu_->isShowingProfileStats()))
+	if (profiler_ || (debug_menu_ && (core::Profiler::isLocalTimingEnabled() || debug_menu_->isShowingProfileStats())))
 	{
 		render_device_->collectGpuTimings();
 	}

@@ -36,10 +36,8 @@ private:
 		uint32_t parent_index;
 		int64_t cpu_begin;
 		int64_t cpu_end = 0;
-#ifdef BOREAL_DEBUG
 		std::string path;
 		uint64_t order = 0;
-#endif
 	};
 
 	struct ActiveZone
@@ -58,6 +56,7 @@ private:
 	uint32_t cpu_thread_ = 0;
 	uint32_t active_timing_index_ = UINT32_MAX;
 	bool record_timestamps_ = false;
+	bool record_local_timings_ = false;
 	bool record_debug_groups_ = false;
 };
 

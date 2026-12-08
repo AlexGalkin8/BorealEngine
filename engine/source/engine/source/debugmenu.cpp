@@ -584,9 +584,18 @@ private:
 		ImGui::SetItemTooltip("%s", description);
 	}
 
-	void drawCpuFrameTimes() const
+	void drawCpuFrameTimes()
 	{
 		ImGui::SeparatorText("CPU main thread");
+		if (drawProfileButton("Reset Peaks##CpuMainThread"))
+		{
+			cpu_frame_times_.resetMaximum();
+			cpu_update_times_.resetMaximum();
+			cpu_render_times_.resetMaximum();
+			cpu_ui_times_.resetMaximum();
+			cpu_present_times_.resetMaximum();
+		}
+		ImGui::SetItemTooltip("Start tracking main-thread peaks from the latest frame.");
 		if (!ImGui::BeginTable("CPU frame phases", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 		{
 			return;
@@ -1300,7 +1309,7 @@ private:
 	bool simple_memory_open_ = false;
 };
 
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 
 struct TimingNode
 {
@@ -1466,12 +1475,12 @@ struct PassControls
 {
 	const char* name;
 	bool RenderPassSettings::* enabled;
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 	const char* gpu_path = nullptr;
 #endif
 };
 
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 #define PASS_TIMING_PATH(name) , "/Render frame/Deferred renderer/" name
 #else
 #define PASS_TIMING_PATH(name)
@@ -1653,13 +1662,18 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 }
 
 
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 
-static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings)
+static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled)
 {
 	if (!path)
 	{
 		ImGui::TextDisabled("No separate GPU timing.");
+		return;
+	}
+	if (!detailed_timings_enabled)
+	{
+		ImGui::TextDisabled("Detailed timing collection is off.");
 		return;
 	}
 
@@ -1688,8 +1702,8 @@ static void drawPassProfile(const char* path, const core::Profiler::Snapshot& ti
 
 
 static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, bool& is_open, bool& pinned
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
-	, const core::Profiler::Snapshot& timings
+#ifdef BOREAL_PROFILING
+	, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled
 #endif
 )
 {
@@ -1713,17 +1727,14 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 			renderer.setPassSettings(settings);
 		}
 
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 		ImGui::SeparatorText("Profile");
 		const bool compute_ssao = pass.enabled == &RenderPassSettings::ambient_occlusion
 			&& renderer.getRenderSettings().ambient_occlusion == render::EAmbientOcclusion::kCompute;
 		const bool compute_taa = pass.enabled == &RenderPassSettings::taa
 			&& renderer.getRenderSettings().taa_implementation == render::ETaaImplementation::kCompute;
 		const char* gpu_path = compute_ssao ? "/Render frame/Deferred renderer/Compute SSAO" : pass.gpu_path;
-		drawPassProfile(compute_taa ? "/Render frame/Deferred renderer/Postprocess/Compute TAA" : gpu_path, timings);
-#elif defined(BOREAL_PROFILING)
-		ImGui::SeparatorText("Profile");
-		ImGui::TextDisabled("GPU profiling is available in Debug builds.");
+		drawPassProfile(compute_taa ? "/Render frame/Deferred renderer/Postprocess/Compute TAA" : gpu_path, timings, detailed_timings_enabled);
 #endif
 	}
 	ImGui::End();
@@ -1910,6 +1921,18 @@ bool DebugMenu::hasVisibleInterface() const
 }
 
 
+#ifdef BOREAL_PROFILING
+bool DebugMenu::shouldCollectDetailedTimings() const
+{
+#ifdef BOREAL_DEBUG
+	return detailed_timings_enabled_;
+#else
+	return detailed_timings_enabled_ && ((isShowingProfileStats() && timing_trees_visible_) || hasVisiblePassProfile());
+#endif
+}
+#endif
+
+
 void DebugMenu::recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now)
 {
 	statistics_->recordFrameInterval(seconds * 1000.0f, now);
@@ -1936,6 +1959,9 @@ void DebugMenu::recordCpuTimes(const CpuFrameTimes& times)
 
 DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 {
+#ifdef BOREAL_PROFILING
+	timing_trees_visible_ = false;
+#endif
 	SceneRequest scene_request;
 	const float menu_height = visible_ ? drawMenuBar(scene, renderer, scene_request) : 0.0f;
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
@@ -1971,9 +1997,8 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 		drawPointLights(scene, point_lights_.open, point_lights_.pinned);
 		point_lights_.pinned &= point_lights_.open;
 	}
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
-	const bool show_pass_timings = std::any_of(pass_windows_.begin(), pass_windows_.end(),
-		[this](const WindowState& window) { return window.isVisible(visible_); });
+#ifdef BOREAL_PROFILING
+	const bool show_pass_timings = detailed_timings_enabled_ && hasVisiblePassProfile();
 	core::Profiler::Snapshot timings = show_pass_timings ? core::Profiler::getSnapshot() : core::Profiler::Snapshot{};
 #endif
 	for (size_t index = 0; index < pass_windows_.size(); ++index)
@@ -1984,8 +2009,8 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 			continue;
 		}
 		const PassControls& pass = kPasses[index];
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
-		drawPassWindow(pass, scene, renderer, window.open, window.pinned, timings);
+#ifdef BOREAL_PROFILING
+		drawPassWindow(pass, scene, renderer, window.open, window.pinned, timings, detailed_timings_enabled_);
 #else
 		drawPassWindow(pass, scene, renderer, window.open, window.pinned);
 #endif
@@ -2057,26 +2082,34 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 						ImGui::EndChild();
 						ImGui::EndTabItem();
 					}
-#if defined(BOREAL_DEBUG) && defined(BOREAL_PROFILING)
+#ifdef BOREAL_PROFILING
 					if (ImGui::BeginTabItem("Timing Trees"))
 					{
 						if (ImGui::BeginChild("Timing trees"))
 						{
-							if (!show_pass_timings)
+							timing_trees_visible_ = true;
+							if (detailed_timings_enabled_)
 							{
-								timings = core::Profiler::getSnapshot();
+								if (!show_pass_timings)
+								{
+									timings = core::Profiler::getSnapshot();
+								}
+								if (ImGui::CollapsingHeader("CPU zones", ImGuiTreeNodeFlags_DefaultOpen))
+								{
+									ImGui::PushID("cpu_timings");
+									drawTimingTree(timings.cpu);
+									ImGui::PopID();
+								}
+								if (ImGui::CollapsingHeader("GPU zones (last completed)", ImGuiTreeNodeFlags_DefaultOpen))
+								{
+									ImGui::PushID("gpu_timings");
+									drawTimingTree(timings.gpu);
+									ImGui::PopID();
+								}
 							}
-							if (ImGui::CollapsingHeader("CPU zones", ImGuiTreeNodeFlags_DefaultOpen))
+							else
 							{
-								ImGui::PushID("cpu_timings");
-								drawTimingTree(timings.cpu);
-								ImGui::PopID();
-							}
-							if (ImGui::CollapsingHeader("GPU zones (last completed)", ImGuiTreeNodeFlags_DefaultOpen))
-							{
-								ImGui::PushID("gpu_timings");
-								drawTimingTree(timings.gpu);
-								ImGui::PopID();
+								ImGui::TextDisabled("Detailed timing collection is off.");
 							}
 						}
 						ImGui::EndChild();
@@ -2103,6 +2136,22 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 
 
 DebugMenu::~DebugMenu() = default;
+
+
+#ifdef BOREAL_PROFILING
+bool DebugMenu::hasVisiblePassProfile() const
+{
+	for (size_t index = 0; index < pass_windows_.size(); ++index)
+	{
+		if (kPasses[index].gpu_path && pass_windows_[index].isVisible(visible_))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
 
 float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, SceneRequest& scene_request)
 {
@@ -2221,6 +2270,10 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		if (ImGui::BeginMenu("Engine"))
 		{
 			profile_stats_.drawMenuItem("Profile Stats");
+#ifdef BOREAL_PROFILING
+			ImGui::MenuItem("Collect detailed timings", nullptr, &detailed_timings_enabled_);
+			ImGui::SetItemTooltip("Collect CPU and GPU zones for Timing Trees and pass profiles.");
+#endif
 			if (ImGui::MenuItem("Pause when unfocused", nullptr, pause_on_focus_lost_))
 			{
 				pause_on_focus_lost_ = !pause_on_focus_lost_;
