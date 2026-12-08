@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Condition="'$(BorealUseDebugNames)' == ''">
-    <BorealUseDebugNames Condition="'$(Configuration)' == 'Debug'">true</BorealUseDebugNames>
+    <BorealUseDebugNames Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release'">true</BorealUseDebugNames>
   </PropertyGroup>
   <PropertyGroup>
     <BorealUseProfiling Condition="'$(BorealUseProfiling)' == ''">true</BorealUseProfiling>

@@ -34,7 +34,7 @@ new code. Existing indentation is tracked in [Task 018](tasks/018-code-indentati
 - Use `BOREAL_PROFILING` for profiling code. Keep `PROFILE_CPU`, `PROFILE_GPU`,
   and `PROFILE_FRAME` calls unconditional in callers.
 - Use `USE_DEBUG_NAMES` for GPU object naming. It is enabled by default in
-  Debug and can be enabled in Release with `/p:BorealUseDebugNames=true`.
+  Debug and Release and can be disabled with `/p:BorealUseDebugNames=false`.
   Deploy keeps it disabled.
 - Minimize conditional compilation in shared code. Group build guards around
   a feature's implementation and use no-op entry points when the feature is disabled.

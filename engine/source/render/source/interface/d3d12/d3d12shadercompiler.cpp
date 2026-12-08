@@ -233,8 +233,9 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 		return nullptr;
 	}
 
+	const std::wstring source_name = shader_path.filename().wstring();
 	const std::wstring entry_name(entry_point);
-	std::vector<LPCWSTR> arguments;
+	std::vector<LPCWSTR> arguments{ source_name.c_str() };
 	arguments.push_back(L"-E");
 	arguments.push_back(entry_name.c_str());
 
