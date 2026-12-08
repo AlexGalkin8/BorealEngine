@@ -60,6 +60,8 @@ static_assert(sizeof(MaterialConstants) == 14 * sizeof(uint32_t));
 
 struct RenderMesh
 {
+	// Imported geometry is held by the render mesh cache's file entry.
+	const asset::LoadedMeshData* source_mesh = nullptr;
 	IBuffer* vertex_buffer = nullptr;
 	IBuffer* index_buffer = nullptr;
 	ITexture* base_color_texture = nullptr;

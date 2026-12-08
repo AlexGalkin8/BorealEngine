@@ -120,6 +120,13 @@ enum class EScreenSpaceNoisePattern : uint32_t
 	kBlueNoise2D = 1,
 };
 
+enum class EPointRsmResolution : uint32_t
+{
+	kFull = 1,
+	kHalf = 2,
+	kQuarter = 4,
+};
+
 enum class ETaaImplementation
 {
 	kRaster,
@@ -142,6 +149,10 @@ inline constexpr uint32_t kMaxSsgiRayCount = 32;
 inline constexpr float kMinSsgiTraceDistance = 0.2f;
 inline constexpr float kDefaultSsgiTraceDistance = 1.0f;
 inline constexpr float kMaxSsgiTraceDistance = 3.0f;
+inline constexpr uint32_t kMaxPointShadowStrengthPercent = 100;
+inline constexpr uint32_t kMinPointRsmSampleCount = 4;
+inline constexpr uint32_t kDefaultPointRsmSampleCount = 8;
+inline constexpr uint32_t kMaxPointRsmSampleCount = 32;
 
 inline constexpr uint32_t kAutoSsrStepCount = 0;
 inline constexpr uint32_t kMinSsrStepCount = 16;
@@ -166,6 +177,11 @@ struct RenderPassSettings
 	bool ambient_occlusion_blur = true;
 	bool deferred_lighting = true;
 	bool screen_space_global_illumination = true;
+	bool point_light_rsm = false;
+	bool point_rsm_full_resolution = false;
+	bool point_rsm_visibility = true;
+	bool point_rsm_temporal = true;
+	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::kHalf;
 	bool specular_anti_aliasing = true;
 	bool sky = true;
 	bool screen_space_reflections = true;
@@ -186,6 +202,8 @@ struct RenderPassSettings
 	float exposure_ev = 0.0f;
 	float exposure_brighten_rate = kDefaultExposureBrightenRate;
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
+	uint32_t point_shadow_strength_percent = kMaxPointShadowStrengthPercent;
+	uint32_t point_rsm_sample_count = kDefaultPointRsmSampleCount;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;

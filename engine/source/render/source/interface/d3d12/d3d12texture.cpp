@@ -17,7 +17,8 @@ namespace {
 constexpr uint16_t kCubeFaceCount = 6;
 
 
-bool createRtvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, D3D12OwnedDescriptor& out_descriptor)
+bool createRtvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* resource, bool cube, uint32_t array_slice,
+	D3D12OwnedDescriptor& out_descriptor)
 {
 	ASSERT_MSG_RETURN(resource != nullptr, false, "RTV resource is null");
 
@@ -26,9 +27,16 @@ bool createRtvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 
 	D3D12_RENDER_TARGET_VIEW_DESC rtv_desc = {};
 	rtv_desc.Format = resource->GetDesc().Format;
-	rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-	rtv_desc.Texture2D.MipSlice = 0;
-	rtv_desc.Texture2D.PlaneSlice = 0;
+	if (cube)
+	{
+		rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+		rtv_desc.Texture2DArray.FirstArraySlice = array_slice;
+		rtv_desc.Texture2DArray.ArraySize = 1;
+	}
+	else
+	{
+		rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+	}
 
 	render_device.getD3D12Device()->CreateRenderTargetView(resource, &rtv_desc, rtv_allocation.cpu);
 	out_descriptor.reset(render_device.getRtvDescriptorHeap(), rtv_allocation);
@@ -112,7 +120,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	const bool is_depth_texture = isDepthTextureFormat(desc.format);
 	const bool shader_readable_depth = desc.format == ETextureFormat::D32_Float;
 	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
-		!desc.render_target && (!is_depth_texture || shader_readable_depth)), "Invalid cubemap descriptor");
+		(!is_depth_texture || shader_readable_depth)), "Invalid cubemap descriptor");
 
 	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
 
@@ -181,7 +189,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		&HeapProps, D3D12_HEAP_FLAG_NONE, &resource_desc, initial_state, clear_value_ptr, IID_PPV_ARGS(&resource)));
 	render_device.profileCommittedResource(*resource.Get(), resource_desc, HeapProps);
 
-	D3D12OwnedDescriptor rtv_descriptor = {};
+	std::vector<D3D12OwnedDescriptor> rtv_descriptors;
 	std::vector<D3D12OwnedDescriptor> dsv_descriptors;
 	D3D12OwnedDescriptor srv_descriptor = {};
 
@@ -204,7 +212,13 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	{
 		if (desc.render_target)
 		{
-			ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.Get(), rtv_descriptor), "Failed to create RTV descriptor for texture");
+			const uint32_t rtv_count = desc.cube ? kCubeFaceCount : 1u;
+			rtv_descriptors.resize(rtv_count);
+			for (uint32_t slice = 0; slice < rtv_count; ++slice)
+			{
+				ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.Get(), desc.cube, slice, rtv_descriptors[slice]),
+					"Failed to create RTV descriptor for texture");
+			}
 		}
 		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube),
 			"Failed to create SRV descriptor for texture");
@@ -220,7 +234,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		desc,
 		resource.Detach(),
 		std::move(srv_descriptor),
-		std::move(rtv_descriptor),
+		std::move(rtv_descriptors),
 		std::move(dsv_descriptors),
 		std::move(uav_descriptor)));
 	texture->render_device_ = &render_device;
@@ -232,14 +246,16 @@ std::unique_ptr<D3D12Texture> D3D12Texture::createBackBuffer(D3D12RenderDevice& 
 {
 	ASSERT_MSG_RETURN_NULL(resource != nullptr, "Back buffer resource is null");
 
-	D3D12OwnedDescriptor rtv_descriptor = {};
+	std::vector<D3D12OwnedDescriptor> rtv_descriptors;
 	D3D12OwnedDescriptor srv_descriptor = {};
 
-	ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource, rtv_descriptor), "Failed to create RTV descriptor for texture");
+	rtv_descriptors.resize(1);
+	ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource, false, 0, rtv_descriptors.front()),
+		"Failed to create RTV descriptor for texture");
 	ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource, resource->GetDesc(), resource->GetDesc().Format, srv_descriptor),
 		"Failed to create SRV descriptor for texture");
 
-	return std::unique_ptr<D3D12Texture>(new D3D12Texture(desc, resource, std::move(srv_descriptor), std::move(rtv_descriptor)));
+	return std::unique_ptr<D3D12Texture>(new D3D12Texture(desc, resource, std::move(srv_descriptor), std::move(rtv_descriptors)));
 }
 
 
@@ -255,9 +271,10 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getUavHandle() const
 }
 
 
-D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getRtvHandle() const
+D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getRtvHandle(uint32_t array_slice) const
 {
-	return rtv_descriptor_.getCpuHandle();
+	ASSERT_MSG_RETURN(hasRtv(array_slice), D3D12_CPU_DESCRIPTOR_HANDLE{}, "Render target texture has no RTV for array slice %u", array_slice);
+	return rtv_descriptors_[array_slice].getCpuHandle();
 }
 
 
@@ -272,13 +289,13 @@ D3D12Texture::D3D12Texture(
 	const Desc& desc,
 	ID3D12Resource2* resource,
 	D3D12OwnedDescriptor&& srv_descriptor,
-	D3D12OwnedDescriptor&& rtv_descriptor,
+	std::vector<D3D12OwnedDescriptor>&& rtv_descriptors,
 	std::vector<D3D12OwnedDescriptor>&& dsv_descriptors,
 	D3D12OwnedDescriptor&& uav_descriptor)
 	: ITexture(desc)
 	, resource_(resource)
 	, srv_descriptor_(std::move(srv_descriptor))
-	, rtv_descriptor_(std::move(rtv_descriptor))
+	, rtv_descriptors_(std::move(rtv_descriptors))
 	, dsv_descriptors_(std::move(dsv_descriptors))
 	, uav_descriptor_(std::move(uav_descriptor))
 {

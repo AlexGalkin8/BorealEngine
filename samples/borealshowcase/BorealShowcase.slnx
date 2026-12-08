@@ -44,6 +44,10 @@
     <File Path="../../engine/shaders/ssgi_filter.hlsl" />
     <File Path="../../engine/shaders/ssgi_material.hlsli" />
     <File Path="../../engine/shaders/ssgi_composite.hlsl" />
+    <File Path="../../engine/shaders/point_rsm_capture.hlsl" />
+    <File Path="../../engine/shaders/point_rsm_samples.hlsl" />
+    <File Path="../../engine/shaders/point_rsm_gather.hlsl" />
+    <File Path="../../engine/shaders/point_rsm_resolve.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="../../engine/third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

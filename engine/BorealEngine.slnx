@@ -71,6 +71,10 @@
     <File Path="shaders/sky.hlsl" />
     <File Path="shaders/directional_shadow_depth.hlsl" />
     <File Path="shaders/shadow_resolve.hlsl" />
+    <File Path="shaders/point_rsm_capture.hlsl" />
+    <File Path="shaders/point_rsm_samples.hlsl" />
+    <File Path="shaders/point_rsm_gather.hlsl" />
+    <File Path="shaders/point_rsm_resolve.hlsl" />
     <File Path="shaders/screen_space_reflections.hlsl" />
     <File Path="shaders/screen_space_trace.hlsli" />
     <File Path="shaders/ssr_composite.hlsl" />

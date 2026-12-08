@@ -52,6 +52,7 @@ static const uint kLightingPBR = 2;
 
 // Match LightingConstants flags in deferredlightingpass.cpp.
 static const uint kSpecularAntiAliasing = 1u;
+static const uint kPointShadowStrengthShift = 8;
 static const uint kIsolateLighting = 2u;
 
 float getCubeFaceDepth(float3 direction)
@@ -233,6 +234,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         ssgi_source += visibility * diffuse;
     }
 
+    const float unoccluded_fraction = 1.0 - float((gLightingFlags >> kPointShadowStrengthShift) & 0xffu) / 100.0;
     for (uint index = 0; index < gPointLightCount; ++index)
     {
         const PointLight light = gPointLights[index];
@@ -251,6 +253,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
             visibility = calculatePointShadowVisibility(index, -to_light, face_normal, dot(face_normal, light_dir),
                 light.shadow_near_plane, light.radius);
+            visibility += (1.0 - visibility) * unoccluded_fraction;
             if (visibility == 0.0)
             {
                 continue;

@@ -26,12 +26,12 @@ public:
 
 	D3D12_CPU_DESCRIPTOR_HANDLE getSrvHandle() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE getUavHandle() const;
-	D3D12_CPU_DESCRIPTOR_HANDLE getRtvHandle() const;
+	D3D12_CPU_DESCRIPTOR_HANDLE getRtvHandle(uint32_t array_slice = 0) const;
 	D3D12_CPU_DESCRIPTOR_HANDLE getDsvHandle(uint32_t array_slice = 0) const;
 
 	bool hasSrv() const { return srv_descriptor_.isValid(); }
 	bool hasUav() const { return uav_descriptor_.isValid(); }
-	bool hasRtv() const { return rtv_descriptor_.isValid(); }
+	bool hasRtv(uint32_t array_slice = 0) const { return array_slice < rtv_descriptors_.size() && rtv_descriptors_[array_slice].isValid(); }
 	bool hasDsv(uint32_t array_slice = 0) const { return array_slice < dsv_descriptors_.size() && dsv_descriptors_[array_slice].isValid(); }
 
 	~D3D12Texture() override;
@@ -42,7 +42,7 @@ private:
 		const Desc& desc,
 		ID3D12Resource2* resource,
 		D3D12OwnedDescriptor&& srv_descriptor = {},
-		D3D12OwnedDescriptor&& rtv_descriptor = {},
+		std::vector<D3D12OwnedDescriptor>&& rtv_descriptors = {},
 		std::vector<D3D12OwnedDescriptor>&& dsv_descriptors = {},
 		D3D12OwnedDescriptor&& uav_descriptor = {});
 
@@ -53,7 +53,7 @@ private:
 	D3D12RenderDevice* render_device_ = nullptr;
 	bool uploaded_ = false;
 	D3D12OwnedDescriptor srv_descriptor_;
-	D3D12OwnedDescriptor rtv_descriptor_;
+	std::vector<D3D12OwnedDescriptor> rtv_descriptors_;
 	std::vector<D3D12OwnedDescriptor> dsv_descriptors_;
 	D3D12OwnedDescriptor uav_descriptor_;
 };

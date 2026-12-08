@@ -127,6 +127,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	ASSERT_MSG_RETURN(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), nullptr, "Failed to load mesh data from glTF file");
 
 	RenderMesh gpu_data{};
+	gpu_data.source_mesh = &loaded_mesh;
 	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
 	gpu_data.index_count = static_cast<uint32_t>(loaded_mesh.indices.size());
 	applyMaterial(gpu_data, &file, primitive_it->material_index);

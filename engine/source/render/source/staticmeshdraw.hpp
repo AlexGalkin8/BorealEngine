@@ -80,6 +80,8 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 );
 void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor& model, RenderMeshCache& mesh_cache,
 	const FoliageInstances& instances, const MotionTransformConstants& motion);
+inline constexpr uint32_t kMeshMaterialTextureCount = 5;
+void configureStaticMeshMaterialPipeline(GraphicsPipelineDesc& desc);
 bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc, StaticMeshPipelines& pipelines);
 bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
 	StaticMeshPipelines& pipelines, bool foliage = false);

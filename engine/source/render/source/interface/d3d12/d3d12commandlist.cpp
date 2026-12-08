@@ -243,7 +243,7 @@ void D3D12CommandList::setRenderTarget(ITexture& render_target, ITexture* depth_
 }
 
 
-void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil)
+void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil, uint32_t array_slice)
 {
 	ASSERT_MSG_RETURN_VOID(render_targets.size() <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT, "Too many render targets");
 	D3D12_CPU_DESCRIPTOR_HANDLE rtv_handles[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -259,16 +259,16 @@ void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_
 				render_target->getWidth(), render_target->getHeight(), depth_stencil->getWidth(), depth_stencil->getHeight());
 		}
 		D3D12Texture& texture = static_cast<D3D12Texture&>(*render_target);
-		ASSERT_MSG_RETURN_VOID(texture.hasRtv(), "Render target texture has no RTV descriptor");
-		rtv_handles[count++] = texture.getRtvHandle();
+		ASSERT_MSG_RETURN_VOID(texture.hasRtv(array_slice), "Render target texture has no RTV for array slice %u", array_slice);
+		rtv_handles[count++] = texture.getRtvHandle(array_slice);
 	}
 
 	D3D12_CPU_DESCRIPTOR_HANDLE dsv_handle = {};
 	if (depth_stencil)
 	{
 		D3D12Texture& texture = static_cast<D3D12Texture&>(*depth_stencil);
-		ASSERT_MSG_RETURN_VOID(texture.hasDsv(), "Depth texture has no DSV descriptor");
-		dsv_handle = texture.getDsvHandle();
+		ASSERT_MSG_RETURN_VOID(texture.hasDsv(array_slice), "Depth texture has no DSV for array slice %u", array_slice);
+		dsv_handle = texture.getDsvHandle(array_slice);
 	}
 	command_list_->OMSetRenderTargets(count, rtv_handles, FALSE, depth_stencil ? &dsv_handle : nullptr);
 }
@@ -284,13 +284,13 @@ void D3D12CommandList::setDepthStencil(ITexture& depth_stencil, uint32_t array_s
 }
 
 
-void D3D12CommandList::clearRenderTarget(ITexture& render_target, float r, float g, float b, float a)
+void D3D12CommandList::clearRenderTarget(ITexture& render_target, float r, float g, float b, float a, uint32_t array_slice)
 {
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(render_target);
-	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasRtv(), "Render target texture has no RTV descriptor");
+	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasRtv(array_slice), "Render target texture has no RTV for array slice %u", array_slice);
 
 	const float clear_color[] = { r, g, b, a };
-	command_list_->ClearRenderTargetView(d3d12_texture.getRtvHandle(), clear_color, 0, nullptr);
+	command_list_->ClearRenderTargetView(d3d12_texture.getRtvHandle(array_slice), clear_color, 0, nullptr);
 }
 
 

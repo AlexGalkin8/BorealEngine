@@ -1495,6 +1495,7 @@ static constexpr PassControls kPasses[] = {
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting PASS_TIMING_PATH("DeferredLighting") },
 	{ "Screen-space global illumination", &RenderPassSettings::screen_space_global_illumination
 		PASS_TIMING_PATH("Screen-space global illumination") },
+	{ "Point light RSM", &RenderPassSettings::point_light_rsm PASS_TIMING_PATH("Point light RSM") },
 	{ "Sky", &RenderPassSettings::sky PASS_TIMING_PATH("Sky") },
 	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections PASS_TIMING_PATH("Screen-space reflections") },
 	{ "Fog", &RenderPassSettings::fog },
@@ -1582,6 +1583,13 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 			light.shadow_center = { center[0], center[1], center[2] };
 		}
 	}
+	else if (pass.enabled == &RenderPassSettings::point_shadows)
+	{
+		constexpr uint32_t kMinimumStrength = 0;
+		changed |= ImGui::SliderScalar("Shadow Strength", ImGuiDataType_U32, &settings.point_shadow_strength_percent,
+			&kMinimumStrength, &render::kMaxPointShadowStrengthPercent, "%u%%", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Lower values let more direct point light reach shadowed surfaces.");
+	}
 	else if (pass.enabled == &RenderPassSettings::ambient_occlusion)
 	{
 		using render::EAmbientOcclusion;
@@ -1609,6 +1617,43 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= drawSampleCount("Ray count", settings.ssgi_ray_count, kRayCounts);
 		changed |= ImGui::DragFloat("Max Trace Distance", &settings.ssgi_max_trace_distance, 0.1f,
 			render::kMinSsgiTraceDistance, render::kMaxSsgiTraceDistance, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+	}
+	else if (pass.enabled == &RenderPassSettings::point_light_rsm)
+	{
+		ImGui::TextWrapped("Uses the first shadow-casting point light in PBR mode and replaces SSGI when its capture is available.");
+		changed |= ImGui::Checkbox("Full-resolution reference", &settings.point_rsm_full_resolution);
+		ImGui::SetItemTooltip("Evaluates the entire sample pool at full resolution.");
+		changed |= ImGui::Checkbox("Bounce visibility", &settings.point_rsm_visibility);
+		ImGui::SetItemTooltip("Checks whether opaque imported meshes block bounced light.");
+
+		ImGui::BeginDisabled(settings.point_rsm_full_resolution);
+		using render::EPointRsmResolution;
+		constexpr std::array kResolutions = { EPointRsmResolution::kFull, EPointRsmResolution::kHalf, EPointRsmResolution::kQuarter };
+		const auto selected = std::find(kResolutions.begin(), kResolutions.end(), settings.point_rsm_resolution);
+		int resolution = selected == kResolutions.end() ? 1 : static_cast<int>(selected - kResolutions.begin());
+		const render::RenderSettings& render_settings = renderer.getRenderSettings();
+		char labels[kResolutions.size()][24];
+		const char* items[kResolutions.size()];
+		for (size_t index = 0; index < kResolutions.size(); ++index)
+		{
+			const uint32_t divisor = static_cast<uint32_t>(kResolutions[index]);
+			const uint32_t width = (render_settings.render_width + divisor - 1) / divisor;
+			const uint32_t height = (render_settings.render_height + divisor - 1) / divisor;
+			std::snprintf(labels[index], sizeof(labels[index]), "%u x %u", width, height);
+			items[index] = labels[index];
+		}
+		if (ImGui::Combo("Gather resolution", &resolution, items, static_cast<int>(kResolutions.size())))
+		{
+			settings.point_rsm_resolution = kResolutions[resolution];
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Gather buffer size in pixels for the current render target.");
+		constexpr uint32_t kSampleCounts[] = {
+			render::kMinPointRsmSampleCount, render::kDefaultPointRsmSampleCount, 16, render::kMaxPointRsmSampleCount };
+		changed |= drawSampleCount("Sample count", settings.point_rsm_sample_count, kSampleCounts);
+		ImGui::SetItemTooltip("Samples per pixel of the gather buffer.");
+		changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
+		ImGui::EndDisabled();
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{

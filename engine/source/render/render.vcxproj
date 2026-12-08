@@ -129,6 +129,8 @@
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointshadowpass.hpp" />
+    <ClInclude Include="source\passes\pointreflectiveshadowmappass.hpp" />
+    <ClInclude Include="source\passes\pointrsmvisibility.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
     <ClInclude Include="source\passes\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
@@ -182,6 +184,8 @@
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp" />
     <ClCompile Include="source\passes\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointshadowpass.cpp" />
+    <ClCompile Include="source\passes\pointreflectiveshadowmappass.cpp" />
+    <ClCompile Include="source\passes\pointrsmvisibility.cpp" />
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />

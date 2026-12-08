@@ -161,7 +161,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     output.world_normal = float4(world_normal, calculateSpecularRoughness(surface.material.r, world_normal));
     output.material = surface.material;
     output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);
-    output.geometric_normal = encodeOctahedralNormal(face_normal);
+    output.geometric_normal = float4(encodeOctahedralNormal(face_normal), 0.0, 0.0);
     output.emissive = float4(surface.emissive, surface.occlusion);
     output.specular = 0.0;
     return output;

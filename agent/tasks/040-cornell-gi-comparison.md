@@ -25,7 +25,7 @@ Use `cornell_box_spheres` to compare baked, mixed, screen-space, light-space, wo
 | Baked GI | Runtime sampling of diffuse irradiance probes and a separate UV lightmap comparison. Test CPU and hardware-assisted baking where available. | EEVEE 7 × 7 × 7 baked probe volume verified. UV lightmaps pending. |
 | Mixed GI | Baked indirect light with a moving direct light and receiver. Observe which lighting reacts and which needs a new bake. | EEVEE light move verified. Moving receiver pending. |
 | SSGI / SSIL | Trace diffuse directions in camera depth, read opaque HDR, filter, and test temporal stability. | Fixed-camera, lateral camera, and off-screen wall tests complete. Moving occluder test pending. |
-| RSM / LPV | Gather one bounce from a point-light capture. Evaluate volume propagation separately with an RSM as input. | Pending |
+| RSM / LPV | Gather one bounce from a point-light capture. Evaluate volume propagation separately with an RSM as input. | Point-light RSM with software visibility compared with Cycles. LPV pending. |
 | World-space software GI | Compare voxel and local SDF representations for off-screen hits and secondary visibility. | Pending |
 | Runtime hardware RT | Validate adapter support, static BLAS/TLAS, and a visibility query. Compare one-bounce RTGI, dynamic probes, and a path-traced reference. Evaluate path resampling and radiance caching once the reference works. | Pending in Boreal. External OptiX reference available. |
 
@@ -164,5 +164,113 @@ On the shadowed floor, mean successive-frame luminance variation dropped from 0.
 0.10297 to 0.10205. Those values estimate HDR luminance from the tone-mapped Indirect Only output.
 Captures and measurements are under engine/build/checks/ssgi-temporal/.
 
+### Point-shadow brightness after temporal filtering
+
+The fixed camera at 1920 × 1080 and 0 EV used 8 IGN rays and 24 warm-up frames per trace range. RenderDoc measured the center of the floor
+shadow at (850, 975) before tone mapping. Direct lighting and diffuse IBL were both zero with 100% point shadow strength. Reducing strength
+to 90% added 0.03128 of direct luminance to the floor but left the underside of the matte sphere at zero in Direct Only.
+
+With full shadows, temporal SSGI measured 0.00000, 0.01363 and 0.04038 on the floor at 1, 2 and 3 m. Cycles measured 0.08069 for one
+diffuse bounce. At 3 m, the lower red and green sides of the sphere reached 0.02238 and 0.03902, versus 0.12217 and 0.14104 in Cycles.
+A nearby floor patch at (825, 963) already exceeded the Cycles one-bounce reference (0.05367 versus 0.03051), so a uniform gain would
+increase that local error. Retain full point shadows as the baseline for a light-space diffuse bounce experiment.
+Captures and measurements are under engine/build/checks/cornell-point-shadow-recheck/.
+
+
 Run the occluder case before choosing temporal quality settings.
-The light-space comparison can reuse the point shadow pass's six depth views for RSM.
+
+### Point Light RSM
+
+Enable **Render > Passes > Point light RSM** in the Debug Menu. The pass captures the first eligible shadow-casting point light in PBR mode.
+It writes diffuse reflectance and normals alongside the original six 512 × 512 depth faces, samples 256 equal-solid-angle directions,
+and gathers one diffuse bounce. When a capture is available, this mode replaces SSGI in Final and Indirect Only. It is disabled by default.
+
+At 1920 × 1080, 0 EV and 100% shadow strength, RenderDoc verified that all six depth slices matched the depth-only capture byte for byte.
+The 221 contributing samples also matched after moving the camera 0.30 m. At the original pose, linear luminance in the 5 × 5 floor patch
+at (850, 975) was 0.04038 with SSGI at 3 m, 0.48125 with RSM and 0.08069 in Cycles with one diffuse bounce. On the lower red and green
+sides of the sphere, SSGI measured 0.02238 and 0.03902, RSM measured 0.06467 and 0.07852, and Cycles measured 0.12217 and 0.14104.
+
+At the center floor pixel, an offline ray-triangle test against the scene GLB attributed 0.41804 of the 0.48127 to samples blocked by the
+matte sphere. Masking all obstructed samples in this offline calculation left 0.05763. That capture used a gather without secondary
+visibility. The RSM path excludes glossy reflection and emissive indirect lighting.
+
+The full-resolution gather took about 6.00 ms in RenderDoc replay on the RTX 3070 Ti Laptop GPU, excluding the capture. Showcase Debug
+and Release built, all new shaders compiled with both flag sets, and GPU-based validation reported no warnings or errors during RSM toggles
+and resize. Captures, HDR measurements, the visibility diagnostic and the tone-matched comparison are under engine/build/checks/cornell-point-rsm/.
+
+### Point Light RSM secondary visibility
+
+The gather now rejects blocked segments between virtual point lights and receivers using a world-space triangle BVH without hardware ray
+tracing. The BVH uses opaque imported mesh draws, including their current world transforms. Masked meshes, procedural terrain and instanced
+foliage are outside the prototype's occluder set. Fixed endpoint trims of 6 mm and 12 mm were verified on the Cornell scene scale.
+
+The fixed 1920 × 1080 comparison used 0 EV, 100% shadow strength and 256 RSM directions. RenderDoc confirmed byte-identical direct shadow
+cube faces and RSM samples across the visibility change. The center floor shadow patch measured 0.05961 with visibility, from 0.48125
+previously and 0.08069 in Cycles. The lower red and green sides of the sphere measured 0.06249 and 0.07239, compared with 0.12217 and
+0.14104 in Cycles. An independent CPU triangle test over 100 pixels matched GPU luminance within 0.000095 in all four measured patches.
+Debug and Release built. D3D12 GPU validation reported no warnings or errors through transform changes, in-flight BVH replacement,
+hidden geometry, mode toggles, and resize.
+
+The gather took about 310 ms in 1080p RenderDoc replay on the RTX 3070 Ti Laptop GPU. The discrete emitters leave visible contours in the
+shadow, and the full-resolution traversal is a reference experiment. The comparison and measurements are under
+engine/build/checks/cornell-point-rsm-visibility/.
+
+### Half-resolution Point Light RSM
+
+Point light RSM uses half-resolution gathering and temporal accumulation by default when the pass is enabled. The Debug Menu has a
+**Full-resolution reference** checkbox for the 256-candidate path. The fast gather selects eight candidates from 256, covers all
+candidates over 32 frames at a stable pixel, and reprojects irradiance before applying per-pixel material reflectance during the full-size
+resolve. The history rejects incompatible depth, normals and motion, and resets on changes to the point light or the occluder BVH.
+
+A matched 1920 × 1080 Release capture at 0 EV and 100% shadow strength used the same direct HDR lighting, camera, shadow cubemap and
+VPL data. The median of five RenderDoc GPU replays was 309.705 ms for full RSM and 6.504 ms for fast RSM. The fast timings were 0.009 ms
+for sample preparation, 6.281 ms for the 960 × 540 gather and temporal accumulation, and 0.217 ms for full-size resolve.
+The totals exclude the point-shadow capture and the rest of the frame.
+
+After 128 warm-up frames, the center floor shadow averaged 0.05822 linear luminance versus 0.05961 in the full reference. A floor region's
+RMS difference from the full reference fell from 0.05453 on the first frame to 0.00326 after warm-up. The lower red side of the sphere
+measured 0.05436 versus 0.06249 and retained some visible noise. Captures and metrics are under engine/build/checks/cornell-rsm-fast/.
+
+Showcase built in Debug and Release. D3D12 GPU validation passed the mode switch, light and geometry changes, explicit history reset, and
+resize to odd frame dimensions, with zero warnings and errors. RenderDoc confirmed reuse across camera movement and resets after changing
+the light and opaque occluder.
+
+### RSM motion stability and indirect shadow bands
+
+Direct Only showed a single shadow under the matte sphere in Cornell Box Spheres. The same view in Indirect Only showed concentric bands
+in the fixed 256-VPL reference. The fast path now offsets emitters within their angular footprints while accumulation is active. History
+reprojection checks the actual lookup bounds and weights taps by depth and normal agreement. The resolve blends a 3 × 3 neighborhood
+using depth and normal weights to suppress noise on compatible surfaces.
+
+A matched 1080p camera sweep used 960 × 540 gather, eight samples, 0 EV, 100% point shadows, and SSR disabled. The high-frequency
+luminance error relative to the fixed-VPL reference fell from 0.00414 to 0.00248 during movement after 96 warm-up frames. The overall
+moving luminance RMSE changed from 0.00655 to 0.00671. The stationary comparison showed softer bands under the sphere. Captures and
+metrics are under `engine/build/checks/rsm-motion-stability/`.
+
+### Sphere shadow terminator
+
+The matte sphere had smooth G-buffer normals and a faceted lighting transition in full RSM with BVH visibility. The same transition was
+smooth with RSM visibility disabled. A temporary 48 × 24 mesh reduced the visible facets in the matched 1080p captures. The tracked
+scene uses the original 24 × 12 mesh with 528 triangles per sphere for the renderer-side comparison. The matched captures are under
+`engine/build/checks/rsm-sphere-facets/`.
+
+The G-buffer stores a smooth-surface offset derived from interpolated vertex tangent planes alongside the geometric normal. RSM uses a
+bounded fraction of the offset to start grazing visibility rays above the rasterized face. The reconstructed receiver and the emitter
+endpoint remain the inputs to the lighting calculation. This adds four bytes per pixel to the geometry target.
+
+On the original asset, the matched full-RSM capture reduced high-frequency display-luma RMS from 0.2296 to 0.0424 on the matte sphere.
+G-buffer normals, Direct Only, and Indirect Only with BVH visibility disabled matched byte for byte. The 365 × 75 floor contact crop
+also matched byte for byte in full RSM and in both Final captures. The comparison is under `engine/build/checks/rsm-sphere-facets/engine-tangent-origin/`.
+
+### RSM emitter footprint visibility
+
+RSM sample preparation now captures four nearby endpoints per virtual light. It rejects taps across depth and normal discontinuities
+and falls back to the center for invalid taps. The center still provides the flux and form factor. Fast Gather estimates visibility
+with one query per selected emitter and accumulates different taps over time. Full-resolution reference traces two opposing taps
+per emitter to estimate partial visibility.
+
+At 1080p, 0 EV and 100% point shadow strength, the full-reference floor crop's high-frequency display-luma RMS fell from 0.6975 to
+0.5222. Four taps yielded 0.4028 but increased the median GPU replay draw time from 317.75 ms to 1165.98 ms, compared with 613.96 ms
+for two taps. Fast Gather at 960 × 540 and eight samples showed a subtler change, with more fine grain in the static crop. Its RSM
+draws took 6.59 ms versus 6.18 ms. The measurements use five RenderDoc replays per capture. Captures and matched stills are in
+`engine/build/checks/rsm-soft-visibility/`.

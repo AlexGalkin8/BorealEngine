@@ -50,6 +50,9 @@ struct LightingConstants
 
 constexpr uint32_t kSpecularAntiAliasing = 1u;
 constexpr uint32_t kIsolateLighting = 2u;
+// The root signature already uses 64 DWORDs. Store the percentage in the second byte of flags.
+constexpr uint32_t kPointShadowStrengthShift = 8;
+static_assert(kMaxPointShadowStrengthPercent <= 0xff);
 
 static_assert(sizeof(LightingConstants) == 63 * sizeof(uint32_t));
 static_assert(scene::kMaxPointLights == 4);
@@ -113,7 +116,9 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	constants.directional.lighting_model = lighting_model;
 	const bool direct_only = debug_view == EDebugRenderView::kDirectOnly;
 	const bool diffuse_ibl_only = debug_view == EDebugRenderView::kDiffuseIblOnly;
-	constants.flags = (passes.specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u);
+	const uint32_t shadow_strength = std::min(passes.point_shadow_strength_percent, kMaxPointShadowStrengthPercent);
+	constants.flags = (passes.specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u) |
+		(shadow_strength << kPointShadowStrengthShift);
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();

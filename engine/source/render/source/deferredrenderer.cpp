@@ -10,6 +10,7 @@
 #include "passes/ambientocclusionpass.hpp"
 #include "passes/directionalshadowpass.hpp"
 #include "passes/pointshadowpass.hpp"
+#include "passes/pointreflectiveshadowmappass.hpp"
 #include "passes/skypass.hpp"
 #include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
@@ -36,9 +37,6 @@
 
 
 namespace render {
-
-static constexpr uint32_t kGBufferMaterialTextureCount = 5;
-
 
 std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render_device, const RenderSettings& render_settings)
 {
@@ -93,6 +91,12 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	}
 	deferred_renderer->point_shadow_pass_ = PointShadowPass::create(render_device, pipeline_state_manager);
 	if (!deferred_renderer->point_shadow_pass_)
+	{
+		return nullptr;
+	}
+
+	deferred_renderer->point_rsm_pass_ = PointReflectiveShadowMapPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->point_rsm_pass_)
 	{
 		return nullptr;
 	}
@@ -168,6 +172,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool isolate_lighting = show_indirect || debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly;
 	const bool use_indirect = passes.deferred_lighting && passes.gbuffer &&
 		(show_indirect || debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR);
+	const bool capture_point_rsm = use_indirect && passes.point_light_rsm && !show_raw_indirect &&
+		render_settings_.lighting_model == ELightingModel::kPBR;
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 #ifndef BOREAL_DEPLOY
@@ -231,11 +237,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		render_settings_.debug_view == EDebugRenderView::kShadowMap,
 		draws.opaque);
 
-	const bool use_point_shadows = passes.point_shadows && passes.deferred_lighting && passes.gbuffer &&
-		debug_view != EDebugRenderView::kDiffuseIblOnly;
-	const PointShadowMaps point_shadow_maps =
-		use_point_shadows ? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque) : PointShadowMaps{};
-	const bool use_ssgi = use_indirect && passes.screen_space_global_illumination;
+	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
+		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
+	const PointShadowOutput point_shadows = use_point_shadows
+		? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque, capture_point_rsm) : PointShadowOutput{};
+	const bool use_ssgi = use_indirect && passes.screen_space_global_illumination && !point_shadows.reflective_map.light;
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
@@ -262,7 +268,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			environment.diffuse_irradiance,
 			environment.specular_radiance,
 			specular_brdf_lut,
-			point_shadow_maps
+			point_shadows.maps
 		};
 
 		deferred_lighting_pass_->execute(
@@ -279,6 +285,19 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		render_device_.submitCommandList(commands);
 	}
 
+	const ITexture* rsm_output = nullptr;
+	if (point_shadows.reflective_map.light)
+	{
+		const PointRsmInputs inputs = {
+			depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_,
+			*gbuffer_specular_, *gbuffer_motion_, previous_view_projection_
+		};
+		rsm_output = point_rsm_pass_->execute(camera, point_shadows.reflective_map, inputs, opaque, *scene_lighting_hdr_, show_indirect, passes);
+	}
+	if (!rsm_output)
+	{
+		point_rsm_pass_->invalidateHistory();
+	}
 	if (use_ssgi)
 	{
 		screen_space_global_illumination_pass_->execute(camera, {
@@ -293,7 +312,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	else
 	{
 		screen_space_global_illumination_pass_->invalidateHistory();
-		if (show_indirect)
+		if (show_indirect && !rsm_output)
 		{
 			screen_space_global_illumination_pass_->clearOutput(show_raw_indirect);
 		}
@@ -344,7 +363,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
 	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
-	const ITexture& indirect_output = screen_space_global_illumination_pass_->getOutput(show_raw_indirect);
+	const ITexture& indirect_output = rsm_output ? *rsm_output : screen_space_global_illumination_pass_->getOutput(show_raw_indirect);
 	const PostprocessInputs postprocess_inputs = {
 		show_indirect ? indirect_output : scene_color_hdr,
 		depth_texture,
@@ -362,6 +381,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (rsm_output && frame_fence != 0)
+	{
+		point_rsm_pass_->recordSubmission(frame_fence);
+	}
 	if (!terrain_draws.meshes.empty() && frame_fence != 0)
 	{
 		terrain_last_use_ = frame_fence;
@@ -457,6 +480,7 @@ void DeferredRenderer::invalidateMotionHistory()
 	previous_actor_transforms_.clear();
 	postprocess_pass_->invalidateTaaHistory();
 	screen_space_global_illumination_pass_->invalidateHistory();
+	point_rsm_pass_->invalidateHistory();
 }
 
 
@@ -600,6 +624,7 @@ void DeferredRenderer::allocateResizableTextures(uint32_t width, uint32_t height
 	ambient_occlusion_pass_->resize(width, height, targets);
 	deferred_lighting_pass_->resize(width, height, targets);
 	screen_space_global_illumination_pass_->resize(width, height, targets);
+	point_rsm_pass_->resize(width, height, targets);
 	screen_space_reflections_pass_->resize(width, height, targets);
 	postprocess_pass_->resize(width, height, targets);
 }
@@ -634,19 +659,7 @@ bool DeferredRenderer::initPipelineStates()
 
 	GraphicsPipelineDesc gbuffer_desc = depth_desc;
 	gbuffer_desc.shader_state.shader_name = "gbuffer";
-	gbuffer_desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kNormal, ETextureFormat::kRGB32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTangent, ETextureFormat::kRGBA32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	gbuffer_desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
-	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, kGBufferMaterialTextureCount } });
-	gbuffer_desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t), 0);
-	gbuffer_desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(2, sizeof(MotionTransformConstants) / sizeof(uint32_t));
+	configureStaticMeshMaterialPipeline(gbuffer_desc);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferBaseColorFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
 	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMaterialFormat);
@@ -669,7 +682,7 @@ bool DeferredRenderer::initPipelineStates()
 	GraphicsPipelineDesc foliage_gbuffer_desc = gbuffer_desc;
 	foliage_gbuffer_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
 	foliage_gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, kGBufferMaterialTextureCount + 1 } });
+		DescriptorRange{ DescriptorType::kSRV, 0, kMeshMaterialTextureCount + 1 } });
 	if (!createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc, foliage_gbuffer_depth_write_pipelines_))
 	{
 		return false;
@@ -683,7 +696,7 @@ bool DeferredRenderer::initPipelineStates()
 	gbuffer_desc.shader_state.shader_name = "gbuffer_terrain";
 	gbuffer_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t), 0);
 	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kGBufferMaterialTextureCount } });
+		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kMeshMaterialTextureCount } });
 	gbuffer_desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(3, sizeof(TerrainCoverConstants) / sizeof(uint32_t), 0);
 	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, terrain_gbuffer_depth_write_pipelines_))
 	{

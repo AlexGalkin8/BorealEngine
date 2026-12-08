@@ -1,0 +1,101 @@
+#pragma once
+
+#include "pointrsmvisibility.hpp"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+
+
+namespace scene {
+class Camera;
+}  // namespace scene
+
+
+namespace render {
+
+class FrameTargetResize;
+class ICommandList;
+class IRenderDevice;
+class IPipelineState;
+class IPipelineStateManager;
+class ITexture;
+struct PointReflectiveShadowMap;
+struct RenderPassSettings;
+
+
+struct PointRsmInputs
+{
+	ITexture& depth;
+	const ITexture& normal;
+	const ITexture& geometric_normal;
+	const ITexture& base_color;
+	const ITexture& material;
+	const ITexture& emissive;
+	const ITexture& specular;
+	const ITexture& motion;
+	const math::Matrix4x4& previous_view_projection;
+};
+
+
+class PointReflectiveShadowMapPass
+{
+public:
+	static std::unique_ptr<PointReflectiveShadowMapPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+
+	const ITexture* execute(const scene::Camera& camera, const PointReflectiveShadowMap& map, const PointRsmInputs& inputs,
+		std::span<const StaticMeshDraw> opaque_draws, ITexture& lighting_target, bool indirect_only, const RenderPassSettings& settings);
+	void invalidateHistory();
+	void recordSubmission(FenceValue fence);
+	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+
+	~PointReflectiveShadowMapPass();
+
+private:
+	struct Pipelines
+	{
+		IPipelineState& samples;
+		IPipelineState& gather_reference;
+		IPipelineState& composite_reference;
+		IPipelineState& gather_temporal;
+		IPipelineState& resolve;
+		IPipelineState& composite;
+	};
+
+	struct HistorySource
+	{
+		math::Vector3 light_position;
+		math::Vector3 light_gain;
+		float radius = 0.0f;
+		float near_plane = 0.0f;
+		uint64_t geometry_revision = 0;
+		uint32_t sample_count = 0;
+
+		bool operator==(const HistorySource&) const = default;
+	};
+
+	PointReflectiveShadowMapPass(IRenderDevice& render_device, const Pipelines& pipelines);
+
+	bool initTextures(uint32_t width, uint32_t height, bool indirect_only, const RenderPassSettings& settings);
+	void allocateLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void allocateHistory(uint32_t width, uint32_t height, uint32_t divisor, FrameTargetResize& targets);
+	void drawIndirect(ICommandList& commands, const scene::Camera& camera, const PointRsmInputs& inputs, ITexture& target, bool indirect_only,
+		const RenderPassSettings& settings, uint32_t sample_count);
+
+private:
+	IRenderDevice& render_device_;
+	const Pipelines pipelines_;
+	PointRsmVisibility visibility_;
+	ITexture* samples_ = nullptr;
+	ITexture* indirect_lighting_ = nullptr;
+	std::array<ITexture*, 2> history_{};
+	std::array<ITexture*, 2> history_surfaces_{};
+	HistorySource history_source_{};
+	FenceValue last_use_ = 0;
+	uint32_t history_divisor_ = 0;
+	uint32_t history_index_ = 0;
+	uint32_t frame_index_ = 0;
+	bool history_valid_ = false;
+};
+
+}  // namespace render

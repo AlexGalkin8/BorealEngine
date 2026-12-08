@@ -45,6 +45,7 @@ struct VS_OUTPUT
     float4 previous_clip_position : TEXCOORD7;
     float2 emissive_texcoord : TEXCOORD8;
     float2 occlusion_texcoord : TEXCOORD9;
+    float4 tangent_plane : TEXCOORD10;
     float4 color : COLOR0;
 };
 
@@ -54,7 +55,7 @@ struct GBUFFER_OUTPUT
     float4 world_normal : SV_Target1;
     float2 material : SV_Target2;
     float2 motion : SV_Target3;
-    float2 geometric_normal : SV_Target4;
+    float4 geometric_normal : SV_Target4;
     float4 emissive : SV_Target5;
     float4 specular : SV_Target6;
 };
@@ -97,6 +98,10 @@ VS_OUTPUT vertexShader(VS_INPUT input
 #ifdef BOREAL_FOLIAGE
     output.world_normal = rotateFoliageVector(output.world_normal, instance);
     output.world_tangent.xyz = rotateFoliageVector(output.world_tangent.xyz, instance);
+    output.tangent_plane = 0.0;
+#else
+    const float3 relative_position = mul((float3x3)gWorld, input.position);
+    output.tangent_plane = float4(relative_position, dot(relative_position, output.world_normal));
 #endif
     output.color = input.color;
     return output;
@@ -210,7 +215,45 @@ float calculateSpecularRoughness(float perceptual_roughness, float3 world_normal
 }
 
 
-#ifndef BOREAL_TERRAIN_GBUFFER
+#if defined(BOREAL_POINT_RSM)
+#include "ssgi_material.hlsli"
+
+struct RsmCaptureOutput
+{
+    float4 reflectance : SV_Target0;
+    float2 normal : SV_Target1;
+};
+
+RsmCaptureOutput pixelShader(VS_OUTPUT input)
+{
+    const float4 base_color = sampleBaseColor(input.texcoord);
+    float3 face_normal;
+    const float3 normal = calculateWorldNormal(input, face_normal);
+    float4 specular;
+    const float2 material = calculateMaterial(input.metallic_roughness_texcoord, specular);
+    clipMaterialAlpha(base_color.a, input.color.a);
+
+    RsmCaptureOutput output;
+    const float3 albedo = base_color.rgb * input.color.rgb * gBaseColorFactor.rgb;
+    output.reflectance = float4(calculateSsgiDiffuseReflectance(albedo, material.g, specular, isUnlitMaterial() ? 0.0 : 1.0), 1.0);
+    output.normal = encodeOctahedralNormal(normal);
+    return output;
+}
+#elif !defined(BOREAL_TERRAIN_GBUFFER)
+float calculateSmoothSurfaceOffset(VS_OUTPUT input, float3 face_normal)
+{
+    const float normal_length_squared = dot(input.world_normal, input.world_normal);
+    if (normal_length_squared <= kMinGeometricNormalLengthSquared)
+    {
+        return 0.0;
+    }
+
+    // Interpolating the planes' constants gives a smooth surface estimate without displacing the rasterized mesh.
+    const float signed_offset = input.tangent_plane.w - dot(input.tangent_plane.xyz, input.world_normal);
+    const float facing = sign(dot(input.world_normal, face_normal));
+    return max(0.0, facing * signed_offset * rsqrt(normal_length_squared));
+}
+
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
     GBUFFER_OUTPUT output;
@@ -225,7 +268,8 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
     // Keep the asset roughness in the material target and the filtered value with the shading normal.
     output.world_normal = float4(world_normal, specular_roughness);
-    output.geometric_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
+    const float2 encoded_face_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
+    output.geometric_normal = float4(encoded_face_normal, calculateSmoothSurfaceOffset(input, face_normal), 0.0);
     float3 emissive = 0.0;
     const bool unlit = isUnlitMaterial();
     if (!unlit && any(gEmissiveFactor > 0.0))

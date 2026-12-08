@@ -1,12 +1,14 @@
 #include "pointshadowpass.hpp"
 
 #include "deferredrenderformats.hpp"
+#include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/log.h>
 #include <engine/math/projection.h>
 
 #include <algorithm>
@@ -58,13 +60,33 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 		return nullptr;
 	}
 
-	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines, masked_depth_pipelines, foliage_depth_pipelines));
+	GraphicsPipelineDesc reflective_desc = depth_desc;
+	reflective_desc.shader_state.shader_name = "point_rsm_capture";
+	configureStaticMeshMaterialPipeline(reflective_desc);
+	reflective_desc.output_merger_state.addRenderTarget(kPointRsmReflectanceFormat);
+	reflective_desc.output_merger_state.addRenderTarget(kPointRsmNormalFormat);
+	StaticMeshPipelines reflective_pipelines;
+	StaticMeshPipelines reflective_foliage_pipelines;
+	if (!createStaticMeshPipelines(pipeline_state_manager, reflective_desc, reflective_pipelines))
+	{
+		return nullptr;
+	}
+	reflective_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
+	reflective_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, kMeshMaterialTextureCount + 1 } });
+	if (!createStaticMeshPipelines(pipeline_state_manager, reflective_desc, reflective_foliage_pipelines))
+	{
+		return nullptr;
+	}
+
+	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines, masked_depth_pipelines,
+		foliage_depth_pipelines, reflective_pipelines, reflective_foliage_pipelines));
 }
 
 
-PointShadowMaps PointShadowPass::execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws)
+PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, bool capture_reflective_map)
 {
-	PointShadowMaps sampled_maps{};
+	PointShadowOutput output;
 	ICommandList* commands = nullptr;
 	uint32_t light_count = 0;
 	for (const scene::PointLight& light : lights)
@@ -110,34 +132,96 @@ PointShadowMaps PointShadowPass::execute(std::span<const scene::PointLight> ligh
 		{
 			commands->transitionTexture(*shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		}
+		const bool capture = capture_reflective_map && !output.reflective_map.light && initReflectiveTargets();
+		if (capture)
+		{
+			commands->transitionTexture(*reflective_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+			commands->transitionTexture(*reflective_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		}
 		commands->setFullscreenViewport(*shadow_map);
 		const math::Matrix4x4 projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, near_plane, light.radius);
 		for (uint32_t index = 0; index < kCubeFaces.size(); ++index)
 		{
 			const CubeFace& face = kCubeFaces[index];
 			const math::Matrix4x4 view = math::lookAtLH(light.position, light.position + face.direction, face.up);
-			commands->setDepthStencil(*shadow_map, index);
 			commands->clearDepthStencil(*shadow_map, 1.0f, 0, index);
-			drawStaticMeshDepth(*commands, draws, projection * view, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
+			if (capture)
+			{
+				commands->setRenderTargets({ reflective_color_, reflective_normal_ }, shadow_map, index);
+				commands->clearRenderTarget(*reflective_color_, 0.0f, 0.0f, 0.0f, 0.0f, index);
+				commands->clearRenderTarget(*reflective_normal_, 0.0f, 0.0f, 0.0f, 0.0f, index);
+				drawStaticMeshGBuffer(*commands, draws, projection * view, reflective_pipelines_, reflective_foliage_pipelines_);
+			}
+			else
+			{
+				commands->setDepthStencil(*shadow_map, index);
+				drawStaticMeshDepth(*commands, draws, projection * view, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
+			}
 		}
 		commands->transitionTexture(*shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-		sampled_maps[slot] = { shadow_map, near_plane };
+		if (capture)
+		{
+			commands->transitionTexture(*reflective_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+			commands->transitionTexture(*reflective_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+			output.reflective_map = { &light, shadow_map, reflective_color_, reflective_normal_, near_plane };
+		}
+		output.maps[slot] = { shadow_map, near_plane };
 	}
 	if (commands)
 	{
 		render_device_.submitCommandList(*commands);
 	}
-	return sampled_maps;
+	return output;
+}
+
+
+PointShadowPass::~PointShadowPass()
+{
+	if (reflective_color_)
+	{
+		GpuResourceManager& resources = render_device_.getResourceManager();
+		resources.releaseTexture(*reflective_color_);
+		resources.releaseTexture(*reflective_normal_);
+	}
 }
 
 
 PointShadowPass::PointShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
-	const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines)
+	const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
+	const StaticMeshPipelines& reflective_pipelines, const StaticMeshPipelines& reflective_foliage_pipelines)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)
 	, masked_depth_pipelines_(masked_depth_pipelines)
 	, foliage_depth_pipelines_(foliage_depth_pipelines)
+	, reflective_pipelines_(reflective_pipelines)
+	, reflective_foliage_pipelines_(reflective_foliage_pipelines)
 {}
+
+
+bool PointShadowPass::initReflectiveTargets()
+{
+	if (reflective_color_)
+	{
+		return true;
+	}
+
+	FrameTargetResize targets(render_device_.getResourceManager());
+	ITexture::Desc desc = {};
+	desc.width = kPointShadowMapSize;
+	desc.height = kPointShadowMapSize;
+	desc.cube = true;
+	desc.render_target = true;
+	desc.format = kPointRsmReflectanceFormat;
+	targets.allocate(reflective_color_, desc, "PointRsmReflectance");
+	desc.format = kPointRsmNormalFormat;
+	targets.allocate(reflective_normal_, desc, "PointRsmNormal");
+	if (!targets.apply())
+	{
+		LOG_ERROR("PointShadow", "Failed to allocate the reflective shadow cubemaps.");
+		return false;
+	}
+	return true;
+}
 
 
 }  // namespace render
