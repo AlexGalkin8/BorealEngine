@@ -791,6 +791,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 				requestSceneChange(request.scene_name);
 			}
 		}
+		if (!game_input_captured_)
+		{
+			debug_menu_->handleLightGuideClick(*current_scene_);
+		}
 	}
 	const CpuClock::time_point cpu_ui_end = CpuClock::now();
 	bool viewport_visible = false;
@@ -923,6 +927,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		game_overlay(*this, back_buffer, render::EResourceState::kPresent);
 	}
 #ifndef BOREAL_DEPLOY
+	if (use_back_buffer && debug_menu_)
+	{
+		debug_menu_->drawLightGuides(*current_scene_);
+	}
 	imgui_backend_->draw(back_buffer, !use_back_buffer);
 	const CpuClock::time_point cpu_overlay_end = CpuClock::now();
 #endif

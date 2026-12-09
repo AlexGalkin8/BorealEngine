@@ -39,6 +39,9 @@
     <ClInclude Include="..\..\include\engine\render\imguibackend.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\debug\viewportguides.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\rmluibackend.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -325,6 +328,9 @@
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\viewportguides.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\rmluibackend.cpp">
       <Filter>source</Filter>

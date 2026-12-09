@@ -70,6 +70,8 @@ public:
 	};
 
 	SceneRequest draw(scene::Scene& scene, render::IRenderer& renderer);
+	void handleLightGuideClick(scene::Scene& scene);
+	void drawLightGuides(const scene::Scene& scene) const;
 	~DebugMenu();
 
 private:
@@ -101,6 +103,9 @@ private:
 
 	bool pause_on_focus_lost_ = false;
 	bool visible_ = false;
+	bool show_point_light_positions_ = false;
+	bool show_point_light_radius_ = false;
+	int point_light_guide_number_ = 1;
 #ifdef BOREAL_PROFILING
 	bool detailed_timings_enabled_ = true;
 	bool timing_trees_visible_ = false;

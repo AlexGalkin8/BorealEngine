@@ -8,6 +8,7 @@
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
 #include <engine/platform/window.h>
+#include <engine/render/debug/viewportguides.h>
 #include <engine/render/renderer.h>
 #include <engine/render/interface/texture.h>
 #include <engine/scene/camera.h>
@@ -43,6 +44,9 @@ namespace editor
 {
 namespace {
 
+using render::projectViewportPosition;
+using render::projectViewportSegment;
+
 constexpr char kLevelLoadingPopup[] = "Level Loading";
 constexpr wchar_t kModelPickerFilter[] = L"Model files (*.glb;*.gltf;*.obj;*.fbx)\0*.glb;*.gltf;*.obj;*.fbx\0";
 constexpr float kSplitterWidth = 10.0f;
@@ -60,70 +64,6 @@ void drawTerrainDimensions(uint32_t chunks)
 {
 	const float size = chunks * scene::Terrain::kCellsPerChunk * scene::Terrain::kCellSize;
 	ImGui::Text("%.0f x %.0f m, %u x %u chunks", size, size, chunks, chunks);
-}
-
-
-bool projectViewportPosition(const math::Matrix4x4& view_projection, const math::Vector3& position,
-	const ImVec2& minimum, const ImVec2& maximum, ImVec2& screen)
-{
-	const math::Vector4 clip = view_projection * math::Vector4(position.x, position.y, position.z, 1.0f);
-	if (!(clip.w > 0.0f && clip.z >= 0.0f && clip.z <= clip.w))
-	{
-		return false;
-	}
-	screen.x = minimum.x + (clip.x / clip.w * 0.5f + 0.5f) * (maximum.x - minimum.x);
-	screen.y = minimum.y + (0.5f - clip.y / clip.w * 0.5f) * (maximum.y - minimum.y);
-	return std::isfinite(screen.x) && std::isfinite(screen.y);
-}
-
-
-bool projectViewportSegment(const math::Matrix4x4& view_projection, const math::Vector3& start, const math::Vector3& end,
-	const ImVec2& minimum, const ImVec2& maximum, ImVec2& screen_start, ImVec2& screen_end)
-{
-	const math::Vector4 a = view_projection * math::Vector4(start.x, start.y, start.z, 1.0f);
-	const math::Vector4 b = view_projection * math::Vector4(end.x, end.y, end.z, 1.0f);
-	const float distances_a[] = { a.w + a.x, a.w - a.x, a.w + a.y, a.w - a.y, a.z, a.w - a.z };
-	const float distances_b[] = { b.w + b.x, b.w - b.x, b.w + b.y, b.w - b.y, b.z, b.w - b.z };
-	float first = 0.0f;
-	float last = 1.0f;
-
-	// Clip in homogeneous space before dividing by W, including edges that cross the near plane.
-	for (size_t plane = 0; plane < std::size(distances_a); ++plane)
-	{
-		const float d0 = distances_a[plane];
-		const float d1 = distances_b[plane];
-		if (d0 < 0.0f && d1 < 0.0f)
-		{
-			return false;
-		}
-		if (d0 < 0.0f)
-		{
-			first = std::max(first, d0 / (d0 - d1));
-		}
-		else if (d1 < 0.0f)
-		{
-			last = std::min(last, d0 / (d0 - d1));
-		}
-	}
-	if (first > last)
-	{
-		return false;
-	}
-	const math::Vector4 clipped_start = a + (b - a) * first;
-	const math::Vector4 clipped_end = a + (b - a) * last;
-	if (!(clipped_start.w > 0.0f && clipped_end.w > 0.0f))
-	{
-		return false;
-	}
-
-	const auto to_screen = [&](const math::Vector4& clip)
-	{
-		return ImVec2(minimum.x + (clip.x / clip.w * 0.5f + 0.5f) * (maximum.x - minimum.x),
-			minimum.y + (0.5f - clip.y / clip.w * 0.5f) * (maximum.y - minimum.y));
-	};
-	screen_start = to_screen(clipped_start);
-	screen_end = to_screen(clipped_end);
-	return true;
 }
 
 
@@ -2918,57 +2858,9 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 
 void EditorWorkspace::drawPointLightGuides(const scene::Scene& scene, const scene::Camera& camera) const
 {
-	const ImVec2 minimum = ImGui::GetItemRectMin();
-	const ImVec2 maximum = ImGui::GetItemRectMax();
-	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
-	const auto project = [&](const math::Vector3& position, ImVec2& screen)
-	{
-		return projectViewportPosition(view_projection, position, minimum, maximum, screen);
-	};
-
-	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
-	draw_list.PushClipRect(minimum, maximum, true);
-	const std::vector<scene::PointLight>& lights = scene.getPointLights();
-	for (size_t index = 0; index < lights.size(); ++index)
-	{
-		const scene::PointLight& light = lights[index];
-		const bool selected = scene_selection_ == ESceneSelection::kPointLight && selected_light_index_ == index;
-		const ImU32 color = light.enabled ? IM_COL32(255, 213, 105, selected ? 255 : 180) : IM_COL32(180, 180, 180, selected ? 255 : 160);
-		if (selected && light.radius > 0.0f)
-		{
-			constexpr int kSegments = 48;
-			const math::Vector3 axes[] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
-			for (int plane = 0; plane < 3; ++plane)
-			{
-				const math::Vector3& axis_x = axes[plane];
-				const math::Vector3& axis_y = axes[(plane + 1) % 3];
-				ImVec2 previous;
-				bool previous_visible = project(light.position + axis_x * light.radius, previous);
-				for (int segment = 1; segment <= kSegments; ++segment)
-				{
-					const float angle = math::constants::kTwoPi * static_cast<float>(segment) / kSegments;
-					const math::Vector3 offset = (axis_x * std::cos(angle) + axis_y * std::sin(angle)) * light.radius;
-					ImVec2 current;
-					const bool visible = project(light.position + offset, current);
-					if (visible && previous_visible)
-					{
-						draw_list.AddLine(previous, current, color, dpi_scale_);
-					}
-					previous = current;
-					previous_visible = visible;
-				}
-			}
-		}
-
-		ImVec2 center;
-		if (project(light.position, center))
-		{
-			const float marker_radius = (selected ? 6.0f : 4.0f) * dpi_scale_;
-			draw_list.AddCircleFilled(center, marker_radius + dpi_scale_, IM_COL32(22, 22, 22, 225));
-			draw_list.AddCircleFilled(center, marker_radius, color);
-		}
-	}
-	draw_list.PopClipRect();
+	const size_t selected = scene_selection_ == ESceneSelection::kPointLight ? selected_light_index_ : scene.getPointLights().size();
+	render::drawPointLightGuides(*ImGui::GetWindowDrawList(), scene, camera.getViewProjectionMatrix(),
+		ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), dpi_scale_, selected, true);
 }
 
 

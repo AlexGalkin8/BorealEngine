@@ -96,6 +96,7 @@
     <ClInclude Include="..\..\include\engine\render\imguibackend.h" />
     <ClInclude Include="..\..\include\engine\render\rmluibackend.h" />
     <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h" />
+    <ClInclude Include="..\..\include\engine\render\debug\viewportguides.h" />
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h" />
     <ClInclude Include="..\..\include\engine\render\interface\common.h" />
@@ -195,6 +196,7 @@
       <PreprocessorDefinitions>RMLUI_STATIC_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\viewportguides.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" Condition="'$(Configuration)' != 'Deploy'" />

@@ -2,8 +2,10 @@
 
 #include <engine/core/utility/debugstats.h>
 #include <engine/core/utility/utility.h>
+#include <engine/render/debug/viewportguides.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
+#include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
 
 #include <imgui.h>
@@ -1959,12 +1961,23 @@ static void drawDescriptorStatistics(const render::DescriptorStatistics& statist
 }
 
 
-static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned)
+static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bool& show_positions, bool& show_radius, int& guide_light_number)
 {
 	ImGui::SetNextWindowSize(ImVec2(400.0f, 420.0f), ImGuiCond_FirstUseEver);
 	if (beginPinnableWindow("Point lights", is_open, pinned))
 	{
 		std::vector<scene::PointLight>& lights = scene.getPointLights();
+		ImGui::Checkbox("Show positions", &show_positions);
+		ImGui::SetItemTooltip("Show light positions. Left-click a marker in the viewport to toggle its light.");
+		ImGui::SameLine();
+		ImGui::Checkbox("Show radius", &show_radius);
+		ImGui::SetItemTooltip("Show the radius of the selected point light.");
+		const int max_light_number = std::max(1, static_cast<int>(lights.size()));
+		guide_light_number = std::clamp(guide_light_number, 1, max_light_number);
+		if (show_radius && !lights.empty())
+		{
+			ImGui::SliderInt("Radius for point light", &guide_light_number, 1, max_light_number, "#%d", ImGuiSliderFlags_AlwaysClamp);
+		}
 		for (size_t index = 0; index < lights.size(); ++index)
 		{
 			ImGui::PushID(static_cast<int>(index));
@@ -1989,6 +2002,10 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned)
 			if (remove)
 			{
 				lights.erase(lights.begin() + index);
+				if (guide_light_number > static_cast<int>(index + 1))
+				{
+					--guide_light_number;
+				}
 				break;
 			}
 		}
@@ -2112,7 +2129,8 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	}
 	if (point_lights_.isVisible(visible_))
 	{
-		drawPointLights(scene, point_lights_.open, point_lights_.pinned);
+		drawPointLights(scene, point_lights_.open, point_lights_.pinned,
+			show_point_light_positions_, show_point_light_radius_, point_light_guide_number_);
 		point_lights_.pinned &= point_lights_.open;
 	}
 #ifdef BOREAL_PROFILING
@@ -2254,6 +2272,43 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 		imgui_metrics_.pinned &= imgui_metrics_.open;
 	}
 	return scene_request;
+}
+
+
+void DebugMenu::handleLightGuideClick(scene::Scene& scene)
+{
+	std::vector<scene::PointLight>& lights = scene.getPointLights();
+	if (!show_point_light_positions_ || lights.empty() || ImGui::GetIO().WantCaptureMouse ||
+		!ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right))
+	{
+		return;
+	}
+
+	const ImGuiViewport& viewport = *ImGui::GetMainViewport();
+	const ImVec2 maximum(viewport.Pos.x + viewport.Size.x, viewport.Pos.y + viewport.Size.y);
+	const size_t selected = std::min(static_cast<size_t>(point_light_guide_number_), lights.size()) - 1;
+	const auto hit = render::pickPointLightGuide(scene, scene.getCamera().getViewProjectionMatrix(),
+		viewport.Pos, maximum, 1.0f, selected, ImGui::GetMousePos());
+	if (hit)
+	{
+		lights[*hit].enabled = !lights[*hit].enabled;
+		point_light_guide_number_ = static_cast<int>(*hit + 1);
+	}
+}
+
+
+void DebugMenu::drawLightGuides(const scene::Scene& scene) const
+{
+	if ((!show_point_light_positions_ && !show_point_light_radius_) || scene.getPointLights().empty())
+	{
+		return;
+	}
+
+	const ImGuiViewport& viewport = *ImGui::GetMainViewport();
+	const ImVec2 maximum(viewport.Pos.x + viewport.Size.x, viewport.Pos.y + viewport.Size.y);
+	const size_t selected = std::min(static_cast<size_t>(point_light_guide_number_), scene.getPointLights().size()) - 1;
+	render::drawPointLightGuides(*ImGui::GetBackgroundDrawList(), scene, scene.getCamera().getViewProjectionMatrix(),
+		viewport.Pos, maximum, 1.0f, selected, show_point_light_radius_, show_point_light_positions_);
 }
 
 
