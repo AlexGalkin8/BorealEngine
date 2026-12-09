@@ -60,6 +60,8 @@ public:
 	// Resource barriers
 	void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) override;
 
+	bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) override;
+
 	// Output
 	void setRenderTarget(ITexture& render_target, ITexture* depth_stencil = nullptr) override;
 	void setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil = nullptr, uint32_t array_slice = 0) override;

@@ -2,6 +2,7 @@
 
 #include "common.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <initializer_list>
@@ -125,6 +126,9 @@ public:
 
 	// Resource barriers
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
+
+	// Uploads to a new GPU buffer on a direct command list and makes it shader-readable.
+	virtual bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) = 0;
 
 	// Output
 	virtual void setRenderTarget(ITexture& render_target, ITexture* depth_stencil = nullptr) = 0;

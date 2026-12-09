@@ -1,5 +1,6 @@
 #include "pointrsmvisibility.hpp"
 
+#include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "rendermeshcache.hpp"
@@ -133,19 +134,13 @@ void appendBvhNodes(std::vector<RsmNode>& nodes, std::span<BuildTriangle> triang
 
 
 template <typename T>
-IBuffer* uploadStructuredBuffer(GpuResourceManager& resources, const std::vector<T>& records)
+IBuffer* createStructuredBuffer(GpuResourceManager& resources, const std::vector<T>& records)
 {
 	IBuffer::Desc desc = {};
 	desc.size = sizeof(T) * records.size();
 	desc.stride = sizeof(T);
-	// Vertex usage selects an upload heap, as for the foliage instance buffer.
-	desc.usage = EBufferUsage::kVertex | EBufferUsage::kStructured;
-	IBuffer* buffer = resources.createBuffer(desc);
-	if (buffer)
-	{
-		buffer->upload(records.data(), desc.size);
-	}
-	return buffer;
+	desc.usage = EBufferUsage::kStructured;
+	return resources.createBuffer(desc);
 }
 
 }  // namespace
@@ -223,10 +218,10 @@ bool PointRsmVisibility::update(std::span<const StaticMeshDraw> draws)
 
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	Buffers replacement;
-	replacement.nodes = uploadStructuredBuffer(resources, nodes);
+	replacement.nodes = createStructuredBuffer(resources, nodes);
 	if (replacement.nodes)
 	{
-		replacement.triangles = uploadStructuredBuffer(resources, triangles);
+		replacement.triangles = createStructuredBuffer(resources, triangles);
 	}
 	if (!replacement.triangles)
 	{
@@ -237,6 +232,17 @@ bool PointRsmVisibility::update(std::span<const StaticMeshDraw> draws)
 
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacement.nodes, "PointRsmBvhNodes");
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacement.triangles, "PointRsmBvhTriangles");
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Upload point RSM BVH");
+	const bool uploaded = commands.uploadBuffer(*replacement.nodes, nodes.data(), replacement.nodes->getDesc().size) &&
+		commands.uploadBuffer(*replacement.triangles, triangles.data(), replacement.triangles->getDesc().size);
+	render_device_.submitCommandList(commands);
+	if (!uploaded)
+	{
+		releaseBuffers(replacement);
+		LOG_ERROR("Point light RSM", "Failed to upload the occluder BVH.");
+		return false;
+	}
+
 	if (active_.nodes)
 	{
 		if (active_.last_use != 0 && !render_device_.isDirectQueueComplete(active_.last_use))

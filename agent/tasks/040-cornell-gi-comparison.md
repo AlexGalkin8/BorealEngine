@@ -274,3 +274,32 @@ At 1080p, 0 EV and 100% point shadow strength, the full-reference floor crop's h
 for two taps. Fast Gather at 960 × 540 and eight samples showed a subtler change, with more fine grain in the static crop. Its RSM
 draws took 6.59 ms versus 6.18 ms. The measurements use five RenderDoc replays per capture. Captures and matched stills are in
 `engine/build/checks/rsm-soft-visibility/`.
+
+### Point RSM importance sampling
+
+The prototype evaluated weighted sampling in fast Gather. Each 8 × 8 Gather tile built a distribution within each stratum from the
+center receiver's estimated unoccluded contribution. The distribution reserved 25% for uniform sampling, and Gather compensated by
+the actual selection probability. The prototype was removed after testing. Fast Gather uses uniform stratified sampling with eight
+samples by default.
+
+Matched Cornell Box captures used 1920 × 1080 at 0 EV, a 960 × 540 Gather, 100% point shadows, and 96 warm-up frames. Median GPU
+replay time for sample preparation, distribution building when active, Gather, and resolve was 6.56 ms for uniform 8, 6.99 ms for
+weighted 8, and 4.14 ms for weighted 4 on the RTX 3070 Ti Laptop GPU. The totals exclude the point-shadow capture and other passes.
+Stationary floor-contact high-frequency display-luma RMS was 0.31, 0.41, and 0.70 on the 8-bit scale, respectively. Weighted 8 had
+lower high-frequency RMS on the three sampled moving frames, while weighted 4 had higher RMS than uniform 8 on all three.
+RenderDoc verified positive probabilities and normalized strata in all 8,160 tiles for the observed weighted captures.
+D3D12 GPU validation reported no warnings or errors while switching sampling modes and Gather resolutions at 641 × 361. Captures,
+GPU timings, and image measurements are under `engine/build/checks/rsm-importance/final/`.
+
+### GPU-local Point RSM visibility buffers
+
+The node and triangle SRVs now use DEFAULT heaps. The Direct queue copies their data from temporary upload buffers when the
+visibility BVH changes. Upload staging is kept alive by the command-list pool until the submission completes, and the RSM pass
+continues to retire replaced shader buffers against the frame fence.
+
+On the RTX 3070 Ti Laptop GPU, the matched Cornell Box Gather at 960 × 540, eight uniform samples, 0 EV and 100% point shadow
+strength measured 6.197 ms on the UPLOAD heap and 6.198 ms on the DEFAULT heap. These are medians of 14 RenderDoc replays per
+configuration after two warm-up replays per block, with the configurations replayed in both orders. The timer covers only Gather.
+The measured difference was within replay variation. Both BVH buffers (61,016 bytes combined), the HDR Gather output, and the
+displayed frame matched byte for byte. Showcase Release built without warnings, and D3D12 GPU validation reported no warnings or
+errors when switching visibility and replacing BVH buffers across consecutive frames. Evidence is under `engine/build/checks/rsm-bvh-gpu/`.

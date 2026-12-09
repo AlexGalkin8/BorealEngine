@@ -235,6 +235,49 @@ void D3D12CommandList::transitionTexture(ITexture& texture, EResourceState from,
 }
 
 
+bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
+{
+	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size == buffer.getDesc().size,
+		false, "Buffer upload requires a direct command list and data for the entire destination buffer");
+	D3D12Buffer& destination = static_cast<D3D12Buffer&>(buffer);
+	ID3D12Resource& resource = *destination.getResource();
+	D3D12_HEAP_PROPERTIES destination_heap = {};
+	D3D12_ASSERT_RETURN(resource.GetHeapProperties(&destination_heap, nullptr), false);
+	ASSERT_MSG_RETURN(destination_heap.Type == D3D12_HEAP_TYPE_DEFAULT, false, "Buffer upload requires a GPU-local destination");
+
+	D3D12_HEAP_PROPERTIES heap = {};
+	heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+	D3D12_RESOURCE_DESC desc = resource.GetDesc();
+	desc.Alignment = 0;
+	desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+	Microsoft::WRL::ComPtr<ID3D12Resource> staging;
+	D3D12RenderDevice& device = getRenderDevice();
+	D3D12_ASSERT_RETURN(device.getD3D12Device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
+		&desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), false);
+	device.profileCommittedResource(*staging.Get(), desc, heap);
+
+	void* mapped = nullptr;
+	const D3D12_RANGE read_range{ 0, 0 };
+	D3D12_ASSERT_RETURN(staging->Map(0, &read_range, &mapped), false);
+	std::memcpy(mapped, data, size);
+	const D3D12_RANGE written_range{ 0, size };
+	staging->Unmap(0, &written_range);
+
+	retainUploadResource(*staging.Get());
+	retainUploadResource(resource);
+	// A new buffer promotes from COMMON to COPY_DEST on its first copy.
+	command_list_->CopyBufferRegion(&resource, 0, staging.Get(), 0, size);
+	D3D12_RESOURCE_BARRIER barrier = {};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Transition.pResource = &resource;
+	barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+	command_list_->ResourceBarrier(1, &barrier);
+	return true;
+}
+
+
 // Output --------------------------------------------------------------------
 
 void D3D12CommandList::setRenderTarget(ITexture& render_target, ITexture* depth_stencil)
