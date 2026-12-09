@@ -29,6 +29,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\geometry\bvh.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -87,6 +90,9 @@
     </ClCompile>
     <ClCompile Include="source\debugstats.cpp">
       <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="..\geometry\bvh.cpp">
+      <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\tracyprofiler.cpp">
       <Filter>source\utility</Filter>

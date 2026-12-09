@@ -109,13 +109,12 @@ std::unique_ptr<PointReflectiveShadowMapPass> PointReflectiveShadowMapPass::crea
 
 
 const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camera, const PointReflectiveShadowMap& map,
-	const PointRsmInputs& inputs, std::span<const StaticMeshDraw> opaque_draws, ITexture& lighting_target, bool indirect_only,
+	const PointRsmInputs& inputs, const std::shared_ptr<const geometry::Bvh>& bvh, ITexture& lighting_target, bool indirect_only,
 	const RenderPassSettings& settings)
 {
 	PROFILE_CPU("Point light RSM");
 	ASSERT_MSG_RETURN_NULL(map.light && map.depth && map.reflectance && map.normal, "Point RSM inputs must come from a completed capture");
-	const std::span<const StaticMeshDraw> occluders = settings.point_rsm_visibility ? opaque_draws : std::span<const StaticMeshDraw>{};
-	if (!visibility_.update(occluders) ||
+	if (!visibility_.update(bvh) ||
 		!initTextures(lighting_target.getWidth(), lighting_target.getHeight(), indirect_only, settings))
 	{
 		return nullptr;

@@ -1,31 +1,7 @@
+#include "bvh.hlsli"
 #include "fullscreen_triangle.hlsli"
 #include "normal_encoding.hlsli"
 #include "ssgi_material.hlsli"
-
-struct RsmVisibilityNode
-{
-    float3 bounds_min;
-    uint escape_index;
-    float3 bounds_max;
-    uint triangle_info;
-};
-
-struct RsmVisibilityTriangle
-{
-    float3 p0;
-    float3 edge1;
-    float3 edge2;
-};
-
-struct RsmVisibilityRay
-{
-    float3 origin;
-    float3 direction;
-    float3 inverse_direction;
-    bool3 parallel;
-    float min_distance;
-    float max_distance;
-};
 
 struct RsmReceiver
 {
@@ -41,11 +17,6 @@ static const float kSmoothSurfaceOffsetScale = 0.5;
 static const float kMaxSmoothSurfaceOffset = 0.012;
 static const float kMaxOffsetFractionOfRay = 0.05;
 static const float kOffsetGrazingCosine = 0.25;
-static const float kMinRayDirection = 1e-8;
-static const float kMinTriangleDeterminant = 1e-9;
-static const float kTriangleEdgeTolerance = 1e-6;
-static const uint kLeafCountShift = 28;
-static const uint kFirstTriangleMask = (1u << kLeafCountShift) - 1u;
 static const uint kFirstVisibilityRow = 2;
 static const uint kVisibilityTapCount = 4;
 
@@ -56,8 +27,8 @@ Texture2D<float2> gMaterial : register(t3);
 Texture2D<float4> gEmissive : register(t4);
 Texture2D<float4> gSpecular : register(t5);
 Texture2D<float4> gSamples : register(t6);
-StructuredBuffer<RsmVisibilityNode> gVisibilityNodes : register(t7);
-StructuredBuffer<RsmVisibilityTriangle> gVisibilityTriangles : register(t8);
+StructuredBuffer<BvhNode> gVisibilityNodes : register(t7);
+StructuredBuffer<BvhTriangle> gVisibilityTriangles : register(t8);
 Texture2D<float4> gGeometricNormal : register(t9);
 #ifdef POINT_RSM_FAST
 Texture2D<float2> gMotionVectors : register(t10);
@@ -81,44 +52,6 @@ cbuffer PointRsmGatherConstants : register(b0)
 #endif
 }
 
-bool intersectsVisibilityBounds(RsmVisibilityRay ray, RsmVisibilityNode node)
-{
-    const float3 min_offset = node.bounds_min - ray.origin;
-    const float3 max_offset = node.bounds_max - ray.origin;
-    const bool3 outside_slab = select(min_offset > 0.0, true, max_offset < 0.0);
-    if (any(select(ray.parallel, outside_slab, false)))
-    {
-        return false;
-    }
-
-    const float3 t0 = min_offset * ray.inverse_direction;
-    const float3 t1 = max_offset * ray.inverse_direction;
-    const float3 near_distance = select(ray.parallel, ray.min_distance, min(t0, t1));
-    const float3 far_distance = select(ray.parallel, ray.max_distance, max(t0, t1));
-    const float entry = max(ray.min_distance, max(near_distance.x, max(near_distance.y, near_distance.z)));
-    const float exit = min(ray.max_distance, min(far_distance.x, min(far_distance.y, far_distance.z)));
-    return entry <= exit;
-}
-
-bool intersectsVisibilityTriangle(RsmVisibilityRay ray, RsmVisibilityTriangle primitive)
-{
-    const float3 p = cross(ray.direction, primitive.edge2);
-    const float determinant = dot(primitive.edge1, p);
-    if (abs(determinant) <= kMinTriangleDeterminant)
-    {
-        return false;
-    }
-
-    const float inverse_determinant = rcp(determinant);
-    const float3 offset = ray.origin - primitive.p0;
-    const float u = dot(offset, p) * inverse_determinant;
-    const float3 q = cross(offset, primitive.edge1);
-    const float v = dot(ray.direction, q) * inverse_determinant;
-    const float distance = dot(primitive.edge2, q) * inverse_determinant;
-    return u >= -kTriangleEdgeTolerance && v >= -kTriangleEdgeTolerance && u + v <= 1.0 + kTriangleEdgeTolerance &&
-        distance > ray.min_distance && distance < ray.max_distance;
-}
-
 bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squared, uint node_count)
 {
     if (node_count == 0)
@@ -126,8 +59,7 @@ bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squar
         return false;
     }
 
-    RsmVisibilityRay ray;
-    ray.origin = receiver.position;
+    float3 ray_origin = receiver.position;
     float3 segment = to_emitter;
     float distance = sqrt(distance_squared);
     if (distance > kReceiverBias + kEmitterBias && receiver.smooth_surface_offset > 0.0)
@@ -140,7 +72,7 @@ bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squar
             const float height = min(receiver.smooth_surface_offset * kSmoothSurfaceOffsetScale, limit);
             const float weight = 1.0 - smoothstep(0.0, kOffsetGrazingCosine, geometric_cosine);
             const float3 shift = receiver.geometric_normal * (height * weight);
-            ray.origin += shift;
+            ray_origin += shift;
             segment -= shift;
             distance = length(segment);
         }
@@ -150,38 +82,9 @@ bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squar
         return false;
     }
 
-    ray.direction = segment / distance;
-    ray.parallel = abs(ray.direction) <= kMinRayDirection;
-    ray.inverse_direction = rcp(select(ray.parallel, 1.0, ray.direction));
     // Trim both ends so reconstruction precision cannot block the light segment at the endpoints.
-    ray.min_distance = kReceiverBias;
-    ray.max_distance = distance - kEmitterBias;
-
-    // Nodes are stored in depth-first order. A miss jumps over the entire subtree.
-    uint node_index = 0;
-    [loop]
-    while (node_index < node_count)
-    {
-        const RsmVisibilityNode node = gVisibilityNodes[node_index];
-        if (!intersectsVisibilityBounds(ray, node))
-        {
-            node_index = node.escape_index;
-            continue;
-        }
-
-        const uint first_triangle = node.triangle_info & kFirstTriangleMask;
-        const uint triangle_count = node.triangle_info >> kLeafCountShift;
-        [loop]
-        for (uint index = 0; index < triangle_count; ++index)
-        {
-            if (intersectsVisibilityTriangle(ray, gVisibilityTriangles[first_triangle + index]))
-            {
-                return true;
-            }
-        }
-        ++node_index;
-    }
-    return false;
+    const BvhRay ray = makeBvhRay(ray_origin, segment / distance, kReceiverBias, distance - kEmitterBias);
+    return traceBvhAny(gVisibilityNodes, gVisibilityTriangles, ray, node_count);
 }
 
 RsmReceiver makeRsmReceiver(float3 position, float3 normal, int3 pixel)
@@ -402,8 +305,7 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 
     // A pixel traces every other frame. Using the frame pair keeps its walk through each stratum complete.
     const uint sample_frame = gUpdatePattern != 0 ? gFrameIndex / 2 : gFrameIndex;
-    const RsmVisibilityNode root = gVisibilityNodes[0];
-    const uint node_count = root.escape_index == 1 && root.triangle_info == 0 ? 0 : root.escape_index;
+    const uint node_count = gVisibilityNodes[0].escape_index;
     float3 irradiance = 0.0;
     [loop]
     for (uint stratum = 0; stratum < gSampleCount; ++stratum)
@@ -438,8 +340,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     gDepth.GetDimensions(width, height);
     const float3 world_position = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
-    const RsmVisibilityNode root = gVisibilityNodes[0];
-    const uint node_count = root.escape_index == 1 && root.triangle_info == 0 ? 0 : root.escape_index;
+    const uint node_count = gVisibilityNodes[0].escape_index;
     uint sample_count, row_count;
     gSamples.GetDimensions(sample_count, row_count);
     float3 irradiance = 0.0;

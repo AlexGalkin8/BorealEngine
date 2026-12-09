@@ -10,19 +10,29 @@
 
 namespace scene {
 
+struct MeshHandle;
+
 class ResourceManager
 {
 public:
-	using LoadedModels = std::unordered_map<std::string, asset::LoadedModelData>;
+	struct ModelUpload
+	{
+		std::shared_ptr<const asset::LoadedModelData> model;
+		std::vector<asset::LoadedTextureData> textures;
+	};
 
+	using ModelUploads = std::unordered_map<std::string, ModelUpload>;
+
+public:
 	static std::unique_ptr<ResourceManager> create();
 
+	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const;
     const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path);
 	bool loadTerrainMaterial(const std::string& material_path);
 	static std::string terrainMaterialResourceKey(const std::string& material_path);
 
-	// The imported models are consumed by the renderer when it prepares the scene assets.
-	LoadedModels takeLoadedModels() const;
+	// Geometry stays shared after the texture upload payload is transferred to the renderer.
+	ModelUploads takePendingModelUploads() const;
 	core::JobHandle scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
 
 	~ResourceManager();

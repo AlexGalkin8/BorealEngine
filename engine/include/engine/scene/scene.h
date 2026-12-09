@@ -7,6 +7,18 @@
 #include <vector>
 
 
+namespace asset {
+struct LoadedMeshData;
+}
+
+namespace geometry {
+class Bvh;
+}
+
+namespace math {
+struct Ray;
+}
+
 namespace platform {
 class IInput;
 }
@@ -102,6 +114,16 @@ inline constexpr float kMaxExposureEv = 8.0f;
 inline constexpr float kMaxDiffuseIblIntensity = 4.0f;
 
 
+struct StaticMeshRayHit
+{
+	double t;
+	math::Vector2 barycentrics;
+	std::shared_ptr<const StaticMeshActor> actor;
+	size_t mesh_slot_index;
+	uint32_t triangle_index;  // Index within the mesh slot.
+};
+
+
 class Scene
 {
 public:
@@ -168,8 +190,26 @@ public:
 
 	const std::vector<std::shared_ptr<StaticMeshActor>>& getStaticMeshActors() const;
 
+	// Query on the scene thread. The immutable snapshot can be retained across scene edits.
+	// Covers visible opaque mesh slots. Terrain and foliage have separate geometry.
+	std::shared_ptr<const geometry::Bvh> getStaticMeshBvh() const;
+	bool raycastAny(const math::Ray& ray, float min_t, float max_t) const;
+	bool raycastClosest(const math::Ray& ray, float min_t, float max_t, StaticMeshRayHit& hit) const;
+
+private:
+	struct BvhSource
+	{
+		const asset::LoadedMeshData* mesh;
+		math::Matrix4x4 world;
+		size_t actor_index;
+		size_t mesh_slot_index;
+
+		bool operator==(const BvhSource&) const = default;
+	};
+
 private:
 	bool setTerrainLayer(TerrainMaterial& layer, TerrainMaterial material, bool allow_unavailable_asset);
+	void collectBvhSources() const;
 
 private:
 	const std::string name_;
@@ -193,6 +233,10 @@ private:
 	bool has_fog_ = false;
 	std::vector<std::shared_ptr<Actor>> actors_;
 	std::vector<std::shared_ptr<StaticMeshActor>> static_mesh_actors_;
+	mutable std::shared_ptr<const geometry::Bvh> static_mesh_bvh_;
+	mutable std::vector<BvhSource> bvh_sources_;
+	mutable std::vector<BvhSource> pending_bvh_sources_;
+	mutable std::vector<uint32_t> bvh_triangle_offsets_;
 };
 
 }  // namespace scene

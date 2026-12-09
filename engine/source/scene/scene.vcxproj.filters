@@ -12,6 +12,9 @@
     <ClCompile Include="source\scene.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\scenebvh.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\terrain.cpp">
       <Filter>source</Filter>
     </ClCompile>

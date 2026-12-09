@@ -2,6 +2,8 @@
 
 #include "pointrsmvisibility.hpp"
 
+#include <engine/math/matrix.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -45,7 +47,7 @@ public:
 	static std::unique_ptr<PointReflectiveShadowMapPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	const ITexture* execute(const scene::Camera& camera, const PointReflectiveShadowMap& map, const PointRsmInputs& inputs,
-		std::span<const StaticMeshDraw> opaque_draws, ITexture& lighting_target, bool indirect_only, const RenderPassSettings& settings);
+		const std::shared_ptr<const geometry::Bvh>& bvh, ITexture& lighting_target, bool indirect_only, const RenderPassSettings& settings);
 	void invalidateHistory();
 	void recordSubmission(FenceValue fence);
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);

@@ -3,12 +3,18 @@
 #include <engine/core/asset/gltfloader.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/utility/log.h>
+#include <engine/scene/actor.h>
 
 #include <chrono>
 #include <utility>
 
 
 namespace scene {
+
+static uint64_t makePrimitiveKey(uint32_t mesh_index, uint32_t primitive_index)
+{
+	return (static_cast<uint64_t>(mesh_index) << 32) | primitive_index;
+}
 
 static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTextureUsage usage)
 {
@@ -48,17 +54,28 @@ static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTex
 class ResourceManager::Impl
 {
 public:
+	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const
+	{
+		const auto model = models_by_path_.find(mesh.resource_path);
+		if (model == models_by_path_.end())
+		{
+			return nullptr;
+		}
+		const auto& opaque_meshes = model->second.opaque_meshes;
+		const auto primitive = opaque_meshes.find(makePrimitiveKey(mesh.mesh_index, mesh.primitive_index));
+		return primitive != opaque_meshes.end() ? primitive->second : nullptr;
+	}
+
 	const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path)
 	{
-		(const std::string&)model_name;
-
-		auto it = models_by_path_.find(model_path);
-		if (it != models_by_path_.end()) {
-			return it->second;
+		(void)model_name;
+		const auto model = models_by_path_.find(model_path);
+		if (model != models_by_path_.end())
+		{
+			return *model->second.data;
 		}
 
-		auto inserted = models_by_path_.emplace(model_path, asset::loadModel(model_path));
-		return inserted.first->second;
+		return storeModel(model_path, asset::loadModel(model_path));
 	}
 
 	bool loadTerrainMaterial(const std::string& material_path)
@@ -88,13 +105,21 @@ public:
 			return false;
 		}
 		material_file.materials.resize(1);
-		models_by_path_.emplace(key, std::move(material_file));
+		storeModel(key, std::move(material_file));
 		return true;
 	}
 
-	LoadedModels takeLoadedModels()
+	ModelUploads takePendingModelUploads()
 	{
-		return std::exchange(models_by_path_, {});
+		ModelUploads uploads;
+		uploads.reserve(pending_models_.size());
+		for (const auto* pending : pending_models_)
+		{
+			const auto& [path, model] = *pending;
+			uploads.emplace(path, ModelUpload{ model.data, std::move(model.data->textures) });
+		}
+		pending_models_.clear();
+		return uploads;
 	}
 
 	core::JobHandle scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
@@ -103,13 +128,15 @@ public:
 #ifndef BOREAL_DEPLOY
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
-		for (auto& [path, model] : models_by_path_)
+		for (const auto* pending : pending_models_)
 		{
+			const auto& [path, imported] = *pending;
 			if (has_gpu_model(path))
 			{
 				continue;
 			}
-			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model);
+			asset::LoadedModelData& model = *imported.data;
+			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, model.textures.size());
 			for (size_t index = 0; index < usage.size(); ++index)
 			{
 				if ((usage[index].srgb || usage[index].linear) && !model.textures[index].pixel_data.empty())
@@ -138,12 +165,49 @@ public:
 	}
 
 private:
-	LoadedModels models_by_path_;
+	struct ImportedModel
+	{
+		std::shared_ptr<asset::LoadedModelData> data;
+		std::unordered_map<uint64_t, const asset::LoadedMeshData*> opaque_meshes;
+	};
+
+	using ImportedModels = std::unordered_map<std::string, ImportedModel>;
+
+private:
+	const asset::LoadedModelData& storeModel(const std::string& path, asset::LoadedModelData model)
+	{
+		ImportedModel imported{ std::make_shared<asset::LoadedModelData>(std::move(model)), {} };
+		for (const asset::LoadedPrimitiveData& primitive : imported.data->primitives)
+		{
+			const int32_t material = primitive.material_index;
+			const auto& materials = imported.data->materials;
+			const bool opaque = material < 0 || static_cast<size_t>(material) >= materials.size() ||
+				materials[material].alpha_mode == asset::EAlphaMode::kOpaque;
+			if (opaque && !primitive.mesh_data.vertices.empty() && primitive.mesh_data.indices.size() >= 3)
+			{
+				const uint64_t key = makePrimitiveKey(primitive.mesh_index, primitive.primitive_index);
+				imported.opaque_meshes.emplace(key, &primitive.mesh_data);
+			}
+		}
+		const auto entry = models_by_path_.emplace(path, std::move(imported)).first;
+		pending_models_.push_back(&*entry);
+		return *entry->second.data;
+	}
+
+private:
+	ImportedModels models_by_path_;
+	// The cache does not erase imported models. Map entries stay valid across rehashes.
+	std::vector<const ImportedModels::value_type*> pending_models_;
 };
 
 std::unique_ptr<ResourceManager> ResourceManager::create()
 {
 	return std::unique_ptr<ResourceManager>(new ResourceManager());
+}
+
+const asset::LoadedMeshData* ResourceManager::findOpaqueMesh(const MeshHandle& mesh) const
+{
+	return impl_->findOpaqueMesh(mesh);
 }
 
 const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string& model_name, const std::string& model_path)
@@ -163,9 +227,9 @@ std::string ResourceManager::terrainMaterialResourceKey(const std::string& mater
 }
 
 
-ResourceManager::LoadedModels ResourceManager::takeLoadedModels() const
+ResourceManager::ModelUploads ResourceManager::takePendingModelUploads() const
 {
-	return impl_->takeLoadedModels();
+	return impl_->takePendingModelUploads();
 }
 
 

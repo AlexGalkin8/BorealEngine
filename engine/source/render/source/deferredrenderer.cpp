@@ -132,8 +132,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 
 	const scene::Terrain* terrain = scene.getTerrain();
+	bool rendering_isolated_actor = false;
 #ifndef BOREAL_DEPLOY
-	if (!isolated_actor_.expired())
+	const auto isolated_actor = isolated_actor_.lock();
+	rendering_isolated_actor = isolated_actor != nullptr;
+	if (rendering_isolated_actor)
 	{
 		terrain = nullptr;
 	}
@@ -184,7 +187,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	StaticMeshDrawLists draws = buildStaticMeshDrawLists(
 		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
 #ifndef BOREAL_DEPLOY
-		, isolated_actor_.lock(), isolated_node_, placement_preview_
+		, isolated_actor, isolated_node_, placement_preview_
 #endif
 	);
 	if (foliage_instances.count != 0)
@@ -293,7 +296,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_,
 			*gbuffer_specular_, *gbuffer_motion_, previous_view_projection_
 		};
-		rsm_output = point_rsm_pass_->execute(camera, point_shadows.reflective_map, inputs, opaque, *scene_lighting_hdr_, show_indirect, passes);
+		// The shared BVH includes geometry outside the isolated editor preview.
+		const bool use_scene_visibility = passes.point_rsm_visibility && !rendering_isolated_actor;
+		const auto bvh = use_scene_visibility ? scene.getStaticMeshBvh() : nullptr;
+		if (!use_scene_visibility || bvh)
+		{
+			rsm_output = point_rsm_pass_->execute(camera, point_shadows.reflective_map, inputs, bvh, *scene_lighting_hdr_, show_indirect, passes);
+		}
 	}
 	if (!rsm_output)
 	{

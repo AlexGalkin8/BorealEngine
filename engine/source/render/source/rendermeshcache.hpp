@@ -60,8 +60,6 @@ static_assert(sizeof(MaterialConstants) == 14 * sizeof(uint32_t));
 
 struct RenderMesh
 {
-	// Imported geometry is held by the render mesh cache's file entry.
-	const asset::LoadedMeshData* source_mesh = nullptr;
 	IBuffer* vertex_buffer = nullptr;
 	IBuffer* index_buffer = nullptr;
 	ITexture* base_color_texture = nullptr;
@@ -123,8 +121,7 @@ private:
 
 	struct FileEntry
 	{
-		std::vector<asset::LoadedPrimitiveData> primitives;
-		std::vector<asset::LoadedMaterialData> materials;
+		std::shared_ptr<const asset::LoadedModelData> model;
 		std::vector<MaterialTextures> textures;
 	};
 
@@ -137,7 +134,8 @@ private:
 	bool prepareTerrainIndexBuffer();
 	void applyTerrainMaterial(const FileEntry* file);
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
-	FileEntry prepareFile(asset::LoadedModelData model, ICommandList* commands);
+	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<const asset::LoadedTextureData> textures,
+		ICommandList* commands);
 
 private:
 	GpuResourceManager& resources_;

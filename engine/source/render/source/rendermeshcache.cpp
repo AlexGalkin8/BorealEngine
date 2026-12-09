@@ -75,11 +75,11 @@ RenderMeshCache::RenderMeshCache(GpuResourceManager& resources, ITexture& defaul
 
 FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device)
 {
-	scene::ResourceManager::LoadedModels models = scene_resources.takeLoadedModels();
+	scene::ResourceManager::ModelUploads uploads = scene_resources.takePendingModelUploads();
 	ICommandList* commands = nullptr;
-	for (auto& [path, model] : models)
+	for (auto& [path, upload] : uploads)
 	{
-		if (files_.contains(path) || (model.primitives.empty() && model.materials.empty()))
+		if (files_.contains(path) || (upload.model->primitives.empty() && upload.model->materials.empty()))
 		{
 			continue;
 		}
@@ -87,7 +87,7 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 		{
 			commands = &render_device.acquireCommandList(ECommandListType::kDirect, "Model texture upload batch");
 		}
-		files_.emplace(path, prepareFile(std::move(model), commands));
+		files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, commands));
 	}
 	if (!commands)
 	{
@@ -113,10 +113,15 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 		return &it->second;
 	}
 
-	const auto file_cache_it = files_.find(mesh.resource_path);
-	const FileEntry& file = file_cache_it != files_.end() ? file_cache_it->second
-		: files_.emplace(mesh.resource_path, prepareFile(asset::loadModel(mesh.resource_path), nullptr)).first->second;
-	const std::vector<asset::LoadedPrimitiveData>& cached_primitives = file.primitives;
+	auto file_cache_it = files_.find(mesh.resource_path);
+	if (file_cache_it == files_.end())
+	{
+		auto model = std::make_shared<asset::LoadedModelData>(asset::loadModel(mesh.resource_path));
+		const std::vector<asset::LoadedTextureData> textures = std::move(model->textures);
+		file_cache_it = files_.emplace(mesh.resource_path, prepareFile(std::move(model), textures, nullptr)).first;
+	}
+	const FileEntry& file = file_cache_it->second;
+	const std::vector<asset::LoadedPrimitiveData>& cached_primitives = file.model->primitives;
 	auto primitive_it = std::find_if(cached_primitives.begin(), cached_primitives.end(), [&mesh](const asset::LoadedPrimitiveData& entry)
 	{
 		return entry.mesh_index == mesh.mesh_index && entry.primitive_index == mesh.primitive_index;
@@ -127,7 +132,6 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	ASSERT_MSG_RETURN(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), nullptr, "Failed to load mesh data from glTF file");
 
 	RenderMesh gpu_data{};
-	gpu_data.source_mesh = &loaded_mesh;
 	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
 	gpu_data.index_count = static_cast<uint32_t>(loaded_mesh.indices.size());
 	applyMaterial(gpu_data, &file, primitive_it->material_index);
@@ -198,7 +202,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 			return nullptr;
 		}
 		const auto file = files_.find(scene::ResourceManager::terrainMaterialResourceKey(layer.asset_path));
-		return file != files_.end() && !file->second.materials.empty() ? &file->second : nullptr;
+		return file != files_.end() && !file->second.model->materials.empty() ? &file->second : nullptr;
 	};
 	const FileEntry* material_file = find_material(material);
 	const FileEntry* cover_file = find_material(cover);
@@ -501,11 +505,11 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 	mesh.alpha_mode = asset::EAlphaMode::kOpaque;
 	mesh.double_sided = false;
 
-	if (!file || material_index < 0 || static_cast<size_t>(material_index) >= file->materials.size())
+	if (!file || material_index < 0 || static_cast<size_t>(material_index) >= file->model->materials.size())
 	{
 		return;
 	}
-	const asset::LoadedMaterialData& material = file->materials[material_index];
+	const asset::LoadedMaterialData& material = file->model->materials[material_index];
 	const std::vector<MaterialTextures>& textures = file->textures;
 	std::copy_n(material.base_color_factor, 4, mesh.material.base_color_factor);
 	std::copy_n(material.emissive_factor, 3, mesh.material.emissive_factor);
@@ -576,13 +580,14 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 }
 
 
-RenderMeshCache::FileEntry RenderMeshCache::prepareFile(asset::LoadedModelData loaded_model, ICommandList* commands)
+RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const asset::LoadedModelData> model,
+	std::span<const asset::LoadedTextureData> textures, ICommandList* commands)
 {
-	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(loaded_model);
-	std::vector<MaterialTextures> loaded_textures(loaded_model.textures.size());
+	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model->materials, textures.size());
+	std::vector<MaterialTextures> loaded_textures(textures.size());
 	for (size_t index = 0; index < usage.size(); ++index)
 	{
-		const asset::LoadedTextureData& texture = loaded_model.textures[index];
+		const asset::LoadedTextureData& texture = textures[index];
 		if (usage[index].srgb)
 		{
 			loaded_textures[index].srgb = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm_Srgb, commands);
@@ -593,7 +598,7 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(asset::LoadedModelData l
 		}
 	}
 
-	return { std::move(loaded_model.primitives), std::move(loaded_model.materials), std::move(loaded_textures) };
+	return { std::move(model), std::move(loaded_textures) };
 }
 
 }  // namespace render

@@ -106,6 +106,7 @@
     <ClInclude Include="..\..\include\engine\core\utility\enum.h" />
     <ClInclude Include="..\..\include\engine\core\utility\log.h" />
     <ClInclude Include="..\..\include\engine\core\utility\utility.h" />
+    <ClInclude Include="..\..\include\engine\geometry\bvh.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
@@ -123,6 +124,7 @@
     <ClCompile Include="source\log.cpp" />
     <ClCompile Include="source\jobmanager.cpp" />
     <ClCompile Include="source\utility.cpp" />
+    <ClCompile Include="..\geometry\bvh.cpp" />
     <ClCompile Include="..\..\third_party\tracy\public\TracyClient.cpp">
       <ExcludedFromBuild Condition="'$(BorealTracyEnabled)' != 'true'">true</ExcludedFromBuild>
     </ClCompile>

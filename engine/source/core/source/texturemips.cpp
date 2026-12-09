@@ -9,10 +9,10 @@
 
 namespace asset {
 
-std::vector<MaterialTextureUsage> getMaterialTextureUsage(const LoadedModelData& model)
+std::vector<MaterialTextureUsage> getMaterialTextureUsage(std::span<const LoadedMaterialData> materials, size_t texture_count)
 {
-	std::vector<MaterialTextureUsage> usage(model.textures.size());
-	for (const LoadedMaterialData& material : model.materials)
+	std::vector<MaterialTextureUsage> usage(texture_count);
+	for (const LoadedMaterialData& material : materials)
 	{
 		for (const int32_t index : { material.base_color_texture_index, material.emissive_texture_index, material.specular_glossiness_texture_index })
 		{
