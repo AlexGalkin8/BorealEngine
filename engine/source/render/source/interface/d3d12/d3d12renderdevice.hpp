@@ -13,6 +13,7 @@ struct IDXGIFactory6;
 struct IDXGIAdapter4;
 struct ID3D12DescriptorHeap;
 struct ID3D12CommandQueue;
+struct ID3D12CommandSignature;
 struct ID3D12Resource;
 struct D3D12_RESOURCE_DESC;
 struct D3D12_HEAP_PROPERTIES;
@@ -60,6 +61,7 @@ public:
 	// D3D12-specific getters
 	ID3D12Device9* const getD3D12Device() const { return device_; }
 	IDXGIFactory6* const getD3D12DxgiFactory() const { return dxgi_factory_; }
+	ID3D12CommandSignature* getDrawIndexedCommandSignature() const { return draw_indexed_signature_; }
 
 	ID3D12CommandQueue* const getDirectCommandQueue() const { return direct_queue_->getD3D12CommandQueue(); }
 	ID3D12CommandQueue* const getComputeCommandQueue() const { return compute_queue_->getD3D12CommandQueue(); }
@@ -94,6 +96,7 @@ private:
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;
+	ID3D12CommandSignature* draw_indexed_signature_ = nullptr;
 #ifdef BOREAL_PROFILING
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t last_memory_sample_ms_ = 0;

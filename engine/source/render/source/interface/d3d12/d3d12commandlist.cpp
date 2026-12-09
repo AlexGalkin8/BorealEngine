@@ -47,6 +47,7 @@ static constexpr D3D12_RESOURCE_STATES translateResourceState(EResourceState sta
 	case EResourceState::kDepthRead:       return D3D12_RESOURCE_STATE_DEPTH_READ;
 	case EResourceState::kShaderResource:  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	case EResourceState::kUnorderedAccess: return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	case EResourceState::kIndirectArgument: return D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 	default:                               return D3D12_RESOURCE_STATE_COMMON;
 	}
 }
@@ -235,6 +236,30 @@ void D3D12CommandList::transitionTexture(ITexture& texture, EResourceState from,
 }
 
 
+void D3D12CommandList::transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_, "Buffer transitions require a recording command list");
+	D3D12_RESOURCE_BARRIER barrier = {};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Transition = { static_cast<D3D12Buffer&>(buffer).getResource(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+		translateResourceState(from), translateResourceState(to) };
+	command_list_->ResourceBarrier(1, &barrier);
+}
+
+
+void D3D12CommandList::bufferUavBarrier(const IBuffer& buffer)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && getType() != ECommandListType::kCopy, "Buffer UAV barriers require a direct or compute list");
+	const D3D12Buffer& d3d12_buffer = static_cast<const D3D12Buffer&>(buffer);
+	ASSERT_MSG_RETURN_VOID(d3d12_buffer.hasUav(), "Buffer UAV barriers require a UAV buffer");
+
+	D3D12_RESOURCE_BARRIER barrier = {};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+	barrier.UAV.pResource = d3d12_buffer.getResource();
+	command_list_->ResourceBarrier(1, &barrier);
+}
+
+
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
 	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size == buffer.getDesc().size,
@@ -275,6 +300,17 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	command_list_->ResourceBarrier(1, &barrier);
 	return true;
+}
+
+
+void D3D12CommandList::copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset)
+{
+	const size_t source_size = source.getDesc().size;
+	ASSERT_MSG_RETURN_VOID(is_recording_ && destination.getDesc().usage == EBufferUsage::kCpuRead && &source != &destination &&
+		size != 0 && source_offset <= source_size && size <= source_size - source_offset && size <= destination.getDesc().size,
+		"Invalid buffer readback copy");
+	command_list_->CopyBufferRegion(static_cast<D3D12Buffer&>(destination).getResource(), 0,
+		static_cast<const D3D12Buffer&>(source).getResource(), source_offset, size);
 }
 
 
@@ -324,6 +360,27 @@ void D3D12CommandList::setDepthStencil(ITexture& depth_stencil, uint32_t array_s
 
 	const D3D12_CPU_DESCRIPTOR_HANDLE dsv_handle = d3d12_texture.getDsvHandle(array_slice);
 	command_list_->OMSetRenderTargets(0, nullptr, FALSE, &dsv_handle);
+}
+
+
+bool D3D12CommandList::clearBufferUavUint(IBuffer& buffer, uint32_t value)
+{
+	ASSERT_MSG_RETURN(is_recording_ && getType() != ECommandListType::kCopy, false,
+		"Buffer UAV clear requires a direct or compute list");
+	D3D12Buffer& d3d12_buffer = static_cast<D3D12Buffer&>(buffer);
+	ASSERT_MSG_RETURN(d3d12_buffer.hasUav() && (buffer.getDesc().usage & EBufferUsage::kTypedUint32) != EBufferUsage(0),
+		false, "Buffer UAV clear requires a typed uint view");
+
+	const DescriptorResource resource = DescriptorResource::bufferUAV(&buffer);
+	const D3D12_GPU_DESCRIPTOR_HANDLE gpu_handle = allocateDescriptorTable(std::span{ &resource, 1u });
+	if (gpu_handle.ptr == 0)
+	{
+		return false;
+	}
+
+	const UINT values[] = { value, value, value, value };
+	command_list_->ClearUnorderedAccessViewUint(gpu_handle, d3d12_buffer.getUavHandle(), d3d12_buffer.getResource(), values, 0, nullptr);
+	return true;
 }
 
 
@@ -524,6 +581,12 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span
 }
 
 
+bool D3D12CommandList::hasDescriptorBindingFailure() const
+{
+	return compute_pipeline_bound_ ? failed_compute_descriptor_tables_.any() : failed_descriptor_tables_.any();
+}
+
+
 // Input ---------------------------------------------------------------------
 
 void D3D12CommandList::setVertexBuffer(const IBuffer& buffer, uint32_t stride, uint32_t offset)
@@ -563,6 +626,24 @@ void D3D12CommandList::draw(uint32_t vertex_count, uint32_t vertex_start_offset)
 void D3D12CommandList::drawIndexed(uint32_t index_count, uint32_t start_index_location, int32_t base_vertex_location)
 {
 	drawIndexedInstanced(index_count, 1, start_index_location, base_vertex_location, 0);
+}
+
+
+void D3D12CommandList::drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && graphics_root_signature_ && !compute_pipeline_bound_,
+		"Indirect draw requires a bound graphics pipeline");
+	const size_t size = arguments.getDesc().size;
+	ASSERT_MSG_RETURN_VOID(byte_offset % sizeof(uint32_t) == 0 && byte_offset <= size && sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) <= size - byte_offset,
+		"Invalid indexed indirect arguments range");
+	if (failed_descriptor_tables_.none())
+	{
+		command_list_->ExecuteIndirect(getRenderDevice().getDrawIndexedCommandSignature(), 1,
+			static_cast<const D3D12Buffer&>(arguments).getResource(), byte_offset, nullptr, 0);
+#ifndef BOREAL_DEPLOY
+		++draw_call_count_;
+#endif
+	}
 }
 
 

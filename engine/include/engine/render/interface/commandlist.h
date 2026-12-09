@@ -94,6 +94,7 @@ enum class EResourceState
 	kDepthRead,
 	kShaderResource,
 	kUnorderedAccess,
+	kIndirectArgument,
 };
 
 
@@ -127,14 +128,20 @@ public:
 
 	// Resource barriers
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
+	virtual void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) = 0;
+	virtual void bufferUavBarrier(const IBuffer& buffer) = 0;
 
 	// Uploads to a new GPU buffer on a direct command list and makes it shader-readable.
 	virtual bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) = 0;
+	// The source must be in CopySrc. The destination is a CPU readback buffer.
+	virtual void copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset = 0) = 0;
 
 	// Output
 	virtual void setRenderTarget(ITexture& render_target, ITexture* depth_stencil = nullptr) = 0;
 	virtual void setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil = nullptr, uint32_t array_slice = 0) = 0;
 	virtual void setDepthStencil(ITexture& depth_stencil, uint32_t array_slice = 0) = 0;
+	// Clears a typed uint buffer already in the UAV state. Ordering with other UAV accesses is the caller's responsibility.
+	virtual bool clearBufferUavUint(IBuffer& buffer, uint32_t value) = 0;
 	virtual void clearRenderTarget(ITexture& render_target, float r, float g, float b, float a, uint32_t array_slice = 0) = 0;
 	virtual void clearDepthStencil(ITexture& depth_stencil, float depth = 1.0f, uint8_t stencil = 0, uint32_t array_slice = 0) = 0;
 
@@ -153,6 +160,7 @@ public:
 		setDescriptorSet(root_parameter_index, std::span<const DescriptorResource>(resources.begin(), resources.size()));
 	}
 	virtual void setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources) = 0;
+	virtual bool hasDescriptorBindingFailure() const = 0;
 
 	// Input
 	virtual void setVertexBuffer(const IBuffer& buffer, uint32_t stride, uint32_t offset = 0) = 0;
@@ -161,6 +169,7 @@ public:
 	// Draw
 	virtual void draw(uint32_t vertex_count, uint32_t vertex_start_offset) = 0;
 	virtual void drawIndexed(uint32_t index_count, uint32_t start_index_location, int32_t base_vertex_location) = 0;
+	virtual void drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset) = 0;
 	virtual void drawInstanced(uint32_t vertex_count_per_instance, uint32_t instance_count,
 		uint32_t start_vertex_location, uint32_t start_instance_location) = 0;
 	virtual void drawIndexedInstanced(uint32_t index_count_per_instance, uint32_t instance_count,

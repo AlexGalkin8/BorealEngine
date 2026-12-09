@@ -17,6 +17,8 @@ enum class EBufferUsage : uint32_t
 	kRaw = 1 << 4,
 	kUnorderedAccess = 1 << 5,
 	kCpuWrite = 1 << 6,
+	kTypedUint32 = 1 << 7,
+	kCpuRead = 1 << 8,
 };
 ENUM_CLASS_BITWISE_OPERATORS(EBufferUsage);
 
@@ -36,6 +38,8 @@ public:
 	const Desc& getDesc() const { return desc_; }
 
 	virtual void upload(const void* data, size_t size) = 0;
+	// Reads a CPU readback buffer after the caller observes completion of its GPU copy.
+	virtual bool read(void* data, size_t size) const = 0;
 
 	virtual ~IBuffer();
 

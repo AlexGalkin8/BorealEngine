@@ -80,6 +80,7 @@ public:
 	struct Info
 	{
 		bool is_ray_tracing_support = false;
+		bool supports_wave_operations = false;
 	};
 
 	struct CreationDesc
@@ -98,6 +99,7 @@ public:
 	template<ERenderAPI render_api>
 	static std::unique_ptr<IRenderDevice> create(const CreationDesc& creation_desc);
 
+	const Info& getInfo() const { return render_info_; }
 	IPipelineStateManager& getPipelineStateManager();
 	GpuResourceManager& getResourceManager();
 

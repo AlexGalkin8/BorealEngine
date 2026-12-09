@@ -21,6 +21,7 @@ public:
 
 	// Uploads data to the buffer. Use Map/Unmap methods
 	void upload(const void* data, size_t size) override;
+	bool read(void* data, size_t size) const override;
 
 	ID3D12Resource2* getResource() { return resource_; }
 	ID3D12Resource2* getResource() const { return resource_; }

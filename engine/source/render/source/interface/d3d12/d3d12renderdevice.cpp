@@ -256,6 +256,14 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 
 	std::unique_ptr<D3D12RenderDevice> render_device(new D3D12RenderDevice());
 	render_device->render_info_.is_ray_tracing_support = isDirectXRaytracingSupport(device.Get());
+	D3D12_FEATURE_DATA_D3D12_OPTIONS1 options = {};
+	render_device->render_info_.supports_wave_operations =
+		SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options, sizeof(options))) && options.WaveOps;
+
+	D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+	const D3D12_COMMAND_SIGNATURE_DESC signature = { sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 1, &argument, 0 };
+	D3D12_ASSERT_RETURN_NULL(device->CreateCommandSignature(&signature, nullptr, IID_PPV_ARGS(&render_device->draw_indexed_signature_)));
 
 	render_device->dxgi_factory_ = dxgi_factory.Detach();
 	render_device->adapter_ = adapter.Detach();
@@ -624,6 +632,7 @@ D3D12RenderDevice::~D3D12RenderDevice()
 	dsv_descriptor_heap_.reset();
 	rtv_descriptor_heap_.reset();
 
+	D3D12_SAFE_RELEASE(draw_indexed_signature_);
 	D3D12_SAFE_RELEASE(device_);
 	D3D12_SAFE_RELEASE(adapter_);
 	D3D12_SAFE_RELEASE(dxgi_factory_);
