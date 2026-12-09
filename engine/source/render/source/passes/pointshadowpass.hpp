@@ -3,6 +3,7 @@
 #include "staticmeshdraw.hpp"
 
 #include <engine/render/interface/common.h>
+#include <engine/render/renderer.h>
 #include <engine/scene/scene.h>
 
 #include <array>
@@ -39,7 +40,8 @@ struct PointReflectiveShadowMap
 struct PointShadowOutput
 {
 	PointShadowMaps maps{};
-	PointReflectiveShadowMap reflective_map{};
+	std::array<PointReflectiveShadowMap, kMaxPointRsmLights> reflective_maps{};
+	uint32_t reflective_map_count = 0;
 };
 
 
@@ -48,17 +50,24 @@ class PointShadowPass
 public:
 	static std::unique_ptr<PointShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	PointShadowOutput execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, uint32_t budget,
-		bool capture_reflective_map);
+	PointShadowOutput execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order, const StaticMeshDrawList& draws,
+		uint32_t shadow_budget, uint32_t reflective_budget);
 	void recordSubmission(FenceValue fence);
 	~PointShadowPass();
+
+private:
+	struct ReflectiveTargets
+	{
+		ITexture* color = nullptr;
+		ITexture* normal = nullptr;
+	};
 
 private:
 	PointShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
 		const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
 		const StaticMeshPipelines& reflective_pipelines, const StaticMeshPipelines& reflective_foliage_pipelines);
 
-	bool initReflectiveTargets();
+	bool initReflectiveTargets(uint32_t slot);
 
 private:
 	IRenderDevice& render_device_;
@@ -68,9 +77,8 @@ private:
 	StaticMeshPipelines reflective_pipelines_;
 	StaticMeshPipelines reflective_foliage_pipelines_;
 	std::array<ITexture*, scene::kMaxPointShadowMaps> shadow_maps_{};
+	std::array<ReflectiveTargets, kMaxPointRsmLights> reflective_targets_{};
 	FenceValue last_use_ = 0;
-	ITexture* reflective_color_ = nullptr;
-	ITexture* reflective_normal_ = nullptr;
 };
 
 }  // namespace render

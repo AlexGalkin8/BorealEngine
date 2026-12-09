@@ -87,6 +87,9 @@
     <ClInclude Include="source\staticmeshdraw.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\pointlightorder.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -136,6 +139,9 @@
       <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\directionalshadowpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\pointlightcullingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\pointshadowpass.hpp">
@@ -306,6 +312,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\directionalshadowpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\pointlightcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\pointshadowpass.cpp">

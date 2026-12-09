@@ -1,4 +1,6 @@
 #include "deferredrenderer.hpp"
+
+#include "pointlightorder.hpp"
 #include "rendermeshcache.hpp"
 #include "modeluploadtimings.hpp"
 #include "deferredrenderformats.hpp"
@@ -170,12 +172,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	const EDebugRenderView debug_view = render_settings_.debug_view;
-	const bool show_raw_indirect = debug_view == EDebugRenderView::kSsgiRaw;
-	const bool show_indirect = show_raw_indirect || debug_view == EDebugRenderView::kIndirectOnly;
+	const bool show_ssgi_raw = debug_view == EDebugRenderView::kSsgiRaw;
+	const bool show_rsm_gather = debug_view == EDebugRenderView::kRsmGather;
+	const bool show_rsm = show_rsm_gather || debug_view == EDebugRenderView::kRsmIndirect;
+	const bool show_indirect = show_ssgi_raw || show_rsm || debug_view == EDebugRenderView::kIndirectOnly;
 	const bool isolate_lighting = show_indirect || debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly;
 	const bool use_indirect = passes.deferred_lighting && passes.gbuffer &&
 		(show_indirect || debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR);
-	const bool capture_point_rsm = use_indirect && passes.point_light_rsm && !show_raw_indirect &&
+	const bool capture_point_rsm = use_indirect && passes.point_light_rsm && !show_ssgi_raw &&
 		render_settings_.lighting_model == ELightingModel::kPBR;
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
@@ -242,10 +246,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
 		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
+	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
+	buildPointLightOrder(point_lights, camera.getPosition(), point_light_order_);
+	const uint32_t rsm_light_limit = passes.point_rsm_full_resolution ? kMaxPointRsmLights : getPointRsmSampleCount(passes.point_rsm_sample_count);
+	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, std::min(kMaxPointRsmLights, rsm_light_limit)) : 0u;
 	const PointShadowOutput point_shadows = use_point_shadows
-		? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque, scene.getPointShadowMapBudget(), capture_point_rsm)
+		? point_shadow_pass_->execute(point_lights, point_light_order_, draws.opaque, scene.getPointShadowMapBudget(), rsm_budget)
 		: PointShadowOutput{};
-	const bool use_ssgi = use_indirect && passes.screen_space_global_illumination && !point_shadows.reflective_map.light;
+	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
+	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && reflective_maps.empty();
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
@@ -272,7 +281,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			environment.diffuse_irradiance,
 			environment.specular_radiance,
 			specular_brdf_lut,
-			point_shadows.maps
+			point_shadows.maps,
+			point_light_order_
 		};
 
 		deferred_lighting_pass_->execute(
@@ -290,7 +300,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 
 	const ITexture* rsm_output = nullptr;
-	if (point_shadows.reflective_map.light)
+	if (!reflective_maps.empty())
 	{
 		const PointRsmInputs inputs = {
 			depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_,
@@ -301,7 +311,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		const auto bvh = use_scene_visibility ? scene.getStaticMeshBvh() : nullptr;
 		if (!use_scene_visibility || bvh)
 		{
-			rsm_output = point_rsm_pass_->execute(camera, point_shadows.reflective_map, inputs, bvh, *scene_lighting_hdr_, show_indirect, passes);
+			const EPointRsmOutput rsm_view = show_rsm_gather ? EPointRsmOutput::kGather
+				: (show_indirect ? EPointRsmOutput::kIndirect : EPointRsmOutput::kComposite);
+			rsm_output = point_rsm_pass_->execute(camera, reflective_maps, inputs, bvh, *scene_lighting_hdr_, rsm_view, passes);
 		}
 	}
 	if (!rsm_output)
@@ -324,7 +336,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		screen_space_global_illumination_pass_->invalidateHistory();
 		if (show_indirect && !rsm_output)
 		{
-			screen_space_global_illumination_pass_->clearOutput(show_raw_indirect);
+			screen_space_global_illumination_pass_->clearOutput(show_ssgi_raw);
 		}
 	}
 
@@ -373,7 +385,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
 	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
-	const ITexture& indirect_output = rsm_output ? *rsm_output : screen_space_global_illumination_pass_->getOutput(show_raw_indirect);
+	const ITexture& indirect_output = rsm_output ? *rsm_output : screen_space_global_illumination_pass_->getOutput(show_ssgi_raw);
 	const PostprocessInputs postprocess_inputs = {
 		show_indirect ? indirect_output : scene_color_hdr,
 		depth_texture,
@@ -534,6 +546,13 @@ void DeferredRenderer::resize(uint32_t width, uint32_t height)
 std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowVolumes() const
 {
 	return render_settings_.passes.directional_shadows ? directional_shadow_pass_->getVolumes() : std::span<const DirectionalShadowVolume>{};
+}
+
+
+std::optional<PointLightCullingStats> DeferredRenderer::getPointLightCullingStats() const
+{
+	return render_settings_.passes.deferred_lighting && render_settings_.passes.tiled_point_lights
+		? deferred_lighting_pass_->getPointLightCullingStats() : std::nullopt;
 }
 
 

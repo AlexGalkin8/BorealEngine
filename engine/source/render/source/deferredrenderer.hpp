@@ -8,6 +8,8 @@
 #include <engine/render/interface/texture.h>
 #include <engine/render/interface/buffer.h>
 
+#include <vector>
+
 namespace scene {
 class Scene;
 class Camera;
@@ -50,6 +52,7 @@ public:
 	void resize(uint32_t width, uint32_t height) override;
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
+	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
 	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) override;
 #endif
@@ -108,6 +111,7 @@ private:
 
 	math::Matrix4x4 previous_view_projection_{};
 	ActorWorldTransforms previous_actor_transforms_;
+	std::vector<uint32_t> point_light_order_;
 	FenceValue terrain_last_use_ = 0;
 	FenceValue foliage_last_use_ = 0;
 	bool rendered_terrain_last_frame_ = false;

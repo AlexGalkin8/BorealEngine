@@ -5,9 +5,12 @@
 
 #ifndef BOREAL_DEPLOY
 #include <engine/math/matrix.h>
+#include <optional>
 #include <span>
 #endif
 
+#include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -53,6 +56,8 @@ enum class EDebugRenderView : uint32_t
 	kShadowVisibility = 13,
 	kIndirectOnly = 14,
 	kSsgiRaw = 15,
+	kRsmGather = 16,
+	kRsmIndirect = 17,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -77,6 +82,8 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "Direct Only", EDebugRenderView::kDirectOnly },
 	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
 	{ "SSGI raw", EDebugRenderView::kSsgiRaw },
+	{ "RSM Gather", EDebugRenderView::kRsmGather },
+	{ "RSM Indirect", EDebugRenderView::kRsmIndirect },
 	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
@@ -160,6 +167,13 @@ inline constexpr uint32_t kMaxPointShadowStrengthPercent = 100;
 inline constexpr uint32_t kMinPointRsmSampleCount = 4;
 inline constexpr uint32_t kDefaultPointRsmSampleCount = 8;
 inline constexpr uint32_t kMaxPointRsmSampleCount = 32;
+inline constexpr uint32_t kMaxPointRsmLights = 8;
+inline constexpr uint32_t kDefaultPointRsmLightCount = 2;
+
+inline uint32_t getPointRsmSampleCount(uint32_t requested)
+{
+	return std::bit_floor(std::clamp(requested, kMinPointRsmSampleCount, kMaxPointRsmSampleCount));
+}
 
 inline constexpr uint32_t kAutoSsrStepCount = 0;
 inline constexpr uint32_t kMinSsrStepCount = 16;
@@ -213,6 +227,7 @@ struct RenderPassSettings
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	uint32_t point_shadow_strength_percent = kMaxPointShadowStrengthPercent;
 	uint32_t point_rsm_sample_count = kDefaultPointRsmSampleCount;
+	uint32_t point_rsm_light_count = kDefaultPointRsmLightCount;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
@@ -246,6 +261,13 @@ enum class ERenderOutput
 
 
 #ifndef BOREAL_DEPLOY
+struct PointLightCullingStats
+{
+	uint32_t checked_lights = 0;
+	uint32_t lights_in_tiles = 0;
+};
+
+
 struct DirectionalShadowVolume
 {
 	math::Matrix4x4 view_projection;
@@ -279,6 +301,7 @@ public:
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 #ifndef BOREAL_DEPLOY
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
+	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
 	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) = 0;
 #endif

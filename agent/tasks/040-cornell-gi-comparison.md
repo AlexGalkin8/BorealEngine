@@ -181,7 +181,8 @@ Run the occluder case before choosing temporal quality settings.
 
 ### Point Light RSM
 
-Enable **Render > Passes > Point light RSM** in the Debug Menu. The pass captures the first eligible shadow-casting point light in PBR mode.
+Enable **Render > Passes > Point light RSM** in the Debug Menu. **Max RSM lights** limits the nearest shadow-casting point lights captured in PBR
+mode. Fast Gather shares **Samples per pixel** across the captures. The point shadow cubemap budget also limits capture count.
 It writes diffuse reflectance and normals alongside the original six 512 × 512 depth faces, samples 256 equal-solid-angle directions,
 and gathers one diffuse bounce. When a capture is available, this mode replaces SSGI in Final and Indirect Only. It is disabled by default.
 
@@ -363,3 +364,15 @@ central crop. The median per-frame mean absolute luma difference across modes wa
 The results cover this camera path. Capture files, the split-screen animation, and measurements are under
 `engine/build/checks/rsm-tiles/`. Showcase Release built successfully. D3D12 GPU validation at 641 × 361 reported zero
 warnings or errors when switching update patterns and toggling temporal accumulation.
+
+### Multi-light Point RSM and camera order
+
+Cornell Box has a second, blue fill light that can be enabled under **Render > Lights > Point lights**. It starts disabled to preserve the
+single-light comparison preset. At 1920 × 1080, 0 EV, 100% shadow strength and half-resolution Fast Gather, the ceiling-only and fill-only
+captures each used eight samples per Gather pixel. The combined capture used four samples for each light. Indirect Only showed both contributions.
+With both lights enabled and **Max RSM lights** set to one, the capture matched the closer, fill-only image byte for byte.
+
+With the point shadow budget set to one, the nearer light owned the cubemap. Moving the camera changed the selected light. Direct Only also
+matched byte for byte with tiled and untiled lighting across multiple mask words. Release Showcase and Editor builds passed. D3D12 GPU
+validation reported zero warnings or errors at 641 × 361, including a three-light Gather and full-resolution reference capture. Evidence is
+under `engine/build/checks/multi-point-rsm/`.

@@ -84,7 +84,7 @@ float4 sampleRsmVisibilityTap(float3 center_ray, float3 center_offset, float3 ce
 
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 {
-    const uint index = uint(position.x);
+    const uint index = uint(position.x) % gSampleCount;
     const uint row = uint(position.y);
     const float3 ray = sampleSphereDirection(float(index));
     const float depth = gLightDepth.SampleLevel(gPointClampSampler, ray, 0.0);

@@ -124,6 +124,13 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
             return float4(0.0, 0.0, 0.0, 1.0);
         color = gSceneLighting.SampleLevel(gLinearClampSampler, hit.xy, 0.0).rgb;
     }
+    else if (gDebugView == 16)
+    {
+        uint width, height;
+        gAlbedo.GetDimensions(width, height);
+        const float2 uv = position.xy / float2(width, height);
+        color = gSceneLighting.SampleLevel(gPointClampSampler, uv, 0.0).rgb;
+    }
     else
     {
         color = gSceneLighting.Load(coordinates).rgb;

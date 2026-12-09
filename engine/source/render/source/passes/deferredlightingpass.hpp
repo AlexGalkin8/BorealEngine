@@ -3,9 +3,14 @@
 #include "pointshadowpass.hpp"
 #include "interface/common.h"
 
+#ifndef BOREAL_DEPLOY
+#include "renderer.h"
+#endif
+
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 
@@ -23,6 +28,7 @@ class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
+class PointLightCullingPass;
 enum class EDebugRenderView : uint32_t;
 enum class ELightingModel : uint32_t;
 struct RenderPassSettings;
@@ -46,6 +52,7 @@ struct DeferredLightingInputs
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
+	std::span<const uint32_t> point_light_order;
 };
 
 
@@ -57,6 +64,9 @@ public:
 	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
 	const ITexture& getSpecularResponse() const { return *specular_response_; }
 	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
+#ifndef BOREAL_DEPLOY
+	std::optional<PointLightCullingStats> getPointLightCullingStats() const;
+#endif
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
@@ -81,10 +91,11 @@ private:
 	PipelineStates pipelines_;
 	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
 	std::array<IBuffer*, kBackBufferCount> point_light_buffers_{};
-	std::array<IBuffer*, kBackBufferCount> point_tile_buffers_{};
+	std::array<IBuffer*, kBackBufferCount> point_light_index_buffers_{};
+	std::unique_ptr<PointLightCullingPass> point_light_culling_pass_;
+	IBuffer* point_tile_fallback_ = nullptr;
 	std::vector<PointLightConstants> point_lights_;
 	std::vector<PointLightConstants> uploaded_point_lights_;
-	std::vector<uint32_t> point_tile_masks_;
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	std::array<FenceValue, kBackBufferCount> point_light_fences_{};
 	uint32_t lighting_slot_ = 0;

@@ -1544,6 +1544,7 @@ static constexpr PassControls kPasses[] = {
 	{ "Directional shadows", &RenderPassSettings::directional_shadows PASS_TIMING_PATH("DirectionalShadow") },
 	{ "Point shadows", &RenderPassSettings::point_shadows PASS_TIMING_PATH("PointShadow") },
 	{ "SSAO", &RenderPassSettings::ambient_occlusion PASS_TIMING_PATH("Raster SSAO") },
+	{ "Point light culling", &RenderPassSettings::tiled_point_lights PASS_TIMING_PATH("Point light culling") },
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting PASS_TIMING_PATH("DeferredLighting") },
 	{ "Screen-space global illumination", &RenderPassSettings::screen_space_global_illumination
 		PASS_TIMING_PATH("Screen-space global illumination") },
@@ -1611,7 +1612,21 @@ static bool drawSampleCount(const char* label, uint32_t& count, std::span<const 
 static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
 {
 	bool changed = false;
-	if (pass.enabled == &RenderPassSettings::directional_shadows)
+	if (pass.enabled == &RenderPassSettings::tiled_point_lights)
+	{
+		const std::optional<render::PointLightCullingStats> stats = settings.tiled_point_lights
+			? renderer.getPointLightCullingStats() : std::nullopt;
+		if (stats)
+		{
+			ImGui::Text("Checked lights  %u", stats->checked_lights);
+			ImGui::Text("Lights in any tile  %u", stats->lights_in_tiles);
+		}
+		else
+		{
+			ImGui::TextDisabled(settings.tiled_point_lights ? "No completed culling sample" : "Culling disabled");
+		}
+	}
+	else if (pass.enabled == &RenderPassSettings::directional_shadows)
 	{
 		scene::DirectionalLight& light = scene.getDirectionalLight();
 		ImGui::DragFloat("Coverage width", &light.shadow_width, 0.1f, 0.1f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -1668,7 +1683,6 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
-		changed |= ImGui::Checkbox("Tiled point lights", &settings.tiled_point_lights);
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_global_illumination)
 	{
@@ -1681,9 +1695,13 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::point_light_rsm)
 	{
-		ImGui::TextWrapped("Uses the first shadow-casting point light in PBR mode and replaces SSGI when its capture is available.");
+		ImGui::TextWrapped("Uses the nearest shadow-casting point lights in PBR mode and replaces SSGI when a capture is available.");
+		constexpr uint32_t kMinRsmLights = 1;
+		changed |= ImGui::SliderScalar("Max RSM lights", ImGuiDataType_U32, &settings.point_rsm_light_count, &kMinRsmLights,
+			&render::kMaxPointRsmLights, "%u", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Limited by the point shadow cubemap budget and by the total sample budget in Fast Gather.");
 		changed |= ImGui::Checkbox("Full-resolution reference", &settings.point_rsm_full_resolution);
-		ImGui::SetItemTooltip("Evaluates the entire sample pool at full resolution.");
+		ImGui::SetItemTooltip("Evaluates the entire sample pool of each captured light at full resolution.");
 		changed |= ImGui::Checkbox("Bounce visibility", &settings.point_rsm_visibility);
 		ImGui::SetItemTooltip("Checks whether opaque imported meshes block bounced light.");
 
@@ -1711,8 +1729,8 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		ImGui::SetItemTooltip("Gather buffer size in pixels for the current render target.");
 		constexpr uint32_t kSampleCounts[] = {
 			render::kMinPointRsmSampleCount, render::kDefaultPointRsmSampleCount, 16, render::kMaxPointRsmSampleCount };
-		changed |= drawSampleCount("Sample count", settings.point_rsm_sample_count, kSampleCounts);
-		ImGui::SetItemTooltip("Samples per pixel of the gather buffer.");
+		changed |= drawSampleCount("Samples per pixel", settings.point_rsm_sample_count, kSampleCounts);
+		ImGui::SetItemTooltip("Total Gather samples per pixel, shared across all captured lights.");
 		changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
 		ImGui::BeginDisabled(!settings.point_rsm_temporal);
 		int update_pattern = static_cast<int>(settings.point_rsm_update_pattern);

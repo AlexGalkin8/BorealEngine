@@ -2,6 +2,7 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
+#include "pointlightcullingpass.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
@@ -35,7 +36,7 @@ struct PointLightConstants
 namespace {
 
 constexpr uint32_t kLightingTextureCount = 12;
-constexpr uint32_t kLightingBufferCount = 2;
+constexpr uint32_t kLightingBufferCount = 3;
 constexpr uint32_t kPointShadowSlotsPerWord = 4;
 constexpr uint32_t kPointShadowSlotBits = 8;
 constexpr uint32_t kPointShadowSlotWords = scene::kMaxPointLights / kPointShadowSlotsPerWord;
@@ -62,8 +63,6 @@ struct LightingConstants
 	uint32_t point_tile_columns;
 };
 
-constexpr uint32_t kPointLightTileSize = 32;
-constexpr uint32_t kPointLightMaskBits = 32;
 constexpr uint32_t kMinTiledPointLights = 16;
 constexpr uint32_t kSpecularAntiAliasing = 1u;
 constexpr uint32_t kIsolateLighting = 2u;
@@ -85,62 +84,6 @@ IBuffer* createStructuredUploadBuffer(GpuResourceManager& resources, size_t size
 	desc.stride = stride;
 	desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
 	return resources.createBuffer(desc);
-}
-
-void buildPointLightTileMasks(std::span<const PointLightConstants> lights, const scene::Camera& camera, uint32_t width, uint32_t height,
-	uint32_t columns, std::vector<uint32_t>& masks)
-{
-	PROFILE_CPU("Point light tile masks");
-	const uint32_t rows = (height + kPointLightTileSize - 1) / kPointLightTileSize;
-	const uint32_t words = (static_cast<uint32_t>(lights.size()) + kPointLightMaskBits - 1) / kPointLightMaskBits;
-	masks.assign(size_t(columns) * rows * words, 0);
-	const math::Matrix4x4& projection = camera.getProjectionMatrix();
-	const math::Matrix4x4& view = camera.getViewMatrix();
-	const math::Vector3& eye = camera.getPosition();
-	const auto project_bounds = [](float center, float radius, float near_z, float far_z, float scale, float offset)
-	{
-		const float low = center - radius;
-		const float high = center + radius;
-		const float first = std::min(low / near_z, low / far_z) * scale + offset;
-		const float last = std::max(high / near_z, high / far_z) * scale + offset;
-		return math::Vector2{ first, last };
-	};
-	const auto to_tile = [](float uv, uint32_t extent, uint32_t tiles, float padding)
-	{
-		const float pixel = std::clamp(uv * static_cast<float>(extent) + padding, 0.0f, static_cast<float>(extent));
-		return std::min(static_cast<uint32_t>(pixel) / kPointLightTileSize, tiles - 1);
-	};
-	for (uint32_t index = 0; index < lights.size(); ++index)
-	{
-		const PointLightConstants& light = lights[index];
-		const math::Vector4 center = view * math::Vector4(light.position[0] - eye.x, light.position[1] - eye.y, light.position[2] - eye.z, 0.0f);
-		const float far_z = center.z + light.radius;
-		const float near_z = std::max(camera.getNearPlane(), center.z - light.radius);
-		if (far_z < near_z || near_z > camera.getFarPlane())
-		{
-			continue;
-		}
-		// Project a conservative box clipped to the near plane with the same jitter as the G-buffer.
-		const math::Vector2 x = project_bounds(center.x, light.radius, near_z, far_z, projection.m00, projection.m02);
-		const math::Vector2 y = project_bounds(center.y, light.radius, near_z, far_z, projection.m11, projection.m12);
-		if (x.y < -1.0f || x.x > 1.0f || y.y < -1.0f || y.x > 1.0f)
-		{
-			continue;
-		}
-		const uint32_t left = to_tile(0.5f + 0.5f * x.x, width, columns, -1.0f);
-		const uint32_t right = to_tile(0.5f + 0.5f * x.y, width, columns, 1.0f);
-		const uint32_t top = to_tile(0.5f - 0.5f * y.y, height, rows, -1.0f);
-		const uint32_t bottom = to_tile(0.5f - 0.5f * y.x, height, rows, 1.0f);
-		const uint32_t word = index / kPointLightMaskBits;
-		const uint32_t bit = 1u << (index % kPointLightMaskBits);
-		for (uint32_t row = top; row <= bottom; ++row)
-		{
-			for (uint32_t column = left; column <= right; ++column)
-			{
-				masks[(size_t(row) * columns + column) * words + word] |= bit;
-			}
-		}
-	}
 }
 
 }  // namespace
@@ -183,7 +126,15 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	IBuffer::Desc buffer_desc = {};
 	buffer_desc.size = kLightingBufferSize;
 	buffer_desc.usage = EBufferUsage::kConstant;
+	IBuffer::Desc index_desc = {};
+	index_desc.size = scene::kMaxPointLights * sizeof(uint32_t);
+	index_desc.usage = EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device.getResourceManager();
+	pass->point_light_culling_pass_ = PointLightCullingPass::create(render_device, pipeline_state_manager);
+	pass->point_tile_fallback_ = resources.createBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite });
+	ASSERT_MSG_RETURN_NULL(pass->point_tile_fallback_, "Failed to allocate fallback point-light masks");
+	const uint32_t empty_mask = 0;
+	pass->point_tile_fallback_->upload(&empty_mask, sizeof(empty_mask));
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
 		IBuffer*& buffer = pass->lighting_buffers_[index];
@@ -194,13 +145,21 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 		lights = createStructuredUploadBuffer(resources, scene::kMaxPointLights * sizeof(PointLightConstants), sizeof(PointLightConstants));
 		ASSERT_MSG_RETURN_NULL(lights, "Failed to allocate deferred point lights");
 		SET_RENDER_OBJECT_DEBUG_NAME(*lights, "DeferredPointLights {}", index);
-		IBuffer*& tiles = pass->point_tile_buffers_[index];
-		tiles = createStructuredUploadBuffer(resources, sizeof(uint32_t), sizeof(uint32_t));
-		ASSERT_MSG_RETURN_NULL(tiles, "Failed to allocate point light tile buffer");
-		SET_RENDER_OBJECT_DEBUG_NAME(*tiles, "PointLightTileMasks");
+		IBuffer*& order = pass->point_light_index_buffers_[index];
+		order = resources.createBuffer(index_desc);
+		ASSERT_MSG_RETURN_NULL(order, "Failed to allocate sorted point light indices");
+		SET_RENDER_OBJECT_DEBUG_NAME(*order, "PointLightIndices {}", index);
 	}
 	return pass;
 }
+
+
+#ifndef BOREAL_DEPLOY
+std::optional<PointLightCullingStats> DeferredLightingPass::getPointLightCullingStats() const
+{
+	return point_light_culling_pass_ ? point_light_culling_pass_->getStats() : std::nullopt;
+}
+#endif
 
 
 void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
@@ -254,19 +213,12 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		constants.point_shadow_near_planes[index] = inputs.point_shadow_maps[index].near_plane;
 	}
 	point_lights_.clear();
-	point_lights_.reserve(std::min(scene.getPointLights().size(), size_t(scene::kMaxPointLights)));
-	for (const scene::PointLight& point : scene.getPointLights())
+	const std::vector<scene::PointLight>& scene_lights = scene.getPointLights();
+	const size_t scene_light_count = std::min<size_t>(scene_lights.size(), scene::kMaxPointLights);
+	point_lights_.reserve(scene_light_count);
+	for (uint32_t light_index = 0; light_index < scene_light_count; ++light_index)
 	{
-		if (point_lights_.size() == scene::kMaxPointLights)
-		{
-			break;
-		}
-		if (!point.enabled || point.radius <= 0.0f || point.intensity <= 0.0f || !std::isfinite(point.radius) ||
-			!std::isfinite(point.position.x) || !std::isfinite(point.position.y) || !std::isfinite(point.position.z))
-		{
-			continue;
-		}
-
+		const scene::PointLight& point = scene_lights[light_index];
 		if (point.casts_shadows)
 		{
 			const auto shadow = std::find_if(inputs.point_shadow_maps.begin(), inputs.point_shadow_maps.end(),
@@ -274,7 +226,6 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			if (shadow != inputs.point_shadow_maps.end())
 			{
 				const uint32_t slot = static_cast<uint32_t>(shadow - inputs.point_shadow_maps.begin());
-				const uint32_t light_index = static_cast<uint32_t>(point_lights_.size());
 				const uint32_t shift = (light_index % kPointShadowSlotsPerWord) * kPointShadowSlotBits;
 				// Zero means the light has no shadow map this frame.
 				constants.point_shadow_slots[light_index / kPointShadowSlotsPerWord] |= (slot + 1) << shift;
@@ -306,7 +257,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		}
 		uploaded_point_lights_.swap(point_lights_);
 	}
-	constants.point_light_count = diffuse_ibl_only ? 0u : static_cast<uint32_t>(uploaded_point_lights_.size());
+	constants.point_light_count = diffuse_ibl_only ? 0u : static_cast<uint32_t>(inputs.point_light_order.size());
 
 	const FenceValue previous_use = lighting_fences_[lighting_slot_];
 	if (previous_use != 0 && !render_device_.isDirectQueueComplete(previous_use))
@@ -315,30 +266,28 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
 	const IBuffer& point_light_buffer = *point_light_buffers_[point_light_slot_];
-	IBuffer*& point_tile_buffer = point_tile_buffers_[lighting_slot_];
-	if (passes.tiled_point_lights && constants.point_light_count >= kMinTiledPointLights)
+	IBuffer& point_light_index_buffer = *point_light_index_buffers_[lighting_slot_];
+	if (!inputs.point_light_order.empty())
 	{
-		const uint32_t width = lighting_target.getWidth();
-		const uint32_t height = lighting_target.getHeight();
-		const uint32_t columns = (width + kPointLightTileSize - 1) / kPointLightTileSize;
-		buildPointLightTileMasks(uploaded_point_lights_, camera, width, height, columns, point_tile_masks_);
-		const size_t bytes = point_tile_masks_.size() * sizeof(uint32_t);
-		if (bytes > point_tile_buffer->getDesc().size)
+		point_light_index_buffer.upload(inputs.point_light_order.data(), inputs.point_light_order.size_bytes());
+	}
+	const IBuffer* point_tile_buffer = point_tile_fallback_;
+	if (passes.tiled_point_lights && point_light_culling_pass_ && constants.point_light_count >= kMinTiledPointLights)
+	{
+		const PointLightCullingOutput culling = point_light_culling_pass_->execute(camera, point_light_buffer, point_light_index_buffer,
+			constants.point_light_count, lighting_target.getWidth(), lighting_target.getHeight(), lighting_slot_);
+		if (culling.masks)
 		{
-			GpuResourceManager& resources = render_device_.getResourceManager();
-			if (IBuffer* replacement = createStructuredUploadBuffer(resources, bytes, sizeof(uint32_t)))
-			{
-				resources.releaseBuffer(*point_tile_buffer);
-				point_tile_buffer = replacement;
-				SET_RENDER_OBJECT_DEBUG_NAME(*point_tile_buffer, "PointLightTileMasks");
-			}
-		}
-		if (bytes <= point_tile_buffer->getDesc().size)
-		{
-			point_tile_buffer->upload(point_tile_masks_.data(), bytes);
-			constants.point_tile_columns = columns;
+			point_tile_buffer = culling.masks;
+			constants.point_tile_columns = culling.columns;
 		}
 	}
+#ifndef BOREAL_DEPLOY
+	if (point_light_culling_pass_ && constants.point_tile_columns == 0)
+	{
+		point_light_culling_pass_->resetStats();
+	}
+#endif
 	lighting_buffer.upload(&constants, sizeof(constants));
 
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
@@ -386,6 +335,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		DescriptorResource::textureSRV(&inputs.geometric_normal), DescriptorResource::textureSRV(&inputs.emissive),
 		DescriptorResource::textureSRV(&inputs.specular),
 		DescriptorResource::bufferSRV(&point_light_buffer), DescriptorResource::bufferSRV(point_tile_buffer),
+		DescriptorResource::bufferSRV(&point_light_index_buffer),
 	};
 	for (uint32_t slot = 0; slot < scene::kMaxPointShadowMaps; ++slot)
 	{
@@ -413,6 +363,12 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 
 void DeferredLightingPass::recordSubmission(FenceValue fence)
 {
+#ifndef BOREAL_DEPLOY
+	if (point_light_culling_pass_)
+	{
+		point_light_culling_pass_->recordStatsSubmission(lighting_slot_, fence);
+	}
+#endif
 	lighting_fences_[lighting_slot_] = fence;
 	point_light_fences_[point_light_slot_] = fence;
 	lighting_slot_ = (lighting_slot_ + 1) % kBackBufferCount;
@@ -428,9 +384,14 @@ DeferredLightingPass::~DeferredLightingPass()
 	{
 		render_device_.waitForDirectQueue(last_use);
 	}
+	if (point_tile_fallback_)
+	{
+		resources.releaseBuffer(*point_tile_fallback_);
+	}
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
-		for (IBuffer* buffer : { lighting_buffers_[index], point_light_buffers_[index], point_tile_buffers_[index] })
+		const std::array buffers = { lighting_buffers_[index], point_light_buffers_[index], point_light_index_buffers_[index] };
+		for (IBuffer* buffer : buffers)
 		{
 			if (buffer)
 			{

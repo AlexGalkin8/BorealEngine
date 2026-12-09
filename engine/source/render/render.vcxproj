@@ -112,6 +112,7 @@
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
+    <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
     <ClInclude Include="source\passes\deferredlightingpass.hpp" />
     <ClInclude Include="source\deferredrenderformats.hpp" />
@@ -129,6 +130,7 @@
     <ClInclude Include="source\passes\screenspaceglobalilluminationpass.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\directionalshadowpass.hpp" />
+    <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\pointshadowpass.hpp" />
     <ClInclude Include="source\passes\pointreflectiveshadowmappass.hpp" />
     <ClInclude Include="source\passes\pointrsmvisibility.hpp" />
@@ -184,6 +186,7 @@
     <ClCompile Include="source\passes\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp" />
     <ClCompile Include="source\passes\directionalshadowpass.cpp" />
+    <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\pointshadowpass.cpp" />
     <ClCompile Include="source\passes\pointreflectiveshadowmappass.cpp" />
     <ClCompile Include="source\passes\pointrsmvisibility.cpp" />

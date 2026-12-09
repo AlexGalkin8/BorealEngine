@@ -6,6 +6,7 @@
 #include "shader_constants.hlsli"
 #include "environment_sampling.hlsli"
 #include "normal_encoding.hlsli"
+#include "point_light_data.hlsli"
 
 Texture2D<float4> gAlbedo : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
@@ -21,20 +22,11 @@ Texture2D<float2> gGeometricNormal : register(t9);
 Texture2D<float4> gEmissive : register(t10);
 Texture2D<float4> gSpecular : register(t11);
 static const uint kMaxPointShadowMaps = POINT_SHADOW_MAP_COUNT;
-static const uint kPointLightTileSize = 32;
-static const uint kPointLightMaskBits = 32;
-TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t14);
-
-struct PointLight
-{
-    float3 position;
-    float radius;
-    float3 light_gain;
-    uint casts_shadows;
-};
+TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t15);
 
 StructuredBuffer<PointLight> gPointLights : register(t12);
-StructuredBuffer<uint> gPointLightTileMasks : register(t13);
+Buffer<uint> gPointLightTileMasks : register(t13);
+Buffer<uint> gPointLightIndices : register(t14);
 
 cbuffer Lighting : register(b0)
 {
@@ -258,7 +250,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         }
         while (mask != 0)
         {
-            const uint index = first_light + firstbitlow(mask);
+            const uint index = gPointLightIndices[first_light + firstbitlow(mask)];
             mask &= mask - 1u;
             const PointLight light = gPointLights[index];
             const float3 to_light = light.position - world_position;

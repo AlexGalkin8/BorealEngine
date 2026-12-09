@@ -46,9 +46,12 @@ cbuffer PointRsmGatherConstants : register(b0)
     uint gHistoryValid;
     uint gFrameIndex;
     uint gSampleCount;
-    uint gStratumSize;
+    uint gLightCount;
     uint gGatherDivisor;
     uint gUpdatePattern;
+    uint gPoolSize;
+#else
+    uint gActiveSampleCount;
 #endif
 }
 
@@ -169,7 +172,7 @@ struct FastRsmOutput
     float4 surface : SV_Target1;
 };
 
-uint selectRsmSample(uint2 pixel, uint stratum, uint sample_frame, out uint visibility_tap)
+uint selectRsmSample(uint2 pixel, uint stratum, uint stratum_begin, uint stratum_size, uint sample_frame, out uint visibility_tap)
 {
     uint hash = pixel.x * 73856093u ^ pixel.y * 19349663u ^ stratum * 83492791u;
     hash ^= hash >> 16u;
@@ -178,12 +181,14 @@ uint selectRsmSample(uint2 pixel, uint stratum, uint sample_frame, out uint visi
     hash *= 0x846ca68bu;
     hash ^= hash >> 16u;
 
-    // An odd stride visits every entry in the power-of-two stratum before repeating.
+    // Use an odd stride for power-of-two strata and unit stride for the other sizes.
+    const uint mask = stratum_size - 1u;
+    const bool power_of_two = (stratum_size & mask) == 0;
     const uint stride = (hash >> 5u) | 1u;
-    const uint offset = (hash + sample_frame * stride) & (gStratumSize - 1u);
-    const uint index = stratum * gStratumSize + offset;
+    const uint offset = power_of_two ? (hash + sample_frame * stride) & mask : (hash % stratum_size + sample_frame) % stratum_size;
+    const uint index = stratum_begin + offset;
     // Cycle the endpoint for each emitter across visits while keeping one visibility ray per selected emitter.
-    const uint cycle = sample_frame / gStratumSize;
+    const uint cycle = sample_frame / stratum_size;
     visibility_tap = (((hash >> 24u) ^ index) + cycle) & (kVisibilityTapCount - 1u);
     return index;
 }
@@ -307,16 +312,36 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
     const uint sample_frame = gUpdatePattern != 0 ? gFrameIndex / 2 : gFrameIndex;
     const uint node_count = gVisibilityNodes[0].escape_index;
     float3 irradiance = 0.0;
+    const uint strata_per_light = gSampleCount / gLightCount;
+    const uint extra_strata = gSampleCount % gLightCount;
     [loop]
-    for (uint stratum = 0; stratum < gSampleCount; ++stratum)
+    for (uint light_index = 0; light_index < gLightCount; ++light_index)
     {
-        uint visibility_tap;
-        const uint index = selectRsmSample(pixel, stratum, sample_frame, visibility_tap);
-        accumulateRsmSample(irradiance, index, visibility_tap, 1, receiver, node_count);
+        const uint stratum_count = strata_per_light + (light_index < extra_strata ? 1u : 0u);
+        const uint small_size = gPoolSize / stratum_count;
+        const uint large_count = gPoolSize % stratum_count;
+        uint start = light_index * gPoolSize;
+        float3 light_irradiance = 0.0;
+        float3 extra_irradiance = 0.0;
+        [loop]
+        for (uint stratum = 0; stratum < stratum_count; ++stratum)
+        {
+            const bool large_stratum = stratum < large_count;
+            const uint stratum_size = small_size + (large_stratum ? 1u : 0u);
+            uint visibility_tap;
+            const uint index = selectRsmSample(pixel, light_index * gPoolSize + stratum, start, stratum_size, sample_frame, visibility_tap);
+            float3 contribution = 0.0;
+            accumulateRsmSample(contribution, index, visibility_tap, 1, receiver, node_count);
+            light_irradiance += contribution;
+            extra_irradiance += large_stratum ? contribution : 0.0;
+            start += stratum_size;
+        }
+        // Each sampled emitter represents the number of candidates in its stratum.
+        irradiance += light_irradiance * small_size + extra_irradiance;
     }
 
-    // One uniformly sampled emitter represents its full stratum. The resolve applies receiver reflectance.
-    irradiance *= gStratumSize * (1.0 / (kPi * kPi));
+    // The resolve applies receiver reflectance.
+    irradiance *= 1.0 / (kPi * kPi);
     const float frame_count = min(history.a + 1.0, kMaxHistoryFrames);
     output.lighting = float4(lerp(history.rgb, irradiance, rcp(frame_count)), frame_count);
     return output;
@@ -341,11 +366,9 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     const float3 world_position = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
     const uint node_count = gVisibilityNodes[0].escape_index;
-    uint sample_count, row_count;
-    gSamples.GetDimensions(sample_count, row_count);
     float3 irradiance = 0.0;
     [loop]
-    for (uint index = 0; index < sample_count; ++index)
+    for (uint index = 0; index < gActiveSampleCount; ++index)
     {
         // Opposing taps estimate partial visibility with at most two BVH queries per emitter.
         const uint first_tap = ((index >> 2u) ^ index) & 1u;
