@@ -127,6 +127,13 @@ enum class EPointRsmResolution : uint32_t
 	kQuarter = 4,
 };
 
+enum class EPointRsmUpdatePattern : uint32_t
+{
+	kFull = 0,
+	kCheckerboard = 1,
+	kTiles64x16 = 2,
+};
+
 enum class ETaaImplementation
 {
 	kRaster,
@@ -182,6 +189,7 @@ struct RenderPassSettings
 	bool point_rsm_visibility = true;
 	bool point_rsm_temporal = true;
 	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::kHalf;
+	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
 	bool sky = true;
 	bool screen_space_reflections = true;

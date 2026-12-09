@@ -22,6 +22,7 @@ class IPipelineStateManager;
 class ITexture;
 struct PointReflectiveShadowMap;
 struct RenderPassSettings;
+enum class EPointRsmUpdatePattern : uint32_t;
 
 
 struct PointRsmInputs
@@ -70,6 +71,7 @@ private:
 		float near_plane = 0.0f;
 		uint64_t geometry_revision = 0;
 		uint32_t sample_count = 0;
+		EPointRsmUpdatePattern update_pattern = {};
 
 		bool operator==(const HistorySource&) const = default;
 	};

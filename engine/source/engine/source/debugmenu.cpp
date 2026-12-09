@@ -1653,6 +1653,15 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= drawSampleCount("Sample count", settings.point_rsm_sample_count, kSampleCounts);
 		ImGui::SetItemTooltip("Samples per pixel of the gather buffer.");
 		changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
+		ImGui::BeginDisabled(!settings.point_rsm_temporal);
+		int update_pattern = static_cast<int>(settings.point_rsm_update_pattern);
+		if (ImGui::Combo("Update pattern", &update_pattern, "Every pixel\0Checkerboard\0Tiles 64x16\0"))
+		{
+			settings.point_rsm_update_pattern = static_cast<render::EPointRsmUpdatePattern>(update_pattern);
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Checkerboard and tiles reuse compatible history on alternating pixels or 64 x 16 blocks of the gather buffer.");
+		ImGui::EndDisabled();
 		ImGui::EndDisabled();
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)

@@ -47,6 +47,7 @@ struct PointRsmTemporalConstants
 	uint32_t sample_count;
 	uint32_t stratum_size;
 	uint32_t gather_divisor;
+	uint32_t update_pattern;
 };
 
 struct PointRsmResolveConstants
@@ -57,7 +58,7 @@ struct PointRsmResolveConstants
 };
 
 static_assert(sizeof(PointRsmConstants) == 10 * sizeof(uint32_t));
-static_assert(sizeof(PointRsmTemporalConstants) == 39 * sizeof(uint32_t));
+static_assert(sizeof(PointRsmTemporalConstants) == 40 * sizeof(uint32_t));
 static_assert(sizeof(PointRsmResolveConstants) == 3 * sizeof(uint32_t));
 
 }  // namespace
@@ -124,7 +125,10 @@ const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	const math::Vector3 color = { std::max(light.color.x, 0.0f), std::max(light.color.y, 0.0f), std::max(light.color.z, 0.0f) };
 	const math::Vector3 light_gain = color * light.intensity;
 	const uint32_t sample_count = std::bit_floor(std::clamp(settings.point_rsm_sample_count, kMinPointRsmSampleCount, kMaxPointRsmSampleCount));
-	const HistorySource source = { light.position, light_gain, light.radius, map.near_plane, visibility_.getRevision(), sample_count };
+	const EPointRsmUpdatePattern update_pattern = settings.point_rsm_temporal && !settings.point_rsm_full_resolution
+		? settings.point_rsm_update_pattern
+		: EPointRsmUpdatePattern::kFull;
+	const HistorySource source = { light.position, light_gain, light.radius, map.near_plane, visibility_.getRevision(), sample_count, update_pattern };
 	if (settings.point_rsm_full_resolution || source != history_source_)
 	{
 		invalidateHistory();
@@ -317,7 +321,7 @@ void PointReflectiveShadowMapPass::drawIndirect(ICommandList& commands, const sc
 		DescriptorResource::textureSRV(history_surfaces_[previous_index]) });
 	const PointRsmTemporalConstants constants = { inverse_view_projection, inputs.previous_view_projection, camera.getNearPlane(),
 		camera.getFarPlane(), settings.point_rsm_temporal && history_valid_ ? 1u : 0u, frame_index_, sample_count,
-		kSampleCount / sample_count, history_divisor_ };
+		kSampleCount / sample_count, history_divisor_, static_cast<uint32_t>(history_source_.update_pattern) };
 	commands.setGraphicsRoot32BitConstants(1, sizeof(PointRsmTemporalConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.transitionTexture(next_history, EResourceState::kRenderTarget, EResourceState::kShaderResource);

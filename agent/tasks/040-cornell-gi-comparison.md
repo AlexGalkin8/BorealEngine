@@ -303,3 +303,63 @@ configuration after two warm-up replays per block, with the configurations repla
 The measured difference was within replay variation. Both BVH buffers (61,016 bytes combined), the HDR Gather output, and the
 displayed frame matched byte for byte. Showcase Release built without warnings, and D3D12 GPU validation reported no warnings or
 errors when switching visibility and replacing BVH buffers across consecutive frames. Evidence is under `engine/build/checks/rsm-bvh-gpu/`.
+
+### Checkerboard Point RSM Gather
+
+The optional **Checkerboard** update pattern reuses reprojected irradiance on alternating Gather pixels with temporal accumulation
+enabled. Reuse requires depth- and normal-compatible history with sufficient support from pixels that actually traced in the prior
+frame. Pixels without usable history trace the normal sample count. Sampling advances once per frame pair to preserve the walk
+through each stratum. Changing the mode resets history. The regular Gather remains the default.
+
+The Cornell Box comparison used Release on the RTX 3070 Ti Laptop GPU, 1920 × 1080 output, 960 × 540 Gather, 0 EV, and 100% point
+shadow strength. Median Gather-only timings from five RenderDoc replays for 4, 8, and 16 uniform samples were 3.44, 6.21, and
+11.72 ms with bounce visibility and 0.15, 0.21, and 0.33 ms with it disabled. At eight samples, checkerboard changed Gather from
+6.45 to 5.74 ms in the stationary capture and from 5.75 to 5.22 ms in the sampled camera-motion frame. Reuse reached 50% and 34.1%
+of valid pixels. The tested stationary contact crop had slightly stronger high-frequency variation with checkerboard.
+
+An opaque panel moved between the red wall and the matte sphere. The BVH revision reset history, so both modes traced all pixels.
+The measured frame was 6.23 ms with regular Gather and 6.24 ms with checkerboard, and all three sampled display frames matched byte
+for byte. Showcase Release built without warnings, and D3D12 GPU validation reported no warnings or errors through mode toggles,
+camera motion, and BVH updates at 641 × 361. Captures and comparison data are under `engine/build/checks/rsm-checkerboard/`.
+
+#### Stationary Gather cost
+
+The Release follow-up used the same Cornell Box settings at eight uniform samples. RenderDoc replayed each of two consecutive
+frame phases seven times after warm-up. The table reports the mean of the two phase medians. Separate instrumented captures
+counted waves with at least one valid Gather pixel entering the fresh-trace branch.
+
+| Update pattern | Reused pixels | Waves entering fresh trace | Gather with visibility | Gather without visibility |
+| --- | ---: | ---: | ---: | ---: |
+| Full update | 0% | 100% | 6.51 ms | 0.206 ms |
+| Checkerboard | 50% | 100% | 5.76 ms | 0.194 ms |
+| Alternating 64 × 16 pixel tiles | 50% | 50% | 4.00 ms | |
+
+All valid checkerboard waves mixed fresh and reused pixels. The tile experiment kept the same traced pixel fraction with no
+mixed waves and reduced Gather time by a further 30%. Disabling visibility removed about 5.56 ms from checkerboard Gather,
+including the traversal and its associated shader work. These timings do not split instruction cost from memory stalls.
+The tile pattern ran only in an isolated shader copy for GPU timing. Captures and replay results are under
+`engine/build/checks/rsm-gather-cost/`.
+
+#### 64 × 16 tile update pattern
+
+**Render → Passes → Point light RSM → Update pattern** offers **Every pixel**, **Checkerboard**, and **Tiles 64x16** when
+temporal accumulation is enabled. Tiles alternate in Gather coordinates and reuse only compatible history from previously
+traced pixels. Missing history traces the normal sample count. Switching patterns resets history.
+
+The comparison rendered 49 consecutive Indirect Only frames per mode from the same camera poses, with a lateral motion
+of up to 0.42 m and a yaw of up to 8°. Both runs used eight samples, 1920 × 1080 output, 960 × 540 Gather, 0 EV,
+100% point shadow strength, and bounce visibility. SSGI and SSR were off to isolate RSM. Gather timings come from
+one stationary and six moving frame captures, with seven counter replays per capture and the first two discarded.
+
+| Update pattern | Stationary Gather | Moving Gather (median) | Moving history reuse (median) |
+| --- | ---: | ---: | ---: |
+| Checkerboard | 5.35 ms | 5.35 ms | 34.6% |
+| Tiles 64 × 16 | 3.85 ms | 4.20 ms | 42.4% |
+
+Tiles reduced Gather time by 28% in the stationary frame and 22% in the sampled motion. Both modes retained local grain
+around the matte sphere and on surfaces entering the view. The comparison showed no visible tile grid. The luma change
+in the cross-mode difference at nominal tile seams was within 1% of the change at adjacent rows and columns in the
+central crop. The median per-frame mean absolute luma difference across modes was 0.39 on the 8-bit output scale.
+The results cover this camera path. Capture files, the split-screen animation, and measurements are under
+`engine/build/checks/rsm-tiles/`. Showcase Release built successfully. D3D12 GPU validation at 641 × 361 reported zero
+warnings or errors when switching update patterns and toggling temporal accumulation.

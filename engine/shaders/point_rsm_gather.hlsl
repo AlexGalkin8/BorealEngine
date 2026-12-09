@@ -77,6 +77,7 @@ cbuffer PointRsmGatherConstants : register(b0)
     uint gSampleCount;
     uint gStratumSize;
     uint gGatherDivisor;
+    uint gUpdatePattern;
 #endif
 }
 
@@ -257,6 +258,7 @@ void accumulateRsmSample(inout float3 irradiance, uint index, uint first_tap, ui
 static const float kMaxHistoryFrames = 32.0;
 static const float kMinHistoryNormalAlignment = 0.90;
 static const float kStaticMotionTolerancePixels = 1.5;
+static const float kMinFreshHistoryWeight = 0.5;
 
 struct FastRsmOutput
 {
@@ -264,7 +266,7 @@ struct FastRsmOutput
     float4 surface : SV_Target1;
 };
 
-uint selectRsmSample(uint2 pixel, uint stratum, out uint visibility_tap)
+uint selectRsmSample(uint2 pixel, uint stratum, uint sample_frame, out uint visibility_tap)
 {
     uint hash = pixel.x * 73856093u ^ pixel.y * 19349663u ^ stratum * 83492791u;
     hash ^= hash >> 16u;
@@ -275,15 +277,15 @@ uint selectRsmSample(uint2 pixel, uint stratum, out uint visibility_tap)
 
     // An odd stride visits every entry in the power-of-two stratum before repeating.
     const uint stride = (hash >> 5u) | 1u;
-    const uint offset = (hash + gFrameIndex * stride) & (gStratumSize - 1u);
+    const uint offset = (hash + sample_frame * stride) & (gStratumSize - 1u);
     const uint index = stratum * gStratumSize + offset;
     // Cycle the endpoint for each emitter across visits while keeping one visibility ray per selected emitter.
-    const uint cycle = gFrameIndex / gStratumSize;
+    const uint cycle = sample_frame / gStratumSize;
     visibility_tap = (((hash >> 24u) ^ index) + cycle) & (kVisibilityTapCount - 1u);
     return index;
 }
 
-float4 sampleRsmHistory(float2 history_pixel_center, float expected_depth, float3 normal)
+float4 sampleRsmHistory(float2 history_pixel_center, float expected_depth, float3 normal, bool try_reuse, out float4 reusable_history)
 {
     uint width, height;
     gHistorySurface.GetDimensions(width, height);
@@ -295,6 +297,8 @@ float4 sampleRsmHistory(float2 history_pixel_center, float expected_depth, float
     const float depth_tolerance = clamp(expected_depth * 0.01, 0.02, 0.12);
     float4 accumulated = 0.0;
     float weight_sum = 0.0;
+    float4 fresh = 0.0;
+    float fresh_weight = 0.0;
 
     [unroll]
     for (int y = 0; y <= 1; ++y)
@@ -321,26 +325,34 @@ float4 sampleRsmHistory(float2 history_pixel_center, float expected_depth, float
             const float depth_weight = 1.0 - smoothstep(0.5, 1.0, depth_error);
             const float normal_weight = smoothstep(kMinHistoryNormalAlignment, 0.98, normal_alignment);
             const float weight = spatial_weight * depth_weight * normal_weight;
-            accumulated += gHistoryColor.Load(coordinates) * weight;
+            const float4 lighting = gHistoryColor.Load(coordinates) * weight;
+            accumulated += lighting;
             weight_sum += weight;
+            if (try_reuse && surface.w > 0.0)
+            {
+                fresh += lighting;
+                fresh_weight += weight;
+            }
         }
     }
 
-    // Partially rejected support supplies less history confidence.
+    // Reprojected taps may cross update groups during motion. Reuse only taps that traced last frame.
+    reusable_history = fresh_weight >= kMinFreshHistoryWeight ? fresh / fresh_weight : 0.0;
     return weight_sum > 0.0 ? float4(accumulated.rgb / weight_sum, accumulated.a) : 0.0;
 }
 
-float4 accumulateRsmHistory(float3 current, float3 receiver, float3 normal, int2 pixel, int2 full_dimensions)
+float4 loadRsmHistory(float3 receiver, float3 normal, int2 pixel, int2 full_dimensions, bool try_reuse, out float4 reusable_history)
 {
+    reusable_history = 0.0;
     if (gHistoryValid == 0)
     {
-        return float4(current, 1.0);
+        return 0.0;
     }
 
     const float4 previous_clip = mul(gPreviousViewProjection, float4(receiver, 1.0));
     if (previous_clip.w <= 0.0)
     {
-        return float4(current, 1.0);
+        return 0.0;
     }
 
     const float2 motion = gMotionVectors.Load(int3(pixel, 0));
@@ -350,12 +362,10 @@ float4 accumulateRsmHistory(float3 current, float3 receiver, float3 normal, int2
         any(static_pixel < 0.0) || any(static_pixel >= float2(full_dimensions)) ||
         any(abs(history_pixel - static_pixel) > kStaticMotionTolerancePixels))
     {
-        return float4(current, 1.0);
+        return 0.0;
     }
 
-    const float4 history = sampleRsmHistory(static_pixel, previous_clip.w, normal);
-    const float frame_count = min(history.a + 1.0, kMaxHistoryFrames);
-    return float4(lerp(history.rgb, current, rcp(frame_count)), frame_count);
+    return sampleRsmHistory(static_pixel, previous_clip.w, normal, try_reuse, reusable_history);
 }
 
 FastRsmOutput pixelShader(float4 position : SV_POSITION)
@@ -363,7 +373,8 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
     uint width, height;
     gDepth.GetDimensions(width, height);
     const int2 dimensions = int2(width, height);
-    const int2 pixel = int2(position.xy) * int(gGatherDivisor);
+    const uint2 gather_pixel = uint2(position.xy);
+    const int2 pixel = int2(gather_pixel) * int(gGatherDivisor);
     const int3 coordinates = int3(pixel, 0);
     const float depth = gDepth.Load(coordinates);
     const float3 normal = gWorldNormal.Load(coordinates).xyz;
@@ -374,6 +385,23 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 
     const float3 world_position = reconstructWorldPosition(getPixelCenter(pixel), depth, dimensions, gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
+    const uint kTiles64x16 = 2u;
+    const uint2 update_group = gUpdatePattern == kTiles64x16 ? gather_pixel / uint2(64, 16) : gather_pixel;
+    const bool try_reuse = gUpdatePattern != 0 && ((update_group.x + update_group.y + gFrameIndex) & 1u) != 0;
+    float4 reusable_history;
+    const float4 history = loadRsmHistory(world_position, receiver.normal, pixel, dimensions, try_reuse, reusable_history);
+    FastRsmOutput output;
+    output.surface = float4(linearizeDepth(depth, gNearPlane, gFarPlane), encodeOctahedralNormal(receiver.normal), 1.0);
+    [branch]
+    if (reusable_history.a > 0.0)
+    {
+        output.lighting = reusable_history;
+        output.surface.w = 0.0;
+        return output;
+    }
+
+    // A pixel traces every other frame. Using the frame pair keeps its walk through each stratum complete.
+    const uint sample_frame = gUpdatePattern != 0 ? gFrameIndex / 2 : gFrameIndex;
     const RsmVisibilityNode root = gVisibilityNodes[0];
     const uint node_count = root.escape_index == 1 && root.triangle_info == 0 ? 0 : root.escape_index;
     float3 irradiance = 0.0;
@@ -381,15 +409,14 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
     for (uint stratum = 0; stratum < gSampleCount; ++stratum)
     {
         uint visibility_tap;
-        const uint index = selectRsmSample(pixel, stratum, visibility_tap);
+        const uint index = selectRsmSample(pixel, stratum, sample_frame, visibility_tap);
         accumulateRsmSample(irradiance, index, visibility_tap, 1, receiver, node_count);
     }
 
     // One uniformly sampled emitter represents its full stratum. The resolve applies receiver reflectance.
     irradiance *= gStratumSize * (1.0 / (kPi * kPi));
-    FastRsmOutput output;
-    output.lighting = accumulateRsmHistory(irradiance, world_position, receiver.normal, pixel, dimensions);
-    output.surface = float4(linearizeDepth(depth, gNearPlane, gFarPlane), encodeOctahedralNormal(receiver.normal), 0.0);
+    const float frame_count = min(history.a + 1.0, kMaxHistoryFrames);
+    output.lighting = float4(lerp(history.rgb, irradiance, rcp(frame_count)), frame_count);
     return output;
 }
 
