@@ -68,6 +68,7 @@ private:
 		kLevel,
 		kDirectionalLight,
 		kPointLight,
+		kAreaLight,
 		kEnvironment,
 		kFog,
 		kCamera,

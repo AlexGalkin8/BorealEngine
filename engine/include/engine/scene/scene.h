@@ -61,6 +61,17 @@ struct PointLight
 	bool casts_shadows = false;
 };
 
+struct AreaLight
+{
+	math::Vector3 position;
+	math::Vector3 rotation_degrees;
+	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
+	float width = 1.0f;
+	float height = 1.0f;
+	float intensity = 1.0f;
+	bool enabled = true;
+};
+
 
 struct FogSettings
 {
@@ -139,6 +150,8 @@ public:
 
 	std::vector<PointLight>& getPointLights() { return point_lights_; }
 	const std::vector<PointLight>& getPointLights() const { return point_lights_; }
+	std::vector<AreaLight>& getAreaLights() { return area_lights_; }
+	const std::vector<AreaLight>& getAreaLights() const { return area_lights_; }
 
 	FogSettings& getFog() { return fog_; }
 	const FogSettings& getFog() const { return fog_; }
@@ -170,6 +183,7 @@ private:
 	DirectionalLight directional_light_;
 	bool has_directional_light_ = true;
 	std::vector<PointLight> point_lights_;
+	std::vector<AreaLight> area_lights_;
 	FogSettings fog_;
 	bool has_fog_ = false;
 	std::vector<std::shared_ptr<Actor>> actors_;

@@ -45,6 +45,7 @@ std::unique_ptr<Scene> Scene::clone(const platform::IInput& input) const
 	scene->directional_light_ = directional_light_;
 	scene->setHasDirectionalLight(has_directional_light_);
 	scene->point_lights_ = point_lights_;
+	scene->area_lights_ = area_lights_;
 	scene->fog_ = fog_;
 	scene->has_fog_ = has_fog_;
 

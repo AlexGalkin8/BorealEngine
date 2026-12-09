@@ -1873,6 +1873,7 @@ bool EditorWorkspace::hasSceneObject(const scene::Scene& scene, ESceneSelection 
 	{
 		case ESceneSelection::kDirectionalLight: return scene.hasDirectionalLight();
 		case ESceneSelection::kPointLight: return selected_light_index_ < scene.getPointLights().size();
+		case ESceneSelection::kAreaLight: return selected_light_index_ < scene.getAreaLights().size();
 		case ESceneSelection::kEnvironment: return !scene.getEnvironmentPath().empty();
 		case ESceneSelection::kFog: return scene.hasFog();
 		case ESceneSelection::kCamera: return scene.hasCamera();
@@ -3440,16 +3441,23 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 	const bool show_sky = !scene.getEnvironmentPath().empty() && (show_all || matchesOutlinerSearch("Sky Environment", query));
 	const bool show_fog = scene.hasFog() && (show_all || matchesOutlinerSearch("Fog", query));
 	std::vector<scene::PointLight>& lights = scene.getPointLights();
-	std::vector<size_t> visible_lights;
-	for (size_t index = 0; index < lights.size(); ++index)
+	std::vector<scene::AreaLight>& area_lights = scene.getAreaLights();
+	const auto find_visible_lights = [&](const char* prefix, size_t count)
 	{
-		const std::string label = "Point Light " + std::to_string(index + 1);
-		if (show_all || matchesOutlinerSearch(label, query))
+		std::vector<size_t> visible;
+		for (size_t index = 0; index < count; ++index)
 		{
-			visible_lights.push_back(index);
+			const std::string label = prefix + std::to_string(index + 1);
+			if (show_all || matchesOutlinerSearch(label, query))
+			{
+				visible.push_back(index);
+			}
 		}
-	}
-	if (!show_all && !show_directional && !show_sky && !show_fog && visible_lights.empty())
+		return visible;
+	};
+	const std::vector<size_t> visible_lights = find_visible_lights("Point Light ", lights.size());
+	const std::vector<size_t> visible_area_lights = find_visible_lights("Area Light ", area_lights.size());
+	if (!show_all && !show_directional && !show_sky && !show_fog && visible_lights.empty() && visible_area_lights.empty())
 	{
 		return;
 	}
@@ -3479,6 +3487,11 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 		const std::string label = "Point Light " + std::to_string(index + 1);
 		drawSceneItem(label.c_str(), ESceneSelection::kPointLight, index);
 	}
+	for (const size_t index : visible_area_lights)
+	{
+		const std::string label = "Area Light " + std::to_string(index + 1);
+		drawSceneItem(label.c_str(), ESceneSelection::kAreaLight, index);
+	}
 	ImGui::BeginDisabled(lights.size() >= scene::kMaxPointLights);
 	if (ImGui::SmallButton("Add Point Light"))
 	{
@@ -3499,6 +3512,25 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 		selectSceneItem(ESceneSelection::kPointLight, index);
 	}
 	ImGui::EndDisabled();
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Add Area Light"))
+	{
+		const scene::Camera& camera = scene.getCamera();
+		const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
+		const size_t index = area_lights.size();
+		const std::shared_ptr<scene::AreaLight> placed = std::make_shared<scene::AreaLight>();
+		placed->position = camera.getPosition() + forward * 2.0f;
+		area_lights.push_back(*placed);
+		gesture_open_ = false;
+		recordEdit("Add Area Light", [placed](scene::Scene& target)
+			{
+				std::vector<scene::AreaLight>& lights = target.getAreaLights();
+				*placed = lights.back();
+				lights.pop_back();
+			},
+			[placed](scene::Scene& target) { target.getAreaLights().push_back(*placed); });
+		selectSceneItem(ESceneSelection::kAreaLight, index);
+	}
 	ImGui::TreePop();
 }
 
@@ -3506,7 +3538,8 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 void EditorWorkspace::drawSceneItem(const char* label, ESceneSelection kind, size_t index)
 {
 	constexpr ImGuiTreeNodeFlags kLeafFlags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
-	const bool selected = scene_selection_ == kind && (kind != ESceneSelection::kPointLight || selected_light_index_ == index);
+	const bool indexed = kind == ESceneSelection::kPointLight || kind == ESceneSelection::kAreaLight;
+	const bool selected = scene_selection_ == kind && (!indexed || selected_light_index_ == index);
 	ImGui::TreeNodeEx(label, selected ? kLeafFlags | ImGuiTreeNodeFlags_Selected : kLeafFlags);
 	if (selected && reveal_selection_)
 	{
@@ -4012,6 +4045,49 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 				[offset](scene::Scene& target)
 				{
 					std::vector<scene::PointLight>& lights = target.getPointLights();
+					lights.erase(lights.begin() + offset);
+				});
+		}
+		break;
+	}
+	case ESceneSelection::kAreaLight:
+	{
+		std::vector<scene::AreaLight>& lights = scene.getAreaLights();
+		if (selected_light_index_ >= lights.size())
+		{
+			scene_selection_ = ESceneSelection::kNone;
+			break;
+		}
+		ImGui::Text("Area Light %zu", selected_light_index_ + 1);
+		ImGui::TextDisabled("Rendering pending");
+		scene::AreaLight& light = lights[selected_light_index_];
+		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
+		scene_modified_ |= drawVectorControl("Position", light.position, 0.05f);
+		scene_modified_ |= drawVectorControl("Rotation (deg)", light.rotation_degrees, 0.5f);
+		scene_modified_ |= ImGui::DragFloat("Width (m)", &light.width, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		scene_modified_ |= ImGui::DragFloat("Height (m)", &light.height, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		float color[] = { light.color.x, light.color.y, light.color.z };
+		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
+		{
+			light.color = { color[0], color[1], color[2] };
+			scene_modified_ = true;
+		}
+		if (ImGui::Button("Remove Area Light"))
+		{
+			const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(selected_light_index_);
+			const scene::AreaLight removed = light;
+			lights.erase(lights.begin() + offset);
+			scene_selection_ = ESceneSelection::kNone;
+			gesture_open_ = false;
+			recordEdit("Remove Area Light", [offset, removed](scene::Scene& target)
+				{
+					std::vector<scene::AreaLight>& lights = target.getAreaLights();
+					lights.insert(lights.begin() + offset, removed);
+				},
+				[offset](scene::Scene& target)
+				{
+					std::vector<scene::AreaLight>& lights = target.getAreaLights();
 					lights.erase(lights.begin() + offset);
 				});
 		}

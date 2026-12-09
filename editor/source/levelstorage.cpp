@@ -428,6 +428,20 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		});
 	}
 	document["point_lights"] = std::move(point_lights);
+	Json area_lights = Json::array();
+	for (const scene::AreaLight& light : scene.getAreaLights())
+	{
+		area_lights.push_back({
+			{ "enabled", light.enabled },
+			{ "position", writeVector(light.position) },
+			{ "rotation_degrees", writeVector(light.rotation_degrees) },
+			{ "color", writeVector(light.color) },
+			{ "width", light.width },
+			{ "height", light.height },
+			{ "intensity", light.intensity }
+		});
+	}
+	document["area_lights"] = std::move(area_lights);
 	if (!replaceJson(path, document))
 	{
 		return false;

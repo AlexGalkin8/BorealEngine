@@ -952,6 +952,18 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractNumberValue(light_object, "radius", light.radius);
 	}
 
+	for (const std::string& light_object : extractObjectsArray(json_text, "area_lights"))
+	{
+		AreaLight& light = scene->getAreaLights().emplace_back();
+		extractBoolValue(light_object, "enabled", light.enabled);
+		extractVector3Value(light_object, "position", light.position);
+		extractVector3Value(light_object, "rotation_degrees", light.rotation_degrees);
+		extractVector3Value(light_object, "color", light.color);
+		extractNumberValue(light_object, "width", light.width);
+		extractNumberValue(light_object, "height", light.height);
+		extractNumberValue(light_object, "intensity", light.intensity);
+	}
+
 	const std::string scene_path = extractStringValue(json_text, "scene_path");
 	std::vector<SceneModelEntry> model_entries = extractModelEntries(json_text);
 
