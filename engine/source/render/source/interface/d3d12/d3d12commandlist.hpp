@@ -82,7 +82,8 @@ public:
 
 	void setComputeRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
 		const void* data, uint32_t dest_offset_32bit_values = 0) override;
-	void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources) override;
+	using ICommandList::setDescriptorSet;
+	void setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources) override;
 
 	// Input
 	void setVertexBuffer(const IBuffer& buffer, uint32_t stride, uint32_t offset = 0) override;

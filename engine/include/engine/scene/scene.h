@@ -49,7 +49,9 @@ struct DirectionalLight
 };
 
 
-inline constexpr uint32_t kMaxPointLights = 4;
+inline constexpr uint32_t kMaxPointLights = 1024;
+inline constexpr uint32_t kDefaultPointShadowMapBudget = 4;
+inline constexpr uint32_t kMaxPointShadowMaps = 16;
 
 struct PointLight
 {
@@ -58,7 +60,7 @@ struct PointLight
 	float intensity = 2.0f;
 	float radius = 3.0f;
 	bool enabled = true;
-	bool casts_shadows = false;
+	bool casts_shadows = true;
 };
 
 struct AreaLight
@@ -136,11 +138,13 @@ public:
 	const std::string& getEnvironmentPath() const { return environment_path_; }
 	float getExposureEv() const { return exposure_ev_; }
 	float getDiffuseIblIntensity() const { return diffuse_ibl_intensity_; }
+	uint32_t getPointShadowMapBudget() const { return point_shadow_map_budget_; }
 	bool usesDirectionalSkySun() const { return use_directional_sky_sun_; }
 
 	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
 	void setExposureEv(float exposure_ev) { exposure_ev_ = exposure_ev; }
 	void setDiffuseIblIntensity(float intensity) { diffuse_ibl_intensity_ = intensity; }
+	void setPointShadowMapBudget(uint32_t budget);
 	void setDirectionalSkySun(bool enabled) { use_directional_sky_sun_ = enabled; }
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
@@ -179,6 +183,7 @@ private:
 	std::string environment_path_;
 	float exposure_ev_ = 0.0f;
 	float diffuse_ibl_intensity_ = 1.0f;
+	uint32_t point_shadow_map_budget_ = kDefaultPointShadowMapBudget;
 	bool use_directional_sky_sun_ = false;
 	DirectionalLight directional_light_;
 	bool has_directional_light_ = true;

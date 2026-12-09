@@ -240,7 +240,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
 		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
 	const PointShadowOutput point_shadows = use_point_shadows
-		? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque, capture_point_rsm) : PointShadowOutput{};
+		? point_shadow_pass_->execute(scene.getPointLights(), draws.opaque, scene.getPointShadowMapBudget(), capture_point_rsm)
+		: PointShadowOutput{};
 	const bool use_ssgi = use_indirect && passes.screen_space_global_illumination && !point_shadows.reflective_map.light;
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
@@ -381,6 +382,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (point_shadows.maps.front().texture && frame_fence != 0)
+	{
+		point_shadow_pass_->recordSubmission(frame_fence);
+	}
 	if (rsm_output && frame_fence != 0)
 	{
 		point_rsm_pass_->recordSubmission(frame_fence);
@@ -396,6 +401,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	if (draw_translucency)
 	{
 		forward_translucency_pass_->recordSubmission(frame_fence);
+	}
+	if (passes.deferred_lighting)
+	{
+		deferred_lighting_pass_->recordSubmission(frame_fence);
 	}
 	previous_view_projection_ = view_projection;
 	if (passes.gbuffer)

@@ -124,6 +124,8 @@
     <None Include="data\scenes\cornell_box\models\cornell_box.glb" />
     <None Include="data\scenes\cornell_box_spheres\cornell_box_spheres.json" />
     <None Include="data\scenes\cornell_box_spheres\models\cornell_box_spheres.glb" />
+    <None Include="data\scenes\many_lights\many_lights.json" />
+    <None Include="data\scenes\many_lights\models\light_gallery.gltf" />
     <None Include="data\environments\cornell_black.hdr" />
     <None Include="data\scenes\pudge_lighting\pudge_lighting.json" />
     <None Include="data\scenes\test_pbr_material\test_pbr_material.json" />
@@ -160,6 +162,13 @@
     </ItemGroup>
     <Copy SourceFiles="@(CornellBox->'$(ProjectDir)%(Identity)')"
           DestinationFiles="@(CornellBox->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="StageManyLights" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
+    <ItemGroup>
+      <ManyLights Include="data\scenes\many_lights\many_lights.json;data\scenes\many_lights\models\light_gallery.gltf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ManyLights->'$(ProjectDir)%(Identity)')"
+          DestinationFiles="@(ManyLights->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="StageIntelSponza" AfterTargets="Build"
           Condition="'$(Configuration)' != 'Deploy' And Exists('$(ProjectDir)data\scenes\intel_sponza\intel_sponza.json')">

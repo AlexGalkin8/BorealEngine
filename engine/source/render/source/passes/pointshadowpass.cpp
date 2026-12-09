@@ -84,30 +84,31 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 }
 
 
-PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, bool capture_reflective_map)
+PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, uint32_t budget,
+	bool capture_reflective_map)
 {
 	PointShadowOutput output;
 	ICommandList* commands = nullptr;
 	uint32_t light_count = 0;
+	const uint32_t map_limit = std::min(budget, scene::kMaxPointShadowMaps);
 	for (const scene::PointLight& light : lights)
 	{
-		if (light_count == scene::kMaxPointLights)
+		if (light_count == map_limit)
 		{
 			break;
 		}
-		if (!light.enabled || light.radius <= 0.0f || light.intensity <= 0.0f)
+		if (!light.enabled || !light.casts_shadows || light.radius <= 0.0f || light.intensity <= 0.0f || !std::isfinite(light.radius))
 		{
 			continue;
 		}
 
-		const uint32_t slot = light_count++;
 		const float near_plane = std::min(kPointShadowNearPlane, light.radius * kPointShadowNearPlaneFraction);
-		if (!light.casts_shadows || !std::isfinite(light.radius) || near_plane <= 0.0f)
+		if (near_plane <= 0.0f)
 		{
 			continue;
 		}
 
-		ITexture*& shadow_map = shadow_maps_[slot];
+		ITexture*& shadow_map = shadow_maps_[light_count];
 		const bool reuse_shadow_map = shadow_map != nullptr;
 		if (!reuse_shadow_map)
 		{
@@ -119,9 +120,9 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			shadow_map = render_device_.getResourceManager().createTexture(desc);
 			if (!shadow_map)
 			{
-				continue;
+				break;
 			}
-			SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "PointShadowCube {}", slot);
+			SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "PointShadowCube {}", light_count);
 		}
 
 		if (!commands)
@@ -165,7 +166,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			commands->transitionTexture(*reflective_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 			output.reflective_map = { &light, shadow_map, reflective_color_, reflective_normal_, near_plane };
 		}
-		output.maps[slot] = { shadow_map, near_plane };
+		output.maps[light_count++] = { &light, shadow_map, near_plane };
 	}
 	if (commands)
 	{
@@ -175,11 +176,28 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 }
 
 
+void PointShadowPass::recordSubmission(FenceValue fence)
+{
+	last_use_ = fence;
+}
+
+
 PointShadowPass::~PointShadowPass()
 {
+	if (last_use_ != 0 && !render_device_.isDirectQueueComplete(last_use_))
+	{
+		render_device_.waitForDirectQueue(last_use_);
+	}
+	GpuResourceManager& resources = render_device_.getResourceManager();
+	for (ITexture* shadow_map : shadow_maps_)
+	{
+		if (shadow_map)
+		{
+			resources.releaseTexture(*shadow_map);
+		}
+	}
 	if (reflective_color_)
 	{
-		GpuResourceManager& resources = render_device_.getResourceManager();
 		resources.releaseTexture(*reflective_color_);
 		resources.releaseTexture(*reflective_normal_);
 	}

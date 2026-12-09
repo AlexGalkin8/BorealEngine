@@ -878,6 +878,12 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	{
 		scene->setDiffuseIblIntensity(std::clamp(diffuse_ibl_intensity, 0.0f, kMaxDiffuseIblIntensity));
 	}
+	const nlohmann::json::const_iterator point_shadow_budget = document.find("point_shadow_map_budget");
+	if (point_shadow_budget != document.end() && point_shadow_budget->is_number_unsigned())
+	{
+		const uint64_t budget = point_shadow_budget->get<uint64_t>();
+		scene->setPointShadowMapBudget(static_cast<uint32_t>(std::min<uint64_t>(budget, kMaxPointShadowMaps)));
+	}
 
 	const nlohmann::json::const_iterator light_entry = document.find("directional_light");
 	scene->setHasDirectionalLight(light_entry == document.end() || !light_entry->is_null());

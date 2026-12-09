@@ -16,6 +16,7 @@ enum class EBufferUsage : uint32_t
 	kStructured = 1 << 3,
 	kRaw = 1 << 4,
 	kUnorderedAccess = 1 << 5,
+	kCpuWrite = 1 << 6,
 };
 ENUM_CLASS_BITWISE_OPERATORS(EBufferUsage);
 

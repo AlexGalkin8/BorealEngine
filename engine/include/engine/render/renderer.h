@@ -191,6 +191,7 @@ struct RenderPassSettings
 	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::kHalf;
 	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
+	bool tiled_point_lights = true;
 	bool sky = true;
 	bool screen_space_reflections = true;
 	bool fog = true;

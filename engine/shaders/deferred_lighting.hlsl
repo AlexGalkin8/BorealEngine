@@ -20,15 +20,21 @@ Texture2D<float> gShadowVisibility : register(t8);
 Texture2D<float2> gGeometricNormal : register(t9);
 Texture2D<float4> gEmissive : register(t10);
 Texture2D<float4> gSpecular : register(t11);
-TextureCube<float> gPointShadowMaps[4] : register(t12);
+static const uint kMaxPointShadowMaps = POINT_SHADOW_MAP_COUNT;
+static const uint kPointLightTileSize = 32;
+static const uint kPointLightMaskBits = 32;
+TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t14);
 
 struct PointLight
 {
     float3 position;
     float radius;
     float3 light_gain;
-    float shadow_near_plane;
+    uint casts_shadows;
 };
+
+StructuredBuffer<PointLight> gPointLights : register(t12);
+StructuredBuffer<uint> gPointLightTileMasks : register(t13);
 
 cbuffer Lighting : register(b0)
 {
@@ -39,10 +45,12 @@ cbuffer Lighting : register(b0)
     float4x4 gInverseViewProjection;
     uint gPointLightCount;
     float3 gCameraPosition;
-    PointLight gPointLights[4];
+    float4 gPointShadowNearPlanes[kMaxPointShadowMaps / 4];
+    uint4 gPointShadowSlots[POINT_SHADOW_SLOT_VECTORS];
     float gDiffuseIblIntensity;
     uint gSpecularMipCount;
     uint gLightingFlags;
+    uint gPointTileColumns;
 }
 
 // Match render::ELightingModel.
@@ -68,7 +76,8 @@ float calculatePointShadowVisibility(uint shadow_index, float3 from_light, float
     static const float kMinReceiverPlaneProjection = 0.05;
 
     uint face_width, face_height;
-    gPointShadowMaps[shadow_index].GetDimensions(face_width, face_height);
+    const uint resource_index = NonUniformResourceIndex(shadow_index);
+    gPointShadowMaps[resource_index].GetDimensions(face_width, face_height);
     const float face_distance = getCubeFaceDepth(from_light);
     const float texel_width = 2.0 * face_distance / float(face_width);
     // Compare at a point offset from the rasterized face, with more offset at grazing angles.
@@ -104,7 +113,7 @@ float calculatePointShadowVisibility(uint shadow_index, float3 from_light, float
             const float receiver_depth = getCubeFaceDepth(tap_direction) * ray_scale - depth_bias;
             const float projected_depth = saturate(projection_scale * (1.0 - near_plane / max(receiver_depth, near_plane)));
             const float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
-            visibility += gPointShadowMaps[shadow_index].SampleCmpLevelZero(gShadowSampler, tap_direction, projected_depth) * weight;
+            visibility += gPointShadowMaps[resource_index].SampleCmpLevelZero(gShadowSampler, tap_direction, projected_depth) * weight;
         }
     }
     return visibility / 16.0;
@@ -235,36 +244,57 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     }
 
     const float unoccluded_fraction = 1.0 - float((gLightingFlags >> kPointShadowStrengthShift) & 0xffu) / 100.0;
-    for (uint index = 0; index < gPointLightCount; ++index)
+    const uint2 tile = uint2(pixel_position.xy) / kPointLightTileSize;
+    const uint word_count = (gPointLightCount + kPointLightMaskBits - 1) / kPointLightMaskBits;
+    const uint first_word = (tile.y * gPointTileColumns + tile.x) * word_count;
+    for (uint word = 0; word < word_count; ++word)
     {
-        const PointLight light = gPointLights[index];
-        const float3 to_light = light.position - world_position;
-        const float distance_squared = dot(to_light, to_light);
-        const float radius_squared = light.radius * light.radius;
-        const float cutoff = saturate(1.0 - distance_squared / radius_squared);
-        if (distance_squared <= 0.0 || cutoff == 0.0) // Skip degenerate lights and lights that don't reach the pixel
+        const uint first_light = word * kPointLightMaskBits;
+        const uint remaining = min(gPointLightCount - first_light, kPointLightMaskBits);
+        uint mask = 0xffffffffu >> (kPointLightMaskBits - remaining);
+        if (gPointTileColumns != 0)
         {
-            continue;
+            mask = gPointLightTileMasks[first_word + word];
         }
-        const float3 light_dir = to_light * rsqrt(distance_squared);
-        float visibility = 1.0;
-        if (light.shadow_near_plane > 0.0)
+        while (mask != 0)
         {
-            const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
-            visibility = calculatePointShadowVisibility(index, -to_light, face_normal, dot(face_normal, light_dir),
-                light.shadow_near_plane, light.radius);
-            visibility += (1.0 - visibility) * unoccluded_fraction;
-            if (visibility == 0.0)
+            const uint index = first_light + firstbitlow(mask);
+            mask &= mask - 1u;
+            const PointLight light = gPointLights[index];
+            const float3 to_light = light.position - world_position;
+            const float distance_squared = dot(to_light, to_light);
+            const float radius_squared = light.radius * light.radius;
+            const float cutoff = saturate(1.0 - distance_squared / radius_squared);
+            if (distance_squared <= 0.0 || cutoff == 0.0) // Skip degenerate lights and lights that don't reach the pixel
             {
                 continue;
             }
-        }
+            const float3 light_dir = to_light * rsqrt(distance_squared);
+            float visibility = 1.0;
+            uint shadow_index = kMaxPointShadowMaps;
+            if (light.casts_shadows != 0)
+            {
+                const uint packed_slots = gPointShadowSlots[index / 16][(index / 4) % 4];
+                shadow_index = ((packed_slots >> ((index % 4) * 8)) & 0xffu) - 1u;
+            }
+            if (shadow_index < kMaxPointShadowMaps)
+            {
+                const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
+                visibility = calculatePointShadowVisibility(shadow_index, -to_light, face_normal, dot(face_normal, light_dir),
+                    gPointShadowNearPlanes[shadow_index / 4][shadow_index % 4], light.radius);
+                visibility += (1.0 - visibility) * unoccluded_fraction;
+                if (visibility == 0.0)
+                {
+                    continue;
+                }
+            }
 
-        const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
-        float3 diffuse;
-        lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
-            light.light_gain * (visibility * attenuation), diffuse);
-        ssgi_source += diffuse;
+            const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
+            float3 diffuse;
+            lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
+                light.light_gain * (visibility * attenuation), diffuse);
+            ssgi_source += diffuse;
+        }
     }
     ssgi_source += emissive;
     return float4(lighting + emissive, albedo.a);

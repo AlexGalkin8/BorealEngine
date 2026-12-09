@@ -459,7 +459,7 @@ void D3D12CommandList::setComputeRoot32BitConstants(uint32_t root_parameter_inde
 }
 
 
-void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources)
+void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "Called while not recording");
 	ASSERT_MSG_RETURN_VOID(compute_pipeline_bound_ || graphics_root_signature_, "Descriptor tables require a bound pipeline");

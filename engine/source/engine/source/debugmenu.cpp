@@ -1585,6 +1585,14 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::point_shadows)
 	{
+		constexpr uint32_t kMinimumBudget = 0;
+		uint32_t budget = scene.getPointShadowMapBudget();
+		if (ImGui::SliderScalar("Cubemap budget", ImGuiDataType_U32, &budget, &kMinimumBudget, &scene::kMaxPointShadowMaps, "%u",
+			ImGuiSliderFlags_AlwaysClamp))
+		{
+			scene.setPointShadowMapBudget(budget);
+		}
+		ImGui::SetItemTooltip("Maximum number of point lights that render six shadow faces each frame.");
 		constexpr uint32_t kMinimumStrength = 0;
 		changed |= ImGui::SliderScalar("Shadow Strength", ImGuiDataType_U32, &settings.point_shadow_strength_percent,
 			&kMinimumStrength, &render::kMaxPointShadowStrengthPercent, "%u%%", ImGuiSliderFlags_AlwaysClamp);
@@ -1608,6 +1616,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
+		changed |= ImGui::Checkbox("Tiled point lights", &settings.tiled_point_lights);
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_global_illumination)
 	{

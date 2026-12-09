@@ -2,6 +2,7 @@
 
 #include "staticmeshdraw.hpp"
 
+#include <engine/render/interface/common.h>
 #include <engine/scene/scene.h>
 
 #include <array>
@@ -18,11 +19,12 @@ class ITexture;
 
 struct PointShadowMap
 {
+	const scene::PointLight* light = nullptr;
 	ITexture* texture = nullptr;
 	float near_plane = 0.0f;
 };
 
-using PointShadowMaps = std::array<PointShadowMap, scene::kMaxPointLights>;
+using PointShadowMaps = std::array<PointShadowMap, scene::kMaxPointShadowMaps>;
 
 
 struct PointReflectiveShadowMap
@@ -46,7 +48,9 @@ class PointShadowPass
 public:
 	static std::unique_ptr<PointShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	PointShadowOutput execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, bool capture_reflective_map);
+	PointShadowOutput execute(std::span<const scene::PointLight> lights, const StaticMeshDrawList& draws, uint32_t budget,
+		bool capture_reflective_map);
+	void recordSubmission(FenceValue fence);
 	~PointShadowPass();
 
 private:
@@ -63,7 +67,8 @@ private:
 	StaticMeshPipelines foliage_depth_pipelines_;
 	StaticMeshPipelines reflective_pipelines_;
 	StaticMeshPipelines reflective_foliage_pipelines_;
-	std::array<ITexture*, scene::kMaxPointLights> shadow_maps_{};
+	std::array<ITexture*, scene::kMaxPointShadowMaps> shadow_maps_{};
+	FenceValue last_use_ = 0;
 	ITexture* reflective_color_ = nullptr;
 	ITexture* reflective_normal_ = nullptr;
 };

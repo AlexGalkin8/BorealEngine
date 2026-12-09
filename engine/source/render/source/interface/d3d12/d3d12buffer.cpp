@@ -1,4 +1,4 @@
-﻿#include "d3d12buffer.hpp"
+#include "d3d12buffer.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
 
@@ -8,6 +8,7 @@ namespace render {
 std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_device, const IBuffer::Desc& desc)
 {
 	const bool is_cpu_writable =
+		(desc.usage & EBufferUsage::kCpuWrite) != EBufferUsage(0) ||
 		(desc.usage & EBufferUsage::kConstant) != EBufferUsage(0) ||
 		(desc.usage & EBufferUsage::kVertex) != EBufferUsage(0) ||
 		(desc.usage & EBufferUsage::kIndex) != EBufferUsage(0);

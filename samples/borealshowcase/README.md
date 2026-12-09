@@ -23,6 +23,26 @@ sphere. Move the camera sideways to test reflections as their source leaves the
 screen. For diffuse GI, keep the camera fixed and compare the shaded side of
 the matte sphere, the floor near the walls, and the lower back wall.
 
+## Many Lights
+
+Choose `many_lights` from **Levels** (F6). The gallery has 96 overlapping point
+lights, twelve point shadow casters and ten emissive strips. Neutral floor and wall
+materials, matte and metallic blocks, a black environment, and a fixed 0 EV
+exposure make the individual contributions easier to compare.
+
+Use **Render > Passes > Point shadows > Cubemap budget** in the Debug Menu to
+compare different shadow counts. The level starts at 12 and the engine supports
+up to 16. The editor lists the scene's rectangular Area Light
+under **Lighting**. Its properties are saved with the scene, and its rendering
+is pending.
+
+Deferred Lighting supports up to 1024 point lights and 16 point shadow maps.
+With at least 16 active lights, the renderer bins their influence into 32 × 32
+pixel tiles on the CPU. The pixel shader reads the light data and tile masks from
+structured buffers. Camera movement updates the masks while the light buffer is
+reused until its data changes. Toggle **Render > Passes > Deferred lighting > Tiled point
+lights** to compare the tiled path with a full scan over the same lights.
+
 ## Intel Sponza
 
 Intel Sponza is an optional test level. Download the

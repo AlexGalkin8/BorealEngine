@@ -59,6 +59,12 @@
     <None Include="data\scenes\cornell_box_spheres\models\cornell_box_spheres.glb">
       <Filter>data\scenes</Filter>
     </None>
+    <None Include="data\scenes\many_lights\many_lights.json">
+      <Filter>data\scenes</Filter>
+    </None>
+    <None Include="data\scenes\many_lights\models\light_gallery.gltf">
+      <Filter>data\scenes</Filter>
+    </None>
     <None Include="data\environments\cornell_black.hdr">
       <Filter>data\environments</Filter>
     </None>

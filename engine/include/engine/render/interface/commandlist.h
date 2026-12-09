@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <initializer_list>
+#include <span>
 
 
 namespace render {
@@ -147,7 +148,11 @@ public:
 		const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
 	virtual void setComputeRoot32BitConstants(uint32_t root_parameter_index, uint32_t num_32bit_values,
 		const void* data, uint32_t dest_offset_32bit_values = 0) = 0;
-	virtual void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources) = 0;
+	void setDescriptorSet(uint32_t root_parameter_index, std::initializer_list<DescriptorResource> resources)
+	{
+		setDescriptorSet(root_parameter_index, std::span<const DescriptorResource>(resources.begin(), resources.size()));
+	}
+	virtual void setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources) = 0;
 
 	// Input
 	virtual void setVertexBuffer(const IBuffer& buffer, uint32_t stride, uint32_t offset = 0) = 0;

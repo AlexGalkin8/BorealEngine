@@ -342,6 +342,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	}
 	document["exposure_ev"] = scene.getExposureEv();
 	document["diffuse_ibl_intensity"] = scene.getDiffuseIblIntensity();
+	document["point_shadow_map_budget"] = scene.getPointShadowMapBudget();
 	if (scene.usesDirectionalSkySun())
 	{
 		document["sky_sun"] = "follow_light";
