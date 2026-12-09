@@ -30,7 +30,7 @@ public:
 	DebugMenu(render::IRenderDevice& render_device, const std::vector<std::string>& scene_names,
 		const std::string& active_scene_name);
 
-	void configureFonts();
+	void configureGui(const std::string& settings_file_name);
 	bool hasVisibleInterface() const;
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
@@ -85,6 +85,8 @@ private:
 	};
 
 private:
+	void configureLayout(const std::string& settings_file_name);
+	WindowState* findWindowState(std::string_view name);
 #ifdef BOREAL_PROFILING
 	bool hasVisiblePassProfile() const;
 #endif
@@ -95,6 +97,7 @@ private:
 	const std::vector<std::string>& scene_names_;
 	const std::string& active_scene_name_;
 	ImFont* profile_stats_font_ = nullptr;
+	std::string layout_ini_path_;
 
 	bool pause_on_focus_lost_ = false;
 	bool visible_ = false;

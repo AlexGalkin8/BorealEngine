@@ -1,6 +1,7 @@
 #include "debugmenu.h"
 
 #include <engine/core/utility/debugstats.h>
+#include <engine/core/utility/utility.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/scene.h>
@@ -12,6 +13,7 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <array>
@@ -19,12 +21,15 @@
 #include <cstddef>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <format>
 #include <span>
 #include <string_view>
 #include <utility>
 
 #pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
 
 
 namespace engine {
@@ -37,6 +42,41 @@ static constexpr float kProfileStatsFontSize = 16.0f;
 static constexpr ImVec4 kNormalMetricColor(0.53f, 0.84f, 0.74f, 1.0f);
 static constexpr ImVec4 kElevatedMetricColor(0.99f, 0.75f, 0.38f, 1.0f);
 static constexpr ImVec4 kCriticalMetricColor(0.97f, 0.49f, 0.42f, 1.0f);
+static constexpr char kDebugLayoutSettingsType[] = "BorealDebug";
+static constexpr char kProfileModeSettingsName[] = "Profile Stats Mode";
+
+
+static std::string getDebugLayoutPath(const std::string& settings_file_name)
+{
+	namespace fs = std::filesystem;
+	PWSTR local_app_data = nullptr;
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)))
+	{
+		return {};
+	}
+	const fs::path layout_dir = fs::path(local_app_data) / L"BorealEngine" / L"DebugMenu";
+	CoTaskMemFree(local_app_data);
+	std::error_code error;
+	fs::create_directories(layout_dir, error);
+	if (error)
+	{
+		return {};
+	}
+
+	const fs::path project_settings = fs::weakly_canonical(utility::translateStringToWString(settings_file_name), error);
+	if (error)
+	{
+		return {};
+	}
+	const std::string key = utility::translateWStringToString(project_settings.generic_wstring());
+	uint64_t hash = 14695981039346656037ull;
+	for (unsigned char byte : key)
+	{
+		hash = (hash ^ byte) * 1099511628211ull;
+	}
+	const fs::path path = layout_dir / std::format(L"{:016x}.ini", hash);
+	return utility::translateWStringToString(path.wstring());
+}
 
 
 static bool drawProfileButton(const char* label, bool active = false)
@@ -98,6 +138,7 @@ static void drawWindowPin(bool& pinned)
 		if (ImGui::ButtonBehavior(button, id, &hovered, &held))
 		{
 			pinned = !pinned;
+			ImGui::MarkIniSettingsDirty();
 		}
 		const ImGuiCol background = pinned || (held && hovered) ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
 		window.DrawList->AddRectFilled(button.Min, button.Max, ImGui::GetColorU32(background), style.FrameRounding);
@@ -144,6 +185,10 @@ static bool beginPinnableWindow(const char* name, bool& open, bool& pinned, ImGu
 
 	const DebugWindowTitleStyle title_style;
 	const bool draw_contents = ImGui::Begin(name, &open, flags);
+	if (!open)
+	{
+		ImGui::MarkIniSettingsDirty();
+	}
 	if (open && !ImGui::GetCurrentWindow()->Hidden)
 	{
 		drawWindowPin(pinned);
@@ -154,7 +199,10 @@ static bool beginPinnableWindow(const char* name, bool& open, bool& pinned, ImGu
 
 void DebugMenu::WindowState::drawMenuItem(const char* label)
 {
-	ImGui::MenuItem(label, nullptr, &open);
+	if (ImGui::MenuItem(label, nullptr, &open))
+	{
+		ImGui::MarkIniSettingsDirty();
+	}
 	pinned &= open;
 }
 
@@ -232,6 +280,7 @@ public:
 	}
 
 	bool isAdvanced() const { return advanced_; }
+	void setAdvanced(bool advanced) { advanced_ = advanced; }
 
 	ImGuiWindowFlags prepareWindow()
 	{
@@ -461,6 +510,7 @@ public:
 		{
 			advanced_ = !advanced_;
 			restore_advanced_size_ = advanced_;
+			ImGui::MarkIniSettingsDirty();
 		}
 	}
 
@@ -1911,7 +1961,8 @@ static void drawDescriptorStatistics(const render::DescriptorStatistics& statist
 
 static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned)
 {
-	if (beginPinnableWindow("Point lights", is_open, pinned, ImGuiWindowFlags_AlwaysAutoResize))
+	ImGui::SetNextWindowSize(ImVec2(400.0f, 420.0f), ImGuiCond_FirstUseEver);
+	if (beginPinnableWindow("Point lights", is_open, pinned))
 	{
 		std::vector<scene::PointLight>& lights = scene.getPointLights();
 		for (size_t index = 0; index < lights.size(); ++index)
@@ -1963,7 +2014,7 @@ DebugMenu::DebugMenu(render::IRenderDevice& render_device, const std::vector<std
 {}
 
 
-void DebugMenu::configureFonts()
+void DebugMenu::configureGui(const std::string& settings_file_name)
 {
 	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
 	if (atlas.Fonts.empty())
@@ -1976,6 +2027,7 @@ void DebugMenu::configureFonts()
 	config.OversampleV = 1;
 	config.PixelSnapH = true;
 	profile_stats_font_ = atlas.AddFontDefault(&config);
+	configureLayout(settings_file_name);
 }
 
 
@@ -2033,7 +2085,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
 	if (directional_light_.isVisible(visible_))
 	{
-		if (beginPinnableWindow("Directional light", directional_light_.open, directional_light_.pinned, ImGuiWindowFlags_AlwaysAutoResize))
+		if (beginPinnableWindow("Directional light", directional_light_.open, directional_light_.pinned))
 		{
 			scene::DirectionalLight& light = scene.getDirectionalLight();
 			ImGui::Checkbox("Enabled", &light.enabled);
@@ -2195,6 +2247,10 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	{
 		const DebugWindowTitleStyle title_style;
 		ImGui::ShowMetricsWindow(&imgui_metrics_.open);
+		if (!imgui_metrics_.open)
+		{
+			ImGui::MarkIniSettingsDirty();
+		}
 		imgui_metrics_.pinned &= imgui_metrics_.open;
 	}
 	return scene_request;
@@ -2202,6 +2258,98 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 
 
 DebugMenu::~DebugMenu() = default;
+
+
+void DebugMenu::configureLayout(const std::string& settings_file_name)
+{
+	layout_ini_path_ = getDebugLayoutPath(settings_file_name);
+	if (layout_ini_path_.empty())
+	{
+		return;
+	}
+
+	ImGuiSettingsHandler handler;
+	handler.TypeName = kDebugLayoutSettingsType;
+	handler.TypeHash = ImHashStr(handler.TypeName);
+	handler.UserData = this;
+	handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, const char* name) -> void*
+	{
+		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		if (std::string_view(name) == kProfileModeSettingsName)
+		{
+			return menu.statistics_.get();
+		}
+		return menu.findWindowState(name);
+	};
+	handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, void* entry, const char* text)
+	{
+		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		const std::string_view line = text;
+		if (entry == menu.statistics_.get())
+		{
+			if (line == "Advanced=0" || line == "Advanced=1")
+			{
+				menu.statistics_->setAdvanced(line.back() == '1');
+			}
+			return;
+		}
+		WindowState& window = *static_cast<WindowState*>(entry);
+		if (line == "Open=0" || line == "Open=1")
+		{
+			window.open = line.back() == '1';
+		}
+		else if (line == "Pinned=0" || line == "Pinned=1")
+		{
+			window.pinned = line.back() == '1';
+		}
+	};
+	handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, ImGuiTextBuffer* output)
+	{
+		const DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		const auto write_window = [output](const char* name, const WindowState& window)
+		{
+			output->appendf("[%s][%s]\nOpen=%d\nPinned=%d\n\n", kDebugLayoutSettingsType, name, window.open, window.open && window.pinned);
+		};
+		write_window("Directional light", menu.directional_light_);
+		write_window("Point lights", menu.point_lights_);
+		write_window("Profile Stats", menu.profile_stats_);
+		write_window("ImGui Metrics", menu.imgui_metrics_);
+		for (size_t index = 0; index < menu.pass_windows_.size(); ++index)
+		{
+			write_window(kPasses[index].name, menu.pass_windows_[index]);
+		}
+		output->appendf("[%s][%s]\nAdvanced=%d\n\n", kDebugLayoutSettingsType, kProfileModeSettingsName, menu.statistics_->isAdvanced());
+	};
+	ImGui::AddSettingsHandler(&handler);
+	ImGui::GetIO().IniFilename = layout_ini_path_.c_str();
+	ImGui::LoadIniSettingsFromDisk(layout_ini_path_.c_str());
+}
+
+
+DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
+{
+	const std::pair<std::string_view, WindowState*> windows[] = {
+		{ "Directional light", &directional_light_ },
+		{ "Point lights", &point_lights_ },
+		{ "Profile Stats", &profile_stats_ },
+		{ "ImGui Metrics", &imgui_metrics_ },
+	};
+	for (const auto& [label, window] : windows)
+	{
+		if (label == name)
+		{
+			return window;
+		}
+	}
+	for (size_t index = 0; index < pass_windows_.size(); ++index)
+	{
+		if (kPasses[index].name == name)
+		{
+			return &pass_windows_[index];
+		}
+	}
+	return nullptr;
+}
 
 
 #ifdef BOREAL_PROFILING
@@ -2349,7 +2497,10 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		if (ImGui::BeginMenu("Tools"))
 		{
 			imgui_metrics_.drawMenuItem("ImGui Metrics");
-			ImGui::MenuItem("Pin ImGui Metrics", nullptr, &imgui_metrics_.pinned, imgui_metrics_.open);
+			if (ImGui::MenuItem("Pin ImGui Metrics", nullptr, &imgui_metrics_.pinned, imgui_metrics_.open))
+			{
+				ImGui::MarkIniSettingsDirty();
+			}
 			if (ImGui::MenuItem("Capture frame", nullptr, false, render_device_.hasFrameCapturer()))
 			{
 				render_device_.requestFrameCapture();

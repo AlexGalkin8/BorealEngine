@@ -127,6 +127,8 @@ private:
 	std::unique_ptr<render::ISwapChain> swap_chain_;
 	std::unique_ptr<render::IRenderer> renderer_;
 #ifndef BOREAL_DEPLOY
+	// ImGui saves the layout from DebugMenu when its context shuts down.
+	std::unique_ptr<engine::DebugMenu> debug_menu_;
 	std::unique_ptr<render::ImGuiBackend> imgui_backend_;
 #ifdef BOREAL_PROFILING
 	std::unique_ptr<engine::EngineProfiler> profiler_;
@@ -140,7 +142,6 @@ private:
 	bool play_scene_is_editor_clone_ = false;
 	bool fullscreen_play_ = false;
 	bool restore_window_after_play_ = false;
-	std::unique_ptr<engine::DebugMenu> debug_menu_;
 #endif
 
 	std::vector<std::string> scene_names_;

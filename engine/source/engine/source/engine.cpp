@@ -177,7 +177,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
 	}
 
-	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, viewport_host]()
+	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, &settings_file_name, viewport_host]()
 	{
 		if (viewport_host)
 		{
@@ -185,7 +185,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		}
 		else
 		{
-			engine->debug_menu_->configureFonts();
+			engine->debug_menu_->configureGui(settings_file_name);
 		}
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
