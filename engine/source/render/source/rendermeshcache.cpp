@@ -136,19 +136,17 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	gpu_data.index_count = static_cast<uint32_t>(loaded_mesh.indices.size());
 	applyMaterial(gpu_data, &file, primitive_it->material_index);
 
-	if (gpu_data.alpha_mode == asset::EAlphaMode::kBlend)
+	const float* first_position = loaded_mesh.vertices.front().position;
+	math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };
+	math::Vector3 max_position = min_position;
+	for (const asset::LoadedMeshData::Vertex& vertex : loaded_mesh.vertices)
 	{
-		const float* first_position = loaded_mesh.vertices.front().position;
-		math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };
-		math::Vector3 max_position = min_position;
-		for (const asset::LoadedMeshData::Vertex& vertex : loaded_mesh.vertices)
-		{
-			const math::Vector3 position = { vertex.position[0], vertex.position[1], vertex.position[2] };
-			min_position = math::Vector3::min(min_position, position);
-			max_position = math::Vector3::max(max_position, position);
-		}
-		gpu_data.bounds_center = (min_position + max_position) * 0.5f;
+		const math::Vector3 position = { vertex.position[0], vertex.position[1], vertex.position[2] };
+		min_position = math::Vector3::min(min_position, position);
+		max_position = math::Vector3::max(max_position, position);
 	}
+	gpu_data.bounds_center = (min_position + max_position) * 0.5f;
+	gpu_data.bounds_half_extents = (max_position - min_position) * 0.5f;
 
 	IBuffer::Desc vertex_desc{};
 	vertex_desc.size = sizeof(asset::LoadedMeshData::Vertex) * loaded_mesh.vertices.size();

@@ -28,6 +28,7 @@ class RenderMeshCache;
 struct RenderMesh;
 struct TerrainMeshes;
 struct FoliageInstances;
+struct GpuMeshCullingOutput;
 
 
 struct MotionTransformConstants
@@ -69,6 +70,15 @@ struct StaticMeshPipelines
 	std::array<IPipelineState*, 4> variants{};
 };
 
+struct GpuMeshInstancePipelines
+{
+	StaticMeshPipelines depth;
+	StaticMeshPipelines masked_depth;
+	StaticMeshPipelines gbuffer;
+	StaticMeshPipelines gbuffer_depth_write;
+};
+
+
 using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, math::Matrix4x4, std::owner_less<>>;
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
@@ -84,8 +94,8 @@ inline constexpr uint32_t kMeshMaterialTextureCount = 5;
 void configureStaticMeshMaterialPipeline(GraphicsPipelineDesc& desc);
 bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc, StaticMeshPipelines& pipelines);
 bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
-	StaticMeshPipelines& pipelines, bool foliage = false);
-void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	StaticMeshPipelines& pipelines, bool foliage = false, bool gpu_instances = false);
+void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines);
 #ifndef BOREAL_DEPLOY
 void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
@@ -93,6 +103,10 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 #endif
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines);
+bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
+	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines);
+void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines = nullptr);
 void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const TerrainMeshes& layers);
 

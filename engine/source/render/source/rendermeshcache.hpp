@@ -69,6 +69,7 @@ struct RenderMesh
 	ITexture* occlusion_texture = nullptr;
 	MaterialConstants material;
 	math::Vector3 bounds_center{};
+	math::Vector3 bounds_half_extents{};
 	asset::EAlphaMode alpha_mode = asset::EAlphaMode::kOpaque;
 	bool double_sided = false;
 	uint32_t vertex_stride = 0;

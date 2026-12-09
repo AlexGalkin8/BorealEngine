@@ -61,20 +61,30 @@ struct GBUFFER_OUTPUT
 };
 
 VS_OUTPUT vertexShader(VS_INPUT input
-#ifdef BOREAL_FOLIAGE
+#if defined(BOREAL_FOLIAGE) || defined(BOREAL_GPU_MESH_INSTANCES)
     , uint instance_id : SV_InstanceID
 #endif
 )
 {
     VS_OUTPUT output;
-#ifdef BOREAL_FOLIAGE
+#ifdef BOREAL_GPU_MESH_INSTANCES
+    const MeshInstanceTransform instance = getMeshInstance(instance_id);
+    const float4x4 world = instance.world;
+    const float4 world_position = mul(world, float4(input.position, 1.0));
+    output.position = projectMeshWorldPosition(world_position);
+    output.previous_clip_position = instance.has_history != 0
+        ? mul(instance.previous_world_view_projection, float4(input.position, 1.0))
+        : output.position;
+#elif defined(BOREAL_FOLIAGE)
+    const float4x4 world = gWorld;
     const FoliageInstanceData instance = gFoliageInstances[instance_id];
     const float4 world_position = transformFoliagePositionToWorldSpace(input.position, instance);
     output.position = projectMeshWorldPosition(world_position);
     output.previous_clip_position = gHasMotionHistory != 0 ? mul(gPreviousWorldViewProjection, world_position) : output.position;
 #else
+    const float4x4 world = gWorld;
     output.position = transformMeshPositionToClipSpace(input.position);
-    const float4 world_position = mul(gWorld, float4(input.position, 1.0));
+    const float4 world_position = mul(world, float4(input.position, 1.0));
     output.previous_clip_position = gHasMotionHistory != 0
         ? mul(gPreviousWorldViewProjection, float4(input.position, 1.0))
         : output.position;
@@ -86,21 +96,21 @@ VS_OUTPUT vertexShader(VS_INPUT input
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
     output.emissive_texcoord = input.emissive_texcoord;
     output.occlusion_texcoord = input.occlusion_texcoord;
-    const float3 world_x = mul(gWorld, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-    const float3 world_y = mul(gWorld, float4(0.0, 1.0, 0.0, 0.0)).xyz;
-    const float3 world_z = mul(gWorld, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+    const float3 world_x = mul(world, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    const float3 world_y = mul(world, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+    const float3 world_z = mul(world, float4(0.0, 0.0, 1.0, 0.0)).xyz;
     const float3 normal_x = cross(world_y, world_z);
     const float world_sign = sign(dot(world_x, normal_x));
     // Cofactors give the inverse-transpose direction under nonuniform scaling.
     output.world_normal = world_sign * (input.normal.x * normal_x
         + input.normal.y * cross(world_z, world_x) + input.normal.z * cross(world_x, world_y));
-    output.world_tangent = float4(mul((float3x3)gWorld, input.tangent.xyz), input.tangent.w * world_sign);
+    output.world_tangent = float4(mul((float3x3)world, input.tangent.xyz), input.tangent.w * world_sign);
 #ifdef BOREAL_FOLIAGE
     output.world_normal = rotateFoliageVector(output.world_normal, instance);
     output.world_tangent.xyz = rotateFoliageVector(output.world_tangent.xyz, instance);
     output.tangent_plane = 0.0;
 #else
-    const float3 relative_position = mul((float3x3)gWorld, input.position);
+    const float3 relative_position = mul((float3x3)world, input.position);
     output.tangent_plane = float4(relative_position, dot(relative_position, output.world_normal));
 #endif
     output.color = input.color;

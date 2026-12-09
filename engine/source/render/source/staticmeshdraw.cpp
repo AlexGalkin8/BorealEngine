@@ -3,6 +3,7 @@
 #include "interface/commandlist.h"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
+#include "passes/gpumeshcullingpass.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/scene/actor.h>
@@ -19,6 +20,13 @@ struct CameraObjectConstants
 	math::Matrix4x4 view_projection;
 };
 
+struct DrawConstants
+{
+	math::Matrix4x4 view_projection;
+	uint32_t first_instance;
+};
+
+static_assert(sizeof(DrawConstants) == 17 * sizeof(uint32_t));
 static_assert(sizeof(CameraObjectConstants) == 32 * sizeof(uint32_t));
 constexpr uint32_t kFoliageInstanceRegister = 5;
 
@@ -199,7 +207,7 @@ bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, co
 
 
 bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
-	StaticMeshPipelines& pipelines, bool foliage)
+	StaticMeshPipelines& pipelines, bool foliage, bool gpu_instances)
 {
 	GraphicsPipelineDesc desc = opaque_desc;
 	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
@@ -207,7 +215,12 @@ bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, c
 	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
 	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA32_Float);
 	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
-	if (foliage)
+	if (gpu_instances)
+	{
+		desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
+			DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kSRV, kFoliageInstanceRegister, 2 } });
+	}
+	else if (foliage)
 	{
 		desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
 		desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
@@ -218,7 +231,7 @@ bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, c
 }
 
 
-void drawStaticMeshDepth(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines)
 {
 	IPipelineState* current_pipeline = nullptr;
@@ -310,6 +323,87 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 		}
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		drawGeometry(commands, draw.mesh, draw.instance_count);
+	}
+}
+
+bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
+	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines)
+{
+	GpuMeshInstancePipelines result;
+	GraphicsPipelineDesc depth = depth_desc;
+	depth.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
+	depth.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(DrawConstants) / sizeof(uint32_t));
+	depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
+	if (!createStaticMeshPipelines(pipeline_state_manager, depth, result.depth) ||
+		!createMaskedDepthPipelines(pipeline_state_manager, depth, result.masked_depth, false, true))
+	{
+		return false;
+	}
+
+	GraphicsPipelineDesc gbuffer = gbuffer_desc;
+	gbuffer.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
+	gbuffer.resource_layout_state = {};
+	gbuffer.resource_layout_state[0] = depth.resource_layout_state[0];
+	gbuffer.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
+	gbuffer.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
+	if (!createStaticMeshPipelines(pipeline_state_manager, gbuffer, result.gbuffer_depth_write))
+	{
+		return false;
+	}
+	gbuffer.output_merger_state.depth_stencil.depth_write = false;
+	gbuffer.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
+	if (!createStaticMeshPipelines(pipeline_state_manager, gbuffer, result.gbuffer))
+	{
+		return false;
+	}
+	pipelines = result;
+	return true;
+}
+
+
+void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines)
+{
+	const DescriptorResource transforms = DescriptorResource::bufferSRV(&output.transforms);
+	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.visible_indices);
+	const bool depth_only = masked_depth_pipelines != nullptr;
+	IPipelineState* current_pipeline = nullptr;
+	for (size_t i = 0; i < output.batches.size(); ++i)
+	{
+		const GpuMeshCullingBatch& batch = output.batches[i];
+		const RenderMesh& mesh = batch.representative->mesh;
+		const bool masked_depth = depth_only && mesh.material.alpha_cutoff >= 0.0f;
+		IPipelineState& pipeline = (masked_depth ? *masked_depth_pipelines : pipelines).getPipeline(*batch.representative);
+		if (current_pipeline != &pipeline)
+		{
+			commands.setPipelineState(pipeline);
+			current_pipeline = &pipeline;
+		}
+
+		const DrawConstants constants = { view_projection, batch.first_instance };
+		commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
+		const DescriptorResource base_color = DescriptorResource::textureSRV(mesh.base_color_texture);
+		if (masked_depth)
+		{
+			commands.setDescriptorSet(1, { base_color, transforms, indices });
+		}
+		else if (depth_only)
+		{
+			commands.setDescriptorSet(1, { transforms, indices });
+		}
+		else
+		{
+			commands.setDescriptorSet(1, { base_color, DescriptorResource::textureSRV(mesh.normal_texture),
+				DescriptorResource::textureSRV(mesh.material_texture), DescriptorResource::textureSRV(mesh.emissive_texture),
+				DescriptorResource::textureSRV(mesh.occlusion_texture), transforms, indices });
+		}
+		if (!depth_only || masked_depth)
+		{
+			commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &mesh.material);
+		}
+		commands.setVertexBuffer(*mesh.vertex_buffer, mesh.vertex_stride);
+		commands.setIndexBuffer(*mesh.index_buffer);
+		commands.drawIndexedIndirect(output.arguments, i * GpuMeshCullingOutput::kArgumentBytes);
 	}
 }
 

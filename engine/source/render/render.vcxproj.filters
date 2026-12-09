@@ -156,6 +156,12 @@
     <ClInclude Include="source\passes\ambientocclusionpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\gpucullingpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gpumeshcullingpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\ambientocclusionconstants.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -282,6 +288,12 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\computebloompass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gpucullingpass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gpumeshcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\exposurepass.cpp">

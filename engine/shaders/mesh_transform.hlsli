@@ -4,10 +4,13 @@ static const float4x4 gWorld = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0
 
 cbuffer CameraCB : register(b0)
 {
-#ifndef BOREAL_TERRAIN_GBUFFER
+#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES)
     float4x4 gWorld;
 #endif
     float4x4 gViewProjection;
+#ifdef BOREAL_GPU_MESH_INSTANCES
+    uint gFirstVisibleInstance;
+#endif
 }
 
 float4 projectMeshWorldPosition(float4 world_position)
@@ -16,10 +19,27 @@ float4 projectMeshWorldPosition(float4 world_position)
     return clip_position;
 }
 
+#ifdef BOREAL_GPU_MESH_INSTANCES
+struct MeshInstanceTransform
+{
+    float4x4 world;
+    float4x4 previous_world_view_projection;
+    uint has_history;
+};
+
+StructuredBuffer<MeshInstanceTransform> gMeshInstances : register(t5);
+StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
+
+MeshInstanceTransform getMeshInstance(uint instance_id)
+{
+    return gMeshInstances[gVisibleMeshInstances[gFirstVisibleInstance + instance_id]];
+}
+#else
 float4 transformMeshPositionToClipSpace(float3 position)
 {
     return projectMeshWorldPosition(mul(gWorld, float4(position, 1.0)));
 }
+#endif
 
 #ifdef BOREAL_FOLIAGE
 struct FoliageInstanceData

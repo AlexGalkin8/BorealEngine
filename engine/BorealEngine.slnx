@@ -50,8 +50,11 @@
     <File Path="shaders/editor_grid.hlsl" />
     <File Path="shaders/fullscreen_triangle.hlsli" />
     <File Path="shaders/gbuffer.hlsl" />
+    <File Path="shaders/gpu_culling.hlsl" />
+    <File Path="shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="shaders/point_light_culling.hlsl" />
     <File Path="shaders/point_light_data.hlsli" />
+    <File Path="shaders/frustum_culling.hlsli" />
     <File Path="shaders/blue_noise_2d.hlsli" />
     <File Path="shaders/screen_space_noise.hlsli" />
     <File Path="shaders/hemisphere_sampling.hlsli" />

@@ -44,8 +44,11 @@
     <File Path="../../engine/shaders/ssgi_filter.hlsl" />
     <File Path="../../engine/shaders/ssgi_material.hlsli" />
     <File Path="../../engine/shaders/ssgi_composite.hlsl" />
+    <File Path="../../engine/shaders/gpu_culling.hlsl" />
+    <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/point_light_culling.hlsl" />
     <File Path="../../engine/shaders/point_light_data.hlsli" />
+    <File Path="../../engine/shaders/frustum_culling.hlsli" />
     <File Path="../../engine/shaders/point_rsm_capture.hlsl" />
     <File Path="../../engine/shaders/point_rsm_samples.hlsl" />
     <File Path="../../engine/shaders/point_rsm_gather.hlsl" />

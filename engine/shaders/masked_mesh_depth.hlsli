@@ -12,13 +12,15 @@ struct DepthVertex
 };
 
 DepthVertex vertexShader(float3 position : POSITION, float2 uv : TEXCOORD0, float4 color : COLOR0
-#ifdef BOREAL_FOLIAGE
+#if defined(BOREAL_FOLIAGE) || defined(BOREAL_GPU_MESH_INSTANCES)
     , uint instance_id : SV_InstanceID
 #endif
 )
 {
     DepthVertex output;
-#ifdef BOREAL_FOLIAGE
+#ifdef BOREAL_GPU_MESH_INSTANCES
+    output.position = projectMeshWorldPosition(mul(getMeshInstance(instance_id).world, float4(position, 1.0)));
+#elif defined(BOREAL_FOLIAGE)
     output.position = projectMeshWorldPosition(transformFoliagePositionToWorldSpace(position, gFoliageInstances[instance_id]));
 #else
     output.position = transformMeshPositionToClipSpace(position);
@@ -49,9 +51,16 @@ void pixelShader(DepthVertex input)
 
 #else
 
+#ifdef BOREAL_GPU_MESH_INSTANCES
+float4 vertexShader(float3 position : POSITION, uint instance_id : SV_InstanceID) : SV_POSITION
+{
+    return projectMeshWorldPosition(mul(getMeshInstance(instance_id).world, float4(position, 1.0)));
+}
+#else
 float4 vertexShader(float3 position : POSITION) : SV_POSITION
 {
     return transformMeshPositionToClipSpace(position);
 }
+#endif
 
 #endif

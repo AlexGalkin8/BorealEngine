@@ -190,6 +190,7 @@ inline constexpr float kDefaultExposureDarkenRate = 3.0f;
 
 struct RenderPassSettings
 {
+	bool gpu_mesh_culling = true;
 	bool depth_prepass = true;
 	bool gbuffer = true;
 	bool directional_shadows = true;
@@ -261,6 +262,13 @@ enum class ERenderOutput
 
 
 #ifndef BOREAL_DEPLOY
+struct GpuMeshCullingStats
+{
+	uint32_t total_instances = 0;
+	uint32_t visible_instances = 0;
+};
+
+
 struct PointLightCullingStats
 {
 	uint32_t checked_lights = 0;
@@ -301,6 +309,7 @@ public:
 	virtual void resize(uint32_t width, uint32_t height) = 0;
 #ifndef BOREAL_DEPLOY
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
+	virtual std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const = 0;
 	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
 	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) = 0;

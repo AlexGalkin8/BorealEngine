@@ -9,6 +9,7 @@
 #include "pipelinestatemanager.hpp"
 #include "environmentlightingcache.hpp"
 #include "passes/deferredlightingpass.hpp"
+#include "passes/gpumeshcullingpass.hpp"
 #include "passes/ambientocclusionpass.hpp"
 #include "passes/directionalshadowpass.hpp"
 #include "passes/pointshadowpass.hpp"
@@ -194,6 +195,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		, isolated_actor, isolated_node_, placement_preview_
 #endif
 	);
+	const size_t mesh_instance_count = draws.opaque.size();
 	if (foliage_instances.count != 0)
 	{
 		const MotionTransformConstants motion{ previous_view_projection_, rendered_foliage_last_frame_ ? 1u : 0u };
@@ -222,13 +224,23 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
+	const std::span<const StaticMeshDraw> opaque = draws.opaque;
+	const bool use_gpu_culling = gpu_mesh_culling_pass_ && passes.gpu_mesh_culling && (passes.depth_prepass || passes.gbuffer);
+#ifndef BOREAL_DEPLOY
+	if (gpu_mesh_culling_pass_ && !use_gpu_culling)
+	{
+		gpu_mesh_culling_pass_->resetStats();
+	}
+#endif
+	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), view_projection) : std::nullopt;
+	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
+	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
 	{
-		depthPrepass(draws.opaque, view_projection);
+		depthPrepass(camera_draws, view_projection, gpu_meshes);
 	}
-	const std::span<const StaticMeshDraw> opaque = draws.opaque;
 	const size_t terrain_count = terrain_draws.meshes.size();
-	gBufferPass(opaque.first(opaque.size() - terrain_count), opaque.last(terrain_count), terrain_draws, view_projection);
+	gBufferPass(camera_draws.first(camera_draws.size() - terrain_count), camera_draws.last(terrain_count), terrain_draws, view_projection, gpu_meshes);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && passes.gbuffer)
 	{
@@ -403,6 +415,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (gpu_mesh_culling_pass_)
+	{
+		gpu_mesh_culling_pass_->recordSubmission(frame_fence);
+	}
 	if (point_shadows.maps.front().texture && frame_fence != 0)
 	{
 		point_shadow_pass_->recordSubmission(frame_fence);
@@ -546,6 +562,12 @@ void DeferredRenderer::resize(uint32_t width, uint32_t height)
 std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowVolumes() const
 {
 	return render_settings_.passes.directional_shadows ? directional_shadow_pass_->getVolumes() : std::span<const DirectionalShadowVolume>{};
+}
+
+
+std::optional<GpuMeshCullingStats> DeferredRenderer::getGpuMeshCullingStats() const
+{
+	return gpu_mesh_culling_pass_ ? gpu_mesh_culling_pass_->getStats() : std::nullopt;
 }
 
 
@@ -716,6 +738,11 @@ bool DeferredRenderer::initPipelineStates()
 	{
 		return false;
 	}
+	if (render_device_.getInfo().supports_wave_operations &&
+		createGpuMeshInstancePipelines(pipeline_state_manager_, depth_desc, gbuffer_desc, gpu_mesh_pipelines_))
+	{
+		gpu_mesh_culling_pass_ = GpuMeshCullingPass::create(render_device_, pipeline_state_manager_);
+	}
 	GraphicsPipelineDesc foliage_gbuffer_desc = gbuffer_desc;
 	foliage_gbuffer_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
 	foliage_gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
@@ -745,7 +772,7 @@ bool DeferredRenderer::initPipelineStates()
 }
 
 
-void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection)
+void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes)
 {
 	PROFILE_CPU("Depth prepass");
 	ITexture& depth_texture = *depth_texture_;
@@ -753,6 +780,10 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 	command_list.setDepthStencil(depth_texture);
 	command_list.clearDepthStencil(depth_texture);
 	command_list.setFullscreenViewport(depth_texture);
+	if (gpu_meshes)
+	{
+		drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_mesh_pipelines_.depth, &gpu_mesh_pipelines_.masked_depth);
+	}
 	drawStaticMeshDepth(command_list, draws, view_projection, depth_prepass_pipelines_, masked_depth_prepass_pipelines_,
 		foliage_depth_prepass_pipelines_);
 
@@ -761,7 +792,7 @@ void DeferredRenderer::depthPrepass(const StaticMeshDrawList& draws, const math:
 
 
 void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-	const TerrainMeshes& layers, const math::Matrix4x4& view_projection)
+	const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes)
 {
 	PROFILE_CPU("G-buffer");
 	ITexture& depth_texture = *depth_texture_;
@@ -794,6 +825,11 @@ void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::
 		const StaticMeshPipelines& foliage_pipelines = passes.depth_prepass ? foliage_gbuffer_pipelines_ : foliage_gbuffer_depth_write_pipelines_;
 		const StaticMeshPipelines& terrain_pipelines = passes.depth_prepass ? terrain_gbuffer_pipelines_ : terrain_gbuffer_depth_write_pipelines_;
 		command_list.setFullscreenViewport(depth_texture);
+		if (gpu_meshes)
+		{
+			const StaticMeshPipelines& gpu_pipelines = passes.depth_prepass ? gpu_mesh_pipelines_.gbuffer : gpu_mesh_pipelines_.gbuffer_depth_write;
+			drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_pipelines);
+		}
 		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines);
 		drawTerrainGBuffer(command_list, terrain, view_projection, terrain_pipelines, layers);
 	}

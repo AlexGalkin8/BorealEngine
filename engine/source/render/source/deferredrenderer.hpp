@@ -22,6 +22,7 @@ class IFogPass;
 class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PointShadowPass;
+class GpuMeshCullingPass;
 class PointReflectiveShadowMapPass;
 class PostprocessPass;
 class DeferredLightingPass;
@@ -52,6 +53,7 @@ public:
 	void resize(uint32_t width, uint32_t height) override;
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
+	std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const override;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
 	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) override;
@@ -66,15 +68,17 @@ private:
 	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool initPipelineStates();
 
-	void depthPrepass(const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes);
 	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-		const TerrainMeshes& layers, const math::Matrix4x4& view_projection);
+		const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes);
 #ifndef BOREAL_DEPLOY
 	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
 	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
 #endif
 
 private:
+	std::unique_ptr<GpuMeshCullingPass> gpu_mesh_culling_pass_;
+	GpuMeshInstancePipelines gpu_mesh_pipelines_;
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
 	std::unique_ptr<PointShadowPass> point_shadow_pass_;
 	std::unique_ptr<PointReflectiveShadowMapPass> point_rsm_pass_;

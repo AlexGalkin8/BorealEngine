@@ -135,6 +135,8 @@
     <ClInclude Include="source\passes\pointreflectiveshadowmappass.hpp" />
     <ClInclude Include="source\passes\pointrsmvisibility.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
+    <ClInclude Include="source\passes\gpucullingpass.hpp" />
+    <ClInclude Include="source\passes\gpumeshcullingpass.hpp" />
     <ClInclude Include="source\passes\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\gpuframecapturebackends.hpp" />
@@ -176,6 +178,8 @@
     <ClCompile Include="source\passes\computetaapass.cpp" />
     <ClCompile Include="source\passes\rasterbloompass.cpp" />
     <ClCompile Include="source\passes\computebloompass.cpp" />
+    <ClCompile Include="source\passes\gpucullingpass.cpp" />
+    <ClCompile Include="source\passes\gpumeshcullingpass.cpp" />
     <ClCompile Include="source\passes\exposurepass.cpp" />
     <ClCompile Include="source\passes\lensflarepass.cpp" />
     <ClCompile Include="source\passes\exponentialheightfogpass.cpp" />

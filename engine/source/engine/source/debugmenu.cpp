@@ -1539,6 +1539,7 @@ struct PassControls
 #endif
 
 static constexpr PassControls kPasses[] = {
+	{ "GPU mesh culling", &RenderPassSettings::gpu_mesh_culling PASS_TIMING_PATH("GPU mesh culling") },
 	{ "Depth prepass", &RenderPassSettings::depth_prepass PASS_TIMING_PATH("Depth prepass") },
 	{ "G-buffer", &RenderPassSettings::gbuffer PASS_TIMING_PATH("G-buffer") },
 	{ "Directional shadows", &RenderPassSettings::directional_shadows PASS_TIMING_PATH("DirectionalShadow") },
@@ -1612,7 +1613,21 @@ static bool drawSampleCount(const char* label, uint32_t& count, std::span<const 
 static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
 {
 	bool changed = false;
-	if (pass.enabled == &RenderPassSettings::tiled_point_lights)
+	if (pass.enabled == &RenderPassSettings::gpu_mesh_culling)
+	{
+		const std::optional<render::GpuMeshCullingStats> stats = settings.gpu_mesh_culling
+			? renderer.getGpuMeshCullingStats() : std::nullopt;
+		if (stats)
+		{
+			ImGui::Text("Total instances  %u", stats->total_instances);
+			ImGui::Text("Visible instances  %u", stats->visible_instances);
+		}
+		else
+		{
+			ImGui::TextDisabled(settings.gpu_mesh_culling ? "No completed culling sample" : "Culling disabled");
+		}
+	}
+	else if (pass.enabled == &RenderPassSettings::tiled_point_lights)
 	{
 		const std::optional<render::PointLightCullingStats> stats = settings.tiled_point_lights
 			? renderer.getPointLightCullingStats() : std::nullopt;
