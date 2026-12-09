@@ -5,9 +5,11 @@
 #include "interface/resourcelayoutstate.hpp"
 #include "d3d12descriptorheap.hpp"
 
+#include <array>
 #include <bitset>
 #include <memory>
 #include <initializer_list>
+#include <map>
 #include <vector>
 
 
@@ -116,6 +118,7 @@ private:
 		ID3D12CommandAllocator* command_allocator);
 
 	D3D12RenderDevice& getRenderDevice();
+	D3D12_GPU_DESCRIPTOR_HANDLE allocateDescriptorTable(std::span<const DescriptorResource> resources);
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
 	void releaseUploadResources();
@@ -136,6 +139,9 @@ private:
 	FenceValue fence_value_;
 	std::vector<ID3D12Resource*> upload_resources_;
 	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
+	static constexpr size_t kMaxCachedTextureDescriptors = 8;
+	using TextureSrvTableKey = std::array<SIZE_T, kMaxCachedTextureDescriptors>;
+	std::map<TextureSrvTableKey, D3D12_GPU_DESCRIPTOR_HANDLE> texture_srv_tables_;
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;
 	ID3D12RootSignature* compute_root_signature_ = nullptr;

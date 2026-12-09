@@ -86,7 +86,7 @@ std::unique_ptr<D3D12CommandList> D3D12CommandList::create(IRenderDevice& render
 void D3D12CommandList::beginRecording()
 {
 	ASSERT_MSG_RETURN_VOID(!is_recording_, "CommandList: begin() called while already recording");
-	ASSERT_MSG_RETURN_VOID(descriptor_tables_.empty(), "CommandList: descriptor tables were not retired");
+	ASSERT_MSG_RETURN_VOID(descriptor_tables_.empty() && texture_srv_tables_.empty(), "CommandList: descriptor tables were not retired");
 
 	releaseUploadResources();
 	D3D12_ASSERT_RETURN_VOID(command_allocator_->Reset());
@@ -469,84 +469,56 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span
 	ASSERT_MSG_RETURN_VOID(type_ != ECommandListType::kCopy && resources.size() > 0,
 		"Descriptor tables require a graphics or compute list and at least one descriptor");
 
-	D3D12RenderDevice& render_device = getRenderDevice();
-	const uint32_t count = static_cast<uint32_t>(resources.size());
-	D3D12ShaderVisibleDescriptorHeap::Exhaustion exhaustion;
-	const D3D12ShaderVisibleDescriptorHeap::Allocation allocation =
-		render_device.allocateShaderDescriptors(count, descriptor_exhaustion_logged_ ? nullptr : &exhaustion);
-	if (!allocation.isValid())
+	// Cube faces and other repeated draws can bind the same immutable texture views within this recording.
+	TextureSrvTableKey key = {};
+	bool cacheable = resources.size() <= key.size();
+	if (cacheable)
 	{
-		if (!descriptor_exhaustion_logged_)
+		for (size_t index = 0; index < resources.size(); ++index)
 		{
-			const char* reason = exhaustion.free >= count ? "fragmented" : "insufficient free descriptors";
-			LOG_WARNING("D3D12", "Command list '{}': shader-visible descriptor allocation failed: {} "
-				"(type={}, capacity={}, used={}, free={}, largest free range={}, requested={})",
-				getName(), reason, exhaustion.heap_type, exhaustion.capacity, exhaustion.capacity - exhaustion.free, exhaustion.free,
-				exhaustion.largest_free_range, count);
-			descriptor_exhaustion_logged_ = true;
+			const DescriptorResource& resource = resources[index];
+			if (resource.resource_type != DescriptorResource::EResourceType::kTexture ||
+				resource.view_type != DescriptorResource::EViewType::kSRV)
+			{
+				cacheable = false;
+				break;
+			}
+			ASSERT_MSG_RETURN_VOID(resource.texture != nullptr, "Descriptor set contains null texture");
+			const auto& texture = static_cast<const D3D12Texture&>(*resource.texture);
+			ASSERT_MSG_RETURN_VOID(texture.hasSrv(), "Texture has no requested SRV");
+			key[index] = texture.getSrvHandle().ptr;
 		}
-		return;
 	}
-	descriptor_tables_.push_back(allocation.range);
 
-	const uint32_t descriptor_size = render_device.getCbvSrvUavDescriptorHeap()->getDescriptorSize();
-	D3D12_CPU_DESCRIPTOR_HANDLE dst_handle = allocation.cpu;
-	for (const DescriptorResource& res : resources)
+	D3D12_GPU_DESCRIPTOR_HANDLE table = {};
+	if (cacheable)
 	{
-		D3D12_CPU_DESCRIPTOR_HANDLE src_handle = {};
-
-		if (res.resource_type == DescriptorResource::EResourceType::kTexture)
+		const auto cached_table = texture_srv_tables_.find(key);
+		if (cached_table != texture_srv_tables_.end())
 		{
-			ASSERT_MSG_RETURN_VOID(res.texture != nullptr, "Descriptor set contains null texture");
-			const D3D12Texture& tex = static_cast<const D3D12Texture&>(*res.texture);
-			if (res.view_type == DescriptorResource::EViewType::kUAV)
-			{
-				ASSERT_MSG_RETURN_VOID(tex.hasUav(), "Texture has no UAV descriptor");
-				src_handle = tex.getUavHandle();
-			}
-			else
-			{
-				ASSERT_MSG_RETURN_VOID(res.view_type == DescriptorResource::EViewType::kSRV && tex.hasSrv(), "Texture has no requested SRV");
-				src_handle = tex.getSrvHandle();
-			}
+			table = cached_table->second;
 		}
-		else if (res.resource_type == DescriptorResource::EResourceType::kBuffer)
+	}
+	if (table.ptr == 0)
+	{
+		table = allocateDescriptorTable(resources);
+		if (table.ptr == 0)
 		{
-			ASSERT_MSG_RETURN_VOID(res.buffer != nullptr, "Descriptor set contains null buffer");
-			const D3D12Buffer& buf = static_cast<const D3D12Buffer&>(*res.buffer);
-
-			switch (res.view_type)
-			{
-			case DescriptorResource::EViewType::kSRV:
-				ASSERT_MSG_RETURN_VOID(buf.hasSrv(), "Descriptor set contains buffer with no SRV descriptor");
-				src_handle = buf.getSrvHandle();
-				break;
-			case DescriptorResource::EViewType::kCBV:
-				ASSERT_MSG_RETURN_VOID(buf.hasCbv(), "Descriptor set contains buffer with no CBV descriptor");
-				src_handle = buf.getCbvHandle();
-				break;
-			case DescriptorResource::EViewType::kUAV:
-				ASSERT_MSG_RETURN_VOID(buf.hasUav(), "Descriptor set contains buffer with no UAV descriptor");
-				src_handle = buf.getUavHandle();
-				break;
-			default:
-				ASSERT_FAIL("Descriptor set contains unknown view type");
-				return;
-			}
+			return;
 		}
-
-		ASSERT_MSG_RETURN_VOID(src_handle.ptr != 0, "Descriptor set contains an invalid source view");
-		render_device.getD3D12Device()->CopyDescriptorsSimple(1, dst_handle, src_handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		dst_handle.ptr += descriptor_size;
+		if (cacheable)
+		{
+			texture_srv_tables_.emplace(key, table);
+		}
 	}
 
 	if (compute_pipeline_bound_)
 	{
-		command_list_->SetComputeRootDescriptorTable(root_parameter_index, allocation.gpu);
+		command_list_->SetComputeRootDescriptorTable(root_parameter_index, table);
 	}
 	else
 	{
-		command_list_->SetGraphicsRootDescriptorTable(root_parameter_index, allocation.gpu);
+		command_list_->SetGraphicsRootDescriptorTable(root_parameter_index, table);
 	}
 	failed_tables.reset(root_parameter_index);
 }
@@ -670,10 +642,88 @@ D3D12RenderDevice& D3D12CommandList::getRenderDevice()
 }
 
 
+D3D12_GPU_DESCRIPTOR_HANDLE D3D12CommandList::allocateDescriptorTable(std::span<const DescriptorResource> resources)
+{
+	D3D12RenderDevice& render_device = getRenderDevice();
+	const uint32_t count = static_cast<uint32_t>(resources.size());
+	D3D12ShaderVisibleDescriptorHeap::Exhaustion exhaustion;
+	const D3D12ShaderVisibleDescriptorHeap::Allocation allocation =
+		render_device.allocateShaderDescriptors(count, descriptor_exhaustion_logged_ ? nullptr : &exhaustion);
+	if (!allocation.isValid())
+	{
+		if (!descriptor_exhaustion_logged_)
+		{
+			const char* reason = exhaustion.free >= count ? "fragmented" : "insufficient free descriptors";
+			LOG_WARNING("D3D12", "Command list '{}': shader-visible descriptor allocation failed: {} "
+				"(type={}, capacity={}, used={}, free={}, largest free range={}, requested={})",
+				getName(), reason, exhaustion.heap_type, exhaustion.capacity, exhaustion.capacity - exhaustion.free, exhaustion.free,
+				exhaustion.largest_free_range, count);
+			descriptor_exhaustion_logged_ = true;
+		}
+		return {};
+	}
+	descriptor_tables_.push_back(allocation.range);
+
+	const uint32_t descriptor_size = render_device.getCbvSrvUavDescriptorHeap()->getDescriptorSize();
+	D3D12_CPU_DESCRIPTOR_HANDLE dst_handle = allocation.cpu;
+	for (const DescriptorResource& res : resources)
+	{
+		D3D12_CPU_DESCRIPTOR_HANDLE src_handle = {};
+
+		if (res.resource_type == DescriptorResource::EResourceType::kTexture)
+		{
+			ASSERT_MSG_RETURN_EMPTY(res.texture != nullptr, "Descriptor set contains null texture");
+			const D3D12Texture& tex = static_cast<const D3D12Texture&>(*res.texture);
+			if (res.view_type == DescriptorResource::EViewType::kUAV)
+			{
+				ASSERT_MSG_RETURN_EMPTY(tex.hasUav(), "Texture has no UAV descriptor");
+				src_handle = tex.getUavHandle();
+			}
+			else
+			{
+				ASSERT_MSG_RETURN_EMPTY(res.view_type == DescriptorResource::EViewType::kSRV && tex.hasSrv(), "Texture has no requested SRV");
+				src_handle = tex.getSrvHandle();
+			}
+		}
+		else if (res.resource_type == DescriptorResource::EResourceType::kBuffer)
+		{
+			ASSERT_MSG_RETURN_EMPTY(res.buffer != nullptr, "Descriptor set contains null buffer");
+			const D3D12Buffer& buf = static_cast<const D3D12Buffer&>(*res.buffer);
+
+			switch (res.view_type)
+			{
+			case DescriptorResource::EViewType::kSRV:
+				ASSERT_MSG_RETURN_EMPTY(buf.hasSrv(), "Descriptor set contains buffer with no SRV descriptor");
+				src_handle = buf.getSrvHandle();
+				break;
+			case DescriptorResource::EViewType::kCBV:
+				ASSERT_MSG_RETURN_EMPTY(buf.hasCbv(), "Descriptor set contains buffer with no CBV descriptor");
+				src_handle = buf.getCbvHandle();
+				break;
+			case DescriptorResource::EViewType::kUAV:
+				ASSERT_MSG_RETURN_EMPTY(buf.hasUav(), "Descriptor set contains buffer with no UAV descriptor");
+				src_handle = buf.getUavHandle();
+				break;
+			default:
+				ASSERT_FAIL("Descriptor set contains unknown view type");
+				return {};
+			}
+		}
+
+		ASSERT_MSG_RETURN_EMPTY(src_handle.ptr != 0, "Descriptor set contains an invalid source view");
+		render_device.getD3D12Device()->CopyDescriptorsSimple(1, dst_handle, src_handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		dst_handle.ptr += descriptor_size;
+	}
+
+	return allocation.gpu;
+}
+
+
 void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 {
 	getRenderDevice().getCbvSrvUavDescriptorHeap()->retire(descriptor_tables_, type_, fence_value);
 	descriptor_tables_.clear();
+	texture_srv_tables_.clear();
 }
 
 
