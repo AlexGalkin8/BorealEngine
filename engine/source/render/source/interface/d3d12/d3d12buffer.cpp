@@ -140,14 +140,16 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		std::move(uav_descriptor)));
 }
 
-void D3D12Buffer::upload(const void* data, size_t size)
+void D3D12Buffer::upload(const void* data, size_t size, size_t offset)
 {
-	ASSERT_MSG_RETURN_VOID(data && size <= desc_.size, "D3D12Buffer::upload: invalid data or size exceeds buffer capacity");
+	ASSERT_MSG_RETURN_VOID(data && offset <= desc_.size && size <= desc_.size - offset,
+		"D3D12Buffer::upload: invalid data or range exceeds buffer capacity");
 	void* mapped = nullptr;
 	D3D12_RANGE read_range{ 0, 0 };
 	D3D12_ASSERT_RETURN_VOID(resource_->Map(0, &read_range, &mapped));
-	std::memcpy(mapped, data, size);
-	resource_->Unmap(0, nullptr);
+	std::memcpy(static_cast<std::byte*>(mapped) + offset, data, size);
+	const D3D12_RANGE written_range{ offset, offset + size };
+	resource_->Unmap(0, &written_range);
 }
 
 

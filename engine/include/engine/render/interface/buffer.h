@@ -37,7 +37,7 @@ public:
 public:
 	const Desc& getDesc() const { return desc_; }
 
-	virtual void upload(const void* data, size_t size) = 0;
+	virtual void upload(const void* data, size_t size, size_t offset = 0) = 0;
 	// Reads a CPU readback buffer after the caller observes completion of its GPU copy.
 	virtual bool read(void* data, size_t size) const = 0;
 

@@ -68,12 +68,17 @@ VS_OUTPUT vertexShader(VS_INPUT input
 {
     VS_OUTPUT output;
 #ifdef BOREAL_GPU_MESH_INSTANCES
-    const MeshInstanceTransform instance = getMeshInstance(instance_id);
+    const MeshInstance instance = getMeshInstance(instance_id);
     const float4x4 world = instance.world;
     const float4 world_position = mul(world, float4(input.position, 1.0));
     output.position = projectMeshWorldPosition(world_position);
-    output.previous_clip_position = instance.has_history != 0
-        ? mul(instance.previous_world_view_projection, float4(input.position, 1.0))
+    const uint kPreviousSnapshot = 1;
+    const uint kCurrentSnapshot = 2;
+    const bool use_current_world = gMeshMotionHistory == kCurrentSnapshot;
+    const bool has_instance_history = use_current_world || (gMeshMotionHistory == kPreviousSnapshot && instance.has_history != 0);
+    const float4 previous_world_position = use_current_world ? world_position : mul(instance.previous_world, float4(input.position, 1.0));
+    output.previous_clip_position = has_instance_history
+        ? mul(gPreviousInstanceViewProjection, previous_world_position)
         : output.position;
 #elif defined(BOREAL_FOLIAGE)
     const float4x4 world = gWorld;

@@ -146,18 +146,20 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 		{
 			const CubeFace& face = kCubeFaces[face_index];
 			const math::Matrix4x4 view = math::lookAtLH(light.position, light.position + face.direction, face.up);
+			const math::Matrix4x4 view_projection = projection * view;
 			commands->clearDepthStencil(*shadow_map, 1.0f, 0, face_index);
 			if (targets)
 			{
 				commands->setRenderTargets({ targets->color, targets->normal }, shadow_map, face_index);
 				commands->clearRenderTarget(*targets->color, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
 				commands->clearRenderTarget(*targets->normal, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
-				drawStaticMeshGBuffer(*commands, draws, projection * view, reflective_pipelines_, reflective_foliage_pipelines_);
+				drawStaticMeshGBuffer(*commands, draws, view_projection, reflective_pipelines_, reflective_foliage_pipelines_,
+					{ view_projection, EMeshMotionHistory::kInvalid });
 			}
 			else
 			{
 				commands->setDepthStencil(*shadow_map, face_index);
-				drawStaticMeshDepth(*commands, draws, projection * view, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
+				drawStaticMeshDepth(*commands, draws, view_projection, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
 			}
 		}
 		commands->transitionTexture(*shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);

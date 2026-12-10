@@ -2,6 +2,7 @@
 
 #include "deferredrenderformats.hpp"
 #include "directionalshadowpass.hpp"
+#include "gpumeshcullingpass.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
@@ -12,8 +13,6 @@
 #include <engine/core/utility/profiler.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
-
-#include <algorithm>
 
 
 namespace render {
@@ -32,12 +31,6 @@ struct ForwardLightingConstants
 constexpr size_t kLightingBufferSize = 256;
 static_assert(sizeof(ForwardLightingConstants) == 55 * sizeof(uint32_t));
 static_assert(sizeof(ForwardLightingConstants) <= kLightingBufferSize);
-
-struct SortedDraw
-{
-	const StaticMeshDraw* draw;
-	float view_depth;
-};
 
 }  // namespace
 
@@ -70,6 +63,15 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	{
 		return nullptr;
 	}
+	desc.shader_state.addDefine(L"BOREAL_GPU_TRANSLUCENCY", L"1");
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t) + 1, 0);
+	desc.resource_layout_state[4] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
+	StaticMeshPipelines indirect_pipelines;
+	if (!createStaticMeshPipelines(pipeline_state_manager, desc, indirect_pipelines))
+	{
+		return nullptr;
+	}
+
 	IBuffer::Desc lighting_desc = {};
 	lighting_desc.size = kLightingBufferSize;
 	lighting_desc.usage = EBufferUsage::kConstant;
@@ -82,27 +84,25 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "ForwardLightingConstants");
 	}
 
-	return std::unique_ptr<ForwardTranslucencyPass>(new ForwardTranslucencyPass(render_device, pipelines, lighting_buffers));
+	return std::unique_ptr<ForwardTranslucencyPass>(new ForwardTranslucencyPass(render_device, pipelines, indirect_pipelines, lighting_buffers));
 }
 
 
 void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera,
-	const scene::DirectionalLight& light, const ForwardTranslucencyInputs& inputs)
+	const scene::DirectionalLight& light, const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling, uint64_t snapshot_version)
 {
 	PROFILE_CPU("Forward translucency");
-	const math::Matrix4x4& view = camera.getViewMatrix();
-	std::vector<SortedDraw> sorted_draws;
-	sorted_draws.reserve(translucent_draws.size());
-	for (const StaticMeshDraw& draw : translucent_draws)
+	if (!culling)
 	{
-		const math::Vector3& center = draw.mesh.bounds_center;
-		const math::Vector4 world_center = draw.world * math::Vector4(center.x, center.y, center.z, 1.0f);
-		sorted_draws.push_back({ &draw, (view * world_center).z });
+		const math::Vector3 sort_axis = getTranslucentSortAxis(camera.getViewMatrix());
+		if (fallback_snapshot_version_ != snapshot_version || fallback_sort_axis_ != sort_axis)
+		{
+			fallback_order_ = sortTranslucentDraws(translucent_draws, sort_axis);
+			fallback_snapshot_version_ = snapshot_version;
+			fallback_sort_axis_ = sort_axis;
+		}
 	}
-	std::stable_sort(sorted_draws.begin(), sorted_draws.end(), [](const SortedDraw& a, const SortedDraw& b)
-	{
-		return a.view_depth > b.view_depth;
-	});
+	const std::span<const uint32_t> order = culling ? culling->translucent_order : std::span<const uint32_t>(fallback_order_);
 
 	ForwardLightingConstants lighting = {};
 	lighting.diffuse_ibl_intensity = inputs.diffuse_ibl_intensity;
@@ -136,17 +136,22 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 	commands.setFullscreenViewport(inputs.scene_color_hdr);
 	IPipelineState* current_pipeline = nullptr;
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
-	for (const SortedDraw& sorted : sorted_draws)
+	for (uint32_t i = 0; i < order.size(); ++i)
 	{
-		const StaticMeshDraw& draw = *sorted.draw;
-		IPipelineState& pipeline = pipelines_.getPipeline(draw);
+		const StaticMeshDraw& draw = translucent_draws[order[i]];
+		IPipelineState& pipeline = (culling ? indirect_pipelines_ : pipelines_).getPipeline(draw);
 		if (current_pipeline != &pipeline)
 		{
 			commands.setPipelineState(pipeline);
 			commands.setDescriptorSet(3, { DescriptorResource::textureSRV(&inputs.shadow_atlas), DescriptorResource::bufferCBV(&lighting_buffer) });
+			if (culling)
+			{
+				commands.setDescriptorSet(4, { DescriptorResource::bufferSRV(&culling->transforms),
+					DescriptorResource::bufferSRV(&culling->visible_indices) });
+			}
 			current_pipeline = &pipeline;
 		}
-		drawStaticMeshForward(commands, draw, view_projection, inputs.diffuse_irradiance);
+		drawStaticMeshForward(commands, draw, view_projection, inputs.diffuse_irradiance, culling, i);
 	}
 	commands.transitionTexture(inputs.scene_color_hdr, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	if (inputs.shadow_constants)
@@ -165,9 +170,10 @@ void ForwardTranslucencyPass::recordSubmission(FenceValue fence)
 
 
 ForwardTranslucencyPass::ForwardTranslucencyPass(IRenderDevice& render_device, const StaticMeshPipelines& pipelines,
-	const std::array<IBuffer*, kBackBufferCount>& lighting_buffers)
+	const StaticMeshPipelines& indirect_pipelines, const std::array<IBuffer*, kBackBufferCount>& lighting_buffers)
 	: render_device_(render_device)
 	, pipelines_(pipelines)
+	, indirect_pipelines_(indirect_pipelines)
 	, lighting_buffers_(lighting_buffers)
 {}
 

@@ -128,7 +128,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
 #endif
-	[[maybe_unused]] const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+	const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
 	prepare_timing_scope.finish();
@@ -188,14 +188,51 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ModelUploadTimingScope draw_list_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
 #endif
-	ActorWorldTransforms current_actor_transforms;
-	StaticMeshDrawLists draws = buildStaticMeshDrawLists(
-		scene, *render_mesh_cache_, previous_actor_transforms_, previous_view_projection_, current_actor_transforms
+	const std::shared_ptr<const uint64_t> revision = scene.getStaticMeshRevision();
+	const bool scene_changed = scene_mesh_revision_.lock() != revision;
+	if (scene_changed)
+	{
+		invalidateMotionHistory();
+	}
+	bool rebuild_meshes = scene_changed || cached_scene_mesh_revision_ != *revision || mesh_resources_changed_ || upload_fence != 0;
 #ifndef BOREAL_DEPLOY
-		, isolated_actor, isolated_node_, placement_preview_
+	const auto same_actor = [](const auto& cached, const auto& current)
+	{
+		return !cached.owner_before(current) && !current.owner_before(cached);
+	};
+	rebuild_meshes |= !same_actor(cached_isolated_actor_, isolated_actor) || cached_isolated_node_ != isolated_node_ ||
+		!same_actor(cached_placement_preview_, placement_preview_) ||
+		(placement_preview_ && cached_preview_revision_ != placement_preview_->getMeshRevision());
 #endif
-	);
-	const size_t mesh_instance_count = draws.opaque.size();
+	if (rebuild_meshes)
+	{
+		PROFILE_CPU("Rebuild scene mesh list");
+		ActorWorldTransforms current_transforms;
+		const ActorWorldTransforms empty_transforms;
+		scene_mesh_draws_ = buildStaticMeshDrawLists(scene, *render_mesh_cache_,
+			mesh_history_valid_ ? scene_mesh_transforms_ : empty_transforms, current_transforms
+#ifndef BOREAL_DEPLOY
+			, isolated_actor, isolated_node_, placement_preview_
+#endif
+		);
+		opaque_mesh_count_ = scene_mesh_draws_.opaque.size();
+		scene_mesh_transforms_ = std::move(current_transforms);
+		scene_mesh_revision_ = revision;
+		cached_scene_mesh_revision_ = *revision;
+		mesh_resources_changed_ = false;
+		++mesh_snapshot_version_;
+#ifndef BOREAL_DEPLOY
+		cached_isolated_actor_ = isolated_actor;
+		cached_isolated_node_ = isolated_node_;
+		cached_placement_preview_ = placement_preview_;
+		cached_preview_revision_ = placement_preview_ ? placement_preview_->getMeshRevision() : 0;
+#endif
+	}
+	const EMeshMotionHistory history = !mesh_history_valid_ ? EMeshMotionHistory::kInvalid :
+		rebuild_meshes ? EMeshMotionHistory::kPreviousSnapshot : EMeshMotionHistory::kCurrentSnapshot;
+	const MeshMotionFrame motion_frame{ previous_view_projection_, history };
+	StaticMeshDrawLists& draws = scene_mesh_draws_;
+	const size_t mesh_instance_count = opaque_mesh_count_;
 	if (foliage_instances.count != 0)
 	{
 		const MotionTransformConstants motion{ previous_view_projection_, rendered_foliage_last_frame_ ? 1u : 0u };
@@ -225,14 +262,16 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const math::Matrix4x4& view_projection = camera.getViewProjectionMatrix();
 
 	const std::span<const StaticMeshDraw> opaque = draws.opaque;
-	const bool use_gpu_culling = gpu_mesh_culling_pass_ && passes.gpu_mesh_culling && (passes.depth_prepass || passes.gbuffer);
+	const bool use_gpu_culling = gpu_mesh_culling_pass_ && passes.gpu_mesh_culling &&
+		(passes.depth_prepass || passes.gbuffer || (passes.forward_translucency && !draws.translucent.empty()));
 #ifndef BOREAL_DEPLOY
 	if (gpu_mesh_culling_pass_ && !use_gpu_culling)
 	{
 		gpu_mesh_culling_pass_->resetStats();
 	}
 #endif
-	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), view_projection) : std::nullopt;
+	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
+		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_) : std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
@@ -240,7 +279,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		depthPrepass(camera_draws, view_projection, gpu_meshes);
 	}
 	const size_t terrain_count = terrain_draws.meshes.size();
-	gBufferPass(camera_draws.first(camera_draws.size() - terrain_count), camera_draws.last(terrain_count), terrain_draws, view_projection, gpu_meshes);
+	gBufferPass(camera_draws.first(camera_draws.size() - terrain_count), camera_draws.last(terrain_count),
+		terrain_draws, view_projection, gpu_meshes, motion_frame);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && passes.gbuffer)
 	{
@@ -390,7 +430,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			has_shadow ? directional_shadow_pass_->getShadowMap() : *default_white_texture_,
 			has_shadow ? &directional_shadow_pass_->getSamplingConstants() : nullptr
 		};
-		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs);
+		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs, gpu_meshes, mesh_snapshot_version_);
 	}
 
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
@@ -443,12 +483,17 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		deferred_lighting_pass_->recordSubmission(frame_fence);
 	}
+	// Terrain and foliage draws belong to the frame, appended after the cached scene meshes.
+	while (draws.opaque.size() > mesh_instance_count)
+	{
+		draws.opaque.pop_back();
+	}
 	previous_view_projection_ = view_projection;
 	if (passes.gbuffer)
 	{
 		rendered_terrain_last_frame_ = render_terrain_in_gbuffer;
 		rendered_foliage_last_frame_ = render_foliage_in_gbuffer;
-		previous_actor_transforms_.swap(current_actor_transforms);
+		mesh_history_valid_ = true;
 	}
 	else
 	{
@@ -465,6 +510,7 @@ FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
 	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY
 	upload_timing_scope.finish();
 	if (fence != 0)
@@ -523,7 +569,7 @@ void DeferredRenderer::invalidateMotionHistory()
 {
 	rendered_terrain_last_frame_ = false;
 	rendered_foliage_last_frame_ = false;
-	previous_actor_transforms_.clear();
+	mesh_history_valid_ = false;
 	postprocess_pass_->invalidateTaaHistory();
 	screen_space_global_illumination_pass_->invalidateHistory();
 	point_rsm_pass_->invalidateHistory();
@@ -792,7 +838,7 @@ void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const
 
 
 void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-	const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes)
+	const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame)
 {
 	PROFILE_CPU("G-buffer");
 	ITexture& depth_texture = *depth_texture_;
@@ -830,7 +876,7 @@ void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::
 			const StaticMeshPipelines& gpu_pipelines = passes.depth_prepass ? gpu_mesh_pipelines_.gbuffer : gpu_mesh_pipelines_.gbuffer_depth_write;
 			drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_pipelines);
 		}
-		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines);
+		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines, motion_frame);
 		drawTerrainGBuffer(command_list, terrain, view_projection, terrain_pipelines, layers);
 	}
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);

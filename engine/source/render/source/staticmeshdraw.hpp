@@ -45,6 +45,7 @@ struct StaticMeshDraw
 	const RenderMesh& mesh;
 	math::Matrix4x4 world;
 	MotionTransformConstants motion;
+	math::Matrix4x4 previous_world{};
 	bool mirrored = false;
 	const IBuffer* instance_buffer = nullptr;
 	uint32_t instance_count = 0;
@@ -54,6 +55,9 @@ struct StaticMeshDraw
 	uint32_t node_index = UINT32_MAX;
 #endif
 };
+
+math::Vector3 getTranslucentSortAxis(const math::Matrix4x4& view);
+std::vector<uint32_t> sortTranslucentDraws(std::span<const StaticMeshDraw> draws, const math::Vector3& view_forward);
 
 using StaticMeshDrawList = std::vector<StaticMeshDraw>;
 
@@ -79,10 +83,30 @@ struct GpuMeshInstancePipelines
 };
 
 
-using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, math::Matrix4x4, std::owner_less<>>;
+struct MeshWorldTransform
+{
+	const RenderMesh* mesh = nullptr;
+	math::Matrix4x4 world;
+	uint32_t node_index = UINT32_MAX;
+};
+
+using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, std::vector<MeshWorldTransform>, std::owner_less<>>;
+
+enum class EMeshMotionHistory : uint32_t
+{
+	kInvalid,
+	kPreviousSnapshot,
+	kCurrentSnapshot,
+};
+
+struct MeshMotionFrame
+{
+	const math::Matrix4x4& previous_view_projection;
+	EMeshMotionHistory history;
+};
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms
+	ActorWorldTransforms& current_transforms
 #ifndef BOREAL_DEPLOY
 	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node,
 	const std::shared_ptr<scene::StaticMeshActor>& placement_preview
@@ -102,7 +126,7 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 	const StaticMeshPipelines& pipelines);
 #endif
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines);
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame);
 bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
 	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines);
 void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
@@ -111,6 +135,6 @@ void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> 
 	const StaticMeshPipelines& pipelines, const TerrainMeshes& layers);
 
 void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
-	const ITexture& diffuse_irradiance);
+	const ITexture& diffuse_irradiance, const GpuMeshCullingOutput* culling, uint32_t sorted_index);
 
 }  // namespace render

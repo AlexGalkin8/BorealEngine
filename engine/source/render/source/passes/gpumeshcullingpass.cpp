@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 
 
@@ -21,24 +22,20 @@ namespace {
 constexpr uint32_t kGroupSize = 64;
 constexpr uint32_t kMaxWorkGroups = 65535;
 
-struct InstanceTransform
+struct CullingConstants
 {
-	math::Matrix4x4 world;
-	MotionTransformConstants motion;
+	GpuCullingFrustum frustum;
+	uint32_t opaque_group_count;
+	uint32_t opaque_count;
+	uint32_t batch_count;
+	uint32_t translucent_count;
 };
 
-struct BatchWork
+struct TranslucentCandidate
 {
-	uint32_t first_instance;
-	uint32_t instance_count;
-	uint32_t batch_instance_offset;
-	uint32_t batch_index;
+	uint32_t instance_index;
 	uint32_t index_count;
 };
-
-static_assert(sizeof(InstanceTransform) == 33 * sizeof(uint32_t));
-static_assert(sizeof(BatchWork) == 5 * sizeof(uint32_t));
-
 
 GpuCullingFrustum extractFrustum(const math::Matrix4x4& view_projection)
 {
@@ -96,8 +93,8 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	ComputePipelineDesc culling_desc = {};
 	culling_desc.shader_state.shader_name = "gpu_mesh_instance_culling";
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
-	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(GpuCullingFrustum) / sizeof(uint32_t));
+		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CullingConstants) / sizeof(uint32_t));
 	IPipelineState* culling_pipeline = pipeline_state_manager.createPipelineState(culling_desc);
 	if (!culling_pipeline)
 	{
@@ -108,21 +105,27 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 }
 
 
-std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection)
+std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
+	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view, const math::Matrix4x4& view_projection,
+	const MeshMotionFrame& motion_frame, uint64_t snapshot_version)
 {
 	PROFILE_CPU("GPU mesh culling");
+	static_assert(sizeof(Instance) == 39 * sizeof(uint32_t));
+	static_assert(sizeof(BatchWork) == 5 * sizeof(uint32_t));
 	active_frame_ = nullptr;
-	batches_.clear();
+	const size_t instance_count = opaque.size() + translucent.size();
 #ifndef BOREAL_DEPLOY
-	if (draws.empty())
+	if (instance_count == 0)
 	{
 		resetStats();
 		stats_ = GpuMeshCullingStats{};
-		return std::nullopt;
 	}
-	collectStats();
+	else
+	{
+		collectStats();
+	}
 #endif
-	if (draws.empty() || draws.size() > kMaxWorkGroups * kGroupSize)
+	if (instance_count == 0 || instance_count > kMaxWorkGroups * kGroupSize)
 	{
 		return std::nullopt;
 	}
@@ -134,41 +137,13 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		return std::nullopt;
 	}
 
-	// The cached render mesh identifies geometry and material; winding selects a separate rasterizer variant.
-	std::array<std::unordered_map<const RenderMesh*, uint32_t>, 2> batch_lookup;
-	std::vector<uint32_t> batch_sizes;
-	std::vector<uint32_t> instance_batches;
-	instance_batches.reserve(draws.size());
-	for (const StaticMeshDraw& draw : draws)
+	const bool snapshot_changed = snapshot_version_ != snapshot_version;
+	if (snapshot_changed)
 	{
-		const auto [batch, inserted] = batch_lookup[draw.mirrored].try_emplace(&draw.mesh, static_cast<uint32_t>(batches_.size()));
-		if (inserted)
-		{
-			batches_.push_back({ &draw, 0 });
-			batch_sizes.push_back(0);
-		}
-		++batch_sizes[batch->second];
-		instance_batches.push_back(batch->second);
+		updateOpaqueLayout(opaque);
 	}
-
-	std::vector<BatchWork> work;
-	std::vector<uint32_t> next_instance;
-	next_instance.reserve(batches_.size());
-	uint32_t first_instance = 0;
-	for (uint32_t batch_index = 0; batch_index < batches_.size(); ++batch_index)
-	{
-		GpuMeshCullingBatch& batch = batches_[batch_index];
-		batch.first_instance = first_instance;
-		next_instance.push_back(first_instance);
-		const uint32_t count = batch_sizes[batch_index];
-		for (uint32_t offset = 0; offset < count; offset += kGroupSize)
-		{
-			work.push_back({ first_instance + offset, std::min(kGroupSize, count - offset), first_instance,
-				batch_index, batch.representative->mesh.index_count });
-		}
-		first_instance += count;
-	}
-	if (work.size() > kMaxWorkGroups)
+	const size_t group_count = work_.size() + (translucent.empty() ? 0 : 1);
+	if (group_count > kMaxWorkGroups)
 	{
 		return std::nullopt;
 	}
@@ -178,31 +153,64 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	constexpr EBufferUsage kUpload = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
 	constexpr EBufferUsage kIndices = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 	constexpr EBufferUsage kArguments = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-	if (!reserveBuffer(resources, frame.bounds, draws.size() * sizeof(GpuCullingAABB), sizeof(GpuCullingAABB), kUpload) ||
-		!reserveBuffer(resources, frame.transforms, draws.size() * sizeof(InstanceTransform), sizeof(InstanceTransform), kUpload) ||
-		!reserveBuffer(resources, frame.work, work.size() * sizeof(BatchWork), sizeof(BatchWork), kUpload) ||
-		!reserveBuffer(resources, frame.indices, draws.size() * sizeof(uint32_t), sizeof(uint32_t), kIndices) ||
-		!reserveBuffer(resources, frame.arguments, batches_.size() * GpuMeshCullingOutput::kArgumentBytes, 0, kArguments))
+	if (!frame.instances || frame.instances->getDesc().size < instance_count * sizeof(Instance))
+	{
+		frame.uploaded_instances.clear();
+		frame.instance_version = 0;
+	}
+	// The final argument slot stores the compacted translucent count.
+	const size_t draw_count = batches_.size() + translucent.size();
+	if (!reserveBuffer(resources, frame.instances, instance_count * sizeof(Instance), sizeof(Instance), kUpload) ||
+		!reserveBuffer(resources, frame.work, std::max(size_t{ 1 }, work_.size()) * sizeof(BatchWork), sizeof(BatchWork), kUpload) ||
+		!reserveBuffer(resources, frame.translucent_order, std::max(size_t{ 1 }, translucent.size()) * sizeof(TranslucentCandidate),
+			sizeof(TranslucentCandidate), kUpload) ||
+		!reserveBuffer(resources, frame.indices, (instance_count + translucent.size()) * sizeof(uint32_t), sizeof(uint32_t), kIndices) ||
+		!reserveBuffer(resources, frame.arguments, (draw_count + 1) * GpuMeshCullingOutput::kArgumentBytes, 0, kArguments))
 	{
 		return std::nullopt;
 	}
 
-	std::vector<GpuCullingAABB> bounds(draws.size());
-	std::vector<InstanceTransform> transforms(draws.size());
-	for (size_t i = 0; i < draws.size(); ++i)
+	if (frame.instance_version != snapshot_version)
 	{
-		const uint32_t instance = next_instance[instance_batches[i]]++;
-		bounds[instance] = transformBounds(draws[i]);
-		transforms[instance] = { draws[i].world, draws[i].motion };
+		updateInstances(frame, opaque, translucent);
+		frame.instance_version = snapshot_version;
 	}
-	frame.bounds->upload(bounds.data(), bounds.size() * sizeof(GpuCullingAABB));
-	frame.transforms->upload(transforms.data(), transforms.size() * sizeof(InstanceTransform));
-	frame.work->upload(work.data(), work.size() * sizeof(BatchWork));
+
+	if (frame.work_version != work_version_)
+	{
+		if (!work_.empty())
+		{
+			frame.work->upload(work_.data(), work_.size() * sizeof(BatchWork));
+		}
+		frame.work_version = work_version_;
+	}
+
+	// Camera translation adds the same depth to every candidate. Rotation can change their relative order.
+	const math::Vector3 sort_axis = getTranslucentSortAxis(view);
+	snapshot_version_ = snapshot_version;
+	if (snapshot_changed || sort_axis != translucent_sort_axis_)
+	{
+		translucent_order_ = sortTranslucentDraws(translucent, sort_axis);
+		translucent_sort_axis_ = sort_axis;
+		++translucent_order_version_;
+	}
+	if (!translucent.empty() && frame.translucent_order_version != translucent_order_version_)
+	{
+		std::vector<TranslucentCandidate> candidates;
+		candidates.reserve(translucent.size());
+		for (uint32_t index : translucent_order_)
+		{
+			candidates.push_back({ static_cast<uint32_t>(opaque.size()) + index, translucent[index].mesh.index_count });
+		}
+		frame.translucent_order->upload(candidates.data(), candidates.size() * sizeof(TranslucentCandidate));
+		frame.translucent_order_version = translucent_order_version_;
+	}
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "GPU mesh culling");
 	active_frame_ = &frame;
 	commands.setPipelineState(culling_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.bounds), DescriptorResource::bufferSRV(frame.work),
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.instances), DescriptorResource::bufferSRV(frame.work),
+		DescriptorResource::bufferSRV(frame.translucent_order),
 		DescriptorResource::bufferUAV(frame.indices), DescriptorResource::bufferUAV(frame.arguments) });
 	if (commands.hasDescriptorBindingFailure())
 	{
@@ -220,25 +228,27 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.bufferUavBarrier(*frame.arguments);
 	commands.transitionBuffer(*frame.indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
 
-	const GpuCullingFrustum frustum = extractFrustum(view_projection);
-	commands.setComputeRoot32BitConstants(1, sizeof(GpuCullingFrustum) / sizeof(uint32_t), &frustum);
-	commands.dispatch(static_cast<uint32_t>(work.size()), 1, 1);
+	const CullingConstants constants{ extractFrustum(view_projection), static_cast<uint32_t>(work_.size()),
+		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()) };
+	commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
+	commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
 	commands.transitionBuffer(*frame.indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 	EResourceState arguments_state = EResourceState::kUnorderedAccess;
 #ifndef BOREAL_DEPLOY
-	const size_t readback_size = batches_.size() * GpuMeshCullingOutput::kArgumentBytes;
+	const size_t readback_size = draw_count * GpuMeshCullingOutput::kArgumentBytes;
 	if (reserveBuffer(resources, frame.readback, readback_size, 0, EBufferUsage::kCpuRead))
 	{
 		commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kCopySrc);
 		arguments_state = EResourceState::kCopySrc;
 		commands.copyBufferToReadback(*frame.arguments, *frame.readback, readback_size);
-		frame.readback_batch_count = static_cast<uint32_t>(batches_.size());
-		frame.readback_instance_count = static_cast<uint32_t>(draws.size());
+		frame.readback_batch_count = static_cast<uint32_t>(draw_count);
+		frame.readback_instance_count = static_cast<uint32_t>(instance_count);
 	}
 #endif
 	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
-	return GpuMeshCullingOutput{ *frame.transforms, *frame.indices, *frame.arguments, batches_ };
+	return GpuMeshCullingOutput{ *frame.instances, *frame.indices, *frame.arguments, batches_, motion_frame,
+		translucent_order_, batches_.size() * GpuMeshCullingOutput::kArgumentBytes, static_cast<uint32_t>(instance_count) };
 }
 
 
@@ -280,7 +290,7 @@ GpuMeshCullingPass::~GpuMeshCullingPass()
 			resources.releaseBuffer(*frame.readback);
 		}
 #endif
-		for (IBuffer* buffer : { frame.bounds, frame.transforms, frame.work, frame.indices, frame.arguments })
+		for (IBuffer* buffer : { frame.instances, frame.work, frame.translucent_order, frame.indices, frame.arguments })
 		{
 			if (buffer)
 			{
@@ -295,6 +305,106 @@ GpuMeshCullingPass::GpuMeshCullingPass(IRenderDevice& render_device, IPipelineSt
 	: render_device_(render_device)
 	, culling_pipeline_(culling_pipeline)
 {}
+
+
+void GpuMeshCullingPass::updateOpaqueLayout(std::span<const StaticMeshDraw> draws)
+{
+	const bool same_layout = draws.size() == mesh_keys_.size() &&
+		std::equal(draws.begin(), draws.end(), mesh_keys_.begin(), [](const StaticMeshDraw& draw, const auto& key)
+		{
+			return key.first == &draw.mesh && key.second == draw.mirrored;
+		});
+	if (same_layout)
+	{
+		return;
+	}
+
+	++work_version_;
+	batches_.clear();
+	mesh_keys_.clear();
+	work_.clear();
+	std::array<std::unordered_map<const RenderMesh*, uint32_t>, 2> batch_lookup;
+	std::vector<uint32_t> batch_sizes;
+	std::vector<uint32_t> instance_batches(draws.size());
+	for (size_t i = 0; i < draws.size(); ++i)
+	{
+		const StaticMeshDraw& draw = draws[i];
+		const auto [batch, inserted] = batch_lookup[draw.mirrored].try_emplace(&draw.mesh, static_cast<uint32_t>(batches_.size()));
+		if (inserted)
+		{
+			batches_.push_back({ &draw.mesh, 0, draw.mirrored });
+			batch_sizes.push_back(0);
+		}
+		mesh_keys_.emplace_back(&draw.mesh, draw.mirrored);
+		instance_batches[i] = batch->second;
+		++batch_sizes[batch->second];
+	}
+
+	std::vector<uint32_t> next_instance;
+	next_instance.reserve(batches_.size());
+	uint32_t first_instance = 0;
+	for (uint32_t batch_index = 0; batch_index < batches_.size(); ++batch_index)
+	{
+		GpuMeshCullingBatch& batch = batches_[batch_index];
+		batch.first_instance = first_instance;
+		next_instance.push_back(first_instance);
+		const uint32_t count = batch_sizes[batch_index];
+		for (uint32_t offset = 0; offset < count; offset += kGroupSize)
+		{
+			work_.push_back({ first_instance + offset, std::min(kGroupSize, count - offset), first_instance,
+				batch_index, batch.mesh->index_count });
+		}
+		first_instance += count;
+	}
+	opaque_draw_indices_.resize(draws.size());
+	for (uint32_t i = 0; i < draws.size(); ++i)
+	{
+		opaque_draw_indices_[next_instance[instance_batches[i]]++] = i;
+	}
+}
+
+
+void GpuMeshCullingPass::updateInstances(Frame& frame, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent)
+{
+	const size_t instance_count = opaque.size() + translucent.size();
+	// Frame slots can be read by the GPU until their fence completes. Each slot keeps the values it already uploaded.
+	const size_t uploaded_count = frame.uploaded_instances.size();
+	frame.uploaded_instances.resize(instance_count);
+	frame.uploaded_meshes.resize(instance_count);
+	size_t dirty_start = instance_count;
+	for (size_t i = 0; i < instance_count; ++i)
+	{
+		const StaticMeshDraw& draw = i < opaque.size() ? opaque[opaque_draw_indices_[i]] : translucent[i - opaque.size()];
+		Instance& uploaded = frame.uploaded_instances[i];
+		const bool world_changed = i >= uploaded_count || std::memcmp(&draw.world, &uploaded.world, sizeof(draw.world)) != 0;
+		const bool dirty = world_changed || draw.motion.has_history != uploaded.has_history ||
+			std::memcmp(&draw.previous_world, &uploaded.previous_world, sizeof(draw.previous_world)) != 0 ||
+			frame.uploaded_meshes[i] != &draw.mesh;
+		if (dirty)
+		{
+			if (world_changed || frame.uploaded_meshes[i] != &draw.mesh)
+			{
+				uploaded.bounds = transformBounds(draw);
+			}
+			frame.uploaded_meshes[i] = &draw.mesh;
+			uploaded.world = draw.world;
+			uploaded.previous_world = draw.previous_world;
+			uploaded.has_history = draw.motion.has_history;
+			dirty_start = std::min(dirty_start, i);
+		}
+		else if (dirty_start != instance_count)
+		{
+			frame.instances->upload(frame.uploaded_instances.data() + dirty_start, (i - dirty_start) * sizeof(Instance),
+				dirty_start * sizeof(Instance));
+			dirty_start = instance_count;
+		}
+	}
+	if (dirty_start != instance_count)
+	{
+		frame.instances->upload(frame.uploaded_instances.data() + dirty_start, (instance_count - dirty_start) * sizeof(Instance),
+			dirty_start * sizeof(Instance));
+	}
+}
 
 
 #ifndef BOREAL_DEPLOY

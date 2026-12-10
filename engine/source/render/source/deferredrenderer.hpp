@@ -70,7 +70,8 @@ private:
 
 	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes);
 	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-		const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes);
+		const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
+		const MeshMotionFrame& motion_frame);
 #ifndef BOREAL_DEPLOY
 	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
 	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
@@ -114,7 +115,14 @@ private:
 	ITexture* default_black_cube_ = nullptr;
 
 	math::Matrix4x4 previous_view_projection_{};
-	ActorWorldTransforms previous_actor_transforms_;
+	StaticMeshDrawLists scene_mesh_draws_;
+	ActorWorldTransforms scene_mesh_transforms_;
+	std::weak_ptr<const uint64_t> scene_mesh_revision_;
+	uint64_t cached_scene_mesh_revision_ = 0;
+	uint64_t mesh_snapshot_version_ = 0;
+	size_t opaque_mesh_count_ = 0;
+	bool mesh_resources_changed_ = false;
+	bool mesh_history_valid_ = false;
 	std::vector<uint32_t> point_light_order_;
 	FenceValue terrain_last_use_ = 0;
 	FenceValue foliage_last_use_ = 0;
@@ -132,6 +140,10 @@ private:
 	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
 	uint32_t isolated_node_ = UINT32_MAX;
 	std::shared_ptr<scene::StaticMeshActor> placement_preview_;
+	std::weak_ptr<scene::StaticMeshActor> cached_placement_preview_;
+	std::weak_ptr<scene::StaticMeshActor> cached_isolated_actor_;
+	uint64_t cached_preview_revision_ = 0;
+	uint32_t cached_isolated_node_ = UINT32_MAX;
 	bool previous_viewport_had_placement_preview_ = false;
 	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;
 	float viewport_grid_spacing_ = 0.0f;

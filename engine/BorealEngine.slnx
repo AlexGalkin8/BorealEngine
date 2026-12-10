@@ -70,6 +70,7 @@
     <File Path="shaders/exposure_resolve.hlsl" />
     <File Path="shaders/exposure_common.hlsli" />
     <File Path="shaders/mesh_transform.hlsli" />
+    <File Path="shaders/mesh_instance.hlsli" />
     <File Path="shaders/mesh_material.hlsli" />
     <File Path="shaders/masked_mesh_depth.hlsli" />
     <File Path="shaders/shader_constants.hlsli" />

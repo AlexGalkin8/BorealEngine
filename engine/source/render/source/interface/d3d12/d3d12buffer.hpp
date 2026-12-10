@@ -20,7 +20,7 @@ public:
 	static std::unique_ptr<D3D12Buffer> create(D3D12RenderDevice& render_device, const IBuffer::Desc& desc);
 
 	// Uploads data to the buffer. Use Map/Unmap methods
-	void upload(const void* data, size_t size) override;
+	void upload(const void* data, size_t size, size_t offset = 0) override;
 	bool read(void* data, size_t size) const override;
 
 	ID3D12Resource2* getResource() { return resource_; }

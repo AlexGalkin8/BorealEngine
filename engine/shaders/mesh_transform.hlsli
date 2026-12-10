@@ -4,12 +4,16 @@ static const float4x4 gWorld = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0
 
 cbuffer CameraCB : register(b0)
 {
-#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES)
+#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES) && !defined(BOREAL_GPU_TRANSLUCENCY)
     float4x4 gWorld;
 #endif
     float4x4 gViewProjection;
 #ifdef BOREAL_GPU_MESH_INSTANCES
+    float4x4 gPreviousInstanceViewProjection;
     uint gFirstVisibleInstance;
+    uint gMeshMotionHistory;
+#elif defined(BOREAL_GPU_TRANSLUCENCY)
+    uint gTranslucentLookupIndex;
 #endif
 }
 
@@ -19,21 +23,24 @@ float4 projectMeshWorldPosition(float4 world_position)
     return clip_position;
 }
 
-#ifdef BOREAL_GPU_MESH_INSTANCES
-struct MeshInstanceTransform
-{
-    float4x4 world;
-    float4x4 previous_world_view_projection;
-    uint has_history;
-};
+#if defined(BOREAL_GPU_MESH_INSTANCES) || defined(BOREAL_GPU_TRANSLUCENCY)
+#include "mesh_instance.hlsli"
 
-StructuredBuffer<MeshInstanceTransform> gMeshInstances : register(t5);
+StructuredBuffer<MeshInstance> gMeshInstances : register(t5);
 StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
 
-MeshInstanceTransform getMeshInstance(uint instance_id)
+#ifdef BOREAL_GPU_MESH_INSTANCES
+MeshInstance getMeshInstance(uint instance_id)
 {
     return gMeshInstances[gVisibleMeshInstances[gFirstVisibleInstance + instance_id]];
 }
+#else
+float4x4 getTranslucentWorldMatrix()
+{
+    const uint compact_index = gVisibleMeshInstances[gTranslucentLookupIndex];
+    return gMeshInstances[gVisibleMeshInstances[compact_index]].world;
+}
+#endif
 #else
 float4 transformMeshPositionToClipSpace(float3 position)
 {

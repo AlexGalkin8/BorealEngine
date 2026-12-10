@@ -9,6 +9,8 @@
 #include <engine/scene/actor.h>
 #include <engine/scene/scene.h>
 
+#include <algorithm>
+
 
 namespace render {
 
@@ -23,10 +25,12 @@ struct CameraObjectConstants
 struct DrawConstants
 {
 	math::Matrix4x4 view_projection;
+	math::Matrix4x4 previous_view_projection;
 	uint32_t first_instance;
+	EMeshMotionHistory history;
 };
 
-static_assert(sizeof(DrawConstants) == 17 * sizeof(uint32_t));
+static_assert(sizeof(DrawConstants) == 34 * sizeof(uint32_t));
 static_assert(sizeof(CameraObjectConstants) == 32 * sizeof(uint32_t));
 constexpr uint32_t kFoliageInstanceRegister = 5;
 
@@ -71,7 +75,7 @@ IPipelineState& StaticMeshPipelines::getPipeline(const StaticMeshDraw& draw) con
 
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	const math::Matrix4x4& previous_view_projection, ActorWorldTransforms& current_transforms
+	ActorWorldTransforms& current_transforms
 #ifndef BOREAL_DEPLOY
 	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node,
 	const std::shared_ptr<scene::StaticMeshActor>& placement_preview
@@ -107,13 +111,13 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 		}
 #endif
 		const math::Matrix4x4 actor_world = static_mesh_actor->getTransform().toMatrix4x4();
-		const ActorWorldTransforms::const_iterator previous = previous_transforms.find(static_mesh_actor);
-		const bool has_history = previous != previous_transforms.end();
-		const math::Matrix4x4 previous_actor_world_view_projection = has_history
-			? previous_view_projection * previous->second : math::Matrix4x4{};
-		const size_t first_opaque_draw = draws.opaque.size();
-		for (const scene::MeshSlot& slot : static_mesh_actor->getMeshRenderer().getMeshSlots())
+		const auto previous = previous_transforms.find(static_mesh_actor);
+		const std::vector<scene::MeshSlot>& slots = static_mesh_actor->getMeshRenderer().getMeshSlots();
+		std::vector<MeshWorldTransform>& current = current_transforms[static_mesh_actor];
+		current.resize(slots.size());
+		for (size_t slot_index = 0; slot_index < slots.size(); ++slot_index)
 		{
+			const scene::MeshSlot& slot = slots[slot_index];
 #ifndef BOREAL_DEPLOY
 			if (isolated_actor && !static_mesh_actor->isSlotInModelSubtree(slot, isolated_node))
 			{
@@ -132,16 +136,20 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				draw.node_index = slot.model_node_index;
 #endif
 				draw.mirrored = hasMirroredWinding(draw.world);
-				if (!translucent && has_history)
+				if (!translucent)
 				{
-					draw.motion.previous_world_view_projection = previous_actor_world_view_projection * slot.local_transform;
-					draw.motion.has_history = 1;
+					current[slot_index] = { mesh, draw.world, slot.model_node_index };
+					if (previous != previous_transforms.end() && slot_index < previous->second.size())
+					{
+						const MeshWorldTransform& previous_slot = previous->second[slot_index];
+						if (previous_slot.mesh == mesh && previous_slot.node_index == slot.model_node_index)
+						{
+							draw.previous_world = previous_slot.world;
+							draw.motion.has_history = 1;
+						}
+					}
 				}
 			}
-		}
-		if (draws.opaque.size() != first_opaque_draw)
-		{
-			current_transforms.emplace(static_mesh_actor, actor_world);
 		}
 	}
 
@@ -295,7 +303,7 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 
 
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines)
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame)
 {
 	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
@@ -307,7 +315,18 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 			current_pipeline = &pipeline;
 		}
 		bindTransform(commands, draw, view_projection);
-		commands.setGraphicsRoot32BitConstants(3, sizeof(MotionTransformConstants) / sizeof(uint32_t), &draw.motion);
+		MotionTransformConstants motion = draw.motion;
+		if (!draw.instance_buffer)
+		{
+			const bool use_previous = motion_frame.history == EMeshMotionHistory::kPreviousSnapshot;
+			motion.has_history = motion_frame.history == EMeshMotionHistory::kCurrentSnapshot || (use_previous && draw.motion.has_history);
+			if (motion.has_history)
+			{
+				const math::Matrix4x4& previous_world = use_previous ? draw.previous_world : draw.world;
+				motion.previous_world_view_projection = motion_frame.previous_view_projection * previous_world;
+			}
+		}
+		commands.setGraphicsRoot32BitConstants(3, sizeof(MotionTransformConstants) / sizeof(uint32_t), &motion);
 		const DescriptorResource base_color = DescriptorResource::textureSRV(draw.mesh.base_color_texture);
 		const DescriptorResource normal = DescriptorResource::textureSRV(draw.mesh.normal_texture);
 		const DescriptorResource material = DescriptorResource::textureSRV(draw.mesh.material_texture);
@@ -371,16 +390,18 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	for (size_t i = 0; i < output.batches.size(); ++i)
 	{
 		const GpuMeshCullingBatch& batch = output.batches[i];
-		const RenderMesh& mesh = batch.representative->mesh;
+		const RenderMesh& mesh = *batch.mesh;
 		const bool masked_depth = depth_only && mesh.material.alpha_cutoff >= 0.0f;
-		IPipelineState& pipeline = (masked_depth ? *masked_depth_pipelines : pipelines).getPipeline(*batch.representative);
+		const size_t variant = (batch.mirrored ? 2 : 0) + (mesh.double_sided ? 1 : 0);
+		IPipelineState& pipeline = *(masked_depth ? *masked_depth_pipelines : pipelines).variants[variant];
 		if (current_pipeline != &pipeline)
 		{
 			commands.setPipelineState(pipeline);
 			current_pipeline = &pipeline;
 		}
 
-		const DrawConstants constants = { view_projection, batch.first_instance };
+		const DrawConstants constants = { view_projection, output.motion_frame.previous_view_projection, batch.first_instance,
+			output.motion_frame.history };
 		commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
 		const DescriptorResource base_color = DescriptorResource::textureSRV(mesh.base_color_texture);
 		if (masked_depth)
@@ -435,15 +456,59 @@ void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> 
 }
 
 
-void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
-	const ITexture& diffuse_irradiance)
+math::Vector3 getTranslucentSortAxis(const math::Matrix4x4& view)
 {
-	bindTransform(commands, draw, view_projection);
+	return { view.at(2, 0), view.at(2, 1), view.at(2, 2) };
+}
+
+
+std::vector<uint32_t> sortTranslucentDraws(std::span<const StaticMeshDraw> draws, const math::Vector3& view_forward)
+{
+	std::vector<float> depths;
+	std::vector<uint32_t> order;
+	depths.reserve(draws.size());
+	order.reserve(draws.size());
+	for (const StaticMeshDraw& draw : draws)
+	{
+		const math::Vector3& center = draw.mesh.bounds_center;
+		const math::Vector4 world_center = draw.world * math::Vector4(center.x, center.y, center.z, 1.0f);
+		const float depth = view_forward.dot({ world_center.x, world_center.y, world_center.z });
+		order.push_back(static_cast<uint32_t>(depths.size()));
+		depths.push_back(depth);
+	}
+	std::stable_sort(order.begin(), order.end(), [&depths](uint32_t a, uint32_t b) { return depths[a] > depths[b]; });
+	return order;
+}
+
+
+void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
+	const ITexture& diffuse_irradiance, const GpuMeshCullingOutput* culling, uint32_t sorted_index)
+{
+	if (culling)
+	{
+		commands.setGraphicsRoot32BitConstants(0, sizeof(view_projection) / sizeof(uint32_t), &view_projection);
+		const uint32_t lookup_index = culling->translucent_lookup_offset + sorted_index;
+		commands.setGraphicsRoot32BitConstants(0, 1, &lookup_index, sizeof(view_projection) / sizeof(uint32_t));
+	}
+	else
+	{
+		bindTransform(commands, draw, view_projection);
+	}
 	commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
 		DescriptorResource::textureSRV(draw.mesh.emissive_texture), DescriptorResource::textureSRV(&diffuse_irradiance),
 		DescriptorResource::textureSRV(draw.mesh.occlusion_texture) });
 	commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
-	drawGeometry(commands, draw.mesh);
+	if (culling)
+	{
+		commands.setVertexBuffer(*draw.mesh.vertex_buffer, draw.mesh.vertex_stride);
+		commands.setIndexBuffer(*draw.mesh.index_buffer);
+		commands.drawIndexedIndirect(culling->arguments,
+			culling->translucent_argument_offset + sorted_index * GpuMeshCullingOutput::kArgumentBytes);
+	}
+	else
+	{
+		drawGeometry(commands, draw.mesh);
+	}
 }
 
 }  // namespace render
