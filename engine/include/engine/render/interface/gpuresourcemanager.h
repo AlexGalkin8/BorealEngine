@@ -4,6 +4,7 @@
 #include "texture.h"
 
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace render {
@@ -31,6 +32,7 @@ private:
 	explicit GpuResourceManager(IRenderDevice& render_device);
 
 	IRenderDevice& render_device_;
+	std::mutex buffers_mutex_;
 	std::vector<std::unique_ptr<IBuffer>> buffers_;
 	std::vector<std::unique_ptr<ITexture>> textures_;
 };

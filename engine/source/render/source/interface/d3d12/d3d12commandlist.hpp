@@ -4,6 +4,7 @@
 #include "interface/fence.hpp"
 #include "interface/resourcelayoutstate.hpp"
 #include "d3d12descriptorheap.hpp"
+#include "d3d12uploadallocator.hpp"
 
 #include <array>
 #include <bitset>
@@ -64,6 +65,7 @@ public:
 	void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) override;
 	void bufferUavBarrier(const IBuffer& buffer) override;
 
+	UploadAllocation allocateUpload(size_t size, size_t alignment) override;
 	bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) override;
 	void copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset = 0) override;
 
@@ -143,6 +145,7 @@ private:
 	ID3D12GraphicsCommandList* command_list_;
 	ID3D12CommandAllocator* command_allocator_;
 	FenceValue fence_value_;
+	D3D12UploadAllocator upload_allocator_;
 	std::vector<ID3D12Resource*> upload_resources_;
 	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
 	static constexpr size_t kMaxCachedTextureDescriptors = 8;

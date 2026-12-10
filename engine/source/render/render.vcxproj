@@ -141,6 +141,7 @@
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\gpuframecapturebackends.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandqueue.hpp" />
@@ -219,6 +220,7 @@
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12buffer.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12uploadallocator.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandlist.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)' != 'Deploy'">$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)' != 'Deploy'">USE_PIX;%(PreprocessorDefinitions)</PreprocessorDefinitions>

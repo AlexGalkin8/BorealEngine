@@ -111,6 +111,17 @@ struct TimeQuery
 #endif
 
 
+struct UploadAllocation
+{
+	const IBuffer* buffer = nullptr;
+	std::byte* data = nullptr;
+	size_t offset = 0;
+	size_t size = 0;
+
+	bool isValid() const { return buffer != nullptr; }
+};
+
+
 class ICommandList : public internal::RenderObject
 {
 public:
@@ -131,6 +142,9 @@ public:
 	virtual void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) = 0;
 	virtual void bufferUavBarrier(const IBuffer& buffer) = 0;
 
+	// The byte offset is aligned to a power of two. Write the returned range before submitting this list.
+	// The buffer stays alive for this recording and its GPU execution. Bind its raw SRV with the returned byte offset.
+	virtual UploadAllocation allocateUpload(size_t size, size_t alignment = 4) = 0;
 	// Uploads to a new GPU buffer on a direct command list and makes it shader-readable.
 	virtual bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) = 0;
 	// The source must be in CopySrc. The destination is a CPU readback buffer.

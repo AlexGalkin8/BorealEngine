@@ -623,10 +623,10 @@ D3D12RenderDevice::~D3D12RenderDevice()
 	// Destroy queue pools and cached PSOs before reporting live device objects.
 	waitGpuIdle();
 	pipeline_state_manager_.reset();
-	resource_manager_.reset();
 	direct_queue_.reset();
 	compute_queue_.reset();
 	copy_queue_.reset();
+	resource_manager_.reset();
 	cbv_srv_uav_descriptor_heap_.reset();
 	cbv_srv_uav_cpu_descriptor_heap_.reset();
 	dsv_descriptor_heap_.reset();

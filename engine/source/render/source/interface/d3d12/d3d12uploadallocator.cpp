@@ -1,0 +1,106 @@
+#include "d3d12uploadallocator.hpp"
+
+#include "d3d12buffer.hpp"
+#include "d3d12common.hpp"
+#include "interface/gpuresourcemanager.h"
+
+#include <algorithm>
+#include <bit>
+
+
+namespace render {
+
+namespace {
+
+constexpr size_t kPageSize = 256 * 1024;
+constexpr size_t kRawElementSize = sizeof(uint32_t);
+constexpr size_t kMaxPageSize = size_t{ UINT32_MAX } * kRawElementSize;
+
+}  // namespace
+
+
+D3D12UploadAllocator::D3D12UploadAllocator(GpuResourceManager& resources)
+	: resources_(resources)
+{}
+
+
+D3D12UploadAllocator::~D3D12UploadAllocator()
+{
+	for (const Page& page : pages_)
+	{
+		releasePage(page);
+	}
+}
+
+
+UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment)
+{
+	if (size == 0)
+	{
+		return {};
+	}
+	ASSERT_MSG_RETURN_EMPTY(std::has_single_bit(alignment) && size <= kMaxPageSize, "Invalid upload allocation size or alignment");
+
+	for (Page& page : pages_)
+	{
+		const size_t remaining = page.buffer->getDesc().size - page.used;
+		const size_t mask = alignment - 1;
+		const size_t padding = (alignment - (page.used & mask)) & mask;
+		if (padding <= remaining && size <= remaining - padding)
+		{
+			const size_t offset = page.used + padding;
+			page.used = offset + size;
+			return { page.buffer, page.data + offset, offset, size };
+		}
+	}
+
+	const size_t page_size = std::max(kPageSize, (size + kRawElementSize - 1) & ~(kRawElementSize - 1));
+	IBuffer* buffer = resources_.createBuffer({ page_size, 0, 0, EBufferUsage::kRaw | EBufferUsage::kCpuWrite });
+	if (!buffer)
+	{
+		return {};
+	}
+
+	auto* page_buffer = static_cast<D3D12Buffer*>(buffer);
+	void* mapped = nullptr;
+	const D3D12_RANGE read_range{ 0, 0 };
+	const HRESULT result = page_buffer->getResource()->Map(0, &read_range, &mapped);
+	if (FAILED(result))
+	{
+		resources_.releaseBuffer(*buffer);
+		D3D12_ASSERT_RETURN(result, UploadAllocation{});
+	}
+
+	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "CommandList Upload Page");
+	std::byte* data = static_cast<std::byte*>(mapped);
+	pages_.push_back({ page_buffer, data, size });
+	return { buffer, data, 0, size };
+}
+
+
+void D3D12UploadAllocator::reset()
+{
+	// Large resource uploads can be infrequent. Keep only regular pages in the command list pool.
+	std::erase_if(pages_, [this](const Page& page)
+	{
+		if (page.buffer->getDesc().size <= kPageSize)
+		{
+			return false;
+		}
+		releasePage(page);
+		return true;
+	});
+	for (Page& page : pages_)
+	{
+		page.used = 0;
+	}
+}
+
+
+void D3D12UploadAllocator::releasePage(const Page& page)
+{
+	page.buffer->getResource()->Unmap(0, nullptr);
+	resources_.releaseBuffer(*page.buffer);
+}
+
+}  // namespace render

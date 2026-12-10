@@ -11,6 +11,7 @@ IBuffer* GpuResourceManager::createBuffer(const IBuffer::Desc& desc)
 	auto buffer = render_device_.createBuffer(desc);
 	if (!buffer) return nullptr;
 	auto* result = buffer.get();
+	const std::lock_guard<std::mutex> lock(buffers_mutex_);
 	buffers_.push_back(std::move(buffer));
 	return result;
 }
@@ -28,6 +29,7 @@ ITexture* GpuResourceManager::createTexture(const ITexture::Desc& desc)
 
 void GpuResourceManager::releaseBuffer(IBuffer& buffer)
 {
+	const std::lock_guard<std::mutex> lock(buffers_mutex_);
 	const auto it = std::find_if(buffers_.begin(), buffers_.end(),
 		[&buffer](const std::unique_ptr<IBuffer>& owned) { return owned.get() == &buffer; });
 	ASSERT_MSG_RETURN_VOID(it != buffers_.end(), "Buffer is not owned by this manager");

@@ -92,6 +92,8 @@ void D3D12CommandList::beginRecording()
 	releaseUploadResources();
 	D3D12_ASSERT_RETURN_VOID(command_allocator_->Reset());
 	D3D12_ASSERT_RETURN_VOID(command_list_->Reset(command_allocator_, nullptr));
+	// The queue's pool only reacquires a submitted list after its fence completes.
+	upload_allocator_.reset();
 
 	graphics_root_signature_ = nullptr;
 	compute_root_signature_ = nullptr;
@@ -260,6 +262,13 @@ void D3D12CommandList::bufferUavBarrier(const IBuffer& buffer)
 }
 
 
+UploadAllocation D3D12CommandList::allocateUpload(size_t size, size_t alignment)
+{
+	ASSERT_MSG_RETURN_EMPTY(is_recording_, "Upload memory requires a recording command list");
+	return upload_allocator_.allocate(size, alignment);
+}
+
+
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
 	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size == buffer.getDesc().size,
@@ -270,28 +279,17 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	D3D12_ASSERT_RETURN(resource.GetHeapProperties(&destination_heap, nullptr), false);
 	ASSERT_MSG_RETURN(destination_heap.Type == D3D12_HEAP_TYPE_DEFAULT, false, "Buffer upload requires a GPU-local destination");
 
-	D3D12_HEAP_PROPERTIES heap = {};
-	heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-	D3D12_RESOURCE_DESC desc = resource.GetDesc();
-	desc.Alignment = 0;
-	desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-	Microsoft::WRL::ComPtr<ID3D12Resource> staging;
-	D3D12RenderDevice& device = getRenderDevice();
-	D3D12_ASSERT_RETURN(device.getD3D12Device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
-		&desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), false);
-	device.profileCommittedResource(*staging.Get(), desc, heap);
+	const UploadAllocation staging = allocateUpload(size, 4);
+	if (!staging.isValid())
+	{
+		return false;
+	}
+	std::memcpy(staging.data, data, size);
 
-	void* mapped = nullptr;
-	const D3D12_RANGE read_range{ 0, 0 };
-	D3D12_ASSERT_RETURN(staging->Map(0, &read_range, &mapped), false);
-	std::memcpy(mapped, data, size);
-	const D3D12_RANGE written_range{ 0, size };
-	staging->Unmap(0, &written_range);
-
-	retainUploadResource(*staging.Get());
 	retainUploadResource(resource);
 	// A new buffer promotes from COMMON to COPY_DEST on its first copy.
-	command_list_->CopyBufferRegion(&resource, 0, staging.Get(), 0, size);
+	const auto& upload_buffer = static_cast<const D3D12Buffer&>(*staging.buffer);
+	command_list_->CopyBufferRegion(&resource, 0, upload_buffer.getResource(), staging.offset, size);
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	barrier.Transition.pResource = &resource;
@@ -712,6 +710,7 @@ D3D12CommandList::D3D12CommandList(
 	, command_list_(command_list)
 	, command_allocator_(command_allocator)
 	, fence_value_(0)
+	, upload_allocator_(render_device.getResourceManager())
 {}
 
 
