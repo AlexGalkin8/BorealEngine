@@ -46,9 +46,17 @@ bool appendWorldTriangles(const asset::LoadedMeshData& mesh, const math::Matrix4
 
 std::shared_ptr<const geometry::Bvh> Scene::getStaticMeshBvh() const
 {
+	const uint64_t mesh_revision = *static_mesh_revision_;
+	const uint64_t geometry_revision = resource_manager_->getGeometryRevision();
+	if (static_mesh_bvh_ && mesh_revision == bvh_mesh_revision_ && geometry_revision == bvh_geometry_revision_)
+	{
+		return static_mesh_bvh_;
+	}
 	collectBvhSources();
 	if (static_mesh_bvh_ && pending_bvh_sources_ == bvh_sources_)
 	{
+		bvh_mesh_revision_ = mesh_revision;
+		bvh_geometry_revision_ = geometry_revision;
 		return static_mesh_bvh_;
 	}
 
@@ -72,6 +80,8 @@ std::shared_ptr<const geometry::Bvh> Scene::getStaticMeshBvh() const
 	}
 
 	static_mesh_bvh_ = std::move(bvh);
+	bvh_mesh_revision_ = mesh_revision;
+	bvh_geometry_revision_ = geometry_revision;
 	bvh_sources_.swap(pending_bvh_sources_);
 	pending_bvh_sources_.clear();
 	bvh_triangle_offsets_.swap(triangle_offsets);
@@ -106,7 +116,6 @@ bool Scene::raycastClosest(const math::Ray& ray, float min_t, float max_t, Stati
 
 void Scene::collectBvhSources() const
 {
-	// Actors and mesh slots expose mutable references, so compare their current world geometry on demand.
 	pending_bvh_sources_.clear();
 	for (size_t actor_index = 0; actor_index < static_mesh_actors_.size(); ++actor_index)
 	{

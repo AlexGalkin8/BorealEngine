@@ -11,12 +11,14 @@
 #include <memory>
 #include <string>
 #include <typeinfo>
+#include <utility>
 #include <map>
 #include <vector>
 
 namespace scene {
 
 class Actor;
+class Scene;
 
 struct MaterialHandle
 {
@@ -71,6 +73,7 @@ public:
 
 protected:
 	friend class Actor;
+class Scene;
 	void setOwner(Actor* owner) { owner_ = owner; }
 
 private:
@@ -81,19 +84,11 @@ private:
 class MeshRendererComponent final : public ActorComponent
 {
 public:
-	std::vector<MeshSlot>& getMeshSlots() { return mesh_slots_; }
 	const std::vector<MeshSlot>& getMeshSlots() const { return mesh_slots_; }
 
-	MeshSlot& addMeshSlot()
-	{
-		mesh_slots_.emplace_back();
-		return mesh_slots_.back();
-	}
-
-	void clearMeshSlots() { mesh_slots_.clear(); }
-	bool hasMeshSlots() const { return !mesh_slots_.empty(); }
-
 private:
+	friend class StaticMeshActor;
+
 	std::vector<MeshSlot> mesh_slots_;
 };
 
@@ -113,8 +108,21 @@ public:
 	// Actors with custom state must provide their own clone for scene simulation.
 	virtual std::shared_ptr<Actor> clone() const { return {}; }
 
-	math::Transform& getTransform() { return transform_; }
 	const math::Transform& getTransform() const { return transform_; }
+	void setTransform(const math::Transform& transform)
+	{
+		if (transform.position != transform_.position || transform.rotation != transform_.rotation || transform.scale != transform_.scale)
+		{
+			transform_ = transform;
+			onTransformChanged();
+		}
+	}
+	void setPosition(const math::Vector3& position)
+	{
+		math::Transform transform = transform_;
+		transform.position = position;
+		setTransform(transform);
+	}
 
 	const std::string& getName() const { return name_; }
 
@@ -132,8 +140,15 @@ public:
 	const std::vector<std::unique_ptr<ActorComponent>>& getComponents() const { return components_; }
 
 protected:
+	virtual void onTransformChanged() {}
+
+protected:
 	std::string name_;
+
+private:
 	math::Transform transform_;
+
+protected:
 	std::vector<std::unique_ptr<ActorComponent>> components_;
 };
 
@@ -242,13 +257,14 @@ public:
 			transforms.push_back(node.parent_index == asset::ModelNode::kNoParent
 				? node.local_transform : transforms[node.parent_index] * node.local_transform);
 		}
-		for (MeshSlot& slot : getMeshRenderer().getMeshSlots())
+		for (MeshSlot& slot : mesh_renderer_component_->mesh_slots_)
 		{
 			if (slot.model_node_index != asset::ModelNode::kNoParent)
 			{
 				slot.local_transform = transforms[slot.model_node_index];
 			}
 		}
+		markMeshChanged();
 	}
 	void setModelNodes(const std::vector<asset::ModelNode>& nodes, bool use_transforms)
 	{
@@ -261,74 +277,122 @@ public:
 		}
 		model_node_transform_overrides_.clear();
 		uses_model_node_transforms_ = use_transforms;
+		markMeshChanged();
 	}
 	bool isVisible() const { return visible_; }
-	void setVisible(bool visible) { visible_ = visible; }
+	void setVisible(bool visible)
+	{
+		if (visible_ != visible)
+		{
+			visible_ = visible;
+			markMeshChanged();
+		}
+	}
 
-	MeshRendererComponent& getMeshRenderer() { return *mesh_renderer_component_; }
+	uint64_t getMeshRevision() const { return mesh_revision_; }
 	const MeshRendererComponent& getMeshRenderer() const { return *mesh_renderer_component_; }
 
-	MeshHandle& getMesh()
+	void setMeshSlots(std::vector<MeshSlot> slots)
 	{
-		auto& slots = mesh_renderer_component_->getMeshSlots();
+		mesh_renderer_component_->mesh_slots_ = std::move(slots);
+		markMeshChanged();
+	}
+
+	void setMeshSlot(size_t index, MeshSlot slot)
+	{
+		ASSERT_MSG_RETURN_VOID(index < mesh_renderer_component_->mesh_slots_.size(), "Invalid mesh slot");
+		mesh_renderer_component_->mesh_slots_[index] = std::move(slot);
+		markMeshChanged();
+	}
+
+	void setMesh(MeshHandle mesh)
+	{
+		auto& slots = mesh_renderer_component_->mesh_slots_;
 		if (slots.empty())
 		{
 			slots.emplace_back();
 		}
-		return slots.front().mesh;
+		slots.front().mesh = std::move(mesh);
+		markMeshChanged();
 	}
 
 	const MeshHandle& getMesh() const
 	{
+		static const MeshHandle empty_mesh{};
 		const auto& slots = mesh_renderer_component_->getMeshSlots();
-		if (slots.empty())
-		{
-			static MeshHandle empty_mesh{};
-			return empty_mesh;
-		}
-		return slots.front().mesh;
-	}
-
-	MaterialHandle& getMaterial()
-	{
-		auto& slots = mesh_renderer_component_->getMeshSlots();
-		if (slots.empty())
-		{
-			slots.emplace_back();
-		}
-		return slots.front().material;
+		return slots.empty() ? empty_mesh : slots.front().mesh;
 	}
 
 	const MaterialHandle& getMaterial() const
 	{
+		static const MaterialHandle empty_material{};
 		const auto& slots = mesh_renderer_component_->getMeshSlots();
-		if (slots.empty())
-		{
-			static MaterialHandle empty_material{};
-			return empty_material;
-		}
-		return slots.front().material;
+		return slots.empty() ? empty_material : slots.front().material;
 	}
 
 protected:
+	void onTransformChanged() final { markMeshChanged(); }
 	bool copyMeshStateTo(StaticMeshActor& actor) const
 	{
 		if (components_.size() != 1)
 		{
 			return false;
 		}
-		actor.transform_ = transform_;
+		actor.setTransform(getTransform());
 		actor.visible_ = visible_;
 		actor.model_nodes_ = model_nodes_;
 		actor.imported_node_transforms_ = imported_node_transforms_;
 		actor.model_node_transform_overrides_ = model_node_transform_overrides_;
 		actor.uses_model_node_transforms_ = uses_model_node_transforms_;
 		actor.source_model_index_ = source_model_index_;
-		actor.getMeshRenderer().getMeshSlots() = getMeshRenderer().getMeshSlots();
+		actor.setMeshSlots(getMeshRenderer().getMeshSlots());
 		return true;
 	}
 
 private:
+	friend class Scene;
+
+	void markMeshChanged()
+	{
+		++mesh_revision_;
+		for (auto it = scene_mesh_revisions_.begin(); it != scene_mesh_revisions_.end();)
+		{
+			if (const std::shared_ptr<uint64_t> revision = it->lock())
+			{
+				++*revision;
+				++it;
+			}
+			else
+			{
+				it = scene_mesh_revisions_.erase(it);
+			}
+		}
+	}
+
+	void attachSceneMeshRevision(const std::shared_ptr<uint64_t>& revision)
+	{
+		for (const std::weak_ptr<uint64_t>& existing : scene_mesh_revisions_)
+		{
+			if (existing.lock() == revision)
+			{
+				return;
+			}
+		}
+		scene_mesh_revisions_.push_back(revision);
+	}
+
+	void detachSceneMeshRevision(const std::shared_ptr<uint64_t>& revision)
+	{
+		std::erase_if(scene_mesh_revisions_, [&revision](const std::weak_ptr<uint64_t>& existing)
+		{
+			const std::shared_ptr<uint64_t> value = existing.lock();
+			return !value || value == revision;
+		});
+	}
+
+private:
+	uint64_t mesh_revision_ = 0;
+	std::vector<std::weak_ptr<uint64_t>> scene_mesh_revisions_;
 	std::vector<asset::ModelNode> model_nodes_;
 	std::vector<math::Matrix4x4> imported_node_transforms_;
 	std::map<uint32_t, ModelNodeTransformOverride> model_node_transform_overrides_;

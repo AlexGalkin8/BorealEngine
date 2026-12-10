@@ -941,8 +941,8 @@ void EditorWorkspace::recordActorTransform(const math::Transform& before, const 
 	const std::shared_ptr<scene::StaticMeshActor> actor = selection_.lock();
 	if (actor && (before.position != after.position || before.rotation != after.rotation || before.scale != after.scale))
 	{
-		recordEdit("Transform Actor", [actor, before](scene::Scene&) { actor->getTransform() = before; },
-			[actor, after](scene::Scene&) { actor->getTransform() = after; }, canMergeTransform(gizmo));
+		recordEdit("Transform Actor", [actor, before](scene::Scene&) { actor->setTransform(before); },
+			[actor, after](scene::Scene&) { actor->setTransform(after); }, canMergeTransform(gizmo));
 	}
 }
 
@@ -1993,7 +1993,7 @@ void EditorWorkspace::updateObjectPlacement(scene::Scene& scene, const scene::Ca
 		return;
 	}
 	placement_waiting_for_cursor_move_ = false;
-	placement_model_->getTransform().position = *hit;
+	placement_model_->setPosition(*hit);
 	if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 	{
 		placeModel(scene, *hit);
@@ -2009,7 +2009,7 @@ void EditorWorkspace::placeModel(scene::Scene& scene, const math::Vector3& posit
 	const std::shared_ptr<scene::StaticMeshActor> actor = std::static_pointer_cast<scene::StaticMeshActor>(placement_model_->clone());
 	ASSERT_MSG_RETURN_VOID(actor, "Could not clone the placement model");
 	const size_t index = scene.getStaticMeshActors().size();
-	actor->getTransform().position = position;
+	actor->setPosition(position);
 	scene.addActor(actor);
 	gesture_open_ = false;
 	recordEdit("Place Model", [this, actor](scene::Scene& target)
@@ -2660,7 +2660,7 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 	ImGuizmo::SetRect(image_min.x, image_min.y, image_max.x - image_min.x, image_max.y - image_min.y);
 	ImGuizmo::PushID(&actor);
 
-	math::Transform& transform = actor.getTransform();
+	math::Transform transform = actor.getTransform();
 	math::Transform gizmo_transform = transform;
 	ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
 	if (gizmo_operation_ == EGizmoOperation::kRotate)
@@ -2710,6 +2710,7 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 			break;
 		}
 		}
+		actor.setTransform(transform);
 		recordActorTransform(before, transform, true);
 	}
 
@@ -3800,7 +3801,7 @@ void EditorWorkspace::drawDetails(scene::StaticMeshActor& actor)
 	ImGui::PushID(&actor);
 	ImGui::TextUnformatted(actor.getName().c_str());
 	ImGui::SeparatorText("Transform");
-	math::Transform& transform = actor.getTransform();
+	math::Transform transform = actor.getTransform();
 	if (transform.rotation != displayed_rotation_)
 	{
 		rotation_degrees_ = translateRotationToEulerDegrees(transform.rotation.toMatrix4x4());
@@ -3844,6 +3845,7 @@ void EditorWorkspace::drawDetails(scene::StaticMeshActor& actor)
 	}
 	ImGui::EndTable();
 	ImGui::PopID();
+	actor.setTransform(transform);
 	recordActorTransform(before, transform, false);
 }
 

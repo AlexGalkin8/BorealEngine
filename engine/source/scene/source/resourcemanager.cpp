@@ -54,6 +54,8 @@ static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTex
 class ResourceManager::Impl
 {
 public:
+	uint64_t getGeometryRevision() const { return geometry_revision_; }
+
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const
 	{
 		const auto model = models_by_path_.find(mesh.resource_path);
@@ -190,12 +192,17 @@ private:
 			}
 		}
 		const auto entry = models_by_path_.emplace(path, std::move(imported)).first;
+		if (!entry->second.opaque_meshes.empty())
+		{
+			++geometry_revision_;
+		}
 		pending_models_.push_back(&*entry);
 		return *entry->second.data;
 	}
 
 private:
 	ImportedModels models_by_path_;
+	uint64_t geometry_revision_ = 0;
 	// The cache does not erase imported models. Map entries stay valid across rehashes.
 	std::vector<const ImportedModels::value_type*> pending_models_;
 };
@@ -204,6 +211,12 @@ std::unique_ptr<ResourceManager> ResourceManager::create()
 {
 	return std::unique_ptr<ResourceManager>(new ResourceManager());
 }
+
+uint64_t ResourceManager::getGeometryRevision() const
+{
+	return impl_->getGeometryRevision();
+}
+
 
 const asset::LoadedMeshData* ResourceManager::findOpaqueMesh(const MeshHandle& mesh) const
 {

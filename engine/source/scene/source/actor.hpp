@@ -18,15 +18,18 @@ public:
         , angular_speed_radians_(angular_speed_radians)
         , angle_(0.0f)
     {
-        getMesh().primitive = EMeshPrimitive::kTriangle;
-        getMesh().resource_path = "data/rabbit.glb";
-        getMaterial().name = "default";
+        MeshSlot slot;
+        slot.mesh.resource_path = "data/rabbit.glb";
+        slot.material.name = "default";
+        setMeshSlots({ std::move(slot) });
     }
 
     void update(double dt) override
     {
         angle_ += angular_speed_radians_ * static_cast<float>(dt);
-        transform_.rotation = math::Quaternion::fromAxisAngle(axis_, angle_);
+        math::Transform transform = getTransform();
+        transform.rotation = math::Quaternion::fromAxisAngle(axis_, angle_);
+        setTransform(transform);
     }
 
     std::shared_ptr<Actor> clone() const override

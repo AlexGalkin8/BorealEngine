@@ -213,12 +213,18 @@ void Scene::addActor(const std::shared_ptr<Actor>& actor)
 	if (auto static_mesh_actor = std::dynamic_pointer_cast<StaticMeshActor>(actor))
 	{
 		static_mesh_actors_.push_back(static_mesh_actor);
+		static_mesh_actor->attachSceneMeshRevision(static_mesh_revision_);
+		++*static_mesh_revision_;
 	}
 }
 
 
 void Scene::insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor, size_t index)
 {
+	if (!actor)
+	{
+		return;
+	}
 	if (index >= static_mesh_actors_.size())
 	{
 		addActor(actor);
@@ -227,6 +233,8 @@ void Scene::insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor,
 	const auto actor_position = std::find(actors_.begin(), actors_.end(), static_mesh_actors_[index]);
 	actors_.insert(actor_position, actor);
 	static_mesh_actors_.insert(static_mesh_actors_.begin() + static_cast<std::ptrdiff_t>(index), actor);
+	actor->attachSceneMeshRevision(static_mesh_revision_);
+	++*static_mesh_revision_;
 }
 
 
@@ -238,7 +246,12 @@ void Scene::removeActor(const std::shared_ptr<Actor>& actor)
 	if (auto static_mesh_actor = std::dynamic_pointer_cast<StaticMeshActor>(actor))
 	{
 		auto mesh_it = std::remove(static_mesh_actors_.begin(), static_mesh_actors_.end(), static_mesh_actor);
-		static_mesh_actors_.erase(mesh_it, static_mesh_actors_.end());
+		if (mesh_it != static_mesh_actors_.end())
+		{
+			static_mesh_actors_.erase(mesh_it, static_mesh_actors_.end());
+			static_mesh_actor->detachSceneMeshRevision(static_mesh_revision_);
+			++*static_mesh_revision_;
+		}
 	}
 }
 

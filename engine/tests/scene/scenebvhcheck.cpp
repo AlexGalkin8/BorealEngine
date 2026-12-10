@@ -44,8 +44,8 @@ int main(int argc, char** argv)
 		scene::MeshHandle mesh{ argv[1], scene::EMeshPrimitive::kTriangle, primitive.mesh_index, primitive.primitive_index };
 		if (resources.findOpaqueMesh(mesh))
 		{
-			actor->getMesh() = mesh;
-			distant_actor->getMesh() = mesh;
+			actor->setMesh(mesh);
+			distant_actor->setMesh(mesh);
 		}
 		else
 		{
@@ -61,14 +61,26 @@ int main(int argc, char** argv)
 		std::fputs("Fixture import or the upload handoff failed.\n", stderr);
 		return 3;
 	}
-	scene::MeshSlot& masked_slot = actor->getMeshRenderer().addMeshSlot();
+	scene::MeshSlot masked_slot;
 	masked_slot.mesh = std::move(masked_mesh);
 	masked_slot.local_transform.at(2, 3) = -1.0f;
+	std::vector<scene::MeshSlot> slots = actor->getMeshRenderer().getMeshSlots();
+	slots.push_back(masked_slot);
+	actor->setMeshSlots(std::move(slots));
 
-	distant_actor->getTransform().position.z = 2.0f;
+	distant_actor->setPosition({ 0.0f, 0.0f, 2.0f });
 	scene.addActor(actor);
 	scene.addActor(distant_actor);
+	const std::shared_ptr<const uint64_t> revision = scene.getStaticMeshRevision();
+	const uint64_t initial_revision = *revision;
 	const auto initial = scene.getStaticMeshBvh();
+	distant_actor->setTransform(distant_actor->getTransform());
+	distant_actor->setVisible(true);
+	if (*revision != initial_revision || scene.getStaticMeshBvh() != initial)
+	{
+		std::fputs("Unchanged mesh state invalidated the snapshot.\n", stderr);
+		return 11;
+	}
 	const math::Ray ray = { { 0.0f, 0.0f, -2.0f }, { 0.0f, 0.0f, 1.0f } };
 	scene::StaticMeshRayHit hit = {};
 	if (!initial || initial->getTriangles().size() != 2 || scene.getStaticMeshBvh() != initial ||
@@ -79,7 +91,12 @@ int main(int argc, char** argv)
 		return 4;
 	}
 
-	actor->getTransform().position.x = 10.0f;
+	actor->setPosition({ 10.0f, 0.0f, 0.0f });
+	if (*revision == initial_revision)
+	{
+		std::fputs("Transform edit did not change the scene mesh revision.\n", stderr);
+		return 12;
+	}
 	if (!scene.raycastClosest(ray, 0.0f, 10.0f, hit) || hit.t != 4.0 || hit.actor != distant_actor ||
 		scene.getStaticMeshBvh() == initial || !initial->raycastAny(ray, 0.0f, 3.0f))
 	{
@@ -87,7 +104,9 @@ int main(int argc, char** argv)
 		return 5;
 	}
 
-	distant_actor->getMeshRenderer().getMeshSlots().front().local_transform.at(2, 3) = 1.0f;
+	auto slot = distant_actor->getMeshRenderer().getMeshSlots().front();
+	slot.local_transform.at(2, 3) = 1.0f;
+	distant_actor->setMeshSlot(0, slot);
 	if (!scene.raycastClosest(ray, 0.0f, 10.0f, hit) || hit.t != 5.0)
 	{
 		std::fputs("The BVH ignored the mesh slot transform.\n", stderr);
@@ -113,11 +132,30 @@ int main(int argc, char** argv)
 		std::fputs("Reinserted geometry was not restored to the BVH.\n", stderr);
 		return 9;
 	}
-	distant_actor->getMesh() = masked_slot.mesh;
+	distant_actor->setMesh(masked_slot.mesh);
 	if (scene.raycastAny(ray, 0.0f, 10.0f))
 	{
 		std::fputs("Replacing the mesh slot did not invalidate its opaque geometry.\n", stderr);
 		return 10;
+	}
+
+	scene::Scene shared_scene("shared mesh revision test");
+	shared_scene.addActor(distant_actor);
+	const auto shared_revision = shared_scene.getStaticMeshRevision();
+	const uint64_t before_shared_move = *shared_revision;
+	distant_actor->setPosition({ 0.0f, 0.0f, 3.0f });
+	if (*shared_revision != before_shared_move + 1)
+	{
+		std::fputs("A shared actor did not invalidate its second scene.\n", stderr);
+		return 13;
+	}
+	scene.removeActor(distant_actor);
+	const uint64_t detached_revision = *revision;
+	distant_actor->setVisible(false);
+	if (*revision != detached_revision || *shared_revision != before_shared_move + 2)
+	{
+		std::fputs("Removing a shared actor detached the wrong scene.\n", stderr);
+		return 14;
 	}
 
 	std::puts("Scene BVH checks passed.");

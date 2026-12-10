@@ -189,6 +189,7 @@ public:
 	void removeActor(const std::shared_ptr<Actor>& actor);
 
 	const std::vector<std::shared_ptr<StaticMeshActor>>& getStaticMeshActors() const;
+	std::shared_ptr<const uint64_t> getStaticMeshRevision() const { return static_mesh_revision_; }
 
 	// Query on the scene thread. The immutable snapshot can be retained across scene edits.
 	// Covers visible opaque mesh slots. Terrain and foliage have separate geometry.
@@ -233,7 +234,10 @@ private:
 	bool has_fog_ = false;
 	std::vector<std::shared_ptr<Actor>> actors_;
 	std::vector<std::shared_ptr<StaticMeshActor>> static_mesh_actors_;
+	std::shared_ptr<uint64_t> static_mesh_revision_ = std::make_shared<uint64_t>(0);
 	mutable std::shared_ptr<const geometry::Bvh> static_mesh_bvh_;
+	mutable uint64_t bvh_mesh_revision_ = 0;
+	mutable uint64_t bvh_geometry_revision_ = 0;
 	mutable std::vector<BvhSource> bvh_sources_;
 	mutable std::vector<BvhSource> pending_bvh_sources_;
 	mutable std::vector<uint32_t> bvh_triangle_offsets_;

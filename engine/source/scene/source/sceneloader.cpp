@@ -61,7 +61,7 @@ public:
 	std::shared_ptr<Actor> clone() const override
 	{
 		std::shared_ptr<OscillatingMeshActor> actor =
-			std::make_shared<OscillatingMeshActor>(transform_.position, amplitude_, period_seconds_);
+			std::make_shared<OscillatingMeshActor>(getTransform().position, amplitude_, period_seconds_);
 		return copyMeshStateTo(*actor) ? actor : nullptr;
 	}
 
@@ -69,7 +69,7 @@ public:
 	{
 		elapsed_seconds_ = std::fmod(elapsed_seconds_ + dt, period_seconds_);
 		const float phase = static_cast<float>(elapsed_seconds_ / period_seconds_) * math::constants::kTwoPi;
-		transform_.position = base_position_ + amplitude_ * std::sin(phase);
+		setPosition(base_position_ + amplitude_ * std::sin(phase));
 	}
 
 private:
@@ -485,14 +485,13 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	{
 		actor = std::make_shared<StaticMeshActor>(actor_name);
 	}
-	actor->getTransform() = base_transform;
+	actor->setTransform(base_transform);
 	actor->setSourceModelIndex(entry.source_index);
 	const bool use_node_transforms = (entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) &&
 		!loaded_model.mesh_instances.empty();
 	actor->setModelNodes(loaded_model.nodes, use_node_transforms);
 
-	scene::MeshRendererComponent& mesh_renderer = actor->getMeshRenderer();
-	mesh_renderer.clearMeshSlots();
+	std::vector<scene::MeshSlot> mesh_slots;
 
 #ifndef BOREAL_DEPLOY
 	std::vector<math::AABB> primitive_bounds(loaded_model.primitives.size());
@@ -507,7 +506,7 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 
 	const auto add_slot = [&](const asset::LoadedPrimitiveData& primitive_data, const math::Matrix4x4& local_transform, uint32_t node_index)
 	{
-		scene::MeshSlot& slot = mesh_renderer.addMeshSlot();
+		scene::MeshSlot& slot = mesh_slots.emplace_back();
 		slot.local_transform = local_transform;
 		slot.model_node_index = node_index;
 #ifndef BOREAL_DEPLOY
@@ -557,14 +556,15 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 		}
 	}
 
-	if (!mesh_renderer.hasMeshSlots())
+	if (mesh_slots.empty())
 	{
-		scene::MeshSlot& slot = mesh_renderer.addMeshSlot();
+		scene::MeshSlot& slot = mesh_slots.emplace_back();
 		slot.mesh.resource_path = resource_path;
 		slot.mesh.primitive = EMeshPrimitive::kTriangle;
 		slot.material.name = "default";
 	}
 
+	actor->setMeshSlots(std::move(mesh_slots));
 	if (use_node_transforms)
 	{
 		for (const auto& [node_index, transform] : entry.node_transforms)

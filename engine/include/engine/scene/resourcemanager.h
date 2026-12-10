@@ -4,6 +4,7 @@
 
 #include <engine/core/jobs/jobmanager.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -26,6 +27,7 @@ public:
 public:
 	static std::unique_ptr<ResourceManager> create();
 
+	uint64_t getGeometryRevision() const;
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const;
     const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path);
 	bool loadTerrainMaterial(const std::string& material_path);
