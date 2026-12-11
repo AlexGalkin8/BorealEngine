@@ -3952,20 +3952,40 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 			scene_selection_ = ESceneSelection::kNone;
 			break;
 		}
-		ImGui::Text("Area Light %zu", selected_light_index_ + 1);
+		const size_t index = selected_light_index_;
+		ImGui::PushID(static_cast<int>(index));
+		ImGui::Text("Area Light %zu", index + 1);
 		ImGui::TextDisabled("Rendering pending");
-		scene::AreaLight& light = lights[selected_light_index_];
-		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
-		scene_modified_ |= drawVectorControl("Position", light.position, 0.05f);
-		scene_modified_ |= drawVectorControl("Rotation (deg)", light.rotation_degrees, 0.5f);
-		scene_modified_ |= ImGui::DragFloat("Width (m)", &light.width, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		scene_modified_ |= ImGui::DragFloat("Height (m)", &light.height, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		scene::AreaLight& light = lights[index];
+		scene::AreaLight before = light;
+		const auto record_change = [&](bool changed)
+		{
+			if (!changed)
+			{
+				return;
+			}
+
+			const uint32_t item = ImGui::GetItemID();
+			const bool merge = gesture_open_ && !gesture_gizmo_ && item != 0 && inspector_edit_item_ == item && !ImGui::IsItemActivated();
+			recordEdit("Edit Area Light",
+				[index, before](scene::Scene& target) { target.getAreaLights()[index] = before; },
+				[index, after = light](scene::Scene& target) { target.getAreaLights()[index] = after; }, merge);
+			before = light;
+			inspector_edit_item_ = item;
+			gesture_open_ = ImGui::IsItemActive();
+			gesture_gizmo_ = false;
+		};
+		record_change(ImGui::Checkbox("Enabled", &light.enabled));
+		record_change(drawVectorControl("Position", light.position, 0.05f));
+		record_change(drawVectorControl("Rotation (deg)", light.rotation_degrees, 0.5f));
+		record_change(ImGui::DragFloat("Width (m)", &light.width, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+		record_change(ImGui::DragFloat("Height (m)", &light.height, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+		record_change(ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
 		float color[] = { light.color.x, light.color.y, light.color.z };
 		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
 		{
 			light.color = { color[0], color[1], color[2] };
-			scene_modified_ = true;
+			record_change(true);
 		}
 		if (ImGui::Button("Remove Area Light"))
 		{
@@ -3985,6 +4005,7 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 					lights.erase(lights.begin() + offset);
 				});
 		}
+		ImGui::PopID();
 		break;
 	}
 	case ESceneSelection::kEnvironment:
@@ -4051,7 +4072,7 @@ void EditorWorkspace::drawCameraDetails(scene::Camera& camera)
 	{
 		changed = true;
 		edited_item = ImGui::GetItemID();
-		merge = gesture_open_ && edited_item != 0 && camera_edit_item_ == edited_item && !ImGui::IsItemActivated();
+		merge = gesture_open_ && edited_item != 0 && inspector_edit_item_ == edited_item && !ImGui::IsItemActivated();
 	};
 
 	ImGui::TextUnformatted("Camera");
@@ -4140,7 +4161,7 @@ void EditorWorkspace::drawCameraDetails(scene::Camera& camera)
 		const float after_speed = fps ? static_cast<const scene::FpsCamera&>(camera).getMoveSpeed() : 0.0f;
 		recordEdit("Edit Camera", [apply_camera, before, before_speed](scene::Scene& scene) { apply_camera(scene, before, before_speed); },
 			[apply_camera, after, after_speed](scene::Scene& scene) { apply_camera(scene, after, after_speed); }, merge);
-		camera_edit_item_ = edited_item;
+		inspector_edit_item_ = edited_item;
 		gesture_open_ = ImGui::IsAnyItemActive();
 		gesture_gizmo_ = false;
 	}

@@ -275,7 +275,7 @@ private:
 	std::weak_ptr<scene::StaticMeshActor> gesture_actor_;
 	uint32_t gesture_node_ = asset::ModelNode::kNoParent;
 	size_t gesture_light_index_ = SIZE_MAX;
-	uint32_t camera_edit_item_ = 0;
+	uint32_t inspector_edit_item_ = 0;
 	bool gesture_open_ = false;
 	bool gesture_gizmo_ = false;
 	bool undo_requested_ = false;
