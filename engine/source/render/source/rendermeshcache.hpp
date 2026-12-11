@@ -103,11 +103,18 @@ struct FoliageInstances
 class RenderMeshCache
 {
 public:
+	struct MeshResult
+	{
+		const RenderMesh* mesh = nullptr;
+		bool allocation_failed = false;
+	};
+
+public:
 	RenderMeshCache(GpuResourceManager& resources, ITexture& default_white_texture);
 
 	bool hasFile(const std::string& path) const { return files_.contains(path); }
 	FenceValue prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device);
-	const RenderMesh* getOrCreate(const scene::MeshHandle& mesh);
+	MeshResult getOrCreate(const scene::MeshHandle& mesh);
 	TerrainMeshes prepareTerrain(const scene::Terrain* terrain, const scene::TerrainMaterial& material, const scene::TerrainMaterial& cover,
 		IRenderDevice& render_device, FenceValue last_use);
 	FoliageInstances prepareFoliage(const std::shared_ptr<const scene::Terrain>& terrain,
@@ -136,7 +143,7 @@ private:
 	void applyTerrainMaterial(const FileEntry* file);
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<const asset::LoadedTextureData> textures,
-		ICommandList* commands);
+		ICommandList& commands);
 
 private:
 	GpuResourceManager& resources_;

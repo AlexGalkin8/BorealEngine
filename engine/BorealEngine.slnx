@@ -54,6 +54,7 @@
     <File Path="shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="shaders/gpu_mesh_culling.hlsli" />
     <File Path="shaders/gpu_mesh_depth_sort.hlsl" />
+    <File Path="shaders/gpu_mesh_transform_scatter.hlsl" />
     <File Path="shaders/point_light_culling.hlsl" />
     <File Path="shaders/point_light_sort.hlsl" />
     <File Path="shaders/bitonic_sort.hlsli" />
@@ -75,6 +76,8 @@
     <File Path="shaders/exposure_resolve.hlsl" />
     <File Path="shaders/exposure_common.hlsli" />
     <File Path="shaders/mesh_transform.hlsli" />
+    <File Path="shaders/mesh_motion.hlsli" />
+    <File Path="shaders/foliage_transform.hlsli" />
     <File Path="shaders/mesh_instance.hlsli" />
     <File Path="shaders/mesh_material.hlsli" />
     <File Path="shaders/masked_mesh_depth.hlsli" />

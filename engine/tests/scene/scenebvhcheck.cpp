@@ -132,6 +132,7 @@ int main(int argc, char** argv)
 		std::fputs("Reinserted geometry was not restored to the BVH.\n", stderr);
 		return 9;
 	}
+	const scene::MeshHandle opaque_mesh = distant_actor->getMesh();
 	distant_actor->setMesh(masked_slot.mesh);
 	if (scene.raycastAny(ray, 0.0f, 10.0f))
 	{
@@ -156,6 +157,23 @@ int main(int argc, char** argv)
 	{
 		std::fputs("Removing a shared actor detached the wrong scene.\n", stderr);
 		return 14;
+	}
+
+	scene::Scene handle_scene("mesh handle without prior import");
+	auto handle_actor = std::make_shared<scene::StaticMeshActor>("handle actor");
+	handle_scene.addActor(handle_actor);
+	if (handle_scene.raycastAny(ray, 0.0f, 10.0f))
+	{
+		std::fputs("An empty actor unexpectedly occluded a ray.\n", stderr);
+		return 15;
+	}
+	handle_actor->setMesh(opaque_mesh);
+	if (!handle_scene.raycastClosest(ray, 0.0f, 10.0f, hit) || hit.actor != handle_actor || hit.t != 2.0f ||
+		!handle_scene.getResourceManager().takePendingModelUploads().contains(argv[1]) ||
+		!handle_scene.getResourceManager().takePendingModelUploads().empty())
+	{
+		std::fputs("A mesh handle did not register both the BVH source and the render upload.\n", stderr);
+		return 16;
 	}
 
 	std::puts("Scene BVH checks passed.");

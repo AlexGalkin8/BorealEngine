@@ -29,7 +29,7 @@ namespace render {
 static ITexture* createTextureFromLoadedTextureData(
 	GpuResourceManager& resources,
 	const asset::LoadedTextureData& loaded_texture,
-	ETextureFormat format, ICommandList* commands)
+	ETextureFormat format, ICommandList& commands)
 {
 	const bool srgb = format == ETextureFormat::kRGBA8_Unorm_Srgb;
 	const asset::TexturePixels& prepared_mips = srgb ? loaded_texture.srgb_mips : loaded_texture.linear_mips;
@@ -62,7 +62,7 @@ static ITexture* createTextureFromLoadedTextureData(
 	ITexture* texture = resources.createTexture(texture_desc);
 	creation_timer.finish();
 	ASSERT_MSG_RETURN_NULL(texture != nullptr, "Failed to create material texture");
-	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()), commands);
+	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()), &commands);
 	return texture;
 }
 
@@ -87,7 +87,7 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 		{
 			commands = &render_device.acquireCommandList(ECommandListType::kDirect, "Model texture upload batch");
 		}
-		files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, commands));
+		files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, *commands));
 	}
 	if (!commands)
 	{
@@ -99,26 +99,24 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 }
 
 
-const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
+RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 {
 	if (!mesh.hasResourcePath())
 	{
-		return nullptr;
+		return {};
 	}
 
 	const std::string mesh_cache_key = mesh.resource_path + "#m" + std::to_string(mesh.mesh_index) + "p" + std::to_string(mesh.primitive_index);
 	auto it = render_meshes_.find(mesh_cache_key);
 	if (it != render_meshes_.end())
 	{
-		return &it->second;
+		return { &it->second };
 	}
 
-	auto file_cache_it = files_.find(mesh.resource_path);
+	const auto file_cache_it = files_.find(mesh.resource_path);
 	if (file_cache_it == files_.end())
 	{
-		auto model = std::make_shared<asset::LoadedModelData>(asset::loadModel(mesh.resource_path));
-		const std::vector<asset::LoadedTextureData> textures = std::move(model->textures);
-		file_cache_it = files_.emplace(mesh.resource_path, prepareFile(std::move(model), textures, nullptr)).first;
+		return {};
 	}
 	const FileEntry& file = file_cache_it->second;
 	const std::vector<asset::LoadedPrimitiveData>& cached_primitives = file.model->primitives;
@@ -126,10 +124,10 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	{
 		return entry.mesh_index == mesh.mesh_index && entry.primitive_index == mesh.primitive_index;
 	});
-	ASSERT_MSG_RETURN(primitive_it != cached_primitives.end(), nullptr, "Requested primitive was not found in glTF cache");
+	ASSERT_MSG_RETURN_EMPTY(primitive_it != cached_primitives.end(), "Requested primitive was not found in the model cache");
 
 	const asset::LoadedMeshData& loaded_mesh = primitive_it->mesh_data;
-	ASSERT_MSG_RETURN(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), nullptr, "Failed to load mesh data from glTF file");
+	ASSERT_MSG_RETURN_EMPTY(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), "Model primitive contains no mesh data");
 
 	RenderMesh gpu_data{};
 	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
@@ -152,7 +150,10 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	vertex_desc.size = sizeof(asset::LoadedMeshData::Vertex) * loaded_mesh.vertices.size();
 	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
 	IBuffer* vertex_buffer = resources_.createBuffer(vertex_desc);
-	ASSERT_MSG_RETURN(vertex_buffer, nullptr, "Failed to allocate static mesh vertices");
+	if (!vertex_buffer)
+	{
+		return { nullptr, true };
+	}
 
 	IBuffer::Desc index_desc{};
 	index_desc.size = sizeof(uint32_t) * loaded_mesh.indices.size();
@@ -161,7 +162,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 	if (!index_buffer)
 	{
 		resources_.releaseBuffer(*vertex_buffer);
-		return nullptr;
+		return { nullptr, true };
 	}
 	ModelUploadTimer upload_timer(&ModelUploadTimings::buffer_upload_ms);
 	vertex_buffer->upload(loaded_mesh.vertices.data(), vertex_desc.size);
@@ -172,7 +173,7 @@ const RenderMesh* RenderMeshCache::getOrCreate(const scene::MeshHandle& mesh)
 
 	auto [inserted_it, inserted] = render_meshes_.emplace(mesh_cache_key, std::move(gpu_data));
 	ASSERT(inserted);
-	return &inserted_it->second;
+	return { &inserted_it->second };
 }
 
 
@@ -579,7 +580,7 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 
 
 RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const asset::LoadedModelData> model,
-	std::span<const asset::LoadedTextureData> textures, ICommandList* commands)
+	std::span<const asset::LoadedTextureData> textures, ICommandList& commands)
 {
 	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model->materials, textures.size());
 	std::vector<MaterialTextures> loaded_textures(textures.size());

@@ -8,6 +8,7 @@
 #include <engine/math/math_utils.h>
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <string>
 #include <typeinfo>
@@ -19,6 +20,38 @@ namespace scene {
 
 class Actor;
 class Scene;
+class StaticMeshActor;
+
+
+struct StaticMeshChanges
+{
+	struct TransformChange
+	{
+		uint64_t revision;
+		std::weak_ptr<StaticMeshActor> actor;
+	};
+
+	void invalidateLayout()
+	{
+		layout_revision = ++revision;
+		transforms.clear();
+	}
+
+	void recordTransform(const std::weak_ptr<StaticMeshActor>& actor)
+	{
+		// A reader that falls behind the journal rebuilds from the scene.
+		constexpr size_t kMaxChanges = 4096;
+		if (transforms.size() == kMaxChanges)
+		{
+			transforms.pop_front();
+		}
+		transforms.push_back({ ++revision, actor });
+	}
+
+	uint64_t revision = 0;
+	uint64_t layout_revision = 0;
+	std::deque<TransformChange> transforms;
+};
 
 struct MaterialHandle
 {
@@ -73,7 +106,6 @@ public:
 
 protected:
 	friend class Actor;
-class Scene;
 	void setOwner(Actor* owner) { owner_ = owner; }
 
 private:
@@ -264,7 +296,7 @@ public:
 				slot.local_transform = transforms[slot.model_node_index];
 			}
 		}
-		markMeshChanged();
+		markMeshChanged(true);
 	}
 	void setModelNodes(const std::vector<asset::ModelNode>& nodes, bool use_transforms)
 	{
@@ -331,7 +363,7 @@ public:
 	}
 
 protected:
-	void onTransformChanged() final { markMeshChanged(); }
+	void onTransformChanged() final { markMeshChanged(true); }
 	bool copyMeshStateTo(StaticMeshActor& actor) const
 	{
 		if (components_.size() != 1)
@@ -352,47 +384,58 @@ protected:
 private:
 	friend class Scene;
 
-	void markMeshChanged()
+	struct MeshObserver
+	{
+		std::weak_ptr<StaticMeshChanges> changes;
+		std::weak_ptr<StaticMeshActor> actor;
+	};
+
+	void markMeshChanged(bool transform_only = false)
 	{
 		++mesh_revision_;
-		for (auto it = scene_mesh_revisions_.begin(); it != scene_mesh_revisions_.end();)
+		std::erase_if(mesh_observers_, [transform_only](const MeshObserver& observer)
 		{
-			if (const std::shared_ptr<uint64_t> revision = it->lock())
+			const std::shared_ptr<StaticMeshChanges> changes = observer.changes.lock();
+			if (!changes)
 			{
-				++*revision;
-				++it;
+				return true;
+			}
+			if (transform_only)
+			{
+				changes->recordTransform(observer.actor);
 			}
 			else
 			{
-				it = scene_mesh_revisions_.erase(it);
+				changes->invalidateLayout();
 			}
-		}
+			return false;
+		});
 	}
 
-	void attachSceneMeshRevision(const std::shared_ptr<uint64_t>& revision)
+	void attachSceneMeshChanges(const std::shared_ptr<StaticMeshChanges>& changes, const std::shared_ptr<StaticMeshActor>& actor)
 	{
-		for (const std::weak_ptr<uint64_t>& existing : scene_mesh_revisions_)
+		for (const MeshObserver& observer : mesh_observers_)
 		{
-			if (existing.lock() == revision)
+			if (observer.changes.lock() == changes)
 			{
 				return;
 			}
 		}
-		scene_mesh_revisions_.push_back(revision);
+		mesh_observers_.push_back({ changes, actor });
 	}
 
-	void detachSceneMeshRevision(const std::shared_ptr<uint64_t>& revision)
+	void detachSceneMeshChanges(const std::shared_ptr<StaticMeshChanges>& changes)
 	{
-		std::erase_if(scene_mesh_revisions_, [&revision](const std::weak_ptr<uint64_t>& existing)
+		std::erase_if(mesh_observers_, [&changes](const MeshObserver& observer)
 		{
-			const std::shared_ptr<uint64_t> value = existing.lock();
-			return !value || value == revision;
+			const std::shared_ptr<StaticMeshChanges> value = observer.changes.lock();
+			return !value || value == changes;
 		});
 	}
 
 private:
 	uint64_t mesh_revision_ = 0;
-	std::vector<std::weak_ptr<uint64_t>> scene_mesh_revisions_;
+	std::vector<MeshObserver> mesh_observers_;
 	std::vector<asset::ModelNode> model_nodes_;
 	std::vector<math::Matrix4x4> imported_node_transforms_;
 	std::map<uint32_t, ModelNodeTransformOverride> model_node_transform_overrides_;

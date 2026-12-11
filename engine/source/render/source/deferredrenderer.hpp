@@ -117,9 +117,13 @@ private:
 	math::Matrix4x4 previous_view_projection_{};
 	StaticMeshDrawLists scene_mesh_draws_;
 	ActorWorldTransforms scene_mesh_transforms_;
-	std::weak_ptr<const uint64_t> scene_mesh_revision_;
+	std::weak_ptr<const scene::StaticMeshChanges> scene_mesh_changes_;
 	uint64_t cached_scene_mesh_revision_ = 0;
 	uint64_t mesh_snapshot_version_ = 0;
+	uint64_t mesh_instance_version_ = 0;
+	uint64_t translucent_version_ = 0;
+	uint32_t mesh_frame_index_ = 0;
+	std::vector<StaticMeshTransformUpdate> mesh_transform_updates_;
 	size_t opaque_mesh_count_ = 0;
 	bool mesh_resources_changed_ = false;
 	bool mesh_history_valid_ = false;

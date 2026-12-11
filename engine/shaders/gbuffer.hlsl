@@ -1,5 +1,6 @@
 #include "mesh_material.hlsli"
 #include "mesh_transform.hlsli"
+#include "mesh_motion.hlsli"
 #include "normal_encoding.hlsli"
 #include "shader_constants.hlsli"
 #include "space_transform.hlsli"
@@ -8,12 +9,6 @@ Texture2D<float4> gNormalTexture : register(t1);
 Texture2D<float4> gMaterialTexture : register(t2);
 Texture2D<float4> gEmissiveTexture : register(t3);
 Texture2D<float4> gOcclusionTexture : register(t4);
-
-cbuffer MotionHistory : register(b2)
-{
-    float4x4 gPreviousWorldViewProjection;
-    uint gHasMotionHistory;
-}
 
 // Match render::EMaterialTextureType.
 static const uint kMetallicRoughnessTexture = 1;
@@ -60,40 +55,14 @@ struct GBUFFER_OUTPUT
     float4 specular : SV_Target6;
 };
 
-VS_OUTPUT vertexShader(VS_INPUT input
-#if defined(BOREAL_FOLIAGE) || defined(BOREAL_GPU_MESH_INSTANCES)
-    , uint instance_id : SV_InstanceID
-#endif
-)
+VS_OUTPUT vertexShader(VS_INPUT input, uint instance_id : SV_InstanceID)
 {
     VS_OUTPUT output;
-#ifdef BOREAL_GPU_MESH_INSTANCES
-    const MeshInstance instance = getMeshInstance(instance_id);
-    const float4x4 world = instance.world;
-    const float4 world_position = mul(world, float4(input.position, 1.0));
+    const MeshVertexTransform transform = loadMeshVertexTransform(instance_id);
+    const float4x4 world = transform.world;
+    const float4 world_position = transformMeshPositionToWorldSpace(input.position, transform);
     output.position = projectMeshWorldPosition(world_position);
-    const uint kPreviousSnapshot = 1;
-    const uint kCurrentSnapshot = 2;
-    const bool use_current_world = gMeshMotionHistory == kCurrentSnapshot;
-    const bool has_instance_history = use_current_world || (gMeshMotionHistory == kPreviousSnapshot && instance.has_history != 0);
-    const float4 previous_world_position = use_current_world ? world_position : mul(instance.previous_world, float4(input.position, 1.0));
-    output.previous_clip_position = has_instance_history
-        ? mul(gPreviousInstanceViewProjection, previous_world_position)
-        : output.position;
-#elif defined(BOREAL_FOLIAGE)
-    const float4x4 world = gWorld;
-    const FoliageInstanceData instance = gFoliageInstances[instance_id];
-    const float4 world_position = transformFoliagePositionToWorldSpace(input.position, instance);
-    output.position = projectMeshWorldPosition(world_position);
-    output.previous_clip_position = gHasMotionHistory != 0 ? mul(gPreviousWorldViewProjection, world_position) : output.position;
-#else
-    const float4x4 world = gWorld;
-    output.position = transformMeshPositionToClipSpace(input.position);
-    const float4 world_position = mul(world, float4(input.position, 1.0));
-    output.previous_clip_position = gHasMotionHistory != 0
-        ? mul(gPreviousWorldViewProjection, float4(input.position, 1.0))
-        : output.position;
-#endif
+    output.previous_clip_position = getPreviousMeshClipPosition(input.position, world_position, output.position, transform);
     output.texcoord = input.texcoord;
     output.world_position = world_position.xyz;
     output.current_clip_position = output.position;
@@ -101,18 +70,12 @@ VS_OUTPUT vertexShader(VS_INPUT input
     output.metallic_roughness_texcoord = input.metallic_roughness_texcoord;
     output.emissive_texcoord = input.emissive_texcoord;
     output.occlusion_texcoord = input.occlusion_texcoord;
-    const float3 world_x = mul(world, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-    const float3 world_y = mul(world, float4(0.0, 1.0, 0.0, 0.0)).xyz;
-    const float3 world_z = mul(world, float4(0.0, 0.0, 1.0, 0.0)).xyz;
-    const float3 normal_x = cross(world_y, world_z);
-    const float world_sign = sign(dot(world_x, normal_x));
-    // Cofactors give the inverse-transpose direction under nonuniform scaling.
-    output.world_normal = world_sign * (input.normal.x * normal_x
-        + input.normal.y * cross(world_z, world_x) + input.normal.z * cross(world_x, world_y));
+    float world_sign;
+    output.world_normal = transformMeshNormalToWorldSpace(input.normal, (float3x3)world, world_sign);
     output.world_tangent = float4(mul((float3x3)world, input.tangent.xyz), input.tangent.w * world_sign);
 #ifdef BOREAL_FOLIAGE
-    output.world_normal = rotateFoliageVector(output.world_normal, instance);
-    output.world_tangent.xyz = rotateFoliageVector(output.world_tangent.xyz, instance);
+    output.world_normal = rotateFoliageVector(output.world_normal, transform.foliage);
+    output.world_tangent.xyz = rotateFoliageVector(output.world_tangent.xyz, transform.foliage);
     output.tangent_plane = 0.0;
 #else
     const float3 relative_position = mul((float3x3)world, input.position);

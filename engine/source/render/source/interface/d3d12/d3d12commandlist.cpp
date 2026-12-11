@@ -274,8 +274,8 @@ UploadAllocation D3D12CommandList::allocateUpload(size_t size, size_t alignment)
 
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
-	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size == buffer.getDesc().size,
-		false, "Buffer upload requires a direct command list and data for the entire destination buffer");
+	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size <= buffer.getDesc().size,
+		false, "Buffer upload requires a direct command list and valid data within the destination capacity");
 	D3D12Buffer& destination = static_cast<D3D12Buffer&>(buffer);
 	ID3D12Resource& resource = *destination.getResource();
 	D3D12_HEAP_PROPERTIES destination_heap = {};
@@ -290,7 +290,7 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	std::memcpy(staging.data, data, size);
 
 	retainUploadResource(resource);
-	// A new buffer promotes from COMMON to COPY_DEST on its first copy.
+	// The buffer promotes from COMMON to COPY_DEST on its first copy.
 	const auto& upload_buffer = static_cast<const D3D12Buffer&>(*staging.buffer);
 	command_list_->CopyBufferRegion(&resource, 0, upload_buffer.getResource(), staging.offset, size);
 	D3D12_RESOURCE_BARRIER barrier = {};

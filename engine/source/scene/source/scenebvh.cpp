@@ -46,7 +46,8 @@ bool appendWorldTriangles(const asset::LoadedMeshData& mesh, const math::Matrix4
 
 std::shared_ptr<const geometry::Bvh> Scene::getStaticMeshBvh() const
 {
-	const uint64_t mesh_revision = *static_mesh_revision_;
+	prepareStaticMeshResources();
+	const uint64_t mesh_revision = static_mesh_changes_->revision;
 	const uint64_t geometry_revision = resource_manager_->getGeometryRevision();
 	if (static_mesh_bvh_ && mesh_revision == bvh_mesh_revision_ && geometry_revision == bvh_geometry_revision_)
 	{

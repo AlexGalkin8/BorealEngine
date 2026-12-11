@@ -25,6 +25,7 @@
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/foliage.h>
+#include <engine/scene/resourcemanager.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
@@ -35,6 +36,7 @@
 #include "interface/texture.h"
 #include "interface/buffer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -128,6 +130,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
 #endif
+	scene.prepareStaticMeshResources();
+#ifndef BOREAL_DEPLOY
+	if (placement_preview_)
+	{
+		scene.getResourceManager().prepareActorModels(*placement_preview_);
+	}
+#endif
 	const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
@@ -188,13 +197,16 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ModelUploadTimingScope draw_list_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
 #endif
-	const std::shared_ptr<const uint64_t> revision = scene.getStaticMeshRevision();
-	const bool scene_changed = scene_mesh_revision_.lock() != revision;
+	const std::shared_ptr<const scene::StaticMeshChanges> mesh_changes = scene.getStaticMeshChanges();
+	const bool scene_changed = scene_mesh_changes_.lock() != mesh_changes;
+	const uint32_t mesh_frame_index = ++mesh_frame_index_;
+	mesh_transform_updates_.clear();
 	if (scene_changed)
 	{
 		invalidateMotionHistory();
 	}
-	bool rebuild_meshes = scene_changed || cached_scene_mesh_revision_ != *revision || mesh_resources_changed_ || upload_fence != 0;
+	bool rebuild_meshes = scene_changed || cached_scene_mesh_revision_ < mesh_changes->layout_revision ||
+		mesh_resources_changed_ || upload_fence != 0;
 #ifndef BOREAL_DEPLOY
 	const auto same_actor = [](const auto& cached, const auto& current)
 	{
@@ -204,22 +216,26 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		!same_actor(cached_placement_preview_, placement_preview_) ||
 		(placement_preview_ && cached_preview_revision_ != placement_preview_->getMeshRevision());
 #endif
+	if (!rebuild_meshes && cached_scene_mesh_revision_ != mesh_changes->revision)
+	{
+		rebuild_meshes = !updateStaticMeshTransforms(*mesh_changes, cached_scene_mesh_revision_, mesh_frame_index,
+			scene_mesh_transforms_, scene_mesh_draws_, mesh_transform_updates_);
+	}
 	if (rebuild_meshes)
 	{
 		PROFILE_CPU("Rebuild scene mesh list");
 		ActorWorldTransforms current_transforms;
 		const ActorWorldTransforms empty_transforms;
 		scene_mesh_draws_ = buildStaticMeshDrawLists(scene, *render_mesh_cache_,
-			mesh_history_valid_ ? scene_mesh_transforms_ : empty_transforms, current_transforms
+			mesh_history_valid_ ? scene_mesh_transforms_ : empty_transforms, mesh_frame_index, current_transforms
 #ifndef BOREAL_DEPLOY
 			, isolated_actor, isolated_node_, placement_preview_
 #endif
 		);
 		opaque_mesh_count_ = scene_mesh_draws_.opaque.size();
 		scene_mesh_transforms_ = std::move(current_transforms);
-		scene_mesh_revision_ = revision;
-		cached_scene_mesh_revision_ = *revision;
-		mesh_resources_changed_ = false;
+		scene_mesh_changes_ = mesh_changes;
+		mesh_resources_changed_ = scene_mesh_draws_.allocation_failed;
 		++mesh_snapshot_version_;
 #ifndef BOREAL_DEPLOY
 		cached_isolated_actor_ = isolated_actor;
@@ -228,9 +244,16 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		cached_preview_revision_ = placement_preview_ ? placement_preview_->getMeshRevision() : 0;
 #endif
 	}
-	const EMeshMotionHistory history = !mesh_history_valid_ ? EMeshMotionHistory::kInvalid :
-		rebuild_meshes ? EMeshMotionHistory::kPreviousSnapshot : EMeshMotionHistory::kCurrentSnapshot;
-	const MeshMotionFrame motion_frame{ previous_view_projection_, history };
+	cached_scene_mesh_revision_ = mesh_changes->revision;
+	if (rebuild_meshes || !mesh_transform_updates_.empty())
+	{
+		++mesh_instance_version_;
+	}
+	if (rebuild_meshes || std::ranges::any_of(mesh_transform_updates_, &StaticMeshTransformUpdate::translucent))
+	{
+		++translucent_version_;
+	}
+	const MeshMotionFrame motion_frame{ previous_view_projection_, mesh_frame_index, mesh_history_valid_ ? 1u : 0u };
 	StaticMeshDrawLists& draws = scene_mesh_draws_;
 	const size_t mesh_instance_count = opaque_mesh_count_;
 	if (foliage_instances.count != 0)
@@ -271,8 +294,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 #endif
 	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
-		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_,
-		passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer)) : std::nullopt;
+		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_, mesh_instance_version_,
+		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer)) : std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
@@ -434,7 +457,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			has_shadow ? &directional_shadow_pass_->getSamplingConstants() : nullptr
 		};
 		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs, passes.gpu_sorting ? gpu_meshes : nullptr,
-			mesh_snapshot_version_, mesh_snapshot_version_);
+			mesh_snapshot_version_, translucent_version_);
 	}
 
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
@@ -513,6 +536,7 @@ FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 	ModelUploadTimingScope upload_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
+	scene.prepareStaticMeshResources();
 	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY
@@ -822,7 +846,8 @@ bool DeferredRenderer::initPipelineStates()
 }
 
 
-void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes)
+void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
+	const GpuMeshCullingOutput* gpu_meshes)
 {
 	PROFILE_CPU("Depth prepass");
 	ITexture& depth_texture = *depth_texture_;

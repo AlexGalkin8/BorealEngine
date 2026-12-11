@@ -13,6 +13,7 @@
 namespace scene {
 class Scene;
 class StaticMeshActor;
+struct StaticMeshChanges;
 }  // namespace scene
 
 
@@ -46,6 +47,7 @@ struct StaticMeshDraw
 	math::Matrix4x4 world;
 	MotionTransformConstants motion;
 	math::Matrix4x4 previous_world{};
+	uint32_t transform_frame = 0;
 	bool mirrored = false;
 	const IBuffer* instance_buffer = nullptr;
 	uint32_t instance_count = 0;
@@ -65,6 +67,7 @@ struct StaticMeshDrawLists
 {
 	StaticMeshDrawList opaque;
 	StaticMeshDrawList translucent;
+	bool allocation_failed = false;
 };
 
 struct StaticMeshPipelines
@@ -87,31 +90,37 @@ struct MeshWorldTransform
 {
 	const RenderMesh* mesh = nullptr;
 	math::Matrix4x4 world;
+	size_t slot_index = 0;
 	uint32_t node_index = UINT32_MAX;
+	uint32_t draw_index = 0;
+	bool translucent = false;
 };
 
 using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, std::vector<MeshWorldTransform>, std::owner_less<>>;
 
-enum class EMeshMotionHistory : uint32_t
+struct StaticMeshTransformUpdate
 {
-	kInvalid,
-	kPreviousSnapshot,
-	kCurrentSnapshot,
+	uint32_t draw_index;
+	bool translucent;
+	math::Matrix4x4 world;
 };
 
 struct MeshMotionFrame
 {
 	const math::Matrix4x4& previous_view_projection;
-	EMeshMotionHistory history;
+	uint32_t frame_index;
+	uint32_t history_valid;
 };
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	ActorWorldTransforms& current_transforms
+	uint32_t frame_index, ActorWorldTransforms& current_transforms
 #ifndef BOREAL_DEPLOY
 	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node,
 	const std::shared_ptr<scene::StaticMeshActor>& placement_preview
 #endif
 );
+bool updateStaticMeshTransforms(const scene::StaticMeshChanges& changes, uint64_t previous_revision, uint32_t frame_index,
+	ActorWorldTransforms& transforms, StaticMeshDrawLists& draws, std::vector<StaticMeshTransformUpdate>& updates);
 void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor& model, RenderMeshCache& mesh_cache,
 	const FoliageInstances& instances, const MotionTransformConstants& motion);
 inline constexpr uint32_t kMeshMaterialTextureCount = 5;

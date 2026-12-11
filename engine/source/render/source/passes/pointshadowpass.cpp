@@ -154,7 +154,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 				commands->clearRenderTarget(*targets->color, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
 				commands->clearRenderTarget(*targets->normal, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
 				drawStaticMeshGBuffer(*commands, draws, view_projection, reflective_pipelines_, reflective_foliage_pipelines_,
-					{ view_projection, EMeshMotionHistory::kInvalid });
+					{ view_projection, 0, 0 });
 			}
 			else
 			{

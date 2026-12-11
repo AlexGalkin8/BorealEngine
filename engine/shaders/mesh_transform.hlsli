@@ -11,7 +11,8 @@ cbuffer CameraCB : register(b0)
 #ifdef BOREAL_GPU_MESH_INSTANCES
     float4x4 gPreviousInstanceViewProjection;
     uint gFirstVisibleInstance;
-    uint gMeshMotionHistory;
+    uint gMeshFrameIndex;
+    uint gMeshHistoryValid;
 #elif defined(BOREAL_GPU_TRANSLUCENCY)
     uint gTranslucentInstanceBegin;
 #endif
@@ -54,25 +55,56 @@ float4 transformMeshPositionToClipSpace(float3 position)
 #endif
 
 #ifdef BOREAL_FOLIAGE
-struct FoliageInstanceData
-{
-    float3 position;
-    float scale;
-    float2 yaw_sin_cos;
-};
-
-StructuredBuffer<FoliageInstanceData> gFoliageInstances : register(t5);
-
-float3 rotateFoliageVector(float3 value, FoliageInstanceData instance)
-{
-    const float s = instance.yaw_sin_cos.x;
-    const float c = instance.yaw_sin_cos.y;
-    return float3(c * value.x + s * value.z, value.y, c * value.z - s * value.x);
-}
-
-float4 transformFoliagePositionToWorldSpace(float3 position, FoliageInstanceData instance)
-{
-    const float3 model_position = mul(gWorld, float4(position, 1.0)).xyz;
-    return float4(rotateFoliageVector(model_position, instance) * instance.scale + instance.position, 1.0);
-}
+#include "foliage_transform.hlsli"
 #endif
+
+#ifdef BOREAL_GPU_MESH_INSTANCES
+typedef MeshInstance MeshVertexTransform;
+#else
+struct MeshVertexTransform
+{
+    float4x4 world;
+#ifdef BOREAL_FOLIAGE
+    FoliageInstanceData foliage;
+#endif
+};
+#endif
+
+MeshVertexTransform loadMeshVertexTransform(uint instance_id)
+{
+#ifdef BOREAL_GPU_MESH_INSTANCES
+    return getMeshInstance(instance_id);
+#else
+    MeshVertexTransform transform;
+#ifdef BOREAL_GPU_TRANSLUCENCY
+    transform.world = getTranslucentWorldMatrix();
+#else
+    transform.world = gWorld;
+#endif
+#ifdef BOREAL_FOLIAGE
+    transform.foliage = gFoliageInstances[instance_id];
+#endif
+    return transform;
+#endif
+}
+
+float4 transformMeshPositionToWorldSpace(float3 position, MeshVertexTransform transform)
+{
+#ifdef BOREAL_FOLIAGE
+    return transformFoliagePositionToWorldSpace(position, transform.foliage);
+#else
+    return mul(transform.world, float4(position, 1.0));
+#endif
+}
+
+float3 transformMeshNormalToWorldSpace(float3 normal, float3x3 world, out float world_sign)
+{
+    const float3 axis_x = mul(world, float3(1.0, 0.0, 0.0));
+    const float3 axis_y = mul(world, float3(0.0, 1.0, 0.0));
+    const float3 axis_z = mul(world, float3(0.0, 0.0, 1.0));
+    const float3 cofactor_x = cross(axis_y, axis_z);
+    world_sign = sign(dot(axis_x, cofactor_x));
+
+    // Signed cofactors preserve the inverse-transpose direction under nonuniform and mirrored scale.
+    return world_sign * (normal.x * cofactor_x + normal.y * cross(axis_z, axis_x) + normal.z * cross(axis_x, axis_y));
+}

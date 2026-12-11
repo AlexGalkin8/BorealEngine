@@ -160,7 +160,7 @@ public:
 	// The byte offset is aligned to a power of two. Write the returned range before submitting this list.
 	// The buffer stays alive for this recording and its GPU execution. Bind its raw SRV with the returned byte offset.
 	virtual UploadAllocation allocateUpload(size_t size, size_t alignment = 4) = 0;
-	// Uploads to a new GPU buffer on a direct command list and makes it shader-readable.
+	// Uploads a prefix of a GPU buffer in Common on a direct command list and makes it shader-readable.
 	virtual bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) = 0;
 	// The source must be in CopySrc. The destination is a CPU readback buffer.
 	virtual void copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset = 0) = 0;

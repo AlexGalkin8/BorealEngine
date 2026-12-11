@@ -228,6 +228,18 @@ const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string&
 	return impl_->getOrLoadModel(model_name, model_path);
 }
 
+
+void ResourceManager::prepareActorModels(const StaticMeshActor& actor) const
+{
+	for (const MeshSlot& slot : actor.getMeshRenderer().getMeshSlots())
+	{
+		if (slot.mesh.hasResourcePath())
+		{
+			impl_->getOrLoadModel(actor.getName(), slot.mesh.resource_path);
+		}
+	}
+}
+
 bool ResourceManager::loadTerrainMaterial(const std::string& material_path)
 {
 	return impl_->loadTerrainMaterial(material_path);

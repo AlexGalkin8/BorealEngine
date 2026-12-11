@@ -50,24 +50,16 @@ VertexOutput vertexShader(float3 position : POSITION, float2 texcoord : TEXCOORD
     float3 normal : NORMAL0, float2 emissive_texcoord : TEXCOORD3, float2 occlusion_texcoord : TEXCOORD4)
 {
     VertexOutput output;
-#ifdef BOREAL_GPU_TRANSLUCENCY
-    const float4x4 world = getTranslucentWorldMatrix();
-#else
-    const float4x4 world = gWorld;
-#endif
-    const float4 world_position = mul(world, float4(position, 1.0));
+    const MeshVertexTransform transform = loadMeshVertexTransform(0);
+    const float4 world_position = transformMeshPositionToWorldSpace(position, transform);
     output.position = projectMeshWorldPosition(world_position);
     output.texcoord = texcoord;
     output.emissive_texcoord = emissive_texcoord;
     output.occlusion_texcoord = occlusion_texcoord;
     output.color = color;
     output.world_position = world_position.xyz;
-    const float3 axis_x = mul((float3x3)world, float3(1.0, 0.0, 0.0));
-    const float3 axis_y = mul((float3x3)world, float3(0.0, 1.0, 0.0));
-    const float3 axis_z = mul((float3x3)world, float3(0.0, 0.0, 1.0));
-    const float3 cofactor_x = cross(axis_y, axis_z);
-    const float world_sign = sign(dot(axis_x, cofactor_x));
-    output.world_normal = world_sign * (normal.x * cofactor_x + normal.y * cross(axis_z, axis_x) + normal.z * cross(axis_x, axis_y));
+    float world_sign;
+    output.world_normal = transformMeshNormalToWorldSpace(normal, (float3x3)transform.world, world_sign);
 #ifdef BOREAL_GPU_TRANSLUCENCY
     output.world_sign = world_sign;
 #endif

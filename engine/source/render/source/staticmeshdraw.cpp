@@ -10,6 +10,7 @@
 #include <engine/scene/scene.h>
 
 #include <algorithm>
+#include <set>
 
 
 namespace render {
@@ -27,10 +28,11 @@ struct DrawConstants
 	math::Matrix4x4 view_projection;
 	math::Matrix4x4 previous_view_projection;
 	uint32_t first_instance;
-	EMeshMotionHistory history;
+	uint32_t frame_index;
+	uint32_t history_valid;
 };
 
-static_assert(sizeof(DrawConstants) == 34 * sizeof(uint32_t));
+static_assert(sizeof(DrawConstants) == 35 * sizeof(uint32_t));
 static_assert(sizeof(CameraObjectConstants) == 32 * sizeof(uint32_t));
 constexpr uint32_t kFoliageInstanceRegister = 5;
 
@@ -75,7 +77,7 @@ IPipelineState& StaticMeshPipelines::getPipeline(const StaticMeshDraw& draw) con
 
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
-	ActorWorldTransforms& current_transforms
+	uint32_t frame_index, ActorWorldTransforms& current_transforms
 #ifndef BOREAL_DEPLOY
 	, const std::shared_ptr<scene::StaticMeshActor>& isolated_actor, uint32_t isolated_node,
 	const std::shared_ptr<scene::StaticMeshActor>& placement_preview
@@ -114,7 +116,8 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 		const auto previous = previous_transforms.find(static_mesh_actor);
 		const std::vector<scene::MeshSlot>& slots = static_mesh_actor->getMeshRenderer().getMeshSlots();
 		std::vector<MeshWorldTransform>& current = current_transforms[static_mesh_actor];
-		current.resize(slots.size());
+		const size_t first_slot = current.size();
+		current.resize(first_slot + slots.size());
 		for (size_t slot_index = 0; slot_index < slots.size(); ++slot_index)
 		{
 			const scene::MeshSlot& slot = slots[slot_index];
@@ -124,29 +127,30 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				continue;
 			}
 #endif
-			const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh);
-			if (mesh)
+			const RenderMeshCache::MeshResult result = mesh_cache.getOrCreate(slot.mesh);
+			draws.allocation_failed |= result.allocation_failed;
+			if (const RenderMesh* mesh = result.mesh)
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, draws, "Base color texture is not initialized");
 				const bool translucent = mesh->alpha_mode == asset::EAlphaMode::kBlend;
 				StaticMeshDrawList& draw_list = translucent ? draws.translucent : draws.opaque;
+				const uint32_t draw_index = static_cast<uint32_t>(draw_list.size());
 				StaticMeshDraw& draw = draw_list.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
 #ifndef BOREAL_DEPLOY
 				draw.actor_index = actor_index < scene_actor_count ? actor_index : StaticMeshDraw::kNoActor;
 				draw.node_index = slot.model_node_index;
 #endif
 				draw.mirrored = hasMirroredWinding(draw.world);
-				if (!translucent)
+				draw.transform_frame = frame_index;
+				const size_t cache_index = first_slot + slot_index;
+				current[cache_index] = { mesh, draw.world, slot_index, slot.model_node_index, draw_index, translucent };
+				if (!translucent && previous != previous_transforms.end() && cache_index < previous->second.size())
 				{
-					current[slot_index] = { mesh, draw.world, slot.model_node_index };
-					if (previous != previous_transforms.end() && slot_index < previous->second.size())
+					const MeshWorldTransform& previous_slot = previous->second[cache_index];
+					if (previous_slot.mesh == mesh && previous_slot.node_index == slot.model_node_index)
 					{
-						const MeshWorldTransform& previous_slot = previous->second[slot_index];
-						if (previous_slot.mesh == mesh && previous_slot.node_index == slot.model_node_index)
-						{
-							draw.previous_world = previous_slot.world;
-							draw.motion.has_history = 1;
-						}
+						draw.previous_world = previous_slot.world;
+						draw.motion.has_history = 1;
 					}
 				}
 			}
@@ -157,13 +161,71 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 }
 
 
+bool updateStaticMeshTransforms(const scene::StaticMeshChanges& changes, uint64_t previous_revision, uint32_t frame_index,
+	ActorWorldTransforms& transforms, StaticMeshDrawLists& draws, std::vector<StaticMeshTransformUpdate>& updates)
+{
+	const auto& journal = changes.transforms;
+	if (journal.empty() || previous_revision < journal.front().revision - 1)
+	{
+		return false;
+	}
+
+	// Each actor contributes its final transform once, even if several systems edited it.
+	std::set<std::weak_ptr<scene::StaticMeshActor>, std::owner_less<>> visited;
+	std::vector<MeshWorldTransform*> changed_slots;
+	for (auto it = journal.rbegin(); it != journal.rend() && it->revision > previous_revision; ++it)
+	{
+		const auto actor = it->actor.lock();
+		const auto found = transforms.find(it->actor);
+		if (!actor || found == transforms.end() || !visited.insert(it->actor).second)
+		{
+			continue;
+		}
+		const math::Matrix4x4 actor_world = actor->getTransform().toMatrix4x4();
+		const std::vector<scene::MeshSlot>& slots = actor->getMeshRenderer().getMeshSlots();
+		for (MeshWorldTransform& slot : found->second)
+		{
+			if (!slot.mesh)
+			{
+				continue;
+			}
+			const math::Matrix4x4 world = actor_world * slots[slot.slot_index].local_transform;
+			if (world == slot.world)
+			{
+				continue;
+			}
+			const StaticMeshDrawList& list = slot.translucent ? draws.translucent : draws.opaque;
+			if (list[slot.draw_index].mirrored != hasMirroredWinding(world))
+			{
+				updates.clear();
+				return false;
+			}
+			updates.push_back({ slot.draw_index, slot.translucent, world });
+			changed_slots.push_back(&slot);
+		}
+	}
+	for (size_t i = 0; i < updates.size(); ++i)
+	{
+		const StaticMeshTransformUpdate& update = updates[i];
+		StaticMeshDrawList& list = update.translucent ? draws.translucent : draws.opaque;
+		StaticMeshDraw& draw = list[update.draw_index];
+		draw.previous_world = draw.world;
+		draw.world = update.world;
+		draw.transform_frame = frame_index;
+		draw.motion.has_history = 1;
+		changed_slots[i]->world = update.world;
+	}
+	return true;
+}
+
+
 void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor& model, RenderMeshCache& mesh_cache,
 	const FoliageInstances& instances, const MotionTransformConstants& motion)
 {
 	const math::Matrix4x4 model_transform = model.getTransform().toMatrix4x4();
 	for (const scene::MeshSlot& slot : model.getMeshRenderer().getMeshSlots())
 	{
-		const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh);
+		const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh).mesh;
 		if (mesh && mesh->alpha_mode != asset::EAlphaMode::kBlend)
 		{
 			StaticMeshDraw& draw = draws.emplace_back(*mesh, model_transform * slot.local_transform, motion);
@@ -318,8 +380,8 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 		MotionTransformConstants motion = draw.motion;
 		if (!draw.instance_buffer)
 		{
-			const bool use_previous = motion_frame.history == EMeshMotionHistory::kPreviousSnapshot;
-			motion.has_history = motion_frame.history == EMeshMotionHistory::kCurrentSnapshot || (use_previous && draw.motion.has_history);
+			const bool use_previous = draw.transform_frame == motion_frame.frame_index;
+			motion.has_history = motion_frame.history_valid && (!use_previous || draw.motion.has_history);
 			if (motion.has_history)
 			{
 				const math::Matrix4x4& previous_world = use_previous ? draw.previous_world : draw.world;
@@ -401,7 +463,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 		}
 
 		const DrawConstants constants = { view_projection, output.motion_frame.previous_view_projection, batch.first_instance,
-			output.motion_frame.history };
+			output.motion_frame.frame_index, output.motion_frame.history_valid };
 		commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
 		const DescriptorResource base_color = DescriptorResource::textureSRV(mesh.base_color_texture);
 		if (masked_depth)

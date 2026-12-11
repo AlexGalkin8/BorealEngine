@@ -3,6 +3,7 @@
 #include "gpucullingpass.hpp"
 #include "staticmeshdraw.hpp"
 
+#include <engine/core/utility/utility.h>
 #include <engine/render/interface/common.h>
 
 #ifndef BOREAL_DEPLOY
@@ -44,15 +45,15 @@ struct GpuMeshCullingOutput
 };
 
 
-class GpuMeshCullingPass final
+class GpuMeshCullingPass final : public utility::NonCopyable
 {
 public:
 	static std::unique_ptr<GpuMeshCullingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	// The output borrows the draw list and frame buffers until this frame is submitted.
 	std::optional<GpuMeshCullingOutput> execute(std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
-		const math::Matrix4x4& view, const math::Matrix4x4& view_projection, const MeshMotionFrame& motion_frame,
-		uint64_t snapshot_version, bool sort_depth);
+		const math::Matrix4x4& view, const math::Matrix4x4& view_projection, const MeshMotionFrame& motion_frame, uint64_t snapshot_version,
+		uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates, bool sort_depth);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	std::optional<GpuMeshCullingStats> getStats() const { return stats_; }
@@ -67,6 +68,7 @@ private:
 		math::Matrix4x4 world;
 		math::Matrix4x4 previous_world;
 		uint32_t has_history;
+		uint32_t transform_frame;
 		GpuCullingAABB bounds;
 	};
 
@@ -81,10 +83,6 @@ private:
 
 	struct Frame
 	{
-		IBuffer* instances = nullptr;
-		std::vector<Instance> uploaded_instances;
-		std::vector<const RenderMesh*> uploaded_meshes;
-		uint64_t instance_version = 0;
 		uint64_t work_version = 0;
 		IBuffer* work = nullptr;
 		IBuffer* indices = nullptr;
@@ -99,11 +97,15 @@ private:
 #endif
 	};
 
-	GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline, IPipelineState& depth_sort_pipeline);
+	GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline, IPipelineState& scatter_pipeline,
+		IPipelineState& depth_sort_pipeline);
 
 	void updateOpaqueLayout(std::span<const StaticMeshDraw> draws);
 	bool sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward, uint32_t opaque_count) const;
-	void updateInstances(Frame& frame, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent);
+	bool reserveInstances(size_t size);
+	bool uploadInstances(ICommandList& commands, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent) const;
+	bool scatterTransforms(ICommandList& commands, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
+		std::span<const StaticMeshTransformUpdate> updates, uint32_t frame_index) const;
 
 #ifndef BOREAL_DEPLOY
 	void collectStats();
@@ -112,12 +114,19 @@ private:
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& culling_pipeline_;
+	IPipelineState& scatter_pipeline_;
 	IPipelineState& depth_sort_pipeline_;
+	IBuffer* instances_ = nullptr;
+	FenceValue instances_fence_ = 0;
+	std::vector<std::pair<IBuffer*, FenceValue>> retired_instances_;
+	uint64_t uploaded_snapshot_version_ = 0;
+	uint64_t uploaded_instance_version_ = 0;
 	std::array<Frame, 3> frames_;
 	Frame* active_frame_ = nullptr;
 	std::vector<GpuMeshCullingBatch> batches_;
 	std::vector<std::pair<const RenderMesh*, bool>> mesh_keys_;
 	std::vector<uint32_t> opaque_draw_indices_;
+	std::vector<uint32_t> opaque_instance_indices_;
 	std::vector<BatchWork> work_;
 	uint32_t max_batch_size_ = 0;
 	uint64_t work_version_ = 1;

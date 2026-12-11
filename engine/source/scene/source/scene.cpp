@@ -1,6 +1,7 @@
 #include "scene.h"
 #include "camera.h"
 #include "fpscamera.h"
+#include "foliage.h"
 #include "resourcemanager.h"
 
 #include <engine/core/utility/log.h>
@@ -151,6 +152,10 @@ bool Scene::setTerrainCover(TerrainMaterial material, bool allow_unavailable_ass
 
 void Scene::setFoliage(std::shared_ptr<const FoliageLayer> foliage)
 {
+	if (foliage && foliage->model)
+	{
+		resource_manager_->prepareActorModels(*foliage->model);
+	}
 	foliage_ = std::move(foliage);
 }
 
@@ -213,8 +218,8 @@ void Scene::addActor(const std::shared_ptr<Actor>& actor)
 	if (auto static_mesh_actor = std::dynamic_pointer_cast<StaticMeshActor>(actor))
 	{
 		static_mesh_actors_.push_back(static_mesh_actor);
-		static_mesh_actor->attachSceneMeshRevision(static_mesh_revision_);
-		++*static_mesh_revision_;
+		static_mesh_actor->attachSceneMeshChanges(static_mesh_changes_, static_mesh_actor);
+		static_mesh_changes_->invalidateLayout();
 	}
 }
 
@@ -233,8 +238,8 @@ void Scene::insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor,
 	const auto actor_position = std::find(actors_.begin(), actors_.end(), static_mesh_actors_[index]);
 	actors_.insert(actor_position, actor);
 	static_mesh_actors_.insert(static_mesh_actors_.begin() + static_cast<std::ptrdiff_t>(index), actor);
-	actor->attachSceneMeshRevision(static_mesh_revision_);
-	++*static_mesh_revision_;
+	actor->attachSceneMeshChanges(static_mesh_changes_, actor);
+	static_mesh_changes_->invalidateLayout();
 }
 
 
@@ -249,10 +254,29 @@ void Scene::removeActor(const std::shared_ptr<Actor>& actor)
 		if (mesh_it != static_mesh_actors_.end())
 		{
 			static_mesh_actors_.erase(mesh_it, static_mesh_actors_.end());
-			static_mesh_actor->detachSceneMeshRevision(static_mesh_revision_);
-			++*static_mesh_revision_;
+			static_mesh_actor->detachSceneMeshChanges(static_mesh_changes_);
+			static_mesh_changes_->invalidateLayout();
 		}
 	}
+}
+
+
+void Scene::prepareStaticMeshResources() const
+{
+	const uint64_t layout_revision = static_mesh_changes_->layout_revision;
+	if (prepared_mesh_layout_revision_ == layout_revision)
+	{
+		return;
+	}
+
+	for (const std::shared_ptr<StaticMeshActor>& actor : static_mesh_actors_)
+	{
+		if (actor->isVisible())
+		{
+			resource_manager_->prepareActorModels(*actor);
+		}
+	}
+	prepared_mesh_layout_revision_ = layout_revision;
 }
 
 
