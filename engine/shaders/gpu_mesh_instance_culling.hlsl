@@ -1,24 +1,9 @@
 #include "frustum_culling.hlsli"
+#include "gpu_mesh_culling.hlsli"
 #include "mesh_instance.hlsli"
-
-struct BatchWork
-{
-    uint first_instance;
-    uint instance_count;
-    uint batch_instance_offset;
-    uint batch_index;
-    uint index_count;
-};
-
-struct TranslucentCandidate
-{
-    uint instance_index;
-    uint index_count;
-};
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t0);
 StructuredBuffer<BatchWork> gBatchWork : register(t1);
-StructuredBuffer<TranslucentCandidate> gTranslucentOrder : register(t2);
 RWStructuredBuffer<uint> gVisibleInstances : register(u0);
 RWBuffer<uint> gIndirectArguments : register(u1);
 
@@ -31,8 +16,6 @@ cbuffer CullingConstants : register(b0)
     uint gTranslucentCount;
 }
 
-static const uint kArgumentWords = 5;
-static const uint kGroupSize = 64;
 groupshared uint gVisibilityPrefix[kGroupSize];
 
 bool isInstanceVisible(uint instance_index)
@@ -44,18 +27,13 @@ bool isInstanceVisible(uint instance_index)
 
 void compactTranslucency(uint lane)
 {
-    // One group preserves sort order across tiles. Each visible candidate also enables its indirect draw.
+    // A single group compacts the translucent draws before depth sorting.
     uint visible_offset = 0;
     for (uint first = 0; first < gTranslucentCount; first += kGroupSize)
     {
-        const uint sorted_index = first + lane;
-        TranslucentCandidate candidate = (TranslucentCandidate)0;
-        bool visible = false;
-        if (sorted_index < gTranslucentCount)
-        {
-            candidate = gTranslucentOrder[sorted_index];
-            visible = isInstanceVisible(candidate.instance_index);
-        }
+        const uint draw_index = first + lane;
+        const uint instance_index = gOpaqueCount + draw_index;
+        const bool visible = draw_index < gTranslucentCount && isInstanceVisible(instance_index);
         gVisibilityPrefix[lane] = visible ? 1 : 0;
         GroupMemoryBarrierWithGroupSync();
 
@@ -70,19 +48,15 @@ void compactTranslucency(uint lane)
         if (visible)
         {
             const uint compact_index = gOpaqueCount + visible_offset + gVisibilityPrefix[lane] - 1;
-            gVisibleInstances[compact_index] = candidate.instance_index;
-            // The draw's sorted slot resolves to its compacted index, even when earlier draws were culled.
-            gVisibleInstances[gOpaqueCount + gTranslucentCount + sorted_index] = compact_index;
-            const uint argument_offset = (gBatchCount + sorted_index) * kArgumentWords;
-            gIndirectArguments[argument_offset] = candidate.index_count;
-            gIndirectArguments[argument_offset + 1] = 1;
+            gVisibleInstances[compact_index] = instance_index;
         }
         visible_offset += gVisibilityPrefix[kGroupSize - 1];
         GroupMemoryBarrierWithGroupSync();
     }
     if (lane == 0)
     {
-        gIndirectArguments[(gBatchCount + gTranslucentCount) * kArgumentWords] = visible_offset;
+        gVisibleInstances[gOpaqueCount + gTranslucentCount] = visible_offset;
+        gIndirectArguments[gBatchCount * kArgumentWords + 1] = visible_offset;
     }
 }
 

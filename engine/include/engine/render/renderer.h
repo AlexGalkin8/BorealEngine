@@ -191,6 +191,7 @@ inline constexpr float kDefaultExposureDarkenRate = 3.0f;
 struct RenderPassSettings
 {
 	bool gpu_mesh_culling = true;
+	bool gpu_sorting = true;
 	bool depth_prepass = true;
 	bool gbuffer = true;
 	bool directional_shadows = true;

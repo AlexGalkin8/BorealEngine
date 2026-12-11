@@ -1,6 +1,7 @@
 #pragma once
 
 #include "interface/common.h"
+#include "interface/commandlist.h"
 #include "staticmeshdraw.hpp"
 
 #include <array>
@@ -38,21 +39,48 @@ public:
 	static std::unique_ptr<ForwardTranslucencyPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	void execute(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera, const scene::DirectionalLight& light,
-		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling, uint64_t snapshot_version);
+		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling, uint64_t geometry_version, uint64_t transform_version);
 	void recordSubmission(FenceValue fence);
+	~ForwardTranslucencyPass();
 
 private:
-	ForwardTranslucencyPass(IRenderDevice& render_device, const StaticMeshPipelines& pipelines,
-		const StaticMeshPipelines& indirect_pipelines, const std::array<IBuffer*, kBackBufferCount>& lighting_buffers);
+	struct ForwardMaterial
+	{
+		std::array<float, 4> base_color_factor;
+		std::array<float, 3> emissive_factor;
+		float occlusion_strength;
+		uint32_t flags;
+		uint32_t first_texture;
+		uint32_t double_sided;
+	};
+
+	struct IndirectFrame
+	{
+		IBuffer* templates = nullptr;
+		IBuffer* materials = nullptr;
+		IBuffer* arguments = nullptr;
+		uint64_t geometry_version = UINT64_MAX;
+	};
+
+	ForwardTranslucencyPass(IRenderDevice& render_device, const StaticMeshPipelines& pipelines);
+	bool drawGpuSorted(ICommandList& commands, const StaticMeshDrawList& draws, const scene::Camera& camera,
+		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput& culling, uint64_t geometry_version);
+	void cacheGpuDraws(const ICommandList& commands, const StaticMeshDrawList& draws, uint64_t geometry_version);
 
 private:
 	IRenderDevice& render_device_;
 	StaticMeshPipelines pipelines_;
-	StaticMeshPipelines indirect_pipelines_;
+	IPipelineState* indirect_pipeline_ = nullptr;
+	IPipelineState* sort_pipeline_ = nullptr;
+	std::array<IndirectFrame, kBackBufferCount> indirect_frames_{};
+	uint64_t cached_geometry_version_ = 0;
+	std::vector<IndexedGeometryDraw> draw_templates_;
+	std::vector<ForwardMaterial> materials_;
+	std::vector<DescriptorResource> material_textures_;
 	std::vector<uint32_t> fallback_order_;
 	uint64_t fallback_snapshot_version_ = 0;
 	math::Vector3 fallback_sort_axis_{};
-	std::array<IBuffer*, kBackBufferCount> lighting_buffers_;
+	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
 };

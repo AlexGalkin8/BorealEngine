@@ -259,6 +259,10 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	D3D12_FEATURE_DATA_D3D12_OPTIONS1 options = {};
 	render_device->render_info_.supports_wave_operations =
 		SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options, sizeof(options))) && options.WaveOps;
+	D3D12_FEATURE_DATA_D3D12_OPTIONS binding_options = {};
+	render_device->render_info_.supports_unbounded_srv_tables =
+		SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &binding_options, sizeof(binding_options))) &&
+		binding_options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2;
 
 	D3D12_INDIRECT_ARGUMENT_DESC argument = {};
 	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;

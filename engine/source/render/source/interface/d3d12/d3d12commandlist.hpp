@@ -97,11 +97,13 @@ public:
 	// Input
 	void setVertexBuffer(const IBuffer& buffer, uint32_t stride, uint32_t offset = 0) override;
 	void setIndexBuffer(const IBuffer& buffer, uint32_t offset = 0) override;
+	IndexedGeometryArguments getIndexedGeometryArguments(const IBuffer& vertices, uint32_t stride, const IBuffer& indices) const override;
 
 	// Draw
 	void draw(uint32_t vertex_count, uint32_t vertex_start_offset) override;
 	void drawIndexed(uint32_t index_count, uint32_t start_index_location, int32_t base_vertex_location) override;
 	void drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset) override;
+	void drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count) override;
 	void drawInstanced(
 		uint32_t vertex_count_per_instance,
 		uint32_t instance_count,
@@ -152,6 +154,7 @@ private:
 	using TextureSrvTableKey = std::array<SIZE_T, kMaxCachedTextureDescriptors>;
 	std::map<TextureSrvTableKey, D3D12_GPU_DESCRIPTOR_HANDLE> texture_srv_tables_;
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
+	ID3D12CommandSignature* indexed_geometry_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;
 	ID3D12RootSignature* compute_root_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_compute_descriptor_tables_;

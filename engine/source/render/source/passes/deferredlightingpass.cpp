@@ -3,6 +3,7 @@
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
 #include "pointlightcullingpass.hpp"
+#include "pointlightorder.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
@@ -12,6 +13,7 @@
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
+#include <engine/render/debug/gpuprofiler.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
@@ -62,6 +64,14 @@ struct LightingConstants
 	uint32_t flags;
 	uint32_t point_tile_columns;
 };
+
+struct PointLightSortConstants
+{
+	math::Vector3 eye;
+	uint32_t count;
+};
+static_assert(sizeof(PointLightSortConstants) == 4 * sizeof(uint32_t));
+static_assert(scene::kMaxPointLights == 1024);
 
 constexpr uint32_t kMinTiledPointLights = 16;
 constexpr uint32_t kSpecularAntiAliasing = 1u;
@@ -130,6 +140,12 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	index_desc.size = scene::kMaxPointLights * sizeof(uint32_t);
 	index_desc.usage = EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device.getResourceManager();
+	ComputePipelineDesc sort_desc = {};
+	sort_desc.shader_state.shader_name = "point_light_sort";
+	sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
+	sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointLightSortConstants) / sizeof(uint32_t));
+	pass->point_light_sort_pipeline_ = pipeline_state_manager.createPipelineState(sort_desc);
 	pass->point_light_culling_pass_ = PointLightCullingPass::create(render_device, pipeline_state_manager);
 	pass->point_tile_fallback_ = resources.createBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite });
 	ASSERT_MSG_RETURN_NULL(pass->point_tile_fallback_, "Failed to allocate fallback point-light masks");
@@ -149,6 +165,15 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 		order = resources.createBuffer(index_desc);
 		ASSERT_MSG_RETURN_NULL(order, "Failed to allocate sorted point light indices");
 		SET_RENDER_OBJECT_DEBUG_NAME(*order, "PointLightIndices {}", index);
+		if (pass->point_light_sort_pipeline_)
+		{
+			IBuffer*& gpu_order = pass->gpu_point_light_index_buffers_[index];
+			gpu_order = resources.createBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+			if (gpu_order)
+			{
+				SET_RENDER_OBJECT_DEBUG_NAME(*gpu_order, "GpuPointLightIndices {}", index);
+			}
+		}
 	}
 	return pass;
 }
@@ -219,6 +244,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	for (uint32_t light_index = 0; light_index < scene_light_count; ++light_index)
 	{
 		const scene::PointLight& point = scene_lights[light_index];
+		const bool active = isPointLightActive(point);
+		constants.point_light_count += active && !diffuse_ibl_only ? 1u : 0u;
 		if (point.casts_shadows)
 		{
 			const auto shadow = std::find_if(inputs.point_shadow_maps.begin(), inputs.point_shadow_maps.end(),
@@ -232,7 +259,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			}
 		}
 		point_lights_.push_back({
-			{ point.position.x, point.position.y, point.position.z }, point.radius,
+			{ point.position.x, point.position.y, point.position.z }, active ? point.radius : 0.0f,
 			{ std::max(point.color.x, 0.0f) * point.intensity,
 			  std::max(point.color.y, 0.0f) * point.intensity,
 			  std::max(point.color.z, 0.0f) * point.intensity }, point.casts_shadows ? 1u : 0u,
@@ -257,8 +284,6 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		}
 		uploaded_point_lights_.swap(point_lights_);
 	}
-	constants.point_light_count = diffuse_ibl_only ? 0u : static_cast<uint32_t>(inputs.point_light_order.size());
-
 	const FenceValue previous_use = lighting_fences_[lighting_slot_];
 	if (previous_use != 0 && !render_device_.isDirectQueueComplete(previous_use))
 	{
@@ -266,11 +291,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
 	const IBuffer& point_light_buffer = *point_light_buffers_[point_light_slot_];
-	IBuffer& point_light_index_buffer = *point_light_index_buffers_[lighting_slot_];
-	if (!inputs.point_light_order.empty())
-	{
-		point_light_index_buffer.upload(inputs.point_light_order.data(), inputs.point_light_order.size_bytes());
-	}
+	const IBuffer& point_light_index_buffer = sortPointLights(point_light_buffer, camera_position,
+		std::span(scene_lights).first(scene_light_count), constants.point_light_count, passes.gpu_sorting);
 	const IBuffer* point_tile_buffer = point_tile_fallback_;
 	if (passes.tiled_point_lights && point_light_culling_pass_ && constants.point_light_count >= kMinTiledPointLights)
 	{
@@ -390,7 +412,8 @@ DeferredLightingPass::~DeferredLightingPass()
 	}
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
-		const std::array buffers = { lighting_buffers_[index], point_light_buffers_[index], point_light_index_buffers_[index] };
+		const std::array buffers = { lighting_buffers_[index], point_light_buffers_[index], point_light_index_buffers_[index],
+			gpu_point_light_index_buffers_[index] };
 		for (IBuffer* buffer : buffers)
 		{
 			if (buffer)
@@ -407,5 +430,40 @@ DeferredLightingPass::DeferredLightingPass(IRenderDevice& render_device, const P
 	, pipelines_(pipelines)
 {}
 
+
+const IBuffer& DeferredLightingPass::sortPointLights(const IBuffer& lights, const math::Vector3& eye,
+	std::span<const scene::PointLight> scene_lights, uint32_t count, bool use_gpu)
+{
+	if (use_gpu && gpu_point_light_index_buffers_[lighting_slot_] && count > 1)
+	{
+		IBuffer& output = *gpu_point_light_index_buffers_[lighting_slot_];
+		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Point light sort");
+		commands.setPipelineState(*point_light_sort_pipeline_);
+		commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&lights), DescriptorResource::bufferUAV(&output) });
+		const bool bound = !commands.hasDescriptorBindingFailure();
+		if (bound)
+		{
+			PROFILE_GPU(commands, "Sort point lights by distance");
+			const PointLightSortConstants constants{ eye, static_cast<uint32_t>(scene_lights.size()) };
+			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
+			commands.transitionBuffer(output, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+			commands.dispatch(1, 1, 1);
+			commands.transitionBuffer(output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+		}
+		render_device_.submitCommandList(commands);
+		if (bound)
+		{
+			return output;
+		}
+	}
+
+	IBuffer& output = *point_light_index_buffers_[lighting_slot_];
+	if (count != 0)
+	{
+		buildPointLightOrder(scene_lights, eye, fallback_point_light_order_);
+		output.upload(fallback_point_light_order_.data(), fallback_point_light_order_.size() * sizeof(uint32_t));
+	}
+	return output;
+}
 
 }  // namespace render

@@ -56,7 +56,7 @@ struct StaticMeshDraw
 #endif
 };
 
-math::Vector3 getTranslucentSortAxis(const math::Matrix4x4& view);
+math::Vector3 getViewDepthAxis(const math::Matrix4x4& view);
 std::vector<uint32_t> sortTranslucentDraws(std::span<const StaticMeshDraw> draws, const math::Vector3& view_forward);
 
 using StaticMeshDrawList = std::vector<StaticMeshDraw>;
@@ -135,6 +135,6 @@ void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> 
 	const StaticMeshPipelines& pipelines, const TerrainMeshes& layers);
 
 void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
-	const ITexture& diffuse_irradiance, const GpuMeshCullingOutput* culling, uint32_t sorted_index);
+	const ITexture& diffuse_irradiance);
 
 }  // namespace render

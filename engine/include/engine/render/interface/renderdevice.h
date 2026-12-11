@@ -81,6 +81,7 @@ public:
 	{
 		bool is_ray_tracing_support = false;
 		bool supports_wave_operations = false;
+		bool supports_unbounded_srv_tables = false;
 	};
 
 	struct CreationDesc

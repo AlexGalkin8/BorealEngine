@@ -6,6 +6,7 @@
 struct ID3D12PipelineState;
 struct ID3D12Device9;
 struct ID3D12RootSignature;
+struct ID3D12CommandSignature;
 
 
 namespace render {
@@ -15,11 +16,12 @@ namespace internal {
 class D3D12PipelineState
 {
 public:
-	D3D12PipelineState(ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature);
+	D3D12PipelineState(ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature, ID3D12CommandSignature* indirect_draw = nullptr);
 	virtual ~D3D12PipelineState();
 
 	ID3D12PipelineState* getPipelineState() const { return pipeline_state_; }
 	ID3D12RootSignature* getRootSignature() const { return root_signature_; }
+	ID3D12CommandSignature* getIndirectDrawSignature() const { return indirect_draw_; }
 #ifndef BOREAL_DEPLOY
 	void swapNativeState(D3D12PipelineState& replacement);
 #endif
@@ -30,6 +32,7 @@ protected:
 protected:
 	ID3D12PipelineState* pipeline_state_;
 	ID3D12RootSignature* root_signature_;
+	ID3D12CommandSignature* indirect_draw_;
 };
 
 }  // namespace internal
@@ -49,7 +52,8 @@ protected:
 	void setGpuDebugName() override { setGpuDebugNameImpl(getName()); }
 
 private:
-	D3D12GraphicsPipelineState(const GraphicsPipelineDesc& desc, ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature);
+	D3D12GraphicsPipelineState(const GraphicsPipelineDesc& desc, ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature,
+		ID3D12CommandSignature* indirect_draw);
 };
 
 

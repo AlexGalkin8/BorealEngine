@@ -271,7 +271,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 #endif
 	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
-		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_) : std::nullopt;
+		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_,
+		passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer)) : std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
@@ -299,11 +300,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
 		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
 	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
-	buildPointLightOrder(point_lights, camera.getPosition(), point_light_order_);
+	if (use_point_shadows)
+	{
+		buildPointLightOrder(point_lights, camera.getPosition(), point_shadow_order_, true);
+	}
 	const uint32_t rsm_light_limit = passes.point_rsm_full_resolution ? kMaxPointRsmLights : getPointRsmSampleCount(passes.point_rsm_sample_count);
 	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, std::min(kMaxPointRsmLights, rsm_light_limit)) : 0u;
 	const PointShadowOutput point_shadows = use_point_shadows
-		? point_shadow_pass_->execute(point_lights, point_light_order_, draws.opaque, scene.getPointShadowMapBudget(), rsm_budget)
+		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, scene.getPointShadowMapBudget(), rsm_budget)
 		: PointShadowOutput{};
 	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
 	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && reflective_maps.empty();
@@ -333,8 +337,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			environment.diffuse_irradiance,
 			environment.specular_radiance,
 			specular_brdf_lut,
-			point_shadows.maps,
-			point_light_order_
+			point_shadows.maps
 		};
 
 		deferred_lighting_pass_->execute(
@@ -430,7 +433,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			has_shadow ? directional_shadow_pass_->getShadowMap() : *default_white_texture_,
 			has_shadow ? &directional_shadow_pass_->getSamplingConstants() : nullptr
 		};
-		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs, gpu_meshes, mesh_snapshot_version_);
+		forward_translucency_pass_->execute(draws.translucent, camera, scene.getDirectionalLight(), inputs, passes.gpu_sorting ? gpu_meshes : nullptr,
+			mesh_snapshot_version_, mesh_snapshot_version_);
 	}
 
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;

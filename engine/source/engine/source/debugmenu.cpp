@@ -1540,6 +1540,7 @@ struct PassControls
 
 static constexpr PassControls kPasses[] = {
 	{ "GPU mesh culling", &RenderPassSettings::gpu_mesh_culling PASS_TIMING_PATH("GPU mesh culling") },
+	{ "GPU sorting", &RenderPassSettings::gpu_sorting },
 	{ "Depth prepass", &RenderPassSettings::depth_prepass PASS_TIMING_PATH("Depth prepass") },
 	{ "G-buffer", &RenderPassSettings::gbuffer PASS_TIMING_PATH("G-buffer") },
 	{ "Directional shadows", &RenderPassSettings::directional_shadows PASS_TIMING_PATH("DirectionalShadow") },

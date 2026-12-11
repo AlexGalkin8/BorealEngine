@@ -8,6 +8,7 @@
 #include "rendermeshcache.hpp"
 
 #include <engine/core/utility/profiler.h>
+#include <engine/render/debug/gpuprofiler.h>
 
 #include <algorithm>
 #include <cmath>
@@ -31,10 +32,12 @@ struct CullingConstants
 	uint32_t translucent_count;
 };
 
-struct TranslucentCandidate
+struct DepthSortConstants
 {
-	uint32_t instance_index;
-	uint32_t index_count;
+	math::Vector3 view_forward;
+	uint32_t merge_width;
+	uint32_t source_offset;
+	uint32_t destination_offset;
 };
 
 GpuCullingFrustum extractFrustum(const math::Matrix4x4& view_projection)
@@ -64,7 +67,7 @@ GpuCullingAABB transformBounds(const StaticMeshDraw& draw)
 }
 
 
-bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, EBufferUsage usage)
+bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, EBufferUsage usage, const char* name = nullptr)
 {
 	if (buffer && buffer->getDesc().size >= size)
 	{
@@ -81,6 +84,10 @@ bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size,
 	{
 		resources.releaseBuffer(*buffer);
 	}
+	if (name)
+	{
+		SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "{}", name);
+	}
 	buffer = replacement;
 	return true;
 }
@@ -93,7 +100,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	ComputePipelineDesc culling_desc = {};
 	culling_desc.shader_state.shader_name = "gpu_mesh_instance_culling";
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CullingConstants) / sizeof(uint32_t));
 	IPipelineState* culling_pipeline = pipeline_state_manager.createPipelineState(culling_desc);
 	if (!culling_pipeline)
@@ -101,13 +108,23 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 		return nullptr;
 	}
 
-	return std::unique_ptr<GpuMeshCullingPass>(new GpuMeshCullingPass(render_device, *culling_pipeline));
+	ComputePipelineDesc depth_sort_desc = {};
+	depth_sort_desc.shader_state.shader_name = "gpu_mesh_depth_sort";
+	depth_sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+	depth_sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(DepthSortConstants) / sizeof(uint32_t));
+	IPipelineState* depth_sort_pipeline = pipeline_state_manager.createPipelineState(depth_sort_desc);
+	if (!depth_sort_pipeline)
+	{
+		return nullptr;
+	}
+	return std::unique_ptr<GpuMeshCullingPass>(new GpuMeshCullingPass(render_device, *culling_pipeline, *depth_sort_pipeline));
 }
 
 
 std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view, const math::Matrix4x4& view_projection,
-	const MeshMotionFrame& motion_frame, uint64_t snapshot_version)
+	const MeshMotionFrame& motion_frame, uint64_t snapshot_version, bool sort_depth)
 {
 	PROFILE_CPU("GPU mesh culling");
 	static_assert(sizeof(Instance) == 39 * sizeof(uint32_t));
@@ -159,13 +176,11 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		frame.instance_version = 0;
 	}
 	// The final argument slot stores the compacted translucent count.
-	const size_t draw_count = batches_.size() + translucent.size();
+	const size_t draw_count = batches_.size() + (translucent.empty() ? 0 : 1);
 	if (!reserveBuffer(resources, frame.instances, instance_count * sizeof(Instance), sizeof(Instance), kUpload) ||
 		!reserveBuffer(resources, frame.work, std::max(size_t{ 1 }, work_.size()) * sizeof(BatchWork), sizeof(BatchWork), kUpload) ||
-		!reserveBuffer(resources, frame.translucent_order, std::max(size_t{ 1 }, translucent.size()) * sizeof(TranslucentCandidate),
-			sizeof(TranslucentCandidate), kUpload) ||
-		!reserveBuffer(resources, frame.indices, (instance_count + translucent.size()) * sizeof(uint32_t), sizeof(uint32_t), kIndices) ||
-		!reserveBuffer(resources, frame.arguments, (draw_count + 1) * GpuMeshCullingOutput::kArgumentBytes, 0, kArguments))
+		!reserveBuffer(resources, frame.indices, (instance_count + 1) * sizeof(uint32_t), sizeof(uint32_t), kIndices) ||
+		!reserveBuffer(resources, frame.arguments, draw_count * GpuMeshCullingOutput::kArgumentBytes, 0, kArguments))
 	{
 		return std::nullopt;
 	}
@@ -185,32 +200,13 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		frame.work_version = work_version_;
 	}
 
-	// Camera translation adds the same depth to every candidate. Rotation can change their relative order.
-	const math::Vector3 sort_axis = getTranslucentSortAxis(view);
+	const math::Vector3 sort_axis = getViewDepthAxis(view);
 	snapshot_version_ = snapshot_version;
-	if (snapshot_changed || sort_axis != translucent_sort_axis_)
-	{
-		translucent_order_ = sortTranslucentDraws(translucent, sort_axis);
-		translucent_sort_axis_ = sort_axis;
-		++translucent_order_version_;
-	}
-	if (!translucent.empty() && frame.translucent_order_version != translucent_order_version_)
-	{
-		std::vector<TranslucentCandidate> candidates;
-		candidates.reserve(translucent.size());
-		for (uint32_t index : translucent_order_)
-		{
-			candidates.push_back({ static_cast<uint32_t>(opaque.size()) + index, translucent[index].mesh.index_count });
-		}
-		frame.translucent_order->upload(candidates.data(), candidates.size() * sizeof(TranslucentCandidate));
-		frame.translucent_order_version = translucent_order_version_;
-	}
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "GPU mesh culling");
 	active_frame_ = &frame;
 	commands.setPipelineState(culling_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.instances), DescriptorResource::bufferSRV(frame.work),
-		DescriptorResource::bufferSRV(frame.translucent_order),
 		DescriptorResource::bufferUAV(frame.indices), DescriptorResource::bufferUAV(frame.arguments) });
 	if (commands.hasDescriptorBindingFailure())
 	{
@@ -234,6 +230,16 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
 	commands.transitionBuffer(*frame.indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 	EResourceState arguments_state = EResourceState::kUnorderedAccess;
+	const IBuffer* sorted_opaque_indices = frame.indices;
+	if (sort_depth && max_batch_size_ > 1)
+	{
+		commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kShaderResource);
+		arguments_state = EResourceState::kShaderResource;
+		if (sortDepthInstances(commands, frame, sort_axis, static_cast<uint32_t>(opaque.size())))
+		{
+			sorted_opaque_indices = frame.sorted_opaque_indices;
+		}
+	}
 #ifndef BOREAL_DEPLOY
 	const size_t readback_size = draw_count * GpuMeshCullingOutput::kArgumentBytes;
 	if (reserveBuffer(resources, frame.readback, readback_size, 0, EBufferUsage::kCpuRead))
@@ -247,8 +253,8 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 #endif
 	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
-	return GpuMeshCullingOutput{ *frame.instances, *frame.indices, *frame.arguments, batches_, motion_frame,
-		translucent_order_, batches_.size() * GpuMeshCullingOutput::kArgumentBytes, static_cast<uint32_t>(instance_count) };
+	return GpuMeshCullingOutput{ *frame.instances, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_, motion_frame,
+		static_cast<uint32_t>(opaque.size()) };
 }
 
 
@@ -290,7 +296,8 @@ GpuMeshCullingPass::~GpuMeshCullingPass()
 			resources.releaseBuffer(*frame.readback);
 		}
 #endif
-		for (IBuffer* buffer : { frame.instances, frame.work, frame.translucent_order, frame.indices, frame.arguments })
+		for (IBuffer* buffer : { frame.instances, frame.work, frame.indices, frame.sorted_opaque_indices,
+			frame.depth_sort_scratch, frame.arguments })
 		{
 			if (buffer)
 			{
@@ -301,9 +308,10 @@ GpuMeshCullingPass::~GpuMeshCullingPass()
 }
 
 
-GpuMeshCullingPass::GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline)
+GpuMeshCullingPass::GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline, IPipelineState& depth_sort_pipeline)
 	: render_device_(render_device)
 	, culling_pipeline_(culling_pipeline)
+	, depth_sort_pipeline_(depth_sort_pipeline)
 {}
 
 
@@ -323,6 +331,7 @@ void GpuMeshCullingPass::updateOpaqueLayout(std::span<const StaticMeshDraw> draw
 	batches_.clear();
 	mesh_keys_.clear();
 	work_.clear();
+	max_batch_size_ = 0;
 	std::array<std::unordered_map<const RenderMesh*, uint32_t>, 2> batch_lookup;
 	std::vector<uint32_t> batch_sizes;
 	std::vector<uint32_t> instance_batches(draws.size());
@@ -349,6 +358,7 @@ void GpuMeshCullingPass::updateOpaqueLayout(std::span<const StaticMeshDraw> draw
 		batch.first_instance = first_instance;
 		next_instance.push_back(first_instance);
 		const uint32_t count = batch_sizes[batch_index];
+		max_batch_size_ = std::max(max_batch_size_, count);
 		for (uint32_t offset = 0; offset < count; offset += kGroupSize)
 		{
 			work_.push_back({ first_instance + offset, std::min(kGroupSize, count - offset), first_instance,
@@ -361,6 +371,51 @@ void GpuMeshCullingPass::updateOpaqueLayout(std::span<const StaticMeshDraw> draw
 	{
 		opaque_draw_indices_[next_instance[instance_batches[i]]++] = i;
 	}
+}
+
+
+bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward, uint32_t opaque_count) const
+{
+	constexpr uint32_t kEntryStride = sizeof(float) + sizeof(uint32_t);
+	constexpr EBufferUsage kUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
+	GpuResourceManager& resources = render_device_.getResourceManager();
+	// Tile-only sorts bind a placeholder; merge passes alternate between two halves of the scratch buffer.
+	const size_t scratch_count = max_batch_size_ > kGroupSize ? 2 * static_cast<size_t>(opaque_count) : 1;
+	if (!reserveBuffer(resources, frame.sorted_opaque_indices, static_cast<size_t>(opaque_count) * sizeof(uint32_t),
+			sizeof(uint32_t), kUsage, "Depth Sorted Opaque Instance Indices") ||
+		!reserveBuffer(resources, frame.depth_sort_scratch, scratch_count * kEntryStride, kEntryStride, kUsage, "Depth Instance Sort Scratch"))
+	{
+		return false;
+	}
+
+	commands.setPipelineState(depth_sort_pipeline_);
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.instances), DescriptorResource::bufferSRV(frame.work),
+		DescriptorResource::bufferSRV(frame.indices), DescriptorResource::bufferSRV(frame.arguments),
+		DescriptorResource::bufferUAV(frame.depth_sort_scratch), DescriptorResource::bufferUAV(frame.sorted_opaque_indices) });
+	if (commands.hasDescriptorBindingFailure())
+	{
+		return false;
+	}
+
+	PROFILE_GPU(commands, "Sort opaque instances by depth");
+	commands.transitionBuffer(*frame.sorted_opaque_indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.transitionBuffer(*frame.depth_sort_scratch, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+
+	const uint32_t group_count = static_cast<uint32_t>(work_.size());
+	DepthSortConstants constants{ view_forward, 0, 0, opaque_count };
+	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
+	commands.dispatch(group_count, 1, 1);
+	for (uint32_t width = kGroupSize; width < max_batch_size_; width *= 2)
+	{
+		commands.bufferUavBarrier(*frame.depth_sort_scratch);
+		commands.bufferUavBarrier(*frame.sorted_opaque_indices);
+		constants.merge_width = width;
+		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
+		commands.dispatch(group_count, 1, 1);
+		std::swap(constants.source_offset, constants.destination_offset);
+	}
+	commands.transitionBuffer(*frame.sorted_opaque_indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	return true;
 }
 
 

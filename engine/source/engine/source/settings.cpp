@@ -98,6 +98,23 @@ static bool extractUIntValue(std::string_view text, std::string_view key, uint32
 	return true;
 }
 
+static void extractBoolValue(std::string_view text, std::string_view key, bool& value)
+{
+	const std::string pattern = std::string("\"") + std::string(key) + "\"";
+	const size_t key_pos = text.find(pattern);
+	const size_t colon_pos = key_pos == std::string_view::npos ? key_pos : text.find(':', key_pos + pattern.size());
+	const size_t begin = colon_pos == std::string_view::npos ? colon_pos : text.find_first_not_of(" \t\r\n", colon_pos + 1);
+	if (begin == std::string_view::npos)
+	{
+		return;
+	}
+	const std::string_view token = text.substr(begin, text.find_first_of(" \t\r\n,}]", begin) - begin);
+	if (token == "true" || token == "false")
+	{
+		value = token == "true";
+	}
+}
+
 } // namespace
 
 
@@ -160,6 +177,7 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.taa_implementation = render::ETaaImplementation::kCompute;
 	}
+	extractBoolValue(text, "gpu_sorting", settings->render_settings.passes.gpu_sorting);
 
 	uint32_t render_width = 0;
 	if (extractUIntValue(text, "render_width", render_width) && render_width > 0)

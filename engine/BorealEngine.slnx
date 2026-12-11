@@ -52,7 +52,12 @@
     <File Path="shaders/gbuffer.hlsl" />
     <File Path="shaders/gpu_culling.hlsl" />
     <File Path="shaders/gpu_mesh_instance_culling.hlsl" />
+    <File Path="shaders/gpu_mesh_culling.hlsli" />
+    <File Path="shaders/gpu_mesh_depth_sort.hlsl" />
     <File Path="shaders/point_light_culling.hlsl" />
+    <File Path="shaders/point_light_sort.hlsl" />
+    <File Path="shaders/bitonic_sort.hlsli" />
+    <File Path="shaders/translucent_sort.hlsl" />
     <File Path="shaders/point_light_data.hlsli" />
     <File Path="shaders/frustum_culling.hlsli" />
     <File Path="shaders/blue_noise_2d.hlsli" />

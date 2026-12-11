@@ -18,6 +18,8 @@
 
 #include <engine/core/utility/log.h>
 
+#include <cstring>
+
 #ifdef USE_PIX
 #include <pix3.h>
 #endif
@@ -96,6 +98,7 @@ void D3D12CommandList::beginRecording()
 	upload_allocator_.reset();
 
 	graphics_root_signature_ = nullptr;
+	indexed_geometry_signature_ = nullptr;
 	compute_root_signature_ = nullptr;
 	compute_pipeline_bound_ = false;
 	failed_compute_descriptor_tables_.reset();
@@ -452,6 +455,7 @@ void D3D12CommandList::setPipelineState(IPipelineState& pipeline_state)
 			command_list_->SetGraphicsRootSignature(root_signature);
 		}
 		command_list_->SetPipelineState(d3d12_pso.getPipelineState());
+		indexed_geometry_signature_ = d3d12_pso.getIndirectDrawSignature();
 		compute_pipeline_bound_ = false;
 		break;
 	}
@@ -612,6 +616,21 @@ void D3D12CommandList::setIndexBuffer(const IBuffer& buffer, uint32_t offset)
 	command_list_->IASetIndexBuffer(&ibv);
 }
 
+IndexedGeometryArguments D3D12CommandList::getIndexedGeometryArguments(const IBuffer& vertices, uint32_t stride, const IBuffer& indices) const
+{
+	const D3D12Buffer& vertex_buffer = static_cast<const D3D12Buffer&>(vertices);
+	const D3D12Buffer& index_buffer = static_cast<const D3D12Buffer&>(indices);
+	const D3D12_VERTEX_BUFFER_VIEW vbv{ vertex_buffer.getResource()->GetGPUVirtualAddress(), static_cast<UINT>(vertices.getDesc().size), stride };
+	const D3D12_INDEX_BUFFER_VIEW ibv{ index_buffer.getResource()->GetGPUVirtualAddress(), static_cast<UINT>(indices.getDesc().size),
+		DXGI_FORMAT_R32_UINT };
+	IndexedGeometryArguments geometry{};
+	static_assert(sizeof(geometry) == sizeof(vbv) + sizeof(ibv));
+	static_assert(sizeof(IndexedGeometryDraw) == sizeof(geometry) + sizeof(uint32_t) + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+	std::memcpy(geometry.words, &vbv, sizeof(vbv));
+	std::memcpy(geometry.words + sizeof(vbv) / sizeof(uint32_t), &ibv, sizeof(ibv));
+	return geometry;
+}
+
 
 // Draw ----------------------------------------------------------------------
 
@@ -640,6 +659,22 @@ void D3D12CommandList::drawIndexedIndirect(const IBuffer& arguments, size_t byte
 			static_cast<const D3D12Buffer&>(arguments).getResource(), byte_offset, nullptr, 0);
 #ifndef BOREAL_DEPLOY
 		++draw_call_count_;
+#endif
+	}
+}
+
+void D3D12CommandList::drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && indexed_geometry_signature_ && !compute_pipeline_bound_,
+		"Indexed geometry draws require a graphics pipeline with an indirect command signature");
+	ASSERT_MSG_RETURN_VOID((static_cast<size_t>(draw_count) + 1) <= arguments.getDesc().size / sizeof(IndexedGeometryDraw),
+		"Invalid indexed geometry command count");
+	if (failed_descriptor_tables_.none() && draw_count != 0)
+	{
+		ID3D12Resource* buffer = static_cast<const D3D12Buffer&>(arguments).getResource();
+		command_list_->ExecuteIndirect(indexed_geometry_signature_, draw_count, buffer, sizeof(IndexedGeometryDraw), buffer, 0);
+#ifndef BOREAL_DEPLOY
+		draw_call_count_ += draw_count;
 #endif
 	}
 }

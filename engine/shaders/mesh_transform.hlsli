@@ -13,7 +13,7 @@ cbuffer CameraCB : register(b0)
     uint gFirstVisibleInstance;
     uint gMeshMotionHistory;
 #elif defined(BOREAL_GPU_TRANSLUCENCY)
-    uint gTranslucentLookupIndex;
+    uint gTranslucentInstanceBegin;
 #endif
 }
 
@@ -27,18 +27,23 @@ float4 projectMeshWorldPosition(float4 world_position)
 #include "mesh_instance.hlsli"
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t5);
-StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
 
 #ifdef BOREAL_GPU_MESH_INSTANCES
+StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
+
 MeshInstance getMeshInstance(uint instance_id)
 {
     return gMeshInstances[gVisibleMeshInstances[gFirstVisibleInstance + instance_id]];
 }
 #else
+cbuffer ForwardDrawIndex : register(b3)
+{
+    uint gForwardDrawIndex;
+}
+
 float4x4 getTranslucentWorldMatrix()
 {
-    const uint compact_index = gVisibleMeshInstances[gTranslucentLookupIndex];
-    return gMeshInstances[gVisibleMeshInstances[compact_index]].world;
+    return gMeshInstances[gTranslucentInstanceBegin + gForwardDrawIndex].world;
 }
 #endif
 #else

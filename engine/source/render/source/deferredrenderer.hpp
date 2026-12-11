@@ -123,7 +123,7 @@ private:
 	size_t opaque_mesh_count_ = 0;
 	bool mesh_resources_changed_ = false;
 	bool mesh_history_valid_ = false;
-	std::vector<uint32_t> point_light_order_;
+	std::vector<uint32_t> point_shadow_order_;
 	FenceValue terrain_last_use_ = 0;
 	FenceValue foliage_last_use_ = 0;
 	bool rendered_terrain_last_frame_ = false;

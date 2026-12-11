@@ -384,8 +384,8 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines)
 {
 	const DescriptorResource transforms = DescriptorResource::bufferSRV(&output.transforms);
-	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.visible_indices);
 	const bool depth_only = masked_depth_pipelines != nullptr;
+	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.sorted_opaque_indices);
 	IPipelineState* current_pipeline = nullptr;
 	for (size_t i = 0; i < output.batches.size(); ++i)
 	{
@@ -456,7 +456,7 @@ void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> 
 }
 
 
-math::Vector3 getTranslucentSortAxis(const math::Matrix4x4& view)
+math::Vector3 getViewDepthAxis(const math::Matrix4x4& view)
 {
 	return { view.at(2, 0), view.at(2, 1), view.at(2, 2) };
 }
@@ -482,33 +482,14 @@ std::vector<uint32_t> sortTranslucentDraws(std::span<const StaticMeshDraw> draws
 
 
 void drawStaticMeshForward(ICommandList& commands, const StaticMeshDraw& draw, const math::Matrix4x4& view_projection,
-	const ITexture& diffuse_irradiance, const GpuMeshCullingOutput* culling, uint32_t sorted_index)
+	const ITexture& diffuse_irradiance)
 {
-	if (culling)
-	{
-		commands.setGraphicsRoot32BitConstants(0, sizeof(view_projection) / sizeof(uint32_t), &view_projection);
-		const uint32_t lookup_index = culling->translucent_lookup_offset + sorted_index;
-		commands.setGraphicsRoot32BitConstants(0, 1, &lookup_index, sizeof(view_projection) / sizeof(uint32_t));
-	}
-	else
-	{
-		bindTransform(commands, draw, view_projection);
-	}
+	bindTransform(commands, draw, view_projection);
 	commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture),
 		DescriptorResource::textureSRV(draw.mesh.emissive_texture), DescriptorResource::textureSRV(&diffuse_irradiance),
 		DescriptorResource::textureSRV(draw.mesh.occlusion_texture) });
 	commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
-	if (culling)
-	{
-		commands.setVertexBuffer(*draw.mesh.vertex_buffer, draw.mesh.vertex_stride);
-		commands.setIndexBuffer(*draw.mesh.index_buffer);
-		commands.drawIndexedIndirect(culling->arguments,
-			culling->translucent_argument_offset + sorted_index * GpuMeshCullingOutput::kArgumentBytes);
-	}
-	else
-	{
-		drawGeometry(commands, draw.mesh);
-	}
+	drawGeometry(commands, draw.mesh);
 }
 
 }  // namespace render

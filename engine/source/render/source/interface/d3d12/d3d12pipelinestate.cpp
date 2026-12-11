@@ -1,5 +1,6 @@
 #include "d3d12pipelinestate.hpp"
 #include "d3d12common.hpp"
+#include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "interface/shader.hpp"
 
@@ -493,15 +494,18 @@ static Microsoft::WRL::ComPtr<ID3D12RootSignature> createRootSignature(ID3D12Dev
 
 namespace internal {
 
-D3D12PipelineState::D3D12PipelineState(ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature)
+D3D12PipelineState::D3D12PipelineState(ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature,
+	ID3D12CommandSignature* indirect_draw)
 	: pipeline_state_(pipeline_state)
 	, root_signature_(root_signature)
+	, indirect_draw_(indirect_draw)
 {
 }
 
 
 D3D12PipelineState::~D3D12PipelineState()
 {
+	D3D12_SAFE_RELEASE(indirect_draw_);
 	D3D12_SAFE_RELEASE(root_signature_);
 	D3D12_SAFE_RELEASE(pipeline_state_);
 }
@@ -512,6 +516,7 @@ void D3D12PipelineState::swapNativeState(D3D12PipelineState& replacement)
 {
 	std::swap(pipeline_state_, replacement.pipeline_state_);
 	std::swap(root_signature_, replacement.root_signature_);
+	std::swap(indirect_draw_, replacement.indirect_draw_);
 }
 #endif
 
@@ -593,13 +598,31 @@ std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
 		return nullptr;
 	}
 
-	return std::unique_ptr<D3D12GraphicsPipelineState>(new D3D12GraphicsPipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
+	Microsoft::WRL::ComPtr<ID3D12CommandSignature> indirect_draw;
+	if (desc.indirect_draw_index_root_parameter != UINT32_MAX)
+	{
+		std::array<D3D12_INDIRECT_ARGUMENT_DESC, 4> arguments{};
+		arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW;
+		arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW;
+		arguments[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+		arguments[2].Constant.RootParameterIndex = desc.indirect_draw_index_root_parameter;
+		arguments[2].Constant.Num32BitValuesToSet = 1;
+		arguments[3].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+		const D3D12_COMMAND_SIGNATURE_DESC signature{ sizeof(IndexedGeometryDraw), static_cast<UINT>(arguments.size()), arguments.data(), 0 };
+		const HRESULT result = device->CreateCommandSignature(&signature, root_signature.Get(), IID_PPV_ARGS(&indirect_draw));
+		if (!checkPipelineCreation(result, hot_reload, desc.shader_state.shader_name, "CreateCommandSignature"))
+		{
+			return nullptr;
+		}
+	}
+	return std::unique_ptr<D3D12GraphicsPipelineState>(
+		new D3D12GraphicsPipelineState(desc, pipeline_state.Detach(), root_signature.Detach(), indirect_draw.Detach()));
 }
 
 
 D3D12GraphicsPipelineState::D3D12GraphicsPipelineState(
-	const GraphicsPipelineDesc& desc, ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature)
-	: internal::D3D12PipelineState(pipeline_state, root_signature)
+	const GraphicsPipelineDesc& desc, ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature, ID3D12CommandSignature* indirect_draw)
+	: internal::D3D12PipelineState(pipeline_state, root_signature, indirect_draw)
 	, IGraphicsPipelineState(desc)
 {
 }

@@ -3,6 +3,7 @@
 
 #include "static_samplers.hlsli"
 
+#ifndef BOREAL_GPU_TRANSLUCENCY
 Texture2D<float4> gBaseColorTexture : register(t0);
 
 cbuffer MaterialCB : register(b1)
@@ -17,6 +18,7 @@ cbuffer MaterialCB : register(b1)
     uint gMaterialFlags;
     float gOcclusionStrength;
 }
+#endif
 
 // Match the material flags in rendermeshcache.hpp.
 static const uint kMaterialFlagClampBaseColorU = 1u << 0;
@@ -24,25 +26,30 @@ static const uint kMaterialFlagUnlit = 1u << 1;
 static const uint kMaterialFlagSpecularGlossiness = 1u << 2;
 static const uint kMaterialSpecularFactorShift = 8;
 
-bool isUnlitMaterial()
+bool isUnlitMaterial(uint flags)
 {
-    return (gMaterialFlags & kMaterialFlagUnlit) != 0;
+    return (flags & kMaterialFlagUnlit) != 0;
 }
 
-float4 sampleBaseColor(float2 uv)
+float4 sampleBaseColor(Texture2D<float4> texture_source, float2 uv, uint flags)
 {
-    if ((gMaterialFlags & kMaterialFlagClampBaseColorU) != 0)
+    if ((flags & kMaterialFlagClampBaseColorU) != 0)
     {
-        return gBaseColorTexture.Sample(gLinearClampUSampler, uv);
+        return texture_source.Sample(gLinearClampUSampler, uv);
     }
 
-    return gBaseColorTexture.Sample(gLinearWrapSampler, uv);
+    return texture_source.Sample(gLinearWrapSampler, uv);
 }
 
-float sampleMaterialOcclusion(Texture2D<float4> occlusion_texture, float2 uv)
+float sampleMaterialOcclusion(Texture2D<float4> occlusion_texture, float2 uv, float strength)
 {
-    return gOcclusionStrength > 0.0 ? lerp(1.0, occlusion_texture.Sample(gLinearWrapSampler, uv).r, gOcclusionStrength) : 1.0;
+    return strength > 0.0 ? lerp(1.0, occlusion_texture.Sample(gLinearWrapSampler, uv).r, strength) : 1.0;
 }
+
+#ifndef BOREAL_GPU_TRANSLUCENCY
+bool isUnlitMaterial() { return isUnlitMaterial(gMaterialFlags); }
+float4 sampleBaseColor(float2 uv) { return sampleBaseColor(gBaseColorTexture, uv, gMaterialFlags); }
+float sampleMaterialOcclusion(Texture2D<float4> texture_source, float2 uv) { return sampleMaterialOcclusion(texture_source, uv, gOcclusionStrength); }
 
 void clipMaterialAlpha(float texture_alpha, float vertex_alpha)
 {
@@ -51,5 +58,6 @@ void clipMaterialAlpha(float texture_alpha, float vertex_alpha)
         clip(texture_alpha * vertex_alpha * gBaseColorFactor.a - gAlphaCutoff);
     }
 }
+#endif
 
 #endif

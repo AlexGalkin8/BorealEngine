@@ -17,6 +17,7 @@
 namespace scene {
 class Camera;
 class Scene;
+struct PointLight;
 }  // namespace scene
 
 
@@ -52,7 +53,6 @@ struct DeferredLightingInputs
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
-	std::span<const uint32_t> point_light_order;
 };
 
 
@@ -85,6 +85,8 @@ private:
 	};
 
 	DeferredLightingPass(IRenderDevice& render_device, const PipelineStates& pipelines);
+	const IBuffer& sortPointLights(const IBuffer& lights, const math::Vector3& eye,
+		std::span<const scene::PointLight> scene_lights, uint32_t count, bool use_gpu);
 
 private:
 	IRenderDevice& render_device_;
@@ -92,10 +94,13 @@ private:
 	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
 	std::array<IBuffer*, kBackBufferCount> point_light_buffers_{};
 	std::array<IBuffer*, kBackBufferCount> point_light_index_buffers_{};
+	std::array<IBuffer*, kBackBufferCount> gpu_point_light_index_buffers_{};
+	IPipelineState* point_light_sort_pipeline_ = nullptr;
 	std::unique_ptr<PointLightCullingPass> point_light_culling_pass_;
 	IBuffer* point_tile_fallback_ = nullptr;
 	std::vector<PointLightConstants> point_lights_;
 	std::vector<PointLightConstants> uploaded_point_lights_;
+	std::vector<uint32_t> fallback_point_light_order_;
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	std::array<FenceValue, kBackBufferCount> point_light_fences_{};
 	uint32_t lighting_slot_ = 0;
