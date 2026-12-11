@@ -1,11 +1,17 @@
 # GPU resource manager smoke check
 
-Requires a working Debug x64 engine build, D3D12 hardware/driver and the matching
-DXC DLLs already available in the sample's Debug executable directory.
+Requires a working Debug x64 engine build, a D3D12 device and driver, and the DXC
+and WinPixEventRuntime DLLs in the sample's Debug executable directory.
 Run from Developer PowerShell at the repository root:
 
 ```powershell
-cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include engine/tests/render/gpuresourcemanager_smoke.cpp /Fe:engine/build/checks/gpumanagercheck.exe /Fo:engine/build/checks/gpumanagercheck.obj /link /LIBPATH:engine/build/lib/render/x64/Debug /LIBPATH:engine/build/lib/core/x64/Debug /LIBPATH:engine/build/lib/platform/x64/Debug render.lib core.lib platform.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib /PDB:engine/build/checks/gpumanagercheck.pdb
+cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include `
+  engine/tests/render/gpuresourcemanager_smoke.cpp `
+  /Fe:engine/build/checks/gpumanagercheck.exe /Fo:engine/build/checks/gpumanagercheck.obj /link `
+  /LIBPATH:engine/build/lib/render/x64/Debug /LIBPATH:engine/build/lib/core/x64/Debug /LIBPATH:engine/build/lib/platform/x64/Debug `
+  /LIBPATH:engine/packages/WinPixEventRuntime.1.0.240308001/bin/x64 `
+  render.lib core.lib platform.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib shell32.lib WinPixEventRuntime.lib `
+  /PDB:engine/build/checks/gpumanagercheck.pdb
 ```
 
 Create `engine/build/checks` first if absent. If compilation succeeds, run the
