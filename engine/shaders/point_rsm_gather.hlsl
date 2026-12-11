@@ -1,6 +1,6 @@
-#include "bvh.hlsli"
 #include "fullscreen_triangle.hlsli"
 #include "normal_encoding.hlsli"
+#include "rsm_bvh.hlsli"
 #include "ssgi_material.hlsli"
 
 struct RsmReceiver
@@ -27,14 +27,16 @@ Texture2D<float2> gMaterial : register(t3);
 Texture2D<float4> gEmissive : register(t4);
 Texture2D<float4> gSpecular : register(t5);
 Texture2D<float4> gSamples : register(t6);
-StructuredBuffer<BvhNode> gVisibilityNodes : register(t7);
-StructuredBuffer<BvhTriangle> gVisibilityTriangles : register(t8);
+StructuredBuffer<BvhNode> gVisibilityTlasNodes : register(t7);
+StructuredBuffer<BvhTriangle> gVisibilityBlasTriangles : register(t8);
 Texture2D<float4> gGeometricNormal : register(t9);
 #ifdef POINT_RSM_FAST
 Texture2D<float2> gMotionVectors : register(t10);
 Texture2D<float4> gHistoryColor : register(t11);
 Texture2D<float4> gHistorySurface : register(t12);
 #endif
+StructuredBuffer<BvhNode> gVisibilityBlasNodes : register(t13);
+StructuredBuffer<RsmBvhInstance> gVisibilityInstances : register(t14);
 
 cbuffer PointRsmGatherConstants : register(b0)
 {
@@ -87,7 +89,7 @@ bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squar
 
     // Trim both ends so reconstruction precision cannot block the light segment at the endpoints.
     const BvhRay ray = makeBvhRay(ray_origin, segment / distance, kReceiverBias, distance - kEmitterBias);
-    return traceBvhAny(gVisibilityNodes, gVisibilityTriangles, ray, node_count);
+    return traceRsmBvhAny(gVisibilityTlasNodes, gVisibilityBlasNodes, gVisibilityBlasTriangles, gVisibilityInstances, ray, node_count);
 }
 
 RsmReceiver makeRsmReceiver(float3 position, float3 normal, int3 pixel)
@@ -310,7 +312,7 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 
     // A pixel traces every other frame. Using the frame pair keeps its walk through each stratum complete.
     const uint sample_frame = gUpdatePattern != 0 ? gFrameIndex / 2 : gFrameIndex;
-    const uint node_count = gVisibilityNodes[0].escape_index;
+    const uint node_count = gVisibilityTlasNodes[0].escape_index;
     float3 irradiance = 0.0;
     const uint strata_per_light = gSampleCount / gLightCount;
     const uint extra_strata = gSampleCount % gLightCount;
@@ -365,7 +367,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     gDepth.GetDimensions(width, height);
     const float3 world_position = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
-    const uint node_count = gVisibilityNodes[0].escape_index;
+    const uint node_count = gVisibilityTlasNodes[0].escape_index;
     float3 irradiance = 0.0;
     [loop]
     for (uint index = 0; index < gActiveSampleCount; ++index)

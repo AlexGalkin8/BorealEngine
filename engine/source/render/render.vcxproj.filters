@@ -153,6 +153,9 @@
     <ClInclude Include="source\passes\pointrsmvisibility.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\rsmvisibilitygeometry.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\ambientocclusionpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -339,6 +342,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\pointrsmvisibility.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\rsmvisibilitygeometry.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\ambientocclusionpass.cpp">

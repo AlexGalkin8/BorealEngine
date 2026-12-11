@@ -2,6 +2,8 @@
 
 #include "interface/common.h"
 
+#include <engine/core/utility/utility.h>
+
 #ifndef BOREAL_DEPLOY
 #include "renderer.h"
 #endif
@@ -30,7 +32,7 @@ struct PointLightCullingOutput
 };
 
 
-class PointLightCullingPass final
+class PointLightCullingPass final : public utility::NonCopyable
 {
 public:
 	static std::unique_ptr<PointLightCullingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);

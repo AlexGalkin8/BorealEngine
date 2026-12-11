@@ -85,7 +85,8 @@ std::unique_ptr<PointReflectiveShadowMapPass> PointReflectiveShadowMapPass::crea
 	IPipelineState* samples = pipeline_state_manager.createPipelineState(desc);
 
 	desc.shader_state.shader_name = "point_rsm_gather";
-	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 10 } });
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 10 }, DescriptorRange{ DescriptorType::kSRV, 13, 2 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointRsmReferenceConstants) / sizeof(uint32_t));
 	desc.output_merger_state.render_targets[0].format = kSceneLightingFormat;
 	IPipelineState* gather_reference = pipeline_state_manager.createPipelineState(desc);
@@ -96,7 +97,7 @@ std::unique_ptr<PointReflectiveShadowMapPass> PointReflectiveShadowMapPass::crea
 	desc.output_merger_state.render_targets[0].blend = EBlendMode::kDisabled;
 	GraphicsPipelineDesc temporal_desc = desc;
 	temporal_desc.shader_state.addDefine(L"POINT_RSM_FAST", L"1");
-	temporal_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 13 } });
+	temporal_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 15 } });
 	temporal_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointRsmTemporalConstants) / sizeof(uint32_t));
 	temporal_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	IPipelineState* gather_temporal = pipeline_state_manager.createPipelineState(temporal_desc);
@@ -109,30 +110,48 @@ std::unique_ptr<PointReflectiveShadowMapPass> PointReflectiveShadowMapPass::crea
 	desc.output_merger_state.render_targets[0].blend = EBlendMode::kAdditiveRgb;
 	IPipelineState* composite = pipeline_state_manager.createPipelineState(desc);
 
-	ASSERT_MSG_RETURN_NULL(samples && gather_reference && composite_reference && gather_temporal && resolve && composite,
+	ComputePipelineDesc refit_desc = {};
+	refit_desc.shader_state.shader_name = "rsm_bvh_refit";
+	refit_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+	refit_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 4);
+	IPipelineState* refit = pipeline_state_manager.createPipelineState(refit_desc);
+
+	ASSERT_MSG_RETURN_NULL(samples && gather_reference && composite_reference && gather_temporal && resolve && composite && refit,
 		"Failed to create the point RSM pipelines");
-	const Pipelines pipelines = { *samples, *gather_reference, *composite_reference, *gather_temporal, *resolve, *composite };
+	const Pipelines pipelines = { *samples, *gather_reference, *composite_reference, *gather_temporal, *resolve, *composite, *refit };
 	return std::unique_ptr<PointReflectiveShadowMapPass>(new PointReflectiveShadowMapPass(render_device, pipelines));
 }
 
 
-const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camera, std::span<const PointReflectiveShadowMap> maps,
-	const PointRsmInputs& inputs, const std::shared_ptr<const geometry::Bvh>& bvh, ITexture& lighting_target, EPointRsmOutput output,
-	const RenderPassSettings& settings)
+ITexture* PointReflectiveShadowMapPass::prepare(std::span<const PointReflectiveShadowMap> maps, const scene::Scene* visibility_scene,
+	ITexture& lighting_target, EPointRsmOutput output, const RenderPassSettings& settings)
 {
-	PROFILE_CPU("Point light RSM");
+	PROFILE_CPU("Prepare Point light RSM");
 	ASSERT_MSG_RETURN_NULL(!maps.empty() && maps.size() <= kMaxPointRsmLights, "Point RSM needs at least one completed capture");
+	for (const PointReflectiveShadowMap& map : maps)
+	{
+		ASSERT_MSG_RETURN_NULL(map.light && map.depth && map.reflectance && map.normal, "Incomplete point RSM capture");
+	}
 	const bool needs_indirect_target = output == EPointRsmOutput::kIndirect ||
 		(output == EPointRsmOutput::kGather && settings.point_rsm_full_resolution);
-	if (!visibility_.update(bvh) ||
-		!initTextures(lighting_target.getWidth(), lighting_target.getHeight(), needs_indirect_target, settings))
+	if (!initTextures(lighting_target.getWidth(), lighting_target.getHeight(), needs_indirect_target, settings) ||
+		!visibility_.update(visibility_scene))
 	{
 		return nullptr;
 	}
+	return needs_indirect_target ? indirect_lighting_ : &lighting_target;
+}
 
+
+const ITexture& PointReflectiveShadowMapPass::execute(const scene::Camera& camera, std::span<const PointReflectiveShadowMap> maps,
+	const PointRsmInputs& inputs, ITexture& target, EPointRsmOutput output, const RenderPassSettings& settings)
+{
+	PROFILE_CPU("Point light RSM");
 	HistorySource source;
 	source.light_count = static_cast<uint32_t>(maps.size());
-	source.geometry_revision = visibility_.getRevision();
+	source.capture_geometry_revision = inputs.capture_geometry_revision;
+	source.visibility_revision = visibility_.getRevision();
 	source.sample_count = getPointRsmSampleCount(settings.point_rsm_sample_count);
 	source.update_pattern = settings.point_rsm_temporal && !settings.point_rsm_full_resolution
 		? settings.point_rsm_update_pattern
@@ -140,7 +159,6 @@ const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	for (uint32_t index = 0; index < source.light_count; ++index)
 	{
 		const PointReflectiveShadowMap& map = maps[index];
-		ASSERT_MSG_RETURN_NULL(map.light && map.depth && map.reflectance && map.normal, "Incomplete point RSM capture");
 		const scene::PointLight& light = *map.light;
 		const math::Vector3 color = { std::max(light.color.x, 0.0f), std::max(light.color.y, 0.0f), std::max(light.color.z, 0.0f) };
 		source.lights[index] = { light.position, color * light.intensity, light.radius, map.near_plane };
@@ -153,7 +171,6 @@ const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	const bool vary_sample_positions = settings.point_rsm_temporal && history_valid_ && !settings.point_rsm_full_resolution;
 	const uint32_t sample_phase = vary_sample_positions ? frame_index_ % kSamplePhaseCount : 0;
 
-	ITexture& target = needs_indirect_target ? *indirect_lighting_ : lighting_target;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Point light RSM");
 	commands.transitionTexture(*samples_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	commands.setRenderTarget(*samples_);
@@ -178,7 +195,7 @@ const ITexture* PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	const ITexture& result = drawIndirect(commands, camera, inputs, target, output, settings);
 	commands.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 	render_device_.submitCommandList(commands);
-	return &result;
+	return result;
 }
 
 
@@ -229,7 +246,7 @@ PointReflectiveShadowMapPass::~PointReflectiveShadowMapPass()
 PointReflectiveShadowMapPass::PointReflectiveShadowMapPass(IRenderDevice& render_device, const Pipelines& pipelines)
 	: render_device_(render_device)
 	, pipelines_(pipelines)
-	, visibility_(render_device)
+	, visibility_(render_device, pipelines.refit)
 {}
 
 
@@ -316,6 +333,8 @@ const ITexture& PointReflectiveShadowMapPass::drawIndirect(ICommandList& command
 	const DescriptorResource nodes = DescriptorResource::bufferSRV(&visibility_.getNodes());
 	const DescriptorResource triangles = DescriptorResource::bufferSRV(&visibility_.getTriangles());
 	const DescriptorResource geometric_normal = DescriptorResource::textureSRV(&inputs.geometric_normal);
+	const DescriptorResource blas = DescriptorResource::bufferSRV(&visibility_.getBlasNodes());
+	const DescriptorResource instances = DescriptorResource::bufferSRV(&visibility_.getInstances());
 	const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
 
 	if (settings.point_rsm_full_resolution)
@@ -324,7 +343,8 @@ const ITexture& PointReflectiveShadowMapPass::drawIndirect(ICommandList& command
 		commands.setRenderTarget(target);
 		commands.setFullscreenViewport(target);
 		commands.setPipelineState(output == EPointRsmOutput::kComposite ? pipelines_.composite_reference : pipelines_.gather_reference);
-		commands.setDescriptorSet(0, { depth, normal, base_color, material, emissive, specular, samples, nodes, triangles, geometric_normal });
+		commands.setDescriptorSet(0, {
+			depth, normal, base_color, material, emissive, specular, samples, nodes, triangles, geometric_normal, blas, instances });
 		const PointRsmReferenceConstants constants = { inverse_view_projection, kSampleCount * history_source_.light_count };
 		commands.setGraphicsRoot32BitConstants(1, sizeof(PointRsmReferenceConstants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
@@ -343,7 +363,7 @@ const ITexture& PointReflectiveShadowMapPass::drawIndirect(ICommandList& command
 	commands.setPipelineState(pipelines_.gather_temporal);
 	commands.setDescriptorSet(0, { depth, normal, base_color, material, emissive, specular, samples, nodes, triangles, geometric_normal,
 		DescriptorResource::textureSRV(&inputs.motion), DescriptorResource::textureSRV(history_[previous_index]),
-		DescriptorResource::textureSRV(history_surfaces_[previous_index]) });
+		DescriptorResource::textureSRV(history_surfaces_[previous_index]), blas, instances });
 	const PointRsmTemporalConstants constants = { inverse_view_projection, inputs.previous_view_projection, camera.getNearPlane(),
 		camera.getFarPlane(), settings.point_rsm_temporal && history_valid_ ? 1u : 0u, frame_index_, history_source_.sample_count,
 		history_source_.light_count, history_divisor_, static_cast<uint32_t>(history_source_.update_pattern), kSampleCount };

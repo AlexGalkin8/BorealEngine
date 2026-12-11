@@ -89,6 +89,8 @@
     <File Path="shaders/point_rsm_samples.hlsl" />
     <File Path="shaders/point_rsm_gather.hlsl" />
     <File Path="shaders/bvh.hlsli" />
+    <File Path="shaders/rsm_bvh.hlsli" />
+    <File Path="shaders/rsm_bvh_refit.hlsl" />
     <File Path="shaders/point_rsm_resolve.hlsl" />
     <File Path="shaders/screen_space_reflections.hlsl" />
     <File Path="shaders/screen_space_trace.hlsli" />

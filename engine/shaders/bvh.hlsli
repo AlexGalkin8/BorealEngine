@@ -51,11 +51,11 @@ bool intersectsBvhBounds(BvhRay ray, BvhNode node)
     return entry <= exit;
 }
 
-bool intersectsBvhTriangle(BvhRay ray, BvhTriangle primitive)
+bool intersectsBvhTriangle(BvhRay ray, BvhTriangle primitive, float min_determinant)
 {
     const float3 p = cross(ray.direction, primitive.edge2);
     const float determinant = dot(primitive.edge1, p);
-    if (abs(determinant) <= kBvhMinTriangleDeterminant)
+    if (abs(determinant) <= min_determinant)
     {
         return false;
     }
@@ -70,24 +70,35 @@ bool intersectsBvhTriangle(BvhRay ray, BvhTriangle primitive)
         distance > ray.min_distance && distance < ray.max_distance;
 }
 
-BvhRay makeBvhRay(float3 origin, float3 direction, float min_distance, float max_distance)
+bool intersectsBvhTriangle(BvhRay ray, BvhTriangle primitive)
+{
+    return intersectsBvhTriangle(ray, primitive, kBvhMinTriangleDeterminant);
+}
+
+BvhRay makeBvhRay(float3 origin, float3 direction, float min_distance, float max_distance, float min_direction)
 {
     BvhRay ray;
     ray.origin = origin;
     ray.direction = direction;
-    ray.parallel = abs(direction) <= kBvhMinRayDirection;
+    ray.parallel = abs(direction) <= min_direction;
     ray.inverse_direction = rcp(select(ray.parallel, 1.0, direction));
     ray.min_distance = min_distance;
     ray.max_distance = max_distance;
     return ray;
 }
 
-bool traceBvhAny(StructuredBuffer<BvhNode> nodes, StructuredBuffer<BvhTriangle> triangles, BvhRay ray, uint node_count)
+BvhRay makeBvhRay(float3 origin, float3 direction, float min_distance, float max_distance)
+{
+    return makeBvhRay(origin, direction, min_distance, max_distance, kBvhMinRayDirection);
+}
+
+bool traceBvhAny(StructuredBuffer<BvhNode> nodes, StructuredBuffer<BvhTriangle> triangles,
+    BvhRay ray, uint node_start, uint node_end, float min_determinant)
 {
     // Nodes are stored in depth-first order. A miss jumps over the entire subtree.
-    uint node_index = 0;
+    uint node_index = node_start;
     [loop]
-    while (node_index < node_count)
+    while (node_index < node_end)
     {
         const BvhNode node = nodes[node_index];
         if (!intersectsBvhBounds(ray, node))
@@ -101,7 +112,7 @@ bool traceBvhAny(StructuredBuffer<BvhNode> nodes, StructuredBuffer<BvhTriangle> 
         [loop]
         for (uint index = 0; index < triangle_count; ++index)
         {
-            if (intersectsBvhTriangle(ray, triangles[first_triangle + index]))
+            if (intersectsBvhTriangle(ray, triangles[first_triangle + index], min_determinant))
             {
                 return true;
             }
@@ -109,6 +120,11 @@ bool traceBvhAny(StructuredBuffer<BvhNode> nodes, StructuredBuffer<BvhTriangle> 
         ++node_index;
     }
     return false;
+}
+
+bool traceBvhAny(StructuredBuffer<BvhNode> nodes, StructuredBuffer<BvhTriangle> triangles, BvhRay ray, uint node_count)
+{
+    return traceBvhAny(nodes, triangles, ray, 0, node_count, kBvhMinTriangleDeterminant);
 }
 
 #endif

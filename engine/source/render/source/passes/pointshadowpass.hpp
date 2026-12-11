@@ -2,6 +2,7 @@
 
 #include "staticmeshdraw.hpp"
 
+#include <engine/core/utility/utility.h>
 #include <engine/render/interface/common.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/scene.h>
@@ -45,7 +46,7 @@ struct PointShadowOutput
 };
 
 
-class PointShadowPass
+class PointShadowPass : public utility::NonCopyable
 {
 public:
 	static std::unique_ptr<PointShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);

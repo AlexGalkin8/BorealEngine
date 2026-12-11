@@ -333,7 +333,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, scene.getPointShadowMapBudget(), rsm_budget)
 		: PointShadowOutput{};
 	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
-	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && reflective_maps.empty();
+	// The scene BVH includes geometry outside the isolated editor preview.
+	const scene::Scene* visibility_scene = passes.point_rsm_visibility && !rendering_isolated_actor ? &scene : nullptr;
+	const EPointRsmOutput rsm_view = show_rsm_gather ? EPointRsmOutput::kGather :
+		(show_indirect ? EPointRsmOutput::kIndirect : EPointRsmOutput::kComposite);
+	ITexture* rsm_target = reflective_maps.empty() ? nullptr :
+		point_rsm_pass_->prepare(reflective_maps, visibility_scene, *scene_lighting_hdr_, rsm_view, passes);
+	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && !rsm_target;
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
@@ -378,23 +384,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 
 	const ITexture* rsm_output = nullptr;
-	if (!reflective_maps.empty())
+	if (rsm_target)
 	{
 		const PointRsmInputs inputs = {
 			depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_,
-			*gbuffer_specular_, *gbuffer_motion_, previous_view_projection_
+			*gbuffer_specular_, *gbuffer_motion_, previous_view_projection_, mesh_instance_version_
 		};
-		// The shared BVH includes geometry outside the isolated editor preview.
-		const bool use_scene_visibility = passes.point_rsm_visibility && !rendering_isolated_actor;
-		const auto bvh = use_scene_visibility ? scene.getStaticMeshBvh() : nullptr;
-		if (!use_scene_visibility || bvh)
-		{
-			const EPointRsmOutput rsm_view = show_rsm_gather ? EPointRsmOutput::kGather
-				: (show_indirect ? EPointRsmOutput::kIndirect : EPointRsmOutput::kComposite);
-			rsm_output = point_rsm_pass_->execute(camera, reflective_maps, inputs, bvh, *scene_lighting_hdr_, rsm_view, passes);
-		}
+		rsm_output = &point_rsm_pass_->execute(camera, reflective_maps, inputs, *rsm_target, rsm_view, passes);
 	}
-	if (!rsm_output)
+	else
 	{
 		point_rsm_pass_->invalidateHistory();
 	}
