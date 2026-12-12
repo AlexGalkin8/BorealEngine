@@ -11,7 +11,10 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	const EBufferUsage incompatible = EBufferUsage::kRaw | EBufferUsage::kStructured;
 	ASSERT_MSG_RETURN_NULL(!is_typed_uint || ((desc.usage & incompatible) == EBufferUsage(0) && desc.size % sizeof(uint32_t) == 0),
 		"D3D12Buffer: typed uint views require whole uint elements and a single buffer view type");
-	const bool is_cpu_writable =
+	const bool is_copy_upload = desc.usage == EBufferUsage::kCopyUpload;
+	ASSERT_MSG_RETURN_NULL(is_copy_upload || (desc.usage & EBufferUsage::kCopyUpload) == EBufferUsage(0),
+		"D3D12Buffer: copy upload buffers cannot have shader or input bindings");
+	const bool is_cpu_writable = is_copy_upload ||
 		(desc.usage & EBufferUsage::kCpuWrite) != EBufferUsage(0) ||
 		(desc.usage & EBufferUsage::kConstant) != EBufferUsage(0) ||
 		(desc.usage & EBufferUsage::kVertex) != EBufferUsage(0) ||
@@ -43,9 +46,15 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		: (is_cpu_writable ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON);
 
 	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
-	D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CreateCommittedResource(
-		&heap_props, D3D12_HEAP_FLAG_NONE, &resource_desc,
-		initial_state, nullptr, IID_PPV_ARGS(&resource)));
+	ID3D12Device9* device = render_device.getD3D12Device();
+	const D3D12_HEAP_FLAGS heap_flags = is_copy_upload ? D3D12_HEAP_FLAG_CREATE_NOT_ZEROED : D3D12_HEAP_FLAG_NONE;
+	HRESULT result = device->CreateCommittedResource(&heap_props, heap_flags, &resource_desc, initial_state, nullptr, IID_PPV_ARGS(&resource));
+	if (is_copy_upload && result == E_INVALIDARG)
+	{
+		result = device->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &resource_desc,
+			initial_state, nullptr, IID_PPV_ARGS(&resource));
+	}
+	D3D12_ASSERT_RETURN_NULL(result);
 	render_device.profileCommittedResource(*resource.Get(), resource_desc, heap_props);
 
 	D3D12OwnedDescriptor srv_descriptor;

@@ -19,6 +19,8 @@ enum class EBufferUsage : uint32_t
 	kCpuWrite = 1 << 6,
 	kTypedUint32 = 1 << 7,
 	kCpuRead = 1 << 8,
+	// CPU-written source for copy commands. Each copied range must be initialized before use.
+	kCopyUpload = 1 << 9,
 };
 ENUM_CLASS_BITWISE_OPERATORS(EBufferUsage);
 

@@ -1,4 +1,5 @@
 #include "d3d12texture.hpp"
+#include "d3d12buffer.hpp"
 #include "d3d12common.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12renderdevice.hpp"
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/profiler.h>
 
 
 namespace render {
@@ -310,6 +312,7 @@ D3D12Texture::~D3D12Texture()
 
 void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands)
 {
+	PROFILE_CPU("Upload texture pixels");
 	ModelUploadTimer staging_timer(&ModelUploadTimings::texture_staging_ms);
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
 		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
@@ -319,76 +322,82 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 	ID3D12Device9* device = render_device_->getD3D12Device();
 	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();
 	const uint32_t subresource_count = static_cast<uint32_t>(texture_desc.DepthOrArraySize) * texture_desc.MipLevels;
-	std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresource_count);
-	std::vector<UINT> row_counts(subresource_count);
-	std::vector<UINT64> row_sizes(subresource_count);
+	std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints;
+	std::vector<UINT> row_counts;
+	std::vector<UINT64> row_sizes;
 	UINT64 upload_size = 0;
-	device->GetCopyableFootprints(&texture_desc, 0, subresource_count, 0, footprints.data(),
-		row_counts.data(), row_sizes.data(), &upload_size);
-	UINT64 packed_size = 0;
-	for (uint32_t index = 0; index < subresource_count; ++index)
 	{
-		packed_size += row_sizes[index] * row_counts[index];
-	}
-	ASSERT_MSG_RETURN_VOID(packed_size == size, "Invalid texture upload size");
-	D3D12_HEAP_PROPERTIES heap = {};
-	heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-	D3D12_RESOURCE_DESC buffer = {};
-	buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-	buffer.Width = upload_size;
-	buffer.Height = 1;
-	buffer.DepthOrArraySize = 1;
-	buffer.MipLevels = 1;
-	buffer.SampleDesc.Count = 1;
-	buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	Microsoft::WRL::ComPtr<ID3D12Resource> upload;
-	D3D12_ASSERT_RETURN_VOID(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
-		&buffer, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload)));
-	render_device_->profileCommittedResource(*upload.Get(), buffer, heap);
-	void* mapped = nullptr;
-	D3D12_RANGE read_range{0, 0};
-	D3D12_ASSERT_RETURN_VOID(upload->Map(0, &read_range, &mapped));
-	const uint8_t* source_pixels = static_cast<const uint8_t*>(data);
-	for (uint32_t index = 0; index < subresource_count; ++index)
-	{
-		const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[index];
-		for (uint32_t row = 0; row < row_counts[index]; ++row)
+		PROFILE_CPU("Calculate texture upload footprints");
+		footprints.resize(subresource_count);
+		row_counts.resize(subresource_count);
+		row_sizes.resize(subresource_count);
+		device->GetCopyableFootprints(&texture_desc, 0, subresource_count, 0, footprints.data(),
+			row_counts.data(), row_sizes.data(), &upload_size);
+		ASSERT_MSG_RETURN_VOID(upload_size != UINT64_MAX && upload_size != 0, "Invalid texture upload footprint");
+		UINT64 packed_size = 0;
+		for (uint32_t index = 0; index < subresource_count; ++index)
 		{
-			std::memcpy(static_cast<uint8_t*>(mapped) + footprint.Offset +
-				static_cast<size_t>(row) * footprint.Footprint.RowPitch, source_pixels, static_cast<size_t>(row_sizes[index]));
-			source_pixels += row_sizes[index];
+			packed_size += row_sizes[index] * row_counts[index];
+		}
+		ASSERT_MSG_RETURN_VOID(packed_size == size, "Invalid texture upload size");
+	}
+
+	D3D12CommandList& command_list = static_cast<D3D12CommandList&>(upload_commands ? *upload_commands
+		: render_device_->acquireCommandList(ECommandListType::kDirect, "Texture upload"));
+	UploadAllocation staging = {};
+	{
+		PROFILE_CPU("Allocate texture staging range");
+		staging = command_list.allocateTextureUpload(static_cast<size_t>(upload_size), upload_commands != nullptr);
+	}
+	if (!staging.isValid() && !upload_commands)
+	{
+		// Close the internally acquired list so the queue can recycle it on the next submission.
+		render_device_->submitCommandList(command_list);
+	}
+	ASSERT_MSG_RETURN_VOID(staging.isValid(), "Failed to allocate texture staging memory");
+	{
+		PROFILE_CPU("Copy mip bytes to texture staging buffer");
+		const uint8_t* source_pixels = static_cast<const uint8_t*>(data);
+		for (uint32_t index = 0; index < subresource_count; ++index)
+		{
+			const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[index];
+			for (uint32_t row = 0; row < row_counts[index]; ++row)
+			{
+				std::memcpy(staging.data + footprint.Offset +
+					static_cast<size_t>(row) * footprint.Footprint.RowPitch, source_pixels, static_cast<size_t>(row_sizes[index]));
+				source_pixels += row_sizes[index];
+			}
 		}
 	}
-	upload->Unmap(0, nullptr);
 	staging_timer.finish();
 
 	ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
-	D3D12CommandList& command_list = static_cast<D3D12CommandList&>(upload_commands ? *upload_commands
-		: render_device_->acquireCommandList(ECommandListType::kDirect, "Texture upload"));
-	ASSERT_MSG_RETURN_VOID(command_list.getType() == ECommandListType::kDirect, "Texture upload requires a direct command list");
-	ID3D12GraphicsCommandList* commands = command_list.getD3D12CommandList();
-	// The command list pool retains both resources until the submission fence completes.
-	command_list.retainUploadResource(*upload.Get());
-	command_list.retainUploadResource(*resource_);
-	D3D12_TEXTURE_COPY_LOCATION source = {};
-	source.pResource = upload.Get();
-	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	D3D12_TEXTURE_COPY_LOCATION destination = {};
-	destination.pResource = resource_;
-	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	for (uint32_t index = 0; index < subresource_count; ++index)
 	{
-		source.PlacedFootprint = footprints[index];
-		destination.SubresourceIndex = index;
-		commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+		PROFILE_CPU("Record texture copy commands");
+		ID3D12GraphicsCommandList* commands = command_list.getD3D12CommandList();
+		command_list.retainUploadResource(*resource_);
+		D3D12_TEXTURE_COPY_LOCATION source = {};
+		source.pResource = static_cast<const D3D12Buffer&>(*staging.buffer).getResource();
+		source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		D3D12_TEXTURE_COPY_LOCATION destination = {};
+		destination.pResource = resource_;
+		destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		for (uint32_t index = 0; index < subresource_count; ++index)
+		{
+			source.PlacedFootprint = footprints[index];
+			// CPU writes are relative to the allocation, while the copy uses buffer-relative offsets.
+			source.PlacedFootprint.Offset += staging.offset;
+			destination.SubresourceIndex = index;
+			commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+		}
+		D3D12_RESOURCE_BARRIER barrier = {};
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		barrier.Transition.pResource = resource_;
+		barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		commands->ResourceBarrier(1, &barrier);
 	}
-	D3D12_RESOURCE_BARRIER barrier = {};
-	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-	barrier.Transition.pResource = resource_;
-	barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-	commands->ResourceBarrier(1, &barrier);
 	if (!upload_commands)
 	{
 		render_device_->submitCommandList(command_list);

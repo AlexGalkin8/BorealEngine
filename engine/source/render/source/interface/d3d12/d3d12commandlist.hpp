@@ -66,6 +66,7 @@ public:
 	void bufferUavBarrier(const IBuffer& buffer) override;
 
 	UploadAllocation allocateUpload(size_t size, size_t alignment) override;
+	UploadAllocation allocateTextureUpload(size_t size, bool batch_upload);
 	bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) override;
 	void copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset = 0) override;
 

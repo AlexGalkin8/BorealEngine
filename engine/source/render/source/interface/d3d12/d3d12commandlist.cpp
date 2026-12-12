@@ -272,6 +272,15 @@ UploadAllocation D3D12CommandList::allocateUpload(size_t size, size_t alignment)
 }
 
 
+UploadAllocation D3D12CommandList::allocateTextureUpload(size_t size, bool batch_upload)
+{
+	ASSERT_MSG_RETURN_EMPTY(is_recording_ && getType() == ECommandListType::kDirect, "Texture upload requires a recording direct command list");
+	using EAllocationType = D3D12UploadAllocator::EAllocationType;
+	const EAllocationType type = batch_upload ? EAllocationType::kTextureBatch : EAllocationType::kTexture;
+	return upload_allocator_.allocate(size, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, type);
+}
+
+
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
 	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size <= buffer.getDesc().size,

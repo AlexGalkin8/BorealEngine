@@ -14,10 +14,12 @@ class GpuResourceManager;
 class D3D12UploadAllocator final : public utility::NonCopyable
 {
 public:
+	enum class EAllocationType { kBuffer, kTexture, kTextureBatch };
+
 	explicit D3D12UploadAllocator(GpuResourceManager& resources);
 	~D3D12UploadAllocator();
 
-	UploadAllocation allocate(size_t size, size_t alignment);
+	UploadAllocation allocate(size_t size, size_t alignment, EAllocationType type = EAllocationType::kBuffer);
 	void reset();
 
 private:
@@ -33,6 +35,7 @@ private:
 private:
 	GpuResourceManager& resources_;
 	std::vector<Page> pages_;
+	size_t texture_page_size_;
 };
 
 }  // namespace render
