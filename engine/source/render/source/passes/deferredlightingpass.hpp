@@ -66,6 +66,9 @@ public:
 	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
 #ifndef BOREAL_DEPLOY
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const;
+	ERenderPassStatus getPointLightCullingStatus() const { return point_light_culling_status_; }
+	ERenderPassStatus getPointLightSortStatus() const { return point_light_sort_status_; }
+	const IBuffer* getPointLightTileMasks() const { return point_light_tile_masks_; }
 #endif
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
@@ -108,6 +111,11 @@ private:
 	ITexture* specular_ibl_ = nullptr;
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
+#ifndef BOREAL_DEPLOY
+	ERenderPassStatus point_light_culling_status_ = ERenderPassStatus::kPending;
+	ERenderPassStatus point_light_sort_status_ = ERenderPassStatus::kPending;
+	const IBuffer* point_light_tile_masks_ = nullptr;
+#endif
 };
 
 }  // namespace render

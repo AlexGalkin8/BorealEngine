@@ -41,6 +41,9 @@ public:
 	void execute(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera, const scene::DirectionalLight& light,
 		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling, uint64_t geometry_version, uint64_t transform_version);
 	void recordSubmission(FenceValue fence);
+#ifndef BOREAL_DEPLOY
+	bool scheduledGpuSort() const { return scheduled_gpu_sort_; }
+#endif
 	~ForwardTranslucencyPass();
 
 private:
@@ -69,6 +72,9 @@ private:
 
 private:
 	IRenderDevice& render_device_;
+#ifndef BOREAL_DEPLOY
+	bool scheduled_gpu_sort_ = false;
+#endif
 	StaticMeshPipelines pipelines_;
 	IPipelineState* indirect_pipeline_ = nullptr;
 	IPipelineState* sort_pipeline_ = nullptr;

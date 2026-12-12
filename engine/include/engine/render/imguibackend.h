@@ -3,10 +3,13 @@
 #include <engine/render/interface/common.h>
 
 #include <array>
+#include <bitset>
 #include <functional>
 #include <memory>
+#include <vector>
 
 
+struct ImFont;
 struct ImGuiContext;
 
 namespace platform {
@@ -23,6 +26,18 @@ class IPipelineState;
 class ITexture;
 
 
+// Scale fonts in the current ImGui window for the lifetime of the scope.
+class ImGuiFontScope final : public utility::NonCopyable
+{
+public:
+	explicit ImGuiFontScope(float scale, ImFont* font = nullptr);
+	~ImGuiFontScope();
+
+private:
+	float previous_scale_;
+};
+
+
 class ImGuiBackend final : public utility::NonCopyable
 {
 public:
@@ -33,9 +48,22 @@ public:
 	bool wantsKeyboard() const;
 	void draw(ITexture& target, bool clear_target = false);
 
+	// Call during configuration to prebuild font densities up to the given scale.
+	static void reserveFontScale(float scale);
+	// Select a variant for the given scale relative to the global UI font scale.
+	static ImFont* getFontForScale(ImFont* font, float scale = 1.0f);
+
 	~ImGuiBackend();
 
 private:
+	static constexpr std::array kFontDensities = { 1.0f, 1.5f, 2.0f, 2.5f };
+
+	struct FontFamily
+	{
+		std::array<ImFont*, kFontDensities.size()> variants{};
+		std::bitset<kFontDensities.size()> pending;
+	};
+
 	struct FrameBuffers
 	{
 		IBuffer* vertices = nullptr;
@@ -46,6 +74,10 @@ private:
 	ImGuiBackend(IRenderDevice& render_device, IPipelineState& pipeline_state);
 
 	bool init(const std::function<void()>& configure);
+	static size_t getFontDensityIndex(float scale);
+	ImFont* selectFont(ImFont* font, float scale);
+	void buildFontVariants();
+	bool uploadFontAtlas();
 	bool ensureBuffer(IBuffer*& buffer, size_t required_size, bool index_buffer);
 
 private:
@@ -53,6 +85,9 @@ private:
 	IPipelineState& pipeline_state_;
 	ImGuiContext* context_ = nullptr;
 	ITexture* font_texture_ = nullptr;
+	std::vector<FontFamily> font_families_;
+	float reserved_font_scale_ = 1.0f;
+	bool font_atlas_dirty_ = true;
 	std::array<FrameBuffers, kBackBufferCount> frames_ = {};
 	size_t frame_index_ = 0;
 };

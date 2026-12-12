@@ -6,6 +6,10 @@
 #include "motionblurpass.hpp"
 
 #include <engine/math/vector.h>
+#ifndef BOREAL_DEPLOY
+#include <engine/render/renderpassstatus.h>
+#include <engine/render/passmapresources.h>
+#endif
 
 #include <cstdint>
 #include <memory>
@@ -55,6 +59,24 @@ public:
 	static bool isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes);
 
 	math::Vector2 getTaaJitterPixels() const;
+#ifndef BOREAL_DEPLOY
+	using PassMapTextures = std::array<const ITexture*, kPassMapResourceCount>;
+
+	enum class PreviewMode : uint32_t
+	{
+		kHdr,
+		kDepth,
+		kExposure,
+		kLdr,
+		kEncodedNormal,
+	};
+
+	const RenderPassFrameStatus& getFrameStatus() const { return frame_status_; }
+	const PassMapTextures& getPassMapTextures() const { return pass_map_textures_; }
+	void recordPassMapConnections(PassMapFrameGraph& graph, EPassMapResource hdr_input, EDebugRenderView debug_view) const;
+	void previewResource(const ITexture& texture, ITexture& output, ERenderOutput render_output, PreviewMode mode,
+		math::Vector2 depth_range, ITexture* depth_write_source);
+#endif
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
 	void invalidateTaaHistory();
@@ -69,7 +91,12 @@ private:
 		std::unique_ptr<ExposurePass> exposure_pass, std::unique_ptr<IAntiAliasingPass> fxaa_pass);
 
 	void toneMap(const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, const ITexture* auto_exposure = nullptr) const;
+		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, bool postprocess_output = false,
+		const ITexture* auto_exposure = nullptr) const;
+#ifndef BOREAL_DEPLOY
+	void recordFrameStatus(const RenderPassSettings& passes, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
+		bool use_fxaa, bool expose_debug_lighting);
+#endif
 
 private:
 	IRenderDevice& render_device_;
@@ -81,6 +108,12 @@ private:
 	LensFlarePass lens_flare_pass_;
 	std::unique_ptr<ExposurePass> exposure_pass_;
 	std::unique_ptr<IAntiAliasingPass> fxaa_pass_;
+#ifndef BOREAL_DEPLOY
+	RenderPassFrameStatus frame_status_;
+	PassMapTextures pass_map_textures_{};
+	IPipelineState* preview_2d_ = nullptr;
+	IPipelineState* preview_cube_ = nullptr;
+#endif
 };
 
 }  // namespace render

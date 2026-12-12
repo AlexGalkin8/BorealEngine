@@ -43,6 +43,9 @@ struct PointShadowOutput
 	PointShadowMaps maps{};
 	std::array<PointReflectiveShadowMap, kMaxPointRsmLights> reflective_maps{};
 	uint32_t reflective_map_count = 0;
+#ifndef BOREAL_DEPLOY
+	ERenderPassStatus status = ERenderPassStatus::kNoShadowLights;
+#endif
 };
 
 

@@ -260,11 +260,15 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	const CullingConstants constants{ extractFrustum(view_projection), static_cast<uint32_t>(work_.size()),
 		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()) };
 	commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
-	commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
+	{
+		PROFILE_GPU(commands, "Frustum culling");
+		commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
+	}
 	commands.transitionBuffer(*frame.indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 	EResourceState arguments_state = EResourceState::kUnorderedAccess;
 	const IBuffer* sorted_opaque_indices = frame.indices;
-	if (sort_depth && max_batch_size_ > 1)
+	const bool depth_sort_requested = sort_depth && max_batch_size_ > 1;
+	if (depth_sort_requested)
 	{
 		commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kShaderResource);
 		arguments_state = EResourceState::kShaderResource;
@@ -287,7 +291,11 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
 	return GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_, motion_frame,
-		static_cast<uint32_t>(opaque.size()) };
+		static_cast<uint32_t>(opaque.size())
+#ifndef BOREAL_DEPLOY
+		, depth_sort_requested
+#endif
+	};
 }
 
 

@@ -57,6 +57,12 @@
     <ClInclude Include="..\..\include\engine\render\renderer.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\renderpassstatus.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\passmapresources.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h">
       <Filter>include\interface</Filter>
     </ClInclude>

@@ -305,6 +305,30 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		}
 	}
 #ifndef BOREAL_DEPLOY
+	point_light_tile_masks_ = constants.point_tile_columns != 0 ? point_tile_buffer : nullptr;
+	point_light_culling_status_ = ERenderPassStatus::kDisabled;
+	if (passes.tiled_point_lights)
+	{
+		point_light_culling_status_ = ERenderPassStatus::kScheduled;
+		if (diffuse_ibl_only)
+		{
+			point_light_culling_status_ = ERenderPassStatus::kDebugView;
+		}
+		else if (constants.point_light_count < kMinTiledPointLights)
+		{
+			point_light_culling_status_ = ERenderPassStatus::kTooFewLights;
+		}
+		else if (constants.point_tile_columns == 0)
+		{
+			point_light_culling_status_ = ERenderPassStatus::kGpuFallback;
+		}
+	}
+	point_light_sort_status_ = !passes.gpu_sorting ? ERenderPassStatus::kDisabled : ERenderPassStatus::kNothingToSort;
+	if (passes.gpu_sorting && constants.point_light_count > 1)
+	{
+		point_light_sort_status_ = &point_light_index_buffer == gpu_point_light_index_buffers_[lighting_slot_]
+			? ERenderPassStatus::kScheduled : ERenderPassStatus::kGpuFallback;
+	}
 	if (point_light_culling_pass_ && constants.point_tile_columns == 0)
 	{
 		point_light_culling_pass_->resetStats();

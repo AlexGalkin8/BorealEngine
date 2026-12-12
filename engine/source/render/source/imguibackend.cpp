@@ -9,6 +9,7 @@
 #include <engine/platform/input.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -81,6 +82,23 @@ static void updateInput(const platform::IInput& input, ImGuiIO& io)
 }
 
 
+ImGuiFontScope::ImGuiFontScope(float scale, ImFont* font)
+	: previous_scale_(ImGui::GetCurrentWindowRead()->FontWindowScale)
+{
+	const float window_scale = previous_scale_ * scale;
+	const float inherited_scale = ImGui::GetCurrentWindowRead()->FontWindowScaleParents;
+	ImGui::PushFont(ImGuiBackend::getFontForScale(font ? font : ImGui::GetFont(), window_scale * inherited_scale));
+	ImGui::SetWindowFontScale(window_scale);
+}
+
+
+ImGuiFontScope::~ImGuiFontScope()
+{
+	ImGui::SetWindowFontScale(previous_scale_);
+	ImGui::PopFont();
+}
+
+
 std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device, const std::function<void()>& configure)
 {
 	static_assert(offsetof(ImDrawVert, pos) == 0 && offsetof(ImDrawVert, uv) == 8 &&
@@ -111,6 +129,14 @@ void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint3
 {
 	ImGui::SetCurrentContext(context_);
 	ImGuiIO& io = ImGui::GetIO();
+	// ImGui locks the atlas from NewFrame through Render. Apply requests before that lock.
+	ImFont* default_font = io.FontDefault ? io.FontDefault : io.Fonts->Fonts.front();
+	selectFont(default_font, io.FontGlobalScale);
+	buildFontVariants();
+	if (!font_atlas_dirty_ || uploadFontAtlas())
+	{
+		io.FontDefault = selectFont(default_font, io.FontGlobalScale);
+	}
 	updateInput(input, io);
 	io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
 	io.DeltaTime = std::max(delta_time, 0.000001f);
@@ -134,7 +160,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 {
 	ImGui::Render();
 	const ImDrawData& data = *ImGui::GetDrawData();
-	if (data.TotalVtxCount == 0 || data.TotalIdxCount == 0 || data.DisplaySize.x <= 0.0f || data.DisplaySize.y <= 0.0f)
+	if (font_atlas_dirty_ || data.TotalVtxCount == 0 || data.TotalIdxCount == 0 || data.DisplaySize.x <= 0.0f || data.DisplaySize.y <= 0.0f)
 	{
 		return;
 	}
@@ -237,6 +263,24 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 }
 
 
+void ImGuiBackend::reserveFontScale(float scale)
+{
+	auto* backend = static_cast<ImGuiBackend*>(ImGui::GetIO().BackendRendererUserData);
+	if (backend)
+	{
+		backend->reserved_font_scale_ = std::max(backend->reserved_font_scale_, scale);
+	}
+}
+
+
+ImFont* ImGuiBackend::getFontForScale(ImFont* font, float scale)
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	auto* backend = static_cast<ImGuiBackend*>(io.BackendRendererUserData);
+	return backend ? backend->selectFont(font, scale * io.FontGlobalScale) : font;
+}
+
+
 ImGuiBackend::~ImGuiBackend()
 {
 	GpuResourceManager& resources = render_device_.getResourceManager();
@@ -259,7 +303,11 @@ ImGuiBackend::~ImGuiBackend()
 	{
 		resources.releaseTexture(*font_texture_);
 	}
-	ImGui::DestroyContext(context_);
+	if (context_)
+	{
+		context_->IO.BackendRendererUserData = nullptr;
+		ImGui::DestroyContext(context_);
+	}
 }
 
 
@@ -274,9 +322,11 @@ bool ImGuiBackend::init(const std::function<void()>& configure)
 	IMGUI_CHECKVERSION();
 	context_ = ImGui::CreateContext();
 	ASSERT_MSG_RETURN(context_ != nullptr, false, "Failed to create ImGui context");
+	ImGui::SetCurrentContext(context_);
 	ImGuiIO& io = ImGui::GetIO();
 	io.IniFilename = nullptr;
 	io.BackendRendererName = "BorealEngine";
+	io.BackendRendererUserData = this;
 	io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 	ImGui::StyleColorsDark();
@@ -285,19 +335,149 @@ bool ImGuiBackend::init(const std::function<void()>& configure)
 		configure();
 	}
 
+	ImFontAtlas& atlas = *io.Fonts;
+	if (atlas.Fonts.empty())
+	{
+		atlas.AddFontDefault();
+	}
+
+	const size_t last_reserved_index = getFontDensityIndex(reserved_font_scale_ * io.FontGlobalScale);
+	for (ImFont* font : atlas.Fonts)
+	{
+		FontFamily& family = font_families_.emplace_back();
+		family.variants.front() = font;
+		for (size_t index = 1; index <= last_reserved_index; ++index)
+		{
+			family.pending.set(index);
+		}
+	}
+	buildFontVariants();
+	return uploadFontAtlas();
+}
+
+
+size_t ImGuiBackend::getFontDensityIndex(float scale)
+{
+	const auto density = std::lower_bound(kFontDensities.begin(), kFontDensities.end(), scale);
+	return std::min(static_cast<size_t>(density - kFontDensities.begin()), kFontDensities.size() - 1);
+}
+
+
+ImFont* ImGuiBackend::selectFont(ImFont* font, float scale)
+{
+	if (!font)
+	{
+		return nullptr;
+	}
+	for (FontFamily& family : font_families_)
+	{
+		if (std::ranges::find(family.variants, font) == family.variants.end())
+		{
+			continue;
+		}
+		const size_t density_index = getFontDensityIndex(scale * family.variants.front()->Scale);
+		if (!family.variants[density_index])
+		{
+			family.pending.set(density_index);
+		}
+		for (size_t index = density_index; index < family.variants.size(); ++index)
+		{
+			if (ImFont* variant = family.variants[index])
+			{
+				variant->Scale = family.variants.front()->Scale;
+				return variant;
+			}
+		}
+		for (size_t index = density_index; index > 0; --index)
+		{
+			if (ImFont* variant = family.variants[index - 1])
+			{
+				variant->Scale = family.variants.front()->Scale;
+				return variant;
+			}
+		}
+	}
+	return font;
+}
+
+
+void ImGuiBackend::buildFontVariants()
+{
+	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
+	for (FontFamily& family : font_families_)
+	{
+		if (family.pending.none())
+		{
+			continue;
+		}
+		std::vector<ImFontConfig> sources;
+		for (const ImFontConfig& source : atlas.Sources)
+		{
+			if (source.DstFont == family.variants.front())
+			{
+				sources.push_back(source);
+			}
+		}
+		for (size_t index = 1; index < family.variants.size(); ++index)
+		{
+			if (!family.pending.test(index))
+			{
+				continue;
+			}
+			for (ImFontConfig source : sources)
+			{
+				source.RasterizerDensity *= kFontDensities[index];
+				source.DstFont = family.variants[index];
+				// Reuse the original source's font bytes. Suppress AddFont's copy, then restore non-owning semantics.
+				source.FontDataOwnedByAtlas = true;
+				family.variants[index] = atlas.AddFont(&source);
+				atlas.Sources.back().FontDataOwnedByAtlas = false;
+			}
+		}
+		family.pending.reset();
+		font_atlas_dirty_ = true;
+	}
+}
+
+
+bool ImGuiBackend::uploadFontAtlas()
+{
+	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
 	unsigned char* pixels = nullptr;
 	int width = 0;
 	int height = 0;
-	io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+	atlas.GetTexDataAsRGBA32(&pixels, &width, &height);
+	if (!pixels)
+	{
+		return false;
+	}
 	ITexture::Desc texture_desc = {};
 	texture_desc.width = static_cast<uint32_t>(width);
 	texture_desc.height = static_cast<uint32_t>(height);
 	texture_desc.format = ETextureFormat::kRGBA8_Unorm;
-	font_texture_ = render_device_.getResourceManager().createTexture(texture_desc);
-	ASSERT_MSG_RETURN(font_texture_ != nullptr, false, "Failed to create ImGui font texture");
-	font_texture_->uploadPixels(pixels, texture_desc.width * texture_desc.height * 4);
-	SET_RENDER_OBJECT_DEBUG_NAME(*font_texture_, "ImGuiFontAtlas");
-	io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(font_texture_));
+	GpuResourceManager& resources = render_device_.getResourceManager();
+	ITexture* replacement = resources.createTexture(texture_desc);
+	if (!replacement)
+	{
+		return false;
+	}
+	replacement->uploadPixels(pixels, texture_desc.width * texture_desc.height * 4);
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "ImGuiFontAtlas");
+	if (font_texture_)
+	{
+		for (const FrameBuffers& frame : frames_)
+		{
+			if (frame.fence != 0)
+			{
+				render_device_.waitForDirectQueue(frame.fence);
+			}
+		}
+		resources.releaseTexture(*font_texture_);
+	}
+	font_texture_ = replacement;
+	atlas.SetTexID(reinterpret_cast<ImTextureID>(font_texture_));
+	atlas.ClearTexData();
+	font_atlas_dirty_ = false;
 	return true;
 }
 

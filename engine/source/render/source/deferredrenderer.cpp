@@ -123,6 +123,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	float delta_seconds)
 {
 	PROFILE_CPU("Deferred renderer");
+	PROFILE_GPU_TIMING_FRAME();
 	ITexture& depth_texture = *depth_texture_;
 	const RenderPassSettings& passes = render_settings_.passes;
 #ifndef BOREAL_DEPLOY
@@ -341,6 +342,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		point_rsm_pass_->prepare(reflective_maps, visibility_scene, *scene_lighting_hdr_, rsm_view, passes);
 	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && !rsm_target;
 
+
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
 	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
 		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly || use_ssgi;
@@ -478,6 +480,374 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		camera.getFarPlane()
 	};
 	postprocess_pass_->execute(postprocess_inputs, output_target, render_settings_.debug_view, passes, output, delta_seconds);
+
+#ifndef BOREAL_DEPLOY
+	using Resource = EPassMapResource;
+	PostprocessPass::PassMapTextures textures = postprocess_pass_->getPassMapTextures();
+	const auto add_texture = [&textures](Resource id, const ITexture* texture)
+	{
+		textures[static_cast<size_t>(id)] = texture;
+	};
+	add_texture(Resource::kDepth, &depth_texture);
+	add_texture(Resource::kGBufferAlbedo, gbuffer_base_color_);
+	add_texture(Resource::kGBufferNormal, gbuffer_normal_);
+	add_texture(Resource::kGBufferMaterial, gbuffer_material_);
+	add_texture(Resource::kGBufferMotion, gbuffer_motion_);
+	add_texture(Resource::kShadowVisibility, has_shadow ? &shadow_visibility : nullptr);
+	add_texture(Resource::kPointShadowDepth, point_shadows.maps.front().texture);
+	add_texture(Resource::kSsao, ambient_visibility != default_white_texture_ ? ambient_visibility : nullptr);
+	if (!reflective_maps.empty())
+	{
+		add_texture(Resource::kRsmCaptureDepth, reflective_maps.front().depth);
+		add_texture(Resource::kRsmCaptureReflectance, reflective_maps.front().reflectance);
+		add_texture(Resource::kRsmCaptureNormal, reflective_maps.front().normal);
+	}
+	add_texture(Resource::kSsgiSource, use_ssgi ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr);
+	add_texture(Resource::kLightingHdr, scene_lighting_hdr_);
+	add_texture(Resource::kRsmIndirect, rsm_output);
+	add_texture(Resource::kSsgiIndirect, use_ssgi && !show_ssgi_raw ? &screen_space_global_illumination_pass_->getOutput(false) : nullptr);
+	add_texture(Resource::kSsgiRaw, use_ssgi ? &screen_space_global_illumination_pass_->getOutput(true) : nullptr);
+	add_texture(Resource::kReflectionHits, trace_reflections ? &screen_space_reflections_pass_->getHitTexture() : nullptr);
+	add_texture(Resource::kOpaqueColor, composite_reflections ? &opaque_color_hdr : nullptr);
+	add_texture(Resource::kFogColor, &scene_color_hdr != &opaque_color_hdr ? &scene_color_hdr : nullptr);
+
+	for (size_t index = 0; index < textures.size(); ++index)
+	{
+		PassMapResourceInfo& info = pass_map_resources_[index];
+		info = {};
+		if (const ITexture* texture = textures[index])
+		{
+			const ITexture::Desc& desc = texture->getDesc();
+			info.format = desc.format;
+			info.width = desc.width;
+			info.height = desc.height;
+			info.layers = desc.cube ? 6 : desc.depth;
+		}
+	}
+	const auto record_buffer = [this](Resource id, const IBuffer* buffer, uint32_t stride, bool indirect_arguments = false)
+	{
+		if (buffer)
+		{
+			PassMapResourceInfo& info = pass_map_resources_[static_cast<size_t>(id)];
+			info.buffer_bytes = buffer->getDesc().size;
+			info.buffer_stride = stride != 0 ? stride : buffer->getDesc().stride;
+			info.indirect_arguments = indirect_arguments;
+		}
+	};
+	if (gpu_meshes)
+	{
+		record_buffer(Resource::kVisibleInstances, &gpu_meshes->visible_indices, 0);
+		record_buffer(Resource::kOpaqueDrawIndices, &gpu_meshes->sorted_opaque_indices, 0);
+		record_buffer(Resource::kDrawArguments, &gpu_meshes->arguments, GpuMeshCullingOutput::kArgumentBytes, true);
+	}
+	if (passes.deferred_lighting)
+	{
+		record_buffer(Resource::kPointLightTiles, deferred_lighting_pass_->getPointLightTileMasks(), sizeof(uint32_t));
+	}
+
+	const Resource preview_resource = getPassResourcePreview();
+	const size_t preview_index = static_cast<size_t>(preview_resource);
+	if (preview_resource != Resource::kNone && preview_index < textures.size())
+	{
+		if (const ITexture* texture = textures[preview_index])
+		{
+			using Mode = PostprocessPass::PreviewMode;
+			Mode mode = Mode::kHdr;
+			math::Vector2 depth_range{ camera.getNearPlane(), camera.getFarPlane() };
+			if (isDepthTextureFormat(texture->getDesc().format))
+			{
+				mode = Mode::kDepth;
+				if (preview_resource == Resource::kPointShadowDepth)
+				{
+					const PointShadowMap& shadow = point_shadows.maps.front();
+					depth_range = { shadow.near_plane, shadow.light->radius };
+				}
+				else if (preview_resource == Resource::kRsmCaptureDepth)
+				{
+					const PointReflectiveShadowMap& capture = reflective_maps.front();
+					depth_range = { capture.near_plane, capture.light->radius };
+				}
+			}
+			else if (preview_resource == Resource::kAutoExposure)
+			{
+				mode = Mode::kExposure;
+			}
+			else if (preview_resource == Resource::kToneMappedColor)
+			{
+				mode = Mode::kLdr;
+			}
+			else if (preview_resource == Resource::kRsmCaptureNormal)
+			{
+				mode = Mode::kEncodedNormal;
+			}
+			ITexture* depth_write_source = texture == &depth_texture ? &depth_texture : nullptr;
+			postprocess_pass_->previewResource(*texture, output_target, output, mode, depth_range, depth_write_source);
+		}
+	}
+
+	using Pass = ERenderPass;
+	using State = ERenderPassStatus;
+	const bool has_deferred_inputs = passes.gbuffer && passes.deferred_lighting;
+	const bool pbr = render_settings_.lighting_model == ELightingModel::kPBR;
+	const State deferred_blocker = has_deferred_inputs ? State::kDebugView : State::kNeedsDeferredInputs;
+
+	State mesh_culling_status = State::kScheduled;
+	if (!use_gpu_culling)
+	{
+		mesh_culling_status = gpu_mesh_culling_pass_ ? State::kNoConsumers : State::kGpuFallback;
+	}
+	else if (mesh_instance_count == 0 && draws.translucent.empty())
+	{
+		mesh_culling_status = State::kNoInstances;
+	}
+	else if (!gpu_meshes)
+	{
+		mesh_culling_status = State::kGpuFallback;
+	}
+	pass_frame_status_.set(Pass::kGpuMeshCulling, passes.gpu_mesh_culling, mesh_culling_status);
+
+	const bool sorted_opaque = gpu_meshes && &gpu_meshes->sorted_opaque_indices != &gpu_meshes->visible_indices;
+	const bool sorted_translucent = draw_translucency && forward_translucency_pass_->scheduledGpuSort();
+	const State point_sort = passes.deferred_lighting ? deferred_lighting_pass_->getPointLightSortStatus() : State::kNothingToSort;
+	State sorting_status = State::kNothingToSort;
+	if (sorted_opaque || sorted_translucent || point_sort == State::kScheduled)
+	{
+		sorting_status = State::kScheduled;
+	}
+	else if (point_sort == State::kGpuFallback || (gpu_meshes && gpu_meshes->depth_sort_requested) ||
+		(draw_translucency && gpu_meshes) || (use_gpu_culling && mesh_culling_status == State::kGpuFallback))
+	{
+		sorting_status = State::kGpuFallback;
+	}
+	else if (!passes.gpu_mesh_culling && (draw_translucency || ((passes.depth_prepass || passes.gbuffer) && mesh_instance_count > 1)))
+	{
+		sorting_status = State::kNeedsGpuCulling;
+	}
+	pass_frame_status_.set(Pass::kGpuSorting, passes.gpu_sorting, sorting_status);
+
+	pass_frame_status_.set(Pass::kDepthPrepass, passes.depth_prepass);
+	pass_frame_status_.set(Pass::kGBuffer, passes.gbuffer);
+	const State directional_shadow_status = has_shadow ? State::kScheduled :
+		(debug_view == EDebugRenderView::kShadowMap ? State::kDebugOutput : State::kNoActiveLight);
+	pass_frame_status_.set(Pass::kDirectionalShadows, passes.directional_shadows, directional_shadow_status);
+	const State point_shadow_status = use_point_shadows ? point_shadows.status :
+		(!has_deferred_inputs || debug_view == EDebugRenderView::kDiffuseIblOnly ? deferred_blocker : State::kShadowStrengthZero);
+	pass_frame_status_.set(Pass::kPointShadows, passes.point_shadows, point_shadow_status);
+
+	const State ao_status = show_ambient_occlusion || use_diffuse_ibl ? State::kScheduled : State::kNoConsumers;
+	pass_frame_status_.set(Pass::kSsao, passes.ambient_occlusion, ao_status);
+	const State light_culling_status = passes.deferred_lighting ? deferred_lighting_pass_->getPointLightCullingStatus()
+		: State::kNeedsDeferredLighting;
+	pass_frame_status_.set(Pass::kPointLightCulling, passes.tiled_point_lights, light_culling_status);
+	pass_frame_status_.set(Pass::kDeferredLighting, passes.deferred_lighting);
+
+	const State ssgi_status = use_ssgi ? State::kScheduled : (rsm_output && !show_rsm ? State::kUsingPointRsm : deferred_blocker);
+	pass_frame_status_.set(Pass::kSsgi, passes.screen_space_global_illumination, ssgi_status);
+	State rsm_status = deferred_blocker;
+	if (rsm_output)
+	{
+		rsm_status = State::kScheduled;
+	}
+	else if (use_indirect && !show_ssgi_raw)
+	{
+		if (!pbr)
+		{
+			rsm_status = State::kNeedsPbr;
+		}
+		else if (!passes.point_shadows)
+		{
+			rsm_status = State::kNeedsPointShadows;
+		}
+		else
+		{
+			rsm_status = reflective_maps.empty() ? State::kNoCaptures : State::kPreparationFailed;
+		}
+	}
+	pass_frame_status_.set(Pass::kPointRsm, passes.point_light_rsm, rsm_status);
+
+	const State sky_status = isolate_lighting ? State::kDebugView : (environment.radiance ? State::kScheduled : State::kNoEnvironment);
+	pass_frame_status_.set(Pass::kSky, passes.sky, sky_status);
+	State ssr_status = deferred_blocker;
+	if (show_reflections)
+	{
+		ssr_status = State::kDebugOutput;
+	}
+	else if (composite_reflections)
+	{
+		ssr_status = State::kScheduled;
+	}
+	else if (has_deferred_inputs && debug_view == EDebugRenderView::kFinal)
+	{
+		ssr_status = pbr ? State::kNeedsSpecularBrdf : State::kNeedsPbr;
+	}
+	pass_frame_status_.set(Pass::kSsr, passes.screen_space_reflections || show_reflections, ssr_status);
+
+	const bool debug_composite_bypass = show_reflection_color || isolate_lighting;
+	const State fog_status = debug_composite_bypass ? State::kDebugView :
+		(draw_fog ? State::kUnimplemented : State::kFogDisabled);
+	pass_frame_status_.set(Pass::kFog, passes.fog, fog_status);
+	const State translucency_status = debug_composite_bypass ? State::kDebugView :
+		(draw_translucency ? State::kScheduled : State::kNoTranslucency);
+	pass_frame_status_.set(Pass::kForwardTranslucency, passes.forward_translucency, translucency_status);
+
+	const RenderPassFrameStatus& postprocess_status = postprocess_pass_->getFrameStatus();
+	for (size_t index = static_cast<size_t>(Pass::kPostprocess); index < kRenderPassCount; ++index)
+	{
+		pass_frame_status_.statuses[index] = postprocess_status.statuses[index];
+	}
+
+	PassMapFrameGraph& graph = pass_map_graph_;
+	graph.reset();
+	if (gpu_meshes && (passes.depth_prepass || passes.gbuffer))
+	{
+		graph.write(Pass::kGpuMeshCulling, { Resource::kVisibleInstances, Resource::kDrawArguments });
+		if (sorted_opaque)
+		{
+			graph.read(Pass::kGpuSorting, { Resource::kVisibleInstances, Resource::kDrawArguments });
+		}
+		graph.write(sorted_opaque ? Pass::kGpuSorting : Pass::kGpuMeshCulling, { Resource::kOpaqueDrawIndices });
+	}
+	if (passes.depth_prepass)
+	{
+		if (gpu_meshes)
+		{
+			graph.read(Pass::kDepthPrepass, { Resource::kOpaqueDrawIndices, Resource::kDrawArguments });
+		}
+		graph.write(Pass::kDepthPrepass, { Resource::kDepth });
+	}
+	if (passes.gbuffer)
+	{
+		if (gpu_meshes)
+		{
+			graph.read(Pass::kGBuffer, { Resource::kOpaqueDrawIndices, Resource::kDrawArguments });
+		}
+		if (passes.depth_prepass)
+		{
+			graph.read(Pass::kGBuffer, { Resource::kDepth });
+		}
+		else
+		{
+			graph.write(Pass::kGBuffer, { Resource::kDepth });
+		}
+		graph.write(Pass::kGBuffer, { Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial, Resource::kGBufferMotion });
+	}
+	if (has_shadow)
+	{
+		graph.read(Pass::kDirectionalShadows, { Resource::kDepth, Resource::kGBufferNormal });
+		graph.write(Pass::kDirectionalShadows, { Resource::kShadowVisibility });
+	}
+	if (point_shadows.maps.front().texture && passes.point_shadow_strength_percent > 0)
+	{
+		graph.write(Pass::kPointShadows, { Resource::kPointShadowDepth });
+	}
+	if (!reflective_maps.empty())
+	{
+		graph.write(Pass::kPointShadows, { Resource::kRsmCaptureDepth, Resource::kRsmCaptureReflectance, Resource::kRsmCaptureNormal });
+	}
+	if (ambient_visibility != default_white_texture_)
+	{
+		graph.read(Pass::kSsao, { Resource::kDepth, Resource::kGBufferNormal });
+		graph.write(Pass::kSsao, { Resource::kSsao });
+	}
+	if (passes.deferred_lighting)
+	{
+		if (deferred_lighting_pass_->getPointLightTileMasks())
+		{
+			graph.write(Pass::kPointLightCulling, { Resource::kPointLightTiles });
+			graph.read(Pass::kDeferredLighting, { Resource::kPointLightTiles });
+		}
+		graph.read(Pass::kDeferredLighting, { Resource::kDepth, Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial });
+		if (has_shadow)
+		{
+			graph.read(Pass::kDeferredLighting, { Resource::kShadowVisibility });
+		}
+		if (point_shadows.maps.front().texture && passes.point_shadow_strength_percent > 0)
+		{
+			graph.read(Pass::kDeferredLighting, { Resource::kPointShadowDepth });
+		}
+		if (use_diffuse_ibl && ambient_visibility != default_white_texture_)
+		{
+			graph.read(Pass::kDeferredLighting, { Resource::kSsao });
+		}
+		graph.write(Pass::kDeferredLighting, { Resource::kLightingHdr });
+		if (use_ssgi)
+		{
+			graph.write(Pass::kDeferredLighting, { Resource::kSsgiSource });
+		}
+	}
+
+	Resource scene_color = Resource::kLightingHdr;
+	if (rsm_output)
+	{
+		graph.read(Pass::kPointRsm, { Resource::kRsmCaptureDepth, Resource::kRsmCaptureReflectance, Resource::kRsmCaptureNormal,
+			Resource::kDepth, Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial });
+		if (!passes.point_rsm_full_resolution)
+		{
+			graph.read(Pass::kPointRsm, { Resource::kGBufferMotion });
+		}
+		if (rsm_output == scene_lighting_hdr_)
+		{
+			graph.read(Pass::kPointRsm, { scene_color });
+			graph.write(Pass::kPointRsm, { scene_color });
+		}
+		else
+		{
+			graph.write(Pass::kPointRsm, { Resource::kRsmIndirect });
+		}
+	}
+	if (use_ssgi)
+	{
+		graph.read(Pass::kSsgi, { Resource::kSsgiSource, Resource::kDepth, Resource::kGBufferAlbedo, Resource::kGBufferNormal,
+			Resource::kGBufferMaterial });
+		if (passes.ssgi_temporal)
+		{
+			graph.read(Pass::kSsgi, { Resource::kGBufferMotion });
+		}
+		graph.write(Pass::kSsgi, { Resource::kSsgiRaw, Resource::kSsgiIndirect });
+		if (!show_indirect)
+		{
+			graph.read(Pass::kSsgi, { scene_color });
+			graph.write(Pass::kSsgi, { scene_color });
+		}
+	}
+	if (passes.sky && !isolate_lighting && environment.radiance)
+	{
+		graph.read(Pass::kSky, { scene_color, Resource::kDepth });
+		graph.write(Pass::kSky, { scene_color });
+	}
+	if (trace_reflections)
+	{
+		graph.read(Pass::kSsr, { Resource::kDepth, Resource::kGBufferNormal, Resource::kGBufferMaterial });
+		graph.write(Pass::kSsr, { Resource::kReflectionHits });
+	}
+	if (composite_reflections)
+	{
+		graph.read(Pass::kSsr, { scene_color });
+		scene_color = Resource::kOpaqueColor;
+		graph.write(Pass::kSsr, { scene_color });
+	}
+	// Passthrough effects retain the preceding color producer.
+	if (&scene_color_hdr != &opaque_color_hdr)
+	{
+		graph.read(Pass::kFog, { scene_color, Resource::kDepth });
+		scene_color = Resource::kFogColor;
+		graph.write(Pass::kFog, { scene_color });
+	}
+	if (draw_translucency)
+	{
+		graph.read(Pass::kForwardTranslucency, { scene_color, Resource::kDepth });
+		graph.write(Pass::kForwardTranslucency, { scene_color });
+	}
+	if (show_indirect)
+	{
+		scene_color = rsm_output ? Resource::kRsmIndirect : (show_ssgi_raw ? Resource::kSsgiRaw : Resource::kSsgiIndirect);
+	}
+	else if (show_reflection_color)
+	{
+		graph.read(Pass::kPostprocess, { Resource::kReflectionHits });
+	}
+	postprocess_pass_->recordPassMapConnections(graph, scene_color, debug_view);
+#endif
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	if (gpu_mesh_culling_pass_)
@@ -867,9 +1237,11 @@ void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const
 void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
 	const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame)
 {
-	PROFILE_CPU("G-buffer");
+	const RenderPassSettings& passes = render_settings_.passes;
+	const char* name = passes.gbuffer ? "G-buffer" : "Clear G-buffer";
+	PROFILE_CPU(name);
 	ITexture& depth_texture = *depth_texture_;
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "G-buffer");
+	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, name);
 	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	command_list.transitionTexture(*gbuffer_material_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
@@ -887,7 +1259,6 @@ void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::
 	command_list.clearRenderTarget(*gbuffer_geometric_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_emissive_, 0.0f, 0.0f, 0.0f, 0.0f);
 	command_list.clearRenderTarget(*gbuffer_specular_, 0.0f, 0.0f, 0.0f, 0.0f);
-	const RenderPassSettings& passes = render_settings_.passes;
 	if (!passes.depth_prepass)
 	{
 		command_list.clearDepthStencil(depth_texture);

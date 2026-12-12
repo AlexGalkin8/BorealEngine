@@ -32,6 +32,7 @@ void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfi
 	recording.cpu_thread_ = capture_id ? profiler->getCpuThread() : 0;
 	recording.record_debug_groups_ = record_debug_groups;
 	recording.record_local_timings_ = record_local_timings;
+	recording.local_frame_ = core::GpuTimingFrameScope::getCurrent();
 	recording.record_timestamps_ = record_timestamps || record_list_time;
 	recording.automatic_zone_id_ = beginZone(commands, commands.getName());
 	recording.record_timestamps_ = record_timestamps;
@@ -89,7 +90,7 @@ void GpuCommandListProfiler::collect(ICommandList& commands, const core::GpuQueu
 		if (!timing.path.empty() && timestamp_frequency != 0)
 		{
 			const double milliseconds = 1000.0 * static_cast<double>(gpu_end - gpu_begin) / timestamp_frequency;
-			core::Profiler::recordGpu(timing.path, milliseconds, timing.order);
+			core::Profiler::recordGpu(timing.path, milliseconds, timing.order, recording.local_frame_);
 		}
 	}
 

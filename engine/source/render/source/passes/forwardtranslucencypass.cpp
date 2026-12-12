@@ -137,6 +137,9 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 	uint64_t geometry_version, uint64_t transform_version)
 {
 	PROFILE_CPU("Forward translucency");
+#ifndef BOREAL_DEPLOY
+	scheduled_gpu_sort_ = false;
+#endif
 
 	ForwardLightingConstants lighting = {};
 	lighting.diffuse_ibl_intensity = inputs.diffuse_ibl_intensity;
@@ -170,6 +173,7 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 	commands.setFullscreenViewport(inputs.scene_color_hdr);
 	if (!culling || !drawGpuSorted(commands, translucent_draws, camera, inputs, *culling, geometry_version))
 	{
+		PROFILE_GPU(commands, "Raster translucency");
 		const math::Vector3 sort_axis = getViewDepthAxis(camera.getViewMatrix());
 		if (fallback_snapshot_version_ != transform_version || fallback_sort_axis_ != sort_axis)
 		{
@@ -265,6 +269,9 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 	const uint32_t draw_count = static_cast<uint32_t>(draws.size());
 	{
 		PROFILE_GPU(commands, "Sort visible translucent draws");
+#ifndef BOREAL_DEPLOY
+		scheduled_gpu_sort_ = true;
+#endif
 		const TranslucentSortConstants constants{ getViewDepthAxis(camera.getViewMatrix()), culling.opaque_count, draw_count };
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		commands.transitionBuffer(*frame.arguments, EResourceState::kCommon, EResourceState::kUnorderedAccess);
@@ -281,6 +288,7 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 	{
 		return false;
 	}
+	PROFILE_GPU(commands, "Raster translucency");
 	commands.setGraphicsRoot32BitConstants(0, kMatrixWords, &camera.getViewProjectionMatrix());
 	commands.setGraphicsRoot32BitConstants(0, 1, &culling.opaque_count, kMatrixWords);
 	commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);

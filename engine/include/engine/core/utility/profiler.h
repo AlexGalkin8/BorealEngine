@@ -71,6 +71,7 @@ public:
 	{
 		TimingStatistics statistics;
 		uint64_t order = 0;
+		uint64_t gpu_frame = 0;
 	};
 
 	using Timings = std::map<std::string, Timing, std::less<>>;
@@ -102,7 +103,7 @@ public:
 		recordTiming(profiler.timings_.cpu, name, milliseconds, order);
 	}
 
-	static void recordGpu(std::string_view name, double milliseconds, uint64_t order)
+	static void recordGpu(std::string_view name, double milliseconds, uint64_t order, uint64_t frame)
 	{
 		if (!isLocalTimingEnabled())
 		{
@@ -110,7 +111,7 @@ public:
 		}
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
-		recordTiming(profiler.timings_.gpu, name, milliseconds, order);
+		recordTiming(profiler.timings_.gpu, name, milliseconds, order).gpu_frame = frame;
 	}
 
 	static Snapshot getSnapshot()
@@ -125,11 +126,12 @@ public:
 	}
 
 private:
-	static void recordTiming(Timings& timings, std::string_view name, double milliseconds, uint64_t order)
+	static Timing& recordTiming(Timings& timings, std::string_view name, double milliseconds, uint64_t order)
 	{
 		Timing& timing = timings[std::string(name)];
 		timing.statistics.add(static_cast<float>(milliseconds));
 		timing.order = std::max(timing.order, order);
+		return timing;
 	}
 
 	static Profiler& get()
@@ -146,6 +148,32 @@ private:
 
 	std::mutex mutex_;
 	Snapshot timings_;
+};
+
+
+class GpuTimingFrameScope
+{
+public:
+	GpuTimingFrameScope()
+		: previous_(current_)
+	{
+		if (Profiler::isLocalTimingEnabled())
+		{
+			current_ = next_.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
+	~GpuTimingFrameScope() { current_ = previous_; }
+
+	static uint64_t getCurrent() { return current_; }
+
+	GpuTimingFrameScope(const GpuTimingFrameScope&) = delete;
+	GpuTimingFrameScope& operator=(const GpuTimingFrameScope&) = delete;
+
+private:
+	inline static std::atomic<uint64_t> next_{1};
+	inline static thread_local uint64_t current_ = 0;
+	uint64_t previous_;
 };
 
 
@@ -293,6 +321,7 @@ inline void markProfileFrame()
 #define PROFILE_CPU_VALUE(value) cpu_profile_scope.setValue(value)
 #define PROFILE_CPU_COLOR(rgb) cpu_profile_scope.setColor(rgb)
 #define PROFILE_FRAME() core::markProfileFrame()
+#define PROFILE_GPU_TIMING_FRAME() const core::GpuTimingFrameScope gpu_timing_frame_scope
 
 #else
 #define PROFILE_CPU(name) ((void)0)
@@ -301,6 +330,7 @@ inline void markProfileFrame()
 #define PROFILE_CPU_VALUE(value) ((void)0)
 #define PROFILE_CPU_COLOR(rgb) ((void)0)
 #define PROFILE_FRAME() ((void)0)
+#define PROFILE_GPU_TIMING_FRAME() ((void)0)
 
 #endif
 

@@ -42,6 +42,9 @@ struct GpuMeshCullingOutput
 	std::span<const GpuMeshCullingBatch> batches;
 	MeshMotionFrame motion_frame;
 	uint32_t opaque_count;
+#ifndef BOREAL_DEPLOY
+	bool depth_sort_requested;
+#endif
 };
 
 

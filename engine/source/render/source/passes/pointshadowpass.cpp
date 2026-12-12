@@ -89,6 +89,12 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 	PointShadowOutput output;
 	const uint32_t map_limit = std::min(shadow_budget, scene::kMaxPointShadowMaps);
 	const uint32_t reflective_limit = std::min(reflective_budget, kMaxPointRsmLights);
+#ifndef BOREAL_DEPLOY
+	if (map_limit == 0)
+	{
+		output.status = ERenderPassStatus::kShadowBudgetZero;
+	}
+#endif
 	ICommandList* commands = nullptr;
 	uint32_t light_count = 0;
 	for (uint32_t index : light_order)
@@ -119,6 +125,12 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			shadow_map = render_device_.getResourceManager().createTexture(desc);
 			if (!shadow_map)
 			{
+#ifndef BOREAL_DEPLOY
+				if (!commands)
+				{
+					output.status = ERenderPassStatus::kPreparationFailed;
+				}
+#endif
 				break;
 			}
 			SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "PointShadowCube {}", light_count);
@@ -174,6 +186,9 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 	if (commands)
 	{
 		render_device_.submitCommandList(*commands);
+#ifndef BOREAL_DEPLOY
+		output.status = ERenderPassStatus::kScheduled;
+#endif
 	}
 	// Preserve the selected lights' sampling order when camera motion only swaps their distances.
 	std::sort(output.reflective_maps.begin(), output.reflective_maps.begin() + output.reflective_map_count,

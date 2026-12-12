@@ -51,6 +51,7 @@ private:
 	std::vector<ActiveZone> active_zones_;
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t capture_id_ = 0;
+	uint64_t local_frame_ = 0;
 	uint64_t automatic_zone_id_ = 0;
 	uint64_t next_zone_id_ = 1;
 	uint32_t cpu_thread_ = 0;

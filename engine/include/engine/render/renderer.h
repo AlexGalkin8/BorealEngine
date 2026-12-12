@@ -5,6 +5,8 @@
 
 #ifndef BOREAL_DEPLOY
 #include <engine/math/matrix.h>
+#include <engine/render/renderpassstatus.h>
+#include <engine/render/passmapresources.h>
 #include <optional>
 #include <span>
 #endif
@@ -277,6 +279,9 @@ struct PointLightCullingStats
 };
 
 
+
+
+
 struct DirectionalShadowVolume
 {
 	math::Matrix4x4 view_projection;
@@ -295,7 +300,13 @@ public:
 		ERenderOutput output = ERenderOutput::kBackBuffer, float delta_seconds = 1.0f / 60.0f) = 0;
 
 	const RenderSettings& getRenderSettings() const { return render_settings_; }
-	void setDebugView(EDebugRenderView view) { render_settings_.debug_view = view; }
+	void setDebugView(EDebugRenderView view)
+	{
+		render_settings_.debug_view = view;
+#ifndef BOREAL_DEPLOY
+		pass_resource_preview_ = EPassMapResource::kNone;
+#endif
+	}
 
 	void setLightingModel(ELightingModel model) { render_settings_.lighting_model = model; }
 	void setPassSettings(const RenderPassSettings& passes) { render_settings_.passes = passes; }
@@ -312,6 +323,16 @@ public:
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
 	virtual std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const = 0;
 	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
+	virtual const RenderPassFrameStatus& getPassFrameStatus() const = 0;
+	virtual const PassMapResourceInfos& getPassMapResourceInfos() const = 0;
+	virtual const PassMapFrameGraph& getPassMapFrameGraph() const = 0;
+	EPassMapResource getPassResourcePreview() const { return pass_resource_preview_; }
+
+	void setPassResourcePreview(EPassMapResource resource)
+	{
+		setDebugView(EDebugRenderView::kFinal);
+		pass_resource_preview_ = resource;
+	}
 	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) = 0;
 #endif
@@ -328,6 +349,11 @@ protected:
 	RenderSettings render_settings_;
 	IRenderDevice& render_device_;
 	IPipelineStateManager& pipeline_state_manager_;
+
+#ifndef BOREAL_DEPLOY
+private:
+	EPassMapResource pass_resource_preview_ = EPassMapResource::kNone;
+#endif
 };
 
 }  // namespace render
