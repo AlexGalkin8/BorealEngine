@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "cputimeline.h"
 #include "profilerinterface.h"
 #endif
 
@@ -180,29 +181,42 @@ private:
 class CpuProfileScope
 {
 public:
-	explicit CpuProfileScope(std::string_view name)
-		: is_recording_(Profiler::isLocalTimingEnabled())
+	explicit CpuProfileScope(std::string_view name, CpuTimeline::EZoneKind kind, uint64_t job_id)
+		: record_timing_(Profiler::isLocalTimingEnabled())
 	{
-		if (!is_recording_)
+		const bool capture_zone = CpuTimeline::canRecordZone();
+		if (!record_timing_ && !capture_zone)
 		{
 			return;
 		}
-		path_ = makePath(name);
-		parent_ = current_scope_;
+		if (record_timing_)
+		{
+			path_ = makePath(name);
+			parent_ = current_scope_;
+			order_ = Profiler::nextTimingOrder();
+			current_scope_ = this;
+		}
 		start_ = Clock::now();
-		order_ = Profiler::nextTimingOrder();
-		current_scope_ = this;
+		record_timeline_ = capture_zone && CpuTimeline::beginZone(name, start_, kind, job_id);
 	}
 
 	~CpuProfileScope()
 	{
-		if (!is_recording_)
+		if (!record_timing_ && !record_timeline_)
 		{
 			return;
 		}
-		const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start_;
-		current_scope_ = parent_;
-		Profiler::recordCpu(path_, elapsed.count(), order_);
+		const Clock::time_point end = Clock::now();
+		if (record_timeline_)
+		{
+			CpuTimeline::endZone(end);
+		}
+		if (record_timing_)
+		{
+			const std::chrono::duration<double, std::milli> elapsed = end - start_;
+			current_scope_ = parent_;
+			Profiler::recordCpu(path_, elapsed.count(), order_);
+		}
 	}
 
 	static std::string makePath(std::string_view name)
@@ -243,7 +257,8 @@ private:
 	const CpuProfileScope* parent_ = nullptr;
 	Clock::time_point start_;
 	uint64_t order_ = 0;
-	const bool is_recording_;
+	const bool record_timing_;
+	bool record_timeline_ = false;
 };
 
 
@@ -254,10 +269,11 @@ public:
 		: ProfileScope(name, 0, location)
 	{}
 
-	ProfileScope(std::string_view name, uint32_t callstack_depth, const std::source_location& location = std::source_location::current())
+	ProfileScope(std::string_view name, uint32_t callstack_depth, const std::source_location& location = std::source_location::current(),
+		CpuTimeline::EZoneKind kind = CpuTimeline::EZoneKind::kScope, uint64_t job_id = 0)
 		: profiler_(IProfiler::get())
 		, zone_(profiler_ ? profiler_->beginCpuZone(name, location, callstack_depth) : IProfiler::CpuZone{})
-		, local_scope_(name)
+		, local_scope_(name, kind, job_id)
 	{}
 
 	void setText(std::string_view text) const

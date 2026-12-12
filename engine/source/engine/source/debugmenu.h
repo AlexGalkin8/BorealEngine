@@ -4,6 +4,10 @@
 #include <engine/render/passmapresources.h>
 #include <engine/render/renderpassstatus.h>
 
+#ifdef BOREAL_PROFILING
+#include "profiling/cpumap.hpp"
+#endif
+
 #include <array>
 
 #include <memory>
@@ -129,6 +133,7 @@ public:
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
 #ifdef BOREAL_PROFILING
 	bool shouldCollectDetailedTimings() const;
+	bool shouldCaptureCpuMap() const;
 #endif
 	void recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now);
 	void discardPendingFrameTiming();
@@ -202,6 +207,8 @@ private:
 #ifdef BOREAL_PROFILING
 	bool detailed_timings_enabled_ = true;
 	bool timing_trees_visible_ = false;
+	WindowState cpu_map_window_;
+	CpuMap cpu_map_;
 #endif
 	WindowState directional_light_;
 	WindowState point_lights_;

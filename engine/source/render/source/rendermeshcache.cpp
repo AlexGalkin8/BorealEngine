@@ -36,6 +36,7 @@ static ITexture* createTextureFromLoadedTextureData(
 	asset::TexturePixels fallback_mips;
 	if (prepared_mips.empty())
 	{
+		PROFILE_CPU("Build fallback material mip chain");
 		ModelUploadTimer packing_timer(&ModelUploadTimings::pixel_packing_ms);
 		fallback_mips = asset::packTexturePixels(loaded_texture);
 		packing_timer.finish();
@@ -58,9 +59,12 @@ static ITexture* createTextureFromLoadedTextureData(
 	texture_desc.mipCount = std::bit_width(std::max(texture_desc.width, texture_desc.height));
 	texture_desc.format = format;
 
-	ModelUploadTimer creation_timer(&ModelUploadTimings::texture_creation_ms);
-	ITexture* texture = resources.createTexture(texture_desc);
-	creation_timer.finish();
+	ITexture* texture = nullptr;
+	{
+		PROFILE_CPU("Create GPU material texture");
+		const ModelUploadTimer creation_timer(&ModelUploadTimings::texture_creation_ms);
+		texture = resources.createTexture(texture_desc);
+	}
 	ASSERT_MSG_RETURN_NULL(texture != nullptr, "Failed to create material texture");
 	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()), &commands);
 	return texture;
@@ -75,6 +79,7 @@ RenderMeshCache::RenderMeshCache(GpuResourceManager& resources, ITexture& defaul
 
 FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device)
 {
+	PROFILE_CPU("Upload model resources");
 	scene::ResourceManager::ModelUploads uploads = scene_resources.takePendingModelUploads();
 	ICommandList* commands = nullptr;
 	for (auto& [path, upload] : uploads)
@@ -85,6 +90,7 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 		}
 		if (!commands)
 		{
+			PROFILE_CPU("Acquire model upload command list");
 			commands = &render_device.acquireCommandList(ECommandListType::kDirect, "Model texture upload batch");
 		}
 		files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, *commands));
@@ -93,9 +99,12 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 	{
 		return 0;
 	}
-	const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
-	render_device.submitCommandList(*commands);
-	return render_device.executeCommandLists(ECommandListType::kDirect);
+	{
+		PROFILE_CPU("Submit model texture upload batch");
+		const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
+		render_device.submitCommandList(*commands);
+		return render_device.executeCommandLists(ECommandListType::kDirect);
+	}
 }
 
 
@@ -582,6 +591,7 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const asset::LoadedModelData> model,
 	std::span<const asset::LoadedTextureData> textures, ICommandList& commands)
 {
+	PROFILE_CPU("Prepare model material textures");
 	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model->materials, textures.size());
 	std::vector<MaterialTextures> loaded_textures(textures.size());
 	for (size_t index = 0; index < usage.size(); ++index)

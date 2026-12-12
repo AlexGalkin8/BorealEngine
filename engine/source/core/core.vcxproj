@@ -99,6 +99,7 @@
     <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h" />
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\cputimeline.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiledmutex.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h" />
@@ -110,6 +111,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\cputimeline.cpp">
+      <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="source\tracyprofiler.cpp">
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
     </ClCompile>

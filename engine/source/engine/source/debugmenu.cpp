@@ -3707,6 +3707,12 @@ void DebugMenu::configureGui(const std::string& settings_file_name)
 
 bool DebugMenu::hasVisibleInterface() const
 {
+#ifdef BOREAL_PROFILING
+	if (cpu_map_window_.isVisible(false))
+	{
+		return true;
+	}
+#endif
 	return visible_ || directional_light_.isVisible(false) || point_lights_.isVisible(false) ||
 		profile_stats_.isVisible(false) || imgui_metrics_.isVisible(false) || pass_map_.isVisible(false) ||
 		std::any_of(pass_windows_.begin(), pass_windows_.end(), [](const WindowState& window) { return window.isVisible(false); });
@@ -3722,6 +3728,12 @@ bool DebugMenu::shouldCollectDetailedTimings() const
 	return detailed_timings_enabled_ &&
 		(pass_map_.isVisible(visible_) || (isShowingProfileStats() && timing_trees_visible_) || hasVisiblePassProfile());
 #endif
+}
+
+
+bool DebugMenu::shouldCaptureCpuMap() const
+{
+	return detailed_timings_enabled_ && cpu_map_window_.isVisible(visible_) && !cpu_map_.isFrozen();
 }
 #endif
 
@@ -3814,6 +3826,19 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 			ImGui::MarkIniSettingsDirty();
 		}
 	}
+#ifdef BOREAL_PROFILING
+	if (cpu_map_window_.isVisible(visible_))
+	{
+		ImGui::SetNextWindowSize(ImVec2(980.0f, 480.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowBgAlpha(0.98f);
+		if (beginPinnableWindow("CPU Map", cpu_map_window_.open, cpu_map_window_.pinned))
+		{
+			cpu_map_.draw(detailed_timings_enabled_);
+		}
+		ImGui::End();
+		cpu_map_window_.pinned &= cpu_map_window_.open;
+	}
+#endif
 	for (size_t index = 0; index < pass_windows_.size(); ++index)
 	{
 		WindowState& window = pass_windows_[index];
@@ -4060,6 +4085,9 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		write_window("Pass Map", menu.pass_map_);
 		writePassMapSettings(menu.pass_map_navigation_, *output);
 		write_window("Profile Stats", menu.profile_stats_);
+#ifdef BOREAL_PROFILING
+		write_window("CPU Map", menu.cpu_map_window_);
+#endif
 		write_window("ImGui Metrics", menu.imgui_metrics_);
 		for (size_t index = 0; index < menu.pass_windows_.size(); ++index)
 		{
@@ -4080,6 +4108,9 @@ DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
 		{ "Point lights", &point_lights_ },
 		{ "Pass Map", &pass_map_ },
 		{ "Profile Stats", &profile_stats_ },
+#ifdef BOREAL_PROFILING
+		{ "CPU Map", &cpu_map_window_ },
+#endif
 		{ "ImGui Metrics", &imgui_metrics_ },
 	};
 	for (const auto& [label, window] : windows)
@@ -4235,8 +4266,9 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		{
 			profile_stats_.drawMenuItem("Profile Stats");
 #ifdef BOREAL_PROFILING
+			cpu_map_window_.drawMenuItem("CPU Map");
 			ImGui::MenuItem("Collect detailed timings", nullptr, &detailed_timings_enabled_);
-			ImGui::SetItemTooltip("Collect CPU and GPU zones for Timing Trees and pass profiles.");
+			ImGui::SetItemTooltip("Collect timing zones for Timing Trees, CPU Map, and pass profiles.");
 #endif
 			if (ImGui::MenuItem("Pause when unfocused", nullptr, pause_on_focus_lost_))
 			{

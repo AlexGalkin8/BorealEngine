@@ -713,6 +713,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		core::Profiler::setLocalTimingEnabled(debug_menu_->shouldCollectDetailedTimings());
 	}
+	core::CpuTimelineFrameScope cpu_timeline_frame(debug_menu_ && debug_menu_->shouldCaptureCpuMap());
 #endif
 	PROFILE_CPU_FUNCTION();
 #ifndef BOREAL_DEPLOY
@@ -733,9 +734,14 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 #endif
 
-	updateSceneChange();
-
-	input_->update();
+	{
+		PROFILE_CPU("Update scene transition");
+		updateSceneChange();
+	}
+	{
+		PROFILE_CPU("Update input");
+		input_->update();
+	}
 	if (input_->isKeyPressed(platform::EKey::kF11))
 	{
 		bool toggle_fullscreen = true;
@@ -769,6 +775,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 
 	if (use_back_buffer && game_update)
 	{
+		PROFILE_CPU("Game update");
 		game_update(*this, dt);
 	}
 
@@ -776,24 +783,27 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	const CpuClock::time_point cpu_ui_start = CpuClock::now();
 	const uint32_t width = swap_chain_->getWidth();
 	const uint32_t height = swap_chain_->getHeight();
-	imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
-	if (!viewport_host_ && debug_menu_)
 	{
-		if (debug_menu_->hasVisibleInterface())
+		PROFILE_CPU("Build debug UI");
+		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
+		if (!viewport_host_ && debug_menu_)
 		{
-			const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
-			if (request.restart_level)
+			if (debug_menu_->hasVisibleInterface())
 			{
-				requestLevelReset();
+				const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
+				if (request.restart_level)
+				{
+					requestLevelReset();
+				}
+				else if (!request.scene_name.empty())
+				{
+					requestSceneChange(request.scene_name);
+				}
 			}
-			else if (!request.scene_name.empty())
+			if (!game_input_captured_)
 			{
-				requestSceneChange(request.scene_name);
+				debug_menu_->handleLightGuideClick(*current_scene_);
 			}
-		}
-		if (!game_input_captured_)
-		{
-			debug_menu_->handleLightGuideClick(*current_scene_);
 		}
 	}
 	const CpuClock::time_point cpu_ui_end = CpuClock::now();
@@ -867,6 +877,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 	else
 	{
+		PROFILE_CPU("Scene update");
 		const bool debug_interface_visible = debug_menu_ && debug_menu_->hasVisibleInterface();
 		const bool mouse_captured = debug_interface_visible && imgui_backend_->wantsMouse();
 		input_->setMouseLookEnabled(!mouse_captured && !game_input_captured_);
@@ -931,7 +942,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		debug_menu_->drawLightGuides(*current_scene_);
 	}
-	imgui_backend_->draw(back_buffer, !use_back_buffer);
+	{
+		PROFILE_CPU("Draw debug UI");
+		imgui_backend_->draw(back_buffer, !use_back_buffer);
+	}
 	const CpuClock::time_point cpu_overlay_end = CpuClock::now();
 #endif
 #ifdef BOREAL_PROFILING
@@ -943,7 +957,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 #ifndef BOREAL_DEPLOY
 	const CpuClock::time_point cpu_present_start = CpuClock::now();
 #endif
-	swap_chain_->present();
+	{
+		PROFILE_CPU("Present");
+		swap_chain_->present();
+	}
 #ifndef BOREAL_DEPLOY
 	const CpuClock::time_point cpu_present_end = CpuClock::now();
 	if (debug_menu_)
@@ -970,4 +987,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	core::DebugStats::endFrame();
 #endif
 	PROFILE_FRAME();
+#ifdef BOREAL_PROFILING
+	cpu_timeline_frame.complete();
+#endif
 }

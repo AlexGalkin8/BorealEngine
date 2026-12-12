@@ -22,6 +22,63 @@ namespace core {
 static thread_local bool is_job_worker = false;
 
 
+#ifdef BOREAL_PROFILING
+
+class JobTimeline
+{
+public:
+	static void registerWorker(uint32_t index)
+	{
+		CpuTimeline::setThreadName("Worker " + std::to_string(index), "Job Workers", index);
+	}
+
+	void schedule(std::string_view name)
+	{
+		id_ = next_id_.fetch_add(1, std::memory_order_relaxed);
+		if (CpuTimeline::canRecordZone())
+		{
+			const CpuTimeline::Clock::time_point now = CpuTimeline::Clock::now();
+			CpuTimeline::recordJobEvent(name, now, now, CpuTimeline::EZoneKind::kJobScheduled, id_);
+		}
+	}
+
+	void run(std::string_view name, const std::function<void()>& work) const
+	{
+		const ProfileScope scope(name, 0, std::source_location::current(), CpuTimeline::EZoneKind::kJobExecution, id_);
+		work();
+	}
+
+	void wait(std::string_view name, const std::atomic<bool>& finished) const
+	{
+		if (!is_job_worker && CpuTimeline::canRecordZone() && !finished.load(std::memory_order_acquire))
+		{
+			const CpuTimeline::Clock::time_point begin = CpuTimeline::Clock::now();
+			finished.wait(false, std::memory_order_acquire);
+			CpuTimeline::recordJobEvent(name, begin, CpuTimeline::Clock::now(), CpuTimeline::EZoneKind::kJobWait, id_);
+			return;
+		}
+		finished.wait(false, std::memory_order_acquire);
+	}
+
+private:
+	inline static std::atomic<uint64_t> next_id_{ 1 };
+	uint64_t id_ = 0;
+};
+
+#else
+
+class JobTimeline
+{
+public:
+	static void registerWorker(uint32_t) {}
+	void schedule(std::string_view) {}
+	void run(std::string_view, const std::function<void()>& work) const { work(); }
+	void wait(std::string_view, const std::atomic<bool>& finished) const { finished.wait(false, std::memory_order_acquire); }
+};
+
+#endif
+
+
 struct JobHandle::State
 {
 	const JobManager* owner = nullptr;
@@ -30,6 +87,7 @@ struct JobHandle::State
 	std::vector<std::shared_ptr<State>> dependents;
 	size_t remaining_dependencies = 0;
 	std::atomic<bool> finished = false;
+	JobTimeline timeline;
 };
 
 
@@ -45,9 +103,10 @@ struct JobManager::Implementation
 };
 
 
-void JobManager::Implementation::run(std::stop_token stop, [[maybe_unused]] uint32_t index)
+void JobManager::Implementation::run(std::stop_token stop, uint32_t index)
 {
 	is_job_worker = true;
+	JobTimeline::registerWorker(index);
 #ifdef _WIN32
 	const std::wstring name = L"Boreal Job Worker " + std::to_wstring(index);
 	SetThreadDescription(GetCurrentThread(), name.c_str());
@@ -68,10 +127,7 @@ void JobManager::Implementation::run(std::stop_token stop, [[maybe_unused]] uint
 			queue.pop_front();
 		}
 
-		{
-			PROFILE_CPU(job->name);
-			job->work();
-		}
+		job->timeline.run(job->name, job->work);
 		job->work = {};
 
 		bool unblocked = false;
@@ -107,7 +163,7 @@ void JobHandle::wait() const
 {
 	ASSERT_MSG_RETURN_VOID(state_, "Cannot wait on an invalid job handle");
 	ASSERT_MSG_RETURN_VOID(!is_job_worker || isFinished(), "Worker jobs must express waits as dependencies");
-	state_->finished.wait(false, std::memory_order_acquire);
+	state_->timeline.wait(state_->name, state_->finished);
 }
 
 
@@ -165,6 +221,7 @@ JobHandle JobManager::schedule(std::string_view name, std::function<void()> work
 			}
 		}
 		queued = job->remaining_dependencies == 0;
+		job->timeline.schedule(job->name);
 		if (queued)
 		{
 			impl.queue.push_back(job);

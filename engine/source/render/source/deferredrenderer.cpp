@@ -899,12 +899,16 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 {
+	PROFILE_CPU("Prepare scene resources");
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings upload_timings;
 	ModelUploadTimingScope upload_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
-	scene.prepareStaticMeshResources();
+	{
+		PROFILE_CPU("Prepare static mesh resource references");
+		scene.prepareStaticMeshResources();
+	}
 	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
 	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY

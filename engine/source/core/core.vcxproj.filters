@@ -94,6 +94,9 @@
     <ClCompile Include="..\geometry\bvh.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\cputimeline.cpp">
+      <Filter>source\utility</Filter>
+    </ClCompile>
     <ClCompile Include="source\tracyprofiler.cpp">
       <Filter>source\utility</Filter>
     </ClCompile>
@@ -120,6 +123,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\core\utility\cputimeline.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h">
       <Filter>include\utility</Filter>
     </ClInclude>
