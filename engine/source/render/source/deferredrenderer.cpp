@@ -296,7 +296,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
 		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_, mesh_instance_version_,
-		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer)) : std::nullopt;
+		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer), passes.depth_prepass) : std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)

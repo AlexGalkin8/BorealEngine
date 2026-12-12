@@ -1,17 +1,6 @@
 #include "bitonic_sort.hlsli"
+#include "indexed_geometry_draw.hlsli"
 #include "mesh_instance.hlsli"
-
-struct IndexedGeometryDraw
-{
-    uint4 vertex_buffer;
-    uint4 index_buffer;
-    uint draw_index;
-    uint index_count;
-    uint instance_count;
-    uint first_index;
-    int base_vertex;
-    uint first_instance;
-};
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t0);
 StructuredBuffer<uint> gVisibleInstances : register(t1);

@@ -606,6 +606,7 @@ std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
 		arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW;
 		arguments[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
 		arguments[2].Constant.RootParameterIndex = desc.indirect_draw_index_root_parameter;
+		arguments[2].Constant.DestOffsetIn32BitValues = desc.indirect_draw_index_root_offset;
 		arguments[2].Constant.Num32BitValuesToSet = 1;
 		arguments[3].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
 		const D3D12_COMMAND_SIGNATURE_DESC signature{ sizeof(IndexedGeometryDraw), static_cast<UINT>(arguments.size()), arguments.data(), 0 };

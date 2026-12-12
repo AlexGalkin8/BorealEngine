@@ -672,16 +672,18 @@ void D3D12CommandList::drawIndexedIndirect(const IBuffer& arguments, size_t byte
 	}
 }
 
-void D3D12CommandList::drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count)
+void D3D12CommandList::drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count, size_t range_offset)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_ && indexed_geometry_signature_ && !compute_pipeline_bound_,
 		"Indexed geometry draws require a graphics pipeline with an indirect command signature");
-	ASSERT_MSG_RETURN_VOID((static_cast<size_t>(draw_count) + 1) <= arguments.getDesc().size / sizeof(IndexedGeometryDraw),
-		"Invalid indexed geometry command count");
+	const size_t size = arguments.getDesc().size;
+	ASSERT_MSG_RETURN_VOID(range_offset % sizeof(uint32_t) == 0 && range_offset <= size &&
+		static_cast<size_t>(draw_count) + 1 <= (size - range_offset) / sizeof(IndexedGeometryDraw), "Invalid indexed geometry command range");
 	if (failed_descriptor_tables_.none() && draw_count != 0)
 	{
 		ID3D12Resource* buffer = static_cast<const D3D12Buffer&>(arguments).getResource();
-		command_list_->ExecuteIndirect(indexed_geometry_signature_, draw_count, buffer, sizeof(IndexedGeometryDraw), buffer, 0);
+		const size_t arguments_offset = range_offset + sizeof(IndexedGeometryDraw);
+		command_list_->ExecuteIndirect(indexed_geometry_signature_, draw_count, buffer, arguments_offset, buffer, range_offset);
 #ifndef BOREAL_DEPLOY
 		draw_call_count_ += draw_count;
 #endif

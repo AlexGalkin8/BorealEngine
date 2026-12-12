@@ -10,6 +10,7 @@
 #include <engine/scene/scene.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <set>
 
 
@@ -415,7 +416,10 @@ bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manage
 	depth.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
 	depth.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(DrawConstants) / sizeof(uint32_t));
 	depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
-	if (!createStaticMeshPipelines(pipeline_state_manager, depth, result.depth) ||
+	GraphicsPipelineDesc indirect_depth = depth;
+	indirect_depth.indirect_draw_index_root_parameter = 0;
+	indirect_depth.indirect_draw_index_root_offset = offsetof(DrawConstants, first_instance) / sizeof(uint32_t);
+	if (!createStaticMeshPipelines(pipeline_state_manager, indirect_depth, result.depth) ||
 		!createMaskedDepthPipelines(pipeline_state_manager, depth, result.masked_depth, false, true))
 	{
 		return false;
@@ -448,6 +452,35 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	const DescriptorResource transforms = DescriptorResource::bufferSRV(&output.transforms);
 	const bool depth_only = masked_depth_pipelines != nullptr;
 	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.sorted_opaque_indices);
+	uint32_t submitted_depth_variants = 0;
+	size_t submitted_depth_draw_count = 0;
+	if (depth_only && output.depth_commands)
+	{
+		const DrawConstants constants = { view_projection, output.motion_frame.previous_view_projection, 0,
+			output.motion_frame.frame_index, output.motion_frame.history_valid };
+		for (size_t variant = 0; variant < output.depth_ranges.size(); ++variant)
+		{
+			const GpuDepthDrawRange& range = output.depth_ranges[variant];
+			if (range.draw_count == 0)
+			{
+				continue;
+			}
+			commands.setPipelineState(*pipelines.variants[variant]);
+			commands.setDescriptorSet(1, { transforms, indices });
+			if (commands.hasDescriptorBindingFailure())
+			{
+				continue;
+			}
+			commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
+			commands.drawIndexedGeometryIndirect(*output.depth_commands, range.draw_count, range.byte_offset);
+			submitted_depth_variants |= 1u << variant;
+			submitted_depth_draw_count += range.draw_count;
+		}
+		if (submitted_depth_draw_count == output.batches.size())
+		{
+			return;
+		}
+	}
 	IPipelineState* current_pipeline = nullptr;
 	for (size_t i = 0; i < output.batches.size(); ++i)
 	{
@@ -455,6 +488,10 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 		const RenderMesh& mesh = *batch.mesh;
 		const bool masked_depth = depth_only && mesh.material.alpha_cutoff >= 0.0f;
 		const size_t variant = (batch.mirrored ? 2 : 0) + (mesh.double_sided ? 1 : 0);
+		if (!masked_depth && (submitted_depth_variants & (1u << variant)) != 0)
+		{
+			continue;
+		}
 		IPipelineState& pipeline = *(masked_depth ? *masked_depth_pipelines : pipelines).variants[variant];
 		if (current_pipeline != &pipeline)
 		{

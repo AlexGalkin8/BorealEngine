@@ -200,8 +200,8 @@ public:
 	virtual void draw(uint32_t vertex_count, uint32_t vertex_start_offset) = 0;
 	virtual void drawIndexed(uint32_t index_count, uint32_t start_index_location, int32_t base_vertex_location) = 0;
 	virtual void drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset) = 0;
-	// Record zero holds the GPU count in its first word. Draw records start at record one.
-	virtual void drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count) = 0;
+	// The record at range_offset holds the GPU count in its first word, followed by draw records.
+	virtual void drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count, size_t range_offset = 0) = 0;
 	virtual void drawInstanced(uint32_t vertex_count_per_instance, uint32_t instance_count,
 		uint32_t start_vertex_location, uint32_t start_instance_location) = 0;
 	virtual void drawIndexedInstanced(uint32_t index_count_per_instance, uint32_t instance_count,

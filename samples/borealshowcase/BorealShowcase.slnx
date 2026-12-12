@@ -47,10 +47,12 @@
     <File Path="../../engine/shaders/gpu_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />
+    <File Path="../../engine/shaders/gpu_mesh_depth_commands.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_depth_sort.hlsl" />
     <File Path="../../engine/shaders/point_light_culling.hlsl" />
     <File Path="../../engine/shaders/point_light_sort.hlsl" />
     <File Path="../../engine/shaders/bitonic_sort.hlsli" />
+    <File Path="../../engine/shaders/indexed_geometry_draw.hlsli" />
     <File Path="../../engine/shaders/translucent_sort.hlsl" />
     <File Path="../../engine/shaders/point_light_data.hlsli" />
     <File Path="../../engine/shaders/frustum_culling.hlsli" />

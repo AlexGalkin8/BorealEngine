@@ -271,6 +271,7 @@ struct GraphicsPipelineDesc
 
 	ResourceLayoutState resource_layout_state;
 	uint32_t indirect_draw_index_root_parameter = UINT32_MAX;
+	uint32_t indirect_draw_index_root_offset = 0;
 };
 
 

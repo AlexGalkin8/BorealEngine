@@ -104,7 +104,7 @@ public:
 	void draw(uint32_t vertex_count, uint32_t vertex_start_offset) override;
 	void drawIndexed(uint32_t index_count, uint32_t start_index_location, int32_t base_vertex_location) override;
 	void drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset) override;
-	void drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count) override;
+	void drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count, size_t range_offset = 0) override;
 	void drawInstanced(
 		uint32_t vertex_count_per_instance,
 		uint32_t instance_count,

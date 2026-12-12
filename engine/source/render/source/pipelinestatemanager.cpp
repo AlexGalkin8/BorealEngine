@@ -142,7 +142,7 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 		oss << utility::translateWStringToString(define.value) << '|';
 	}
 	oss << static_cast<uint32_t>(desc.shader_state.shader_stages) << '|';
-	oss << desc.indirect_draw_index_root_parameter << '|';
+	oss << desc.indirect_draw_index_root_parameter << '|' << desc.indirect_draw_index_root_offset << '|';
 
 	// Input layout
 	oss << static_cast<uint32_t>(desc.input_layout_state.topology) << '|';
