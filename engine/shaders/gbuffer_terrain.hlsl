@@ -48,13 +48,13 @@ float4 sampleTerrainTexture(Texture2D<float4> texture_map, TerrainProjection pro
     return value;
 }
 
-float2 normalSlope(Texture2D<float4> normal_map, float2 uv, float2 uv_dx, float2 uv_dy)
+float2 normalSlope(Texture2D<float4> normal_map, float2 uv, float2 uv_dx, float2 uv_dy, uint flags)
 {
-    const float3 mapped = normal_map.SampleGrad(gLinearWrapSampler, uv, uv_dx, uv_dy).xyz * 2.0 - 1.0;
+    const float3 mapped = decodeMaterialNormal(normal_map.SampleGrad(gLinearWrapSampler, uv, uv_dx, uv_dy).rgb, flags);
     return mapped.xy / max(mapped.z, 0.125);
 }
 
-float3 sampleTerrainNormal(Texture2D<float4> normal_map, TerrainProjection projection, float3 normal, float normal_scale)
+float3 sampleTerrainNormal(Texture2D<float4> normal_map, TerrainProjection projection, float3 normal, float normal_scale, uint flags)
 {
     if (normal_scale == 0.0)
     {
@@ -66,15 +66,15 @@ float3 sampleTerrainNormal(Texture2D<float4> normal_map, TerrainProjection proje
     float3 slope = 0.0;
     [branch] if (projection.weights.x > 0.0)
     {
-        slope.zy += projection.weights.x * normalSlope(normal_map, projection.position.zy, projection.dx.zy, projection.dy.zy);
+        slope.zy += projection.weights.x * normalSlope(normal_map, projection.position.zy, projection.dx.zy, projection.dy.zy, flags);
     }
     [branch] if (projection.weights.y > 0.0)
     {
-        slope.xz += projection.weights.y * normalSlope(normal_map, projection.position.xz, projection.dx.xz, projection.dy.xz);
+        slope.xz += projection.weights.y * normalSlope(normal_map, projection.position.xz, projection.dx.xz, projection.dy.xz, flags);
     }
     [branch] if (projection.weights.z > 0.0)
     {
-        slope.xy += projection.weights.z * normalSlope(normal_map, projection.position.xy, projection.dx.xy, projection.dy.xy);
+        slope.xy += projection.weights.z * normalSlope(normal_map, projection.position.xy, projection.dx.xy, projection.dy.xy, flags);
     }
     slope -= normal * dot(normal, slope);
     return normalize(normal + normal_scale * slope);
@@ -92,11 +92,11 @@ struct TerrainSurface
 TerrainSurface sampleTerrainSurface(TerrainProjection projection, float3 mesh_normal,
     Texture2D<float4> albedo_map, Texture2D<float4> normal_map, Texture2D<float4> material_map,
     Texture2D<float4> emissive_map, Texture2D<float4> occlusion_map, float3 albedo_factor, float3 emissive_factor,
-    float normal_scale, float2 material_factor, uint material_texture_type, float occlusion_strength)
+    float normal_scale, float2 material_factor, uint material_texture_type, float occlusion_strength, uint flags)
 {
     TerrainSurface surface;
     surface.albedo = sampleTerrainTexture(albedo_map, projection).rgb * albedo_factor;
-    surface.normal = sampleTerrainNormal(normal_map, projection, mesh_normal, normal_scale);
+    surface.normal = sampleTerrainNormal(normal_map, projection, mesh_normal, normal_scale, flags);
     surface.material = material_factor;
     if (material_texture_type == kMetallicRoughnessTexture)
     {
@@ -138,7 +138,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     {
         surface = sampleTerrainSurface(projection, mesh_normal, gBaseColorTexture, gNormalTexture, gMaterialTexture, gEmissiveTexture,
             gOcclusionTexture, gBaseColorFactor.rgb, gEmissiveFactor, gNormalScale, float2(gRoughnessFactor, gMetallicFactor),
-            gMaterialTextureType, gOcclusionStrength);
+            gMaterialTextureType, gOcclusionStrength, gMaterialFlags);
     }
     [branch] if (cover > 0.0)
     {
@@ -147,7 +147,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
         projection.dy *= gCoverUvScale;
         const TerrainSurface grass = sampleTerrainSurface(projection, mesh_normal, gCoverAlbedo, gCoverNormal, gCoverMaterial,
             gCoverEmissive, gCoverOcclusion, gCoverBaseColorFactor.rgb, gCoverEmissiveFactor, gCoverNormalScale,
-            float2(gCoverRoughnessFactor, gCoverMetallicFactor), gCoverMaterialTextureType, gCoverOcclusionStrength);
+            float2(gCoverRoughnessFactor, gCoverMetallicFactor), gCoverMaterialTextureType, gCoverOcclusionStrength, gCoverFlags);
         surface.albedo = lerp(surface.albedo, grass.albedo, cover);
         surface.normal = normalize(lerp(surface.normal, grass.normal, cover));
         surface.material = lerp(surface.material, grass.material, cover);

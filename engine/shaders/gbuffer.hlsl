@@ -102,7 +102,7 @@ VS_OUTPUT vertexShader(VS_INPUT input, uint instance_id : SV_InstanceID)
     return output;
 }
 
-float3 calculateWorldNormal(VS_OUTPUT input, Texture2D<float4> normal_texture, float normal_scale, out float3 face_normal)
+float3 calculateWorldNormal(VS_OUTPUT input, Texture2D<float4> normal_texture, float normal_scale, uint material_flags, out float3 face_normal)
 {
     const float3 position_dx = ddx(input.world_position);
     const float3 position_dy = ddy(input.world_position);
@@ -146,7 +146,8 @@ float3 calculateWorldNormal(VS_OUTPUT input, Texture2D<float4> normal_texture, f
 
     tangent = normalize(tangent);
     const float3 bitangent = cross(base_normal, tangent) * sign(handedness);
-    float3 mapped = normal_texture.SampleGrad(gLinearWrapSampler, input.normal_texcoord, uv_dx, uv_dy).xyz * 2.0 - 1.0;
+    const float3 sample_rgb = normal_texture.SampleGrad(gLinearWrapSampler, input.normal_texcoord, uv_dx, uv_dy).rgb;
+    float3 mapped = decodeMaterialNormal(sample_rgb, material_flags);
     mapped.xy *= normal_scale;
     const float3 world_normal = tangent * mapped.x + bitangent * mapped.y + base_normal * mapped.z;
     return dot(world_normal, world_normal) > 0.0 ? facing * normalize(world_normal) : facing * base_normal;
@@ -223,7 +224,7 @@ RsmCaptureOutput pixelShader(VS_OUTPUT input)
 {
     const float4 base_color = sampleBaseColor(input.texcoord);
     float3 face_normal;
-    const float3 normal = calculateWorldNormal(input, gNormalTexture, gNormalScale, face_normal);
+    const float3 normal = calculateWorldNormal(input, gNormalTexture, gNormalScale, gMaterialFlags, face_normal);
     float4 specular;
     const float2 material = calculateMaterial(input.metallic_roughness_texcoord, loadMeshMaterial(), gMaterialTexture, specular);
     clipMaterialAlpha(base_color.a, input.color.a);
@@ -271,7 +272,7 @@ GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
     const float4 base_color = sampleBaseColor(base_color_texture, input.texcoord, material.flags);
     // Evaluate quad derivatives before alpha testing so masked pixels retain a valid normal footprint.
     float3 face_normal;
-    const float3 world_normal = calculateWorldNormal(input, normal_texture, material.normal_scale, face_normal);
+    const float3 world_normal = calculateWorldNormal(input, normal_texture, material.normal_scale, material.flags, face_normal);
     output.material = calculateMaterial(input.metallic_roughness_texcoord, material, material_texture, output.specular);
     const float specular_roughness = calculateSpecularRoughness(output.material.r, world_normal);
     clipMaterialAlpha(base_color.a, input.color.a, material.base_color_factor.a, material.alpha_cutoff);

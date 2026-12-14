@@ -145,20 +145,20 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 		//case ETextureFormat::D32_FLOAT_S8X24_UINT:return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
 
 		// Block compressed formats (BC)
-		//case ETextureFormat::BC1_UNORM:           return DXGI_FORMAT_BC1_UNORM;
-		//case ETextureFormat::BC1_UNORM_SRGB:      return DXGI_FORMAT_BC1_UNORM_SRGB;
-		//case ETextureFormat::BC2_UNORM:           return DXGI_FORMAT_BC2_UNORM;
-		//case ETextureFormat::BC2_UNORM_SRGB:      return DXGI_FORMAT_BC2_UNORM_SRGB;
-		//case ETextureFormat::BC3_UNORM:           return DXGI_FORMAT_BC3_UNORM;
-		//case ETextureFormat::BC3_UNORM_SRGB:      return DXGI_FORMAT_BC3_UNORM_SRGB;
-		//case ETextureFormat::BC4_UNORM:           return DXGI_FORMAT_BC4_UNORM;
-		//case ETextureFormat::BC4_SNORM:           return DXGI_FORMAT_BC4_SNORM;
-		//case ETextureFormat::BC5_UNORM:           return DXGI_FORMAT_BC5_UNORM;
-		//case ETextureFormat::BC5_SNORM:           return DXGI_FORMAT_BC5_SNORM;
-		//case ETextureFormat::BC6H_UF16:           return DXGI_FORMAT_BC6H_UF16;
-		//case ETextureFormat::BC6H_SF16:           return DXGI_FORMAT_BC6H_SF16;
-		//case ETextureFormat::BC7_UNORM:           return DXGI_FORMAT_BC7_UNORM;
-		//case ETextureFormat::BC7_UNORM_SRGB:      return DXGI_FORMAT_BC7_UNORM_SRGB;
+		case ETextureFormat::kBC1_Unorm:        return DXGI_FORMAT_BC1_UNORM;
+		case ETextureFormat::kBC1_Unorm_Srgb:   return DXGI_FORMAT_BC1_UNORM_SRGB;
+		case ETextureFormat::kBC2_Unorm:        return DXGI_FORMAT_BC2_UNORM;
+		case ETextureFormat::kBC2_Unorm_Srgb:   return DXGI_FORMAT_BC2_UNORM_SRGB;
+		case ETextureFormat::kBC3_Unorm:        return DXGI_FORMAT_BC3_UNORM;
+		case ETextureFormat::kBC3_Unorm_Srgb:   return DXGI_FORMAT_BC3_UNORM_SRGB;
+		case ETextureFormat::kBC4_Unorm:        return DXGI_FORMAT_BC4_UNORM;
+		case ETextureFormat::kBC4_Snorm:        return DXGI_FORMAT_BC4_SNORM;
+		case ETextureFormat::kBC5_Unorm:        return DXGI_FORMAT_BC5_UNORM;
+		case ETextureFormat::kBC5_Snorm:        return DXGI_FORMAT_BC5_SNORM;
+		case ETextureFormat::kBC6H_Uf16:        return DXGI_FORMAT_BC6H_UF16;
+		case ETextureFormat::kBC6H_Sf16:        return DXGI_FORMAT_BC6H_SF16;
+		case ETextureFormat::kBC7_Unorm:        return DXGI_FORMAT_BC7_UNORM;
+		case ETextureFormat::kBC7_Unorm_Srgb:   return DXGI_FORMAT_BC7_UNORM_SRGB;
 
 		// Fallback for any future/unknown formats
 		default:

@@ -16,41 +16,6 @@ static uint64_t makePrimitiveKey(uint32_t mesh_index, uint32_t primitive_index)
 	return (static_cast<uint64_t>(mesh_index) << 32) | primitive_index;
 }
 
-static void prepareTexture(asset::LoadedTextureData& texture, asset::MaterialTextureUsage usage)
-{
-	asset::TexturePixels pixels = asset::packTexturePixels(texture);
-	if (pixels.empty())
-	{
-		return;
-	}
-
-	if (usage.srgb && usage.linear)
-	{
-		texture.srgb_mips = pixels;
-	}
-	else if (usage.srgb)
-	{
-		texture.srgb_mips = std::move(pixels);
-	}
-	if (usage.linear)
-	{
-		texture.linear_mips = std::move(pixels);
-	}
-	asset::TexturePixels{}.swap(texture.pixel_data);
-
-	const uint32_t width = static_cast<uint32_t>(texture.width);
-	const uint32_t height = static_cast<uint32_t>(texture.height);
-	if (usage.srgb)
-	{
-		asset::appendTextureMips(texture.srgb_mips, width, height, true);
-	}
-	if (usage.linear)
-	{
-		asset::appendTextureMips(texture.linear_mips, width, height, false);
-	}
-}
-
-
 class ResourceManager::Impl
 {
 public:
@@ -77,7 +42,7 @@ public:
 			return *model->second.data;
 		}
 
-		return storeModel(model_path, asset::loadModel(model_path));
+		return storeModel(model_path, asset::loadModel(model_path, true));
 	}
 
 	bool loadTerrainMaterial(const std::string& material_path)
@@ -141,11 +106,12 @@ public:
 			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, model.textures.size());
 			for (size_t index = 0; index < usage.size(); ++index)
 			{
-				if ((usage[index].srgb || usage[index].linear) && !model.textures[index].pixel_data.empty())
+				asset::LoadedTextureData& texture = model.textures[index];
+				if ((usage[index].srgb || usage[index].usesLinear()) && (!texture.pixel_data.empty() || !texture.encoded_data.empty()))
 				{
-					preparation.push_back(jobs.schedule("Prepare material texture", [&texture = model.textures[index], format = usage[index]]()
+					preparation.push_back(jobs.schedule("Prepare material texture", [&texture, texture_usage = usage[index]]()
 					{
-						prepareTexture(texture, format);
+						asset::prepareMaterialTexture(texture, texture_usage);
 					}));
 				}
 			}

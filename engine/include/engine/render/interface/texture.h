@@ -34,7 +34,7 @@ public:
 
 	virtual ~ITexture();
 
-	// Upload tightly packed RGBA8 or RGBA32_FLOAT pixels in face-major order, with all mips per face.
+	// Upload tightly packed texels or BC blocks in face-major order, with all mips per face.
 	// Supply a direct command list to record the upload for later submission.
 	virtual void uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands = nullptr) = 0;
 

@@ -7,8 +7,7 @@ namespace render {
 
 struct ModelUploadTimings
 {
-	double pixel_packing_ms = 0.0;
-	double mip_generation_ms = 0.0;
+	double texture_preparation_ms = 0.0;
 	double texture_creation_ms = 0.0;
 	double buffer_creation_ms = 0.0;
 	double buffer_upload_ms = 0.0;

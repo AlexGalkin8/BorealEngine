@@ -35,5 +35,7 @@
           DestinationFiles="$(OutDir)licenses\assimp.txt" Condition="'$(BorealUseAssimp)' == 'true'" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\tinygltf\source\LICENSE"
           DestinationFiles="$(OutDir)licenses\tinygltf.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\directxtex\LICENSE"
+          DestinationFiles="$(OutDir)licenses\directxtex.txt" SkipUnchangedFiles="true" />
   </Target>
 </Project>

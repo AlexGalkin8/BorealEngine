@@ -35,46 +35,50 @@ static std::string makeMeshCacheKey(const std::string& path, uint32_t mesh_index
 
 static ITexture* createTextureFromLoadedTextureData(
 	GpuResourceManager& resources,
-	const asset::LoadedTextureData& loaded_texture,
-	ETextureFormat format, ICommandList& commands)
+	const asset::LoadedTextureData& texture, const asset::MaterialTextureMips& mips, bool srgb, ICommandList& commands)
 {
-	const bool srgb = format == ETextureFormat::kRGBA8_Unorm_Srgb;
-	const asset::TexturePixels& prepared_mips = srgb ? loaded_texture.srgb_mips : loaded_texture.linear_mips;
-	asset::TexturePixels fallback_mips;
-	if (prepared_mips.empty())
+	if (mips.pixels.empty())
 	{
-		PROFILE_CPU("Build fallback material mip chain");
-		ModelUploadTimer packing_timer(&ModelUploadTimings::pixel_packing_ms);
-		fallback_mips = asset::packTexturePixels(loaded_texture);
-		packing_timer.finish();
-		if (fallback_mips.empty())
-		{
-			return nullptr;
-		}
-
-		const ModelUploadTimer mip_timer(&ModelUploadTimings::mip_generation_ms);
-		asset::appendTextureMips(fallback_mips, static_cast<uint32_t>(loaded_texture.width), static_cast<uint32_t>(loaded_texture.height), srgb);
+		return nullptr;
 	}
-
-	const asset::TexturePixels& pixels = prepared_mips.empty() ? fallback_mips : prepared_mips;
-	ASSERT_MSG_RETURN_NULL(pixels.size() <= std::numeric_limits<uint32_t>::max(), "Material mip chain exceeds the upload size limit");
+	ASSERT_MSG_RETURN_NULL(mips.pixels.size() <= std::numeric_limits<uint32_t>::max(), "Material mip chain exceeds the upload size limit");
 
 	ITexture::Desc texture_desc = {};
-	texture_desc.width = static_cast<uint32_t>(loaded_texture.width);
-	texture_desc.height = static_cast<uint32_t>(loaded_texture.height);
+	texture_desc.width = static_cast<uint32_t>(texture.width);
+	texture_desc.height = static_cast<uint32_t>(texture.height);
 	texture_desc.depth = 1;
 	texture_desc.mipCount = std::bit_width(std::max(texture_desc.width, texture_desc.height));
-	texture_desc.format = format;
+	switch (mips.compression)
+	{
+		case asset::EMaterialTextureCompression::kBC1:
+			texture_desc.format = srgb ? ETextureFormat::kBC1_Unorm_Srgb : ETextureFormat::kBC1_Unorm;
+			break;
+		case asset::EMaterialTextureCompression::kBC3:
+			texture_desc.format = srgb ? ETextureFormat::kBC3_Unorm_Srgb : ETextureFormat::kBC3_Unorm;
+			break;
+		case asset::EMaterialTextureCompression::kBC4:
+			texture_desc.format = ETextureFormat::kBC4_Unorm;
+			break;
+		case asset::EMaterialTextureCompression::kBC5:
+			texture_desc.format = ETextureFormat::kBC5_Unorm;
+			break;
+		case asset::EMaterialTextureCompression::kBC7:
+			texture_desc.format = srgb ? ETextureFormat::kBC7_Unorm_Srgb : ETextureFormat::kBC7_Unorm;
+			break;
+		case asset::EMaterialTextureCompression::kNone:
+			texture_desc.format = srgb ? ETextureFormat::kRGBA8_Unorm_Srgb : ETextureFormat::kRGBA8_Unorm;
+			break;
+	}
 
-	ITexture* texture = nullptr;
+	ITexture* resource = nullptr;
 	{
 		PROFILE_CPU("Create GPU material texture");
 		const ModelUploadTimer creation_timer(&ModelUploadTimings::texture_creation_ms);
-		texture = resources.createTexture(texture_desc);
+		resource = resources.createTexture(texture_desc);
 	}
-	ASSERT_MSG_RETURN_NULL(texture != nullptr, "Failed to create material texture");
-	texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size()), &commands);
-	return texture;
+	ASSERT_MSG_RETURN_NULL(resource != nullptr, "Failed to create material texture");
+	resource->uploadPixels(mips.pixels.data(), static_cast<uint32_t>(mips.pixels.size()), &commands);
+	return resource;
 }
 
 
@@ -543,6 +547,10 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 		{
 			mesh.normal_texture = texture;
 			mesh.material.normal_scale = material.normal_scale;
+			if (texture->getDesc().format == ETextureFormat::kBC5_Unorm)
+			{
+				mesh.material.flags |= kMaterialFlagNormalXY;
+			}
 		}
 	}
 	const bool uses_specular_glossiness = material.uses_specular_glossiness;
@@ -563,21 +571,29 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 
 
 RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const asset::LoadedModelData> model,
-	std::span<const asset::LoadedTextureData> textures, ICommandList& commands)
+	std::span<asset::LoadedTextureData> textures, ICommandList& commands)
 {
 	PROFILE_CPU("Prepare model material textures");
 	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model->materials, textures.size());
 	std::vector<MaterialTextures> loaded_textures(textures.size());
 	for (size_t index = 0; index < usage.size(); ++index)
 	{
-		const asset::LoadedTextureData& texture = textures[index];
+		asset::LoadedTextureData& texture = textures[index];
+		if ((usage[index].srgb || usage[index].usesLinear()) && (!texture.pixel_data.empty() || !texture.encoded_data.empty()))
+		{
+			PROFILE_CPU("Prepare material texture synchronously");
+			const ModelUploadTimer preparation_timer(&ModelUploadTimings::texture_preparation_ms);
+			asset::prepareMaterialTexture(texture, usage[index]);
+		}
 		if (usage[index].srgb)
 		{
-			loaded_textures[index].srgb = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm_Srgb, commands);
+			loaded_textures[index].srgb = createTextureFromLoadedTextureData(resources_, texture, texture.srgb_mips, true, commands);
+			texture.srgb_mips = {};
 		}
-		if (usage[index].linear)
+		if (usage[index].usesLinear())
 		{
-			loaded_textures[index].linear = createTextureFromLoadedTextureData(resources_, texture, ETextureFormat::kRGBA8_Unorm, commands);
+			loaded_textures[index].linear = createTextureFromLoadedTextureData(resources_, texture, texture.linear_mips, false, commands);
+			texture.linear_mips = {};
 		}
 	}
 

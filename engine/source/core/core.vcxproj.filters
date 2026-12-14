@@ -29,6 +29,24 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\third_party\directxtex\BC.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTex.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTex.inl">
+      <Filter>third_party</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTexP.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\directxtex\filters.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\directxtex\scoped.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\geometry\bvh.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -102,6 +120,33 @@
     </ClCompile>
     <ClCompile Include="source\texturemips.cpp">
       <Filter>source\asset</Filter>
+    </ClCompile>
+    <ClCompile Include="source\texturepreparation.cpp">
+      <Filter>source\asset</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\BC.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\BC4BC5.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\BC6HBC7.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexCompress.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexConvert.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexImage.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexMipmaps.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexUtil.cpp">
+      <Filter>third_party</Filter>
     </ClCompile>
     <ClCompile Include="source\modelloader.cpp">
       <Filter>source\asset</Filter>

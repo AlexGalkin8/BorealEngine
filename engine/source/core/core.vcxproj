@@ -108,6 +108,12 @@
     <ClInclude Include="..\..\include\engine\core\utility\log.h" />
     <ClInclude Include="..\..\include\engine\core\utility\utility.h" />
     <ClInclude Include="..\..\include\engine\geometry\bvh.h" />
+    <ClInclude Include="..\..\third_party\directxtex\BC.h" />
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTex.h" />
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTex.inl" />
+    <ClInclude Include="..\..\third_party\directxtex\DirectXTexP.h" />
+    <ClInclude Include="..\..\third_party\directxtex\filters.h" />
+    <ClInclude Include="..\..\third_party\directxtex\scoped.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
@@ -120,6 +126,15 @@
     <ClCompile Include="source\enum.cpp" />
     <ClCompile Include="source\gltfloader.cpp" />
     <ClCompile Include="source\texturemips.cpp" />
+    <ClCompile Include="source\texturepreparation.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\BC.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\BC4BC5.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\BC6HBC7.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexCompress.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexConvert.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexImage.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexMipmaps.cpp" />
+    <ClCompile Include="..\..\third_party\directxtex\DirectXTexUtil.cpp" />
     <ClCompile Include="source\modelloader.cpp">
       <AdditionalIncludeDirectories Condition="'$(BorealUseAssimp)' == 'true'">$(BorealAssimpRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(BorealUseAssimp)' != 'true'">BOREAL_USE_ASSIMP=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>

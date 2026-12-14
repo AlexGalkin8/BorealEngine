@@ -275,10 +275,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		const std::chrono::steady_clock::duration draw_list_time = std::chrono::steady_clock::now() - draw_list_start;
 		const double milliseconds = std::chrono::duration<double, std::milli>(model_prepare_time + draw_list_time).count();
 		LOG_INFO("Render", "Prepared model resources and draw lists for '{}' in {:.2f} ms.", scene.getName(), milliseconds);
-		LOG_INFO("Render", "Model upload for '{}': pixel packing {:.2f} ms, mips {:.2f} ms, texture creation {:.2f} ms, "
+		LOG_INFO("Render", "Model upload for '{}': texture preparation {:.2f} ms, texture creation {:.2f} ms, "
 			"buffer creation {:.2f} ms, buffer upload {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms, "
-			"synchronous texture wait {:.2f} ms (fence wait {:.2f} ms).", scene.getName(), upload_timings.pixel_packing_ms,
-			upload_timings.mip_generation_ms, upload_timings.texture_creation_ms, upload_timings.buffer_creation_ms,
+			"synchronous texture wait {:.2f} ms (fence wait {:.2f} ms).", scene.getName(), upload_timings.texture_preparation_ms,
+			upload_timings.texture_creation_ms, upload_timings.buffer_creation_ms,
 			upload_timings.buffer_upload_ms, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms,
 			upload_timings.texture_wait_ms, upload_timings.fence_wait_ms);
 	}

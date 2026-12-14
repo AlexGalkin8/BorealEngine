@@ -41,6 +41,21 @@ enum class ETextureFormat
 	D24_Unorm_S8_Uint,
 	D32_Float,
 	kR32_Float,
+
+	kBC1_Unorm,
+	kBC1_Unorm_Srgb,
+	kBC2_Unorm,
+	kBC2_Unorm_Srgb,
+	kBC3_Unorm,
+	kBC3_Unorm_Srgb,
+	kBC4_Unorm,
+	kBC4_Snorm,
+	kBC5_Unorm,
+	kBC5_Snorm,
+	kBC6H_Uf16,
+	kBC6H_Sf16,
+	kBC7_Unorm,
+	kBC7_Unorm_Srgb,
 };
 
 enum class EShaderType
@@ -80,6 +95,31 @@ inline constexpr uint32_t kMaxRenderTargets = 8;
 
 inline constexpr uint32_t kBackBufferCount = 3;
 inline constexpr ETextureFormat kBackBufferFormat = ETextureFormat::kRGBA8_Unorm;
+
+
+constexpr bool isBlockCompressedTextureFormat(ETextureFormat format)
+{
+	switch (format)
+	{
+		case ETextureFormat::kBC1_Unorm:
+		case ETextureFormat::kBC1_Unorm_Srgb:
+		case ETextureFormat::kBC2_Unorm:
+		case ETextureFormat::kBC2_Unorm_Srgb:
+		case ETextureFormat::kBC3_Unorm:
+		case ETextureFormat::kBC3_Unorm_Srgb:
+		case ETextureFormat::kBC4_Unorm:
+		case ETextureFormat::kBC4_Snorm:
+		case ETextureFormat::kBC5_Unorm:
+		case ETextureFormat::kBC5_Snorm:
+		case ETextureFormat::kBC6H_Uf16:
+		case ETextureFormat::kBC6H_Sf16:
+		case ETextureFormat::kBC7_Unorm:
+		case ETextureFormat::kBC7_Unorm_Srgb:
+			return true;
+		default:
+			return false;
+	}
+}
 
 
 inline bool isDepthTextureFormat(ETextureFormat format)

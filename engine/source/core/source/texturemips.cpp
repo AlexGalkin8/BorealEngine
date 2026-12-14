@@ -12,22 +12,31 @@ namespace asset {
 std::vector<MaterialTextureUsage> getMaterialTextureUsage(std::span<const LoadedMaterialData> materials, size_t texture_count)
 {
 	std::vector<MaterialTextureUsage> usage(texture_count);
+	const auto mark_usage = [&usage](int32_t index, bool MaterialTextureUsage::*member)
+	{
+		if (index >= 0 && static_cast<size_t>(index) < usage.size())
+		{
+			usage[index].*member = true;
+		}
+	};
 	for (const LoadedMaterialData& material : materials)
 	{
-		for (const int32_t index : { material.base_color_texture_index, material.emissive_texture_index, material.specular_glossiness_texture_index })
+		const int32_t base_color = material.base_color_texture_index;
+		mark_usage(base_color, &MaterialTextureUsage::srgb);
+		if (material.alpha_mode == EAlphaMode::kMask || material.alpha_cutoff >= 0.0f)
 		{
-			if (index >= 0 && static_cast<size_t>(index) < usage.size())
-			{
-				usage[index].srgb = true;
-			}
+			mark_usage(base_color, &MaterialTextureUsage::preserve_alpha_mask);
 		}
-		for (const int32_t index : { material.normal_texture_index, material.metallic_roughness_texture_index, material.occlusion_texture_index })
+		if (material.alpha_mode == EAlphaMode::kBlend)
 		{
-			if (index >= 0 && static_cast<size_t>(index) < usage.size())
-			{
-				usage[index].linear = true;
-			}
+			mark_usage(base_color, &MaterialTextureUsage::color_alpha);
 		}
+		mark_usage(material.emissive_texture_index, &MaterialTextureUsage::srgb);
+		mark_usage(material.specular_glossiness_texture_index, &MaterialTextureUsage::srgb);
+		mark_usage(material.specular_glossiness_texture_index, &MaterialTextureUsage::color_alpha);
+		mark_usage(material.normal_texture_index, &MaterialTextureUsage::normal);
+		mark_usage(material.metallic_roughness_texture_index, &MaterialTextureUsage::metallic_roughness);
+		mark_usage(material.occlusion_texture_index, &MaterialTextureUsage::occlusion);
 	}
 	return usage;
 }

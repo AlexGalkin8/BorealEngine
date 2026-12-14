@@ -40,6 +40,7 @@ enum class EMaterialTextureType : uint32_t
 inline constexpr uint32_t kMaterialFlagClampBaseColorU = 1u << 0;
 inline constexpr uint32_t kMaterialFlagUnlit = 1u << 1;
 inline constexpr uint32_t kMaterialFlagSpecularGlossiness = 1u << 2;
+inline constexpr uint32_t kMaterialFlagNormalXY = 1u << 3;
 inline constexpr uint32_t kMaterialSpecularFactorShift = 8;
 
 
@@ -142,7 +143,7 @@ private:
 	bool prepareTerrainIndexBuffer();
 	void applyTerrainMaterial(const FileEntry* file);
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
-	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<const asset::LoadedTextureData> textures,
+	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<asset::LoadedTextureData> textures,
 		ICommandList& commands);
 	const RenderMesh* uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive, ICommandList& commands);
 

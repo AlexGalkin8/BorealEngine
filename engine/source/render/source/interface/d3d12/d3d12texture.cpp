@@ -121,6 +121,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 {
 	const bool is_depth_texture = isDepthTextureFormat(desc.format);
 	const bool shader_readable_depth = desc.format == ETextureFormat::D32_Float;
+	ASSERT_MSG_RETURN_NULL(!isBlockCompressedTextureFormat(desc.format) || (!desc.render_target && !desc.unordered_access),
+		"Block-compressed textures require a shader resource");
 	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
 		(!is_depth_texture || shader_readable_depth)), "Invalid cubemap descriptor");
 
@@ -315,10 +317,11 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 	PROFILE_CPU("Upload texture pixels");
 	ModelUploadTimer staging_timer(&ModelUploadTimings::texture_staging_ms);
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
-		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float;
+		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float ||
+		isBlockCompressedTextureFormat(desc_.format);
 	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
 		!desc_.render_target && !desc_.unordered_access && supported_format && desc_.depth == 1 && desc_.mipCount > 0,
-		"Upload requires a new RGBA8 or RGBA32_FLOAT texture");
+		"Upload requires a new RGBA8, RGBA32_FLOAT or block-compressed texture");
 	ID3D12Device9* device = render_device_->getD3D12Device();
 	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();
 	const uint32_t subresource_count = static_cast<uint32_t>(texture_desc.DepthOrArraySize) * texture_desc.MipLevels;

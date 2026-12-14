@@ -62,7 +62,7 @@ struct MaterialBindings
 using TextureIndices = std::unordered_map<std::string, int32_t>;
 
 
-std::vector<uint8_t> readImageBytes(const std::filesystem::path& path)
+TexturePixels readImageBytes(const std::filesystem::path& path)
 {
 	std::ifstream file(path, std::ios::binary | std::ios::ate);
 	const std::streamoff size = file.tellg();
@@ -71,7 +71,7 @@ std::vector<uint8_t> readImageBytes(const std::filesystem::path& path)
 		return {};
 	}
 
-	std::vector<uint8_t> bytes(static_cast<size_t>(size));
+	TexturePixels bytes(static_cast<size_t>(size));
 	file.seekg(0);
 	if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
 	{
@@ -81,7 +81,8 @@ std::vector<uint8_t> readImageBytes(const std::filesystem::path& path)
 }
 
 
-bool decodeTexture(const aiScene& scene, const std::filesystem::path& directory, const aiString& path, LoadedTextureData& texture)
+bool loadTextureData(const aiScene& scene, const std::filesystem::path& directory, const aiString& path, LoadedTextureData& texture,
+	bool defer_texture_decoding)
 {
 	const aiTexture* embedded = scene.GetEmbeddedTexture(path.C_Str());
 	if (embedded && embedded->mHeight > 0)
@@ -108,7 +109,7 @@ bool decodeTexture(const aiScene& scene, const std::filesystem::path& directory,
 		return true;
 	}
 
-	std::vector<uint8_t> file_bytes;
+	TexturePixels file_bytes;
 	const uint8_t* bytes = nullptr;
 	int size = 0;
 	if (embedded)
@@ -138,6 +139,17 @@ bool decodeTexture(const aiScene& scene, const std::filesystem::path& directory,
 	}
 
 	int original_channels = 0;
+	if (defer_texture_decoding)
+	{
+		if (!stbi_info_from_memory(bytes, size, &texture.width, &texture.height, &original_channels))
+		{
+			return false;
+		}
+		texture.component_count = 4;
+		texture.encoded_data = embedded ? TexturePixels(bytes, bytes + size) : std::move(file_bytes);
+		return true;
+	}
+
 	const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
 		stbi_load_from_memory(bytes, size, &texture.width, &texture.height, &original_channels, STBI_rgb_alpha), stbi_image_free);
 	if (!pixels)
@@ -153,7 +165,7 @@ bool decodeTexture(const aiScene& scene, const std::filesystem::path& directory,
 
 
 TextureBinding loadTexture(const aiScene& scene, const aiMaterial& material, const std::filesystem::path& directory,
-	aiTextureType type, TextureIndices& indices, LoadedModelData& output)
+	aiTextureType type, TextureIndices& indices, LoadedModelData& output, bool defer_texture_decoding)
 {
 	aiString path;
 	uint32_t uv_channel = 0;
@@ -172,7 +184,7 @@ TextureBinding loadTexture(const aiScene& scene, const aiMaterial& material, con
 	LoadedTextureData texture;
 	texture.uri = uri;
 	texture.texture_index = static_cast<uint32_t>(output.textures.size());
-	if (!decodeTexture(scene, directory, path, texture))
+	if (!loadTextureData(scene, directory, path, texture, defer_texture_decoding))
 	{
 		LOG_WARNING("Assimp", "Could not decode texture '{}' from '{}'.", uri, directory.string());
 		indices.emplace(uri, -1);
@@ -187,7 +199,7 @@ TextureBinding loadTexture(const aiScene& scene, const aiMaterial& material, con
 
 
 MaterialBindings loadMaterial(const aiScene& scene, uint32_t index, const std::filesystem::path& directory,
-	TextureIndices& indices, LoadedModelData& output)
+	TextureIndices& indices, LoadedModelData& output, bool defer_texture_decoding)
 {
 	const aiMaterial& input = *scene.mMaterials[index];
 	LoadedMaterialData& material = output.materials.emplace_back();
@@ -204,14 +216,14 @@ MaterialBindings loadMaterial(const aiScene& scene, uint32_t index, const std::f
 	material.uses_specular_glossiness = use_specular_glossiness;
 	const bool use_base_color = !use_specular_glossiness && input.GetTextureCount(aiTextureType_BASE_COLOR) > 0;
 	const aiTextureType color_type = use_base_color ? aiTextureType_BASE_COLOR : aiTextureType_DIFFUSE;
-	bindings.color = loadTexture(scene, input, directory, color_type, indices, output);
-	bindings.normal = loadTexture(scene, input, directory, aiTextureType_NORMALS, indices, output);
-	bindings.emissive = loadTexture(scene, input, directory, aiTextureType_EMISSIVE, indices, output);
+	bindings.color = loadTexture(scene, input, directory, color_type, indices, output, defer_texture_decoding);
+	bindings.normal = loadTexture(scene, input, directory, aiTextureType_NORMALS, indices, output, defer_texture_decoding);
+	bindings.emissive = loadTexture(scene, input, directory, aiTextureType_EMISSIVE, indices, output, defer_texture_decoding);
 	const aiTextureType occlusion_type = input.GetTextureCount(aiTextureType_AMBIENT_OCCLUSION) > 0
 		? aiTextureType_AMBIENT_OCCLUSION : aiTextureType_LIGHTMAP;
-	bindings.occlusion = loadTexture(scene, input, directory, occlusion_type, indices, output);
+	bindings.occlusion = loadTexture(scene, input, directory, occlusion_type, indices, output, defer_texture_decoding);
 	const aiTextureType material_type = use_specular_glossiness ? aiTextureType_SPECULAR : aiTextureType_GLTF_METALLIC_ROUGHNESS;
-	bindings.metallic_roughness = loadTexture(scene, input, directory, material_type, indices, output);
+	bindings.metallic_roughness = loadTexture(scene, input, directory, material_type, indices, output, defer_texture_decoding);
 	if (use_specular_glossiness)
 	{
 		material.specular_glossiness_texture_index = bindings.metallic_roughness.index;
@@ -543,7 +555,7 @@ void collectDirectionalLights(const aiScene& scene, const std::string& file_path
 	}
 }
 
-LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_transforms_by_default)
+LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_transforms_by_default, bool defer_texture_decoding)
 {
 	Assimp::Importer importer;
 	const bool binary_gltf = isBinaryGltf2(file_path);
@@ -584,7 +596,7 @@ LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_
 	const std::filesystem::path directory = std::filesystem::path(utility::translateStringToWString(file_path)).parent_path();
 	for (uint32_t i = 0; i < scene->mNumMaterials; ++i)
 	{
-		bindings.push_back(loadMaterial(*scene, i, directory, indices, output));
+		bindings.push_back(loadMaterial(*scene, i, directory, indices, output, defer_texture_decoding));
 	}
 
 	output.primitives.reserve(scene->mNumMeshes);
@@ -618,7 +630,7 @@ LoadedModelData loadModelFromAssimp(const std::string& file_path, bool use_node_
 #endif
 
 
-LoadedModelData loadModel(const std::string& file_path)
+LoadedModelData loadModel(const std::string& file_path, [[maybe_unused]] bool defer_texture_decoding)
 {
 	std::string extension = std::filesystem::path(utility::translateStringToWString(file_path)).extension().string();
 	std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -627,7 +639,7 @@ LoadedModelData loadModel(const std::string& file_path)
 #if BOREAL_USE_ASSIMP
 	if (is_gltf || extension == ".obj" || extension == ".fbx")
 	{
-		return loadModelFromAssimp(file_path, !is_gltf);
+		return loadModelFromAssimp(file_path, !is_gltf, defer_texture_decoding);
 	}
 #else
 	if (is_gltf)

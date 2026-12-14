@@ -29,6 +29,23 @@ struct LoadedMeshData
 	AssetVector<uint32_t, EAssetMemoryPool::kMesh> indices;
 };
 
+enum class EMaterialTextureCompression : uint8_t
+{
+	kNone,
+	kBC1,
+	kBC3,
+	kBC4,
+	kBC5,
+	kBC7,
+};
+
+struct MaterialTextureMips
+{
+	TexturePixels pixels;
+	EMaterialTextureCompression compression = EMaterialTextureCompression::kNone;
+};
+
+
 struct LoadedTextureData
 {
 	uint32_t texture_index = 0;
@@ -39,8 +56,9 @@ struct LoadedTextureData
 	int32_t height = 0;
 	int32_t component_count = 0;
 	TexturePixels pixel_data;
-	TexturePixels srgb_mips;
-	TexturePixels linear_mips;
+	TexturePixels encoded_data;
+	MaterialTextureMips srgb_mips;
+	MaterialTextureMips linear_mips;
 };
 
 enum class EAlphaMode : uint8_t
@@ -121,6 +139,6 @@ struct LoadedModelData
 	bool use_node_transforms_by_default = false;
 };
 
-LoadedModelData loadModel(const std::string& file_path);
+LoadedModelData loadModel(const std::string& file_path, bool defer_texture_decoding = false);
 
 }  // namespace asset
