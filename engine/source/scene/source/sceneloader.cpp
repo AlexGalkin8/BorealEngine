@@ -469,6 +469,7 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 }
 
 
+template<class ActorType = StaticMeshActor>
 static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	const asset::LoadedModelData& loaded_model,
 	const std::string& resource_path,
@@ -484,7 +485,7 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	}
 	else
 	{
-		actor = std::make_shared<StaticMeshActor>(actor_name);
+		actor = std::make_shared<ActorType>(actor_name);
 	}
 	actor->setTransform(base_transform);
 	actor->setSourceModelIndex(entry.source_index);
@@ -1022,7 +1023,23 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 
 	if (scene->getStaticMeshActors().empty() && json_text.find("\"models\"") == std::string_view::npos)
 	{
-		scene->addActor(std::make_shared<RotatingActor>("main_actor", math::Vector3(0.0f, 1.0f, 0.0f)));
+		const ResolvedDataAsset fallback = resolveDataAsset(data_root_path, "rabbit.glb");
+		std::error_code error;
+		std::shared_ptr<StaticMeshActor> actor;
+		if (std::filesystem::is_regular_file(fallback.absolute, error))
+		{
+			const std::string path = utility::translateWStringToString(fallback.absolute.wstring());
+			const asset::LoadedModelData& model = resource_manager.getOrLoadModel("rabbit.glb", path);
+			if (!model.primitives.empty())
+			{
+				actor = createActorFromLoadedModel<RotatingActor>(model, path, math::Transform::identity(), {}, "main_actor");
+			}
+		}
+		if (!actor)
+		{
+			actor = std::make_shared<RotatingActor>("main_actor");
+		}
+		scene->addActor(std::move(actor));
 	}
 
 	return scene;

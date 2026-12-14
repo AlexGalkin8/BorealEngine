@@ -17,12 +17,7 @@ public:
         , axis_(axis)
         , angular_speed_radians_(angular_speed_radians)
         , angle_(0.0f)
-    {
-        MeshSlot slot;
-        slot.mesh.resource_path = "data/rabbit.glb";
-        slot.material.name = "default";
-        setMeshSlots({ std::move(slot) });
-    }
+    {}
 
     void update(double dt) override
     {

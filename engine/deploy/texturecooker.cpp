@@ -26,7 +26,10 @@ static bool cookScene(core::JobManager& jobs, const std::filesystem::path& packa
 		return false;
 	}
 
-	scene::ResourceManager::ModelUploads uploads = scene->getResourceManager().takePendingModelUploads();
+	scene::ResourceManager::ModelUploads uploads = scene->getResourceManager().takePendingModelUploads([](const std::string&)
+	{
+		return false;
+	});
 	std::atomic<bool> failed{ false };
 	std::atomic<size_t> cooked{ 0 };
 	std::atomic<size_t> cooked_lods{ 0 };

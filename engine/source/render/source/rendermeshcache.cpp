@@ -92,11 +92,14 @@ RenderMeshCache::RenderMeshCache(IRenderDevice& render_device, ITexture& default
 FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources)
 {
 	PROFILE_CPU("Upload model resources");
-	scene::ResourceManager::ModelUploads uploads = scene_resources.takePendingModelUploads();
+	scene::ResourceManager::ModelUploads uploads = scene_resources.takePendingModelUploads([this](const std::string& path)
+	{
+		return files_.contains(path);
+	});
 	ICommandList* commands = nullptr;
 	for (auto& [path, upload] : uploads)
 	{
-		if (files_.contains(path) || (upload.model->primitives.empty() && upload.model->materials.empty()))
+		if (upload.model->primitives.empty() && upload.model->materials.empty())
 		{
 			continue;
 		}
@@ -599,8 +602,7 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const as
 		}
 	}
 
-	return { std::move(model), std::move(loaded_textures), {},
-		package_root.empty() ? std::filesystem::path{} : package_root.parent_path() / asset::kPackagedMeshLodDirectory };
+	return { std::move(model), std::move(loaded_textures), {} };
 }
 
 
@@ -609,15 +611,11 @@ const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, FileEntry&
 {
 	const asset::LoadedMeshData& mesh = primitive.mesh_data;
 	const size_t primitive_index = static_cast<size_t>(&primitive - file.model->primitives.data());
-	asset::MeshLods synchronous_lods;
-	asset::MeshLods& lods = file.mesh_lods.empty() ? synchronous_lods : file.mesh_lods[primitive_index];
-	if (file.mesh_lods.empty() && asset::canPrepareMeshLods(*file.model, primitive))
-	{
-		PROFILE_CPU("Prepare mesh LODs synchronously");
-		asset::prepareMeshLods(mesh, lods, file.mesh_lod_package_root);
-	}
+	asset::MeshLods empty_lods;
+	asset::MeshLods& lods = file.mesh_lods.empty() ? empty_lods : file.mesh_lods[primitive_index];
 
 	RenderMesh gpu_data{};
+	gpu_data.source_geometry = &mesh;
 	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
 	gpu_data.index_count = static_cast<uint32_t>(mesh.indices.size());
 	std::span<const uint32_t> indices = mesh.indices;

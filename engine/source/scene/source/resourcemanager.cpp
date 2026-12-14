@@ -78,13 +78,24 @@ public:
 		return true;
 	}
 
-	ModelUploads takePendingModelUploads()
+	ModelUploads takePendingModelUploads(const std::function<bool(const std::string&)>& has_gpu_model)
 	{
 		ModelUploads uploads;
 		uploads.reserve(pending_models_.size());
+		const std::filesystem::path mesh_lod_root = getMeshLodRoot();
 		for (auto* pending : pending_models_)
 		{
 			auto& [path, model] = *pending;
+			if (has_gpu_model(path))
+			{
+				model.data->textures = {};
+				model.mesh_lods = {};
+				continue;
+			}
+			prepareModelMeshLods(model, [&mesh_lod_root](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
+			{
+				asset::prepareMeshLods(mesh, lods, mesh_lod_root);
+			});
 			uploads.emplace(path, ModelUpload{ model.data, std::move(model.data->textures), std::move(model.mesh_lods) });
 		}
 		pending_models_.clear();
@@ -94,8 +105,7 @@ public:
 	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
 	{
 		std::vector<core::JobHandle> preparation;
-		const std::filesystem::path mesh_lod_root = packaged_texture_root_.empty()
-			? std::filesystem::path{} : packaged_texture_root_.parent_path() / asset::kPackagedMeshLodDirectory;
+		const std::filesystem::path mesh_lod_root = getMeshLodRoot();
 #ifndef BOREAL_DEPLOY
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
@@ -107,21 +117,13 @@ public:
 				continue;
 			}
 			asset::LoadedModelData& model = *imported.data;
-			for (size_t index = 0; index < model.primitives.size(); ++index)
+			prepareModelMeshLods(imported, [&](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
 			{
-				const asset::LoadedPrimitiveData& primitive = model.primitives[index];
-				if (asset::canPrepareMeshLods(model, primitive))
+				preparation.push_back(jobs.schedule("Prepare mesh LODs", [&mesh, &lods, mesh_lod_root]()
 				{
-					if (imported.mesh_lods.empty())
-					{
-						imported.mesh_lods.resize(model.primitives.size());
-					}
-					preparation.push_back(jobs.schedule("Prepare mesh LODs", [&primitive, &lods = imported.mesh_lods[index], mesh_lod_root]()
-					{
-						asset::prepareMeshLods(primitive.mesh_data, lods, mesh_lod_root);
-					}));
-				}
-			}
+					asset::prepareMeshLods(mesh, lods, mesh_lod_root);
+				}));
+			});
 			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, model.textures.size());
 			for (size_t index = 0; index < usage.size(); ++index)
 			{
@@ -162,6 +164,35 @@ private:
 	using ImportedModels = std::unordered_map<std::string, ImportedModel>;
 
 private:
+	std::filesystem::path getMeshLodRoot() const
+	{
+		return packaged_texture_root_.empty()
+			? std::filesystem::path{} : packaged_texture_root_.parent_path() / asset::kPackagedMeshLodDirectory;
+	}
+
+	template<class Prepare>
+	static void prepareModelMeshLods(ImportedModel& imported, Prepare prepare)
+	{
+		if (!imported.mesh_lods.empty())
+		{
+			return;
+		}
+		const asset::LoadedModelData& model = *imported.data;
+		for (size_t index = 0; index < model.primitives.size(); ++index)
+		{
+			const asset::LoadedPrimitiveData& primitive = model.primitives[index];
+			if (asset::canPrepareMeshLods(model, primitive))
+			{
+				if (imported.mesh_lods.empty())
+				{
+					imported.mesh_lods.resize(model.primitives.size());
+				}
+				prepare(primitive.mesh_data, imported.mesh_lods[index]);
+			}
+		}
+	}
+
+
 	const asset::LoadedModelData& storeModel(const std::string& path, asset::LoadedModelData model)
 	{
 		ImportedModel imported{ std::make_shared<asset::LoadedModelData>(std::move(model)), {}, {} };
@@ -251,9 +282,9 @@ void ResourceManager::setPackagedTextureRoot(std::filesystem::path root)
 }
 
 
-ResourceManager::ModelUploads ResourceManager::takePendingModelUploads() const
+ResourceManager::ModelUploads ResourceManager::takePendingModelUploads(const std::function<bool(const std::string&)>& has_gpu_model) const
 {
-	return impl_->takePendingModelUploads();
+	return impl_->takePendingModelUploads(has_gpu_model);
 }
 
 

@@ -85,6 +85,7 @@ struct RenderMesh
 	uint32_t vertex_stride = 0;
 	uint32_t index_count = 0;
 	std::array<MeshLodRange, asset::kMeshLodCount> lods{};
+	const asset::LoadedMeshData* source_geometry = nullptr;
 };
 
 struct TerrainMeshes
@@ -143,7 +144,6 @@ private:
 		std::shared_ptr<const asset::LoadedModelData> model;
 		std::vector<MaterialTextures> textures;
 		std::vector<asset::MeshLods> mesh_lods;
-		std::filesystem::path mesh_lod_package_root;
 	};
 
 	struct RetiredBuffer

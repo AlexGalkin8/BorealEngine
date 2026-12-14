@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -21,10 +22,24 @@ namespace asset {
 namespace {
 
 // Bump when the file layout or simplification settings change.
-constexpr auto kCacheVersion = "v1";
+constexpr auto kCacheVersion = "v2";
 constexpr size_t kMinTriangleCount = 512;
 constexpr float kRelativeErrorLimit = 0.02f;
 constexpr std::array<size_t, kMeshLodCount> kTriangleDivisors{ 2, 4 };
+// Keep material UVs, vertex color, and the tangent frame in the simplification metric.
+constexpr std::array kAttributeWeights{
+	1.0f, 1.0f,             // Base color UV
+	1.0f, 1.0f, 1.0f, 1.0f, // Vertex color
+	0.5f, 0.5f, 0.5f,       // Normal
+	0.5f, 0.5f, 0.5f, 1.0f, // Tangent and handedness
+	1.0f, 1.0f,             // Normal UV
+	1.0f, 1.0f,             // Metallic-roughness UV
+	1.0f, 1.0f,             // Emissive UV
+	1.0f, 1.0f,             // Occlusion UV
+};
+using LodVertex = std::array<float, 3 + kAttributeWeights.size()>;
+static_assert(sizeof(LoadedMeshData::Vertex) == sizeof(LodVertex));
+static_assert(offsetof(LoadedMeshData::Vertex, texcoord) == 3 * sizeof(float));
 
 struct LodHeader
 {
@@ -76,10 +91,7 @@ std::filesystem::path getCacheFile(const LoadedMeshData& mesh, const std::filesy
 			hash = (hash ^ std::to_integer<uint8_t>(value)) * 1099511628211ull;
 		}
 	};
-	for (const auto& vertex : mesh.vertices)
-	{
-		hash_bytes(std::as_bytes(std::span(vertex.position)));
-	}
+	hash_bytes(std::as_bytes(std::span(mesh.vertices)));
 	hash_bytes(std::as_bytes(std::span(mesh.indices)));
 	return root / kCacheVersion / std::format("{:016x}-{}-{}.lod", hash, mesh.vertices.size(), mesh.indices.size());
 }
@@ -162,14 +174,15 @@ bool writeCache(const std::filesystem::path& path, const MeshLods& lods)
 void generateLods(const LoadedMeshData& mesh, MeshLods& lods)
 {
 	if (std::ranges::any_of(mesh.indices, [&mesh](uint32_t index) { return index >= mesh.vertices.size(); }) ||
-		std::ranges::any_of(mesh.vertices, [](const auto& vertex)
+		std::ranges::any_of(mesh.vertices, [](const LoadedMeshData::Vertex& vertex)
 		{
-			return !std::isfinite(vertex.position[0]) || !std::isfinite(vertex.position[1]) || !std::isfinite(vertex.position[2]);
+			return std::ranges::any_of(std::bit_cast<LodVertex>(vertex), [](float value) { return !std::isfinite(value); });
 		}))
 	{
 		return;
 	}
-	const auto* positions = mesh.vertices.front().position;
+	const float* positions = mesh.vertices.front().position;
+	const float* attributes = mesh.vertices.front().texcoord;
 	constexpr size_t stride = sizeof(LoadedMeshData::Vertex);
 	const float target_error = meshopt_simplifyScale(positions, mesh.vertices.size(), stride) * kRelativeErrorLimit;
 	if (!std::isfinite(target_error) || target_error <= 0.0f)
@@ -184,8 +197,9 @@ void generateLods(const LoadedMeshData& mesh, MeshLods& lods)
 	{
 		const size_t target_count = (mesh.indices.size() / 3 / kTriangleDivisors[level]) * 3;
 		float error = 0.0f;
-		const size_t count = meshopt_simplify(scratch.indices.data(), mesh.indices.data(), mesh.indices.size(), positions, mesh.vertices.size(),
-			stride, target_count, target_error, meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute, &error);
+		const size_t count = meshopt_simplifyWithAttributes(scratch.indices.data(), mesh.indices.data(), mesh.indices.size(),
+			positions, mesh.vertices.size(), stride, attributes, stride, kAttributeWeights.data(), kAttributeWeights.size(), nullptr,
+			target_count, target_error, meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPreserveFolds, &error);
 		// A level should remove at least 10% of the previous range to pay for its extra indices.
 		if (count == 0 || count > previous_count - previous_count / 10 || count >= previous_count || !std::isfinite(error) || error < 0.0f)
 		{

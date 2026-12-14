@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -41,7 +42,7 @@ public:
 	void setPackagedTextureRoot(std::filesystem::path root);
 
 	// Geometry stays shared after the texture upload payload is transferred to the renderer.
-	ModelUploads takePendingModelUploads() const;
+	ModelUploads takePendingModelUploads(const std::function<bool(const std::string&)>& has_gpu_model) const;
 	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
 
 	~ResourceManager();
