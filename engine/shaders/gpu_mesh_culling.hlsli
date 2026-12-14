@@ -7,7 +7,7 @@ struct BatchWork
     uint instance_count;
     uint batch_instance_offset;
     uint batch_index;
-    uint index_count;
+    uint lod_count;
 };
 
 static const uint kArgumentWords = 5;

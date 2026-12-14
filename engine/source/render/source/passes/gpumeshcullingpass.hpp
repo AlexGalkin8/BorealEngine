@@ -78,9 +78,9 @@ public:
 
 	// The output borrows the draw list and frame buffers until this frame is submitted.
 	std::optional<GpuMeshCullingOutput> execute(std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
-		const math::Matrix4x4& view, const math::Matrix4x4& view_projection, const MeshMotionFrame& motion_frame, uint64_t snapshot_version,
-		uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates, bool sort_depth, bool batch_depth,
-		bool batch_gbuffer);
+		const math::Matrix4x4& view_projection, const MeshLodView& lod_view, const MeshMotionFrame& motion_frame,
+		uint64_t snapshot_version, uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates,
+		bool sort_depth, bool batch_depth, bool batch_gbuffer);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	std::optional<GpuMeshCullingStats> getStats() const { return stats_; }
@@ -105,7 +105,13 @@ private:
 		uint32_t instance_count;
 		uint32_t batch_instance_offset;
 		uint32_t batch_index;
-		uint32_t index_count;
+		uint32_t lod_count;
+	};
+
+	struct BatchLod
+	{
+		MeshLodRange geometry;
+		uint32_t first_visible_instance;
 	};
 
 	struct GBufferDraw
@@ -120,6 +126,7 @@ private:
 		uint64_t work_version = 0;
 		uint64_t draw_template_version = 0;
 		IBuffer* work = nullptr;
+		IBuffer* batch_lods = nullptr;
 		IBuffer* indices = nullptr;
 		IBuffer* sorted_opaque_indices = nullptr;
 		IBuffer* depth_sort_scratch = nullptr;
@@ -138,12 +145,12 @@ private:
 	GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline, IPipelineState& scatter_pipeline,
 		IPipelineState& depth_sort_pipeline, IPipelineState* draw_commands_pipeline);
 
-	void updateOpaqueLayout(std::span<const StaticMeshDraw> draws);
+	void updateOpaqueLayout(std::span<const StaticMeshDraw> draws, uint32_t translucent_count);
 	bool buildDrawCommands(ICommandList& commands, Frame& frame);
 	void rebuildDrawTemplates(const ICommandList& commands, bool batch_depth, bool batch_gbuffer);
 	void appendDepthDrawTemplates(const ICommandList& commands);
 	void appendGBufferDrawTemplates(const ICommandList& commands);
-	bool sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward, uint32_t opaque_count) const;
+	bool sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward) const;
 	bool reserveInstances(size_t size);
 	bool uploadInstances(ICommandList& commands, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent) const;
 	bool scatterTransforms(ICommandList& commands, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
@@ -171,6 +178,8 @@ private:
 	std::vector<uint32_t> opaque_draw_indices_;
 	std::vector<uint32_t> opaque_instance_indices_;
 	std::vector<BatchWork> work_;
+	std::vector<BatchWork> depth_sort_work_;
+	std::vector<BatchLod> batch_lods_;
 	std::vector<IndexedGeometryDraw> draw_templates_;
 	std::array<GpuMeshDrawRange, 4> depth_ranges_{};
 	std::vector<GpuGBufferDrawRange> gbuffer_ranges_;
@@ -181,6 +190,8 @@ private:
 	bool batch_depth_ = false;
 	bool batch_gbuffer_ = false;
 	uint32_t max_batch_size_ = 0;
+	uint32_t translucent_count_ = 0;
+	uint32_t visible_index_capacity_ = 0;
 	uint64_t work_version_ = 1;
 	uint64_t snapshot_version_ = 0;
 #ifndef BOREAL_DEPLOY

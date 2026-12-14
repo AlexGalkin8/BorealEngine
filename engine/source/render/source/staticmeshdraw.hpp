@@ -114,6 +114,13 @@ struct MeshMotionFrame
 	uint32_t history_valid;
 };
 
+struct MeshLodView
+{
+	math::Vector4 depth_row;
+	float projection_scale;
+	float near_plane;
+};
+
 float getMeshErrorScale(const math::Matrix4x4& world);
 
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
@@ -135,13 +142,14 @@ bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, c
 size_t getStaticMeshDepthVariant(const StaticMeshDraw& draw);
 void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines,
-	uint32_t skip_variants = 0);
+	uint32_t skip_variants = 0, const MeshLodView* lod_view = nullptr);
 #ifndef BOREAL_DEPLOY
 void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines);
+	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view);
 #endif
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame);
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame,
+	const MeshLodView* lod_view = nullptr);
 bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
 	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines, bool supports_texture_tables);
 void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,

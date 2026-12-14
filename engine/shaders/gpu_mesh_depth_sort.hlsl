@@ -20,6 +20,7 @@ cbuffer DepthSortConstants : register(b0)
     uint gMergeWidth;
     uint gSourceOffset;
     uint gDestinationOffset;
+    uint gWorkOffset;
 }
 
 static const uint kInstanceCountWord = 1;
@@ -131,7 +132,7 @@ void mergeRuns(uint batch_start, uint visible_count, uint index)
 [numthreads(kGroupSize, 1, 1)]
 void computeShader(uint3 group_id : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const BatchWork work = gBatchWork[group_id.x];
+    const BatchWork work = gBatchWork[gWorkOffset + group_id.x];
     const uint visible_count = gIndirectArguments[work.batch_index * kArgumentWords + kInstanceCountWord];
     const uint tile_index = work.first_instance - work.batch_instance_offset;
     if (tile_index >= visible_count)

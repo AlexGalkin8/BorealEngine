@@ -23,7 +23,10 @@ void computeShader(uint3 dispatch_id : SV_DispatchThreadID)
     // The header contains the number of records in this PSO range.
     if (record.instance_count != 0xffffffffu)
     {
-        record.instance_count = gCulledArguments[record.instance_count * kArgumentWords + 1];
+        const uint argument_offset = record.instance_count * kArgumentWords;
+        record.index_count = gCulledArguments[argument_offset];
+        record.instance_count = gCulledArguments[argument_offset + 1];
+        record.first_index = gCulledArguments[argument_offset + 2];
     }
     gDraws[record_index] = record;
 }

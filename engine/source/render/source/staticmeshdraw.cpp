@@ -46,18 +46,48 @@ void bindTransform(ICommandList& commands, const StaticMeshDraw& draw, const mat
 }
 
 
-void drawGeometry(ICommandList& commands, const RenderMesh& mesh, uint32_t instance_count = 0)
+void drawGeometry(ICommandList& commands, const RenderMesh& mesh, uint32_t instance_count = 0, const MeshLodRange* lod = nullptr)
 {
 	commands.setVertexBuffer(*mesh.vertex_buffer, mesh.vertex_stride);
 	commands.setIndexBuffer(*mesh.index_buffer);
+	const uint32_t index_count = lod ? lod->index_count : mesh.index_count;
+	const uint32_t first_index = lod ? lod->first_index : 0;
 	if (instance_count != 0)
 	{
-		commands.drawIndexedInstanced(mesh.index_count, instance_count, 0, 0, 0);
+		commands.drawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
 	}
 	else
 	{
-		commands.drawIndexed(mesh.index_count, 0, 0);
+		commands.drawIndexed(index_count, first_index, 0);
 	}
+}
+
+const MeshLodRange* chooseCameraMeshLod(const StaticMeshDraw& draw, const MeshLodView* view)
+{
+	const auto& lods = draw.mesh.lods;
+	if (!view || draw.instance_buffer || std::ranges::none_of(lods, [](const MeshLodRange& lod) { return lod.index_count != 0; }))
+	{
+		return nullptr;
+	}
+	const GpuCullingAABB bounds = transformCullingBounds({ draw.mesh.bounds_center, draw.mesh.bounds_half_extents }, draw.world);
+	const math::Vector3 axis{ view->depth_row.x, view->depth_row.y, view->depth_row.z };
+	const math::Vector3 abs_axis{ std::abs(axis.x), std::abs(axis.y), std::abs(axis.z) };
+	const float near_depth = axis.dot(bounds.center) + view->depth_row.w - abs_axis.dot(bounds.half_extents);
+	if (near_depth <= view->near_plane)
+	{
+		return nullptr;
+	}
+	// Keep the estimated projected error at the nearest point of the bounds within one pixel.
+	const float scale = getMeshErrorScale(draw.world) * view->projection_scale;
+	for (size_t level = lods.size(); level > 0; --level)
+	{
+		const MeshLodRange& lod = lods[level - 1];
+		if (lod.index_count != 0 && lod.error * scale <= near_depth)
+		{
+			return &lod;
+		}
+	}
+	return nullptr;
 }
 
 
@@ -324,7 +354,7 @@ size_t getStaticMeshDepthVariant(const StaticMeshDraw& draw)
 
 void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines,
-	uint32_t skip_variants)
+	uint32_t skip_variants, const MeshLodView* lod_view)
 {
 	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
@@ -355,14 +385,14 @@ void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw>
 		{
 			commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		}
-		drawGeometry(commands, draw.mesh, draw.instance_count);
+		drawGeometry(commands, draw.mesh, draw.instance_count, chooseCameraMeshLod(draw, lod_view));
 	}
 }
 
 
 #ifndef BOREAL_DEPLOY
 void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines)
+	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view)
 {
 	IPipelineState* current_pipeline = nullptr;
 	uint32_t id = 1;
@@ -384,14 +414,15 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture) });
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		commands.setGraphicsRoot32BitConstants(3, 1, &draw_id);
-		drawGeometry(commands, draw.mesh);
+		drawGeometry(commands, draw.mesh, 0, chooseCameraMeshLod(draw, &lod_view));
 	}
 }
 #endif
 
 
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame)
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame,
+	const MeshLodView* lod_view)
 {
 	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
@@ -429,7 +460,7 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 			commands.setDescriptorSet(1, { base_color, normal, material, emissive, occlusion });
 		}
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
-		drawGeometry(commands, draw.mesh, draw.instance_count);
+		drawGeometry(commands, draw.mesh, draw.instance_count, chooseCameraMeshLod(draw, lod_view));
 	}
 }
 

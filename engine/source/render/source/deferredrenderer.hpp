@@ -72,12 +72,13 @@ private:
 	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool initPipelineStates();
 
-	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes);
+	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
+		const MeshLodView& lod_view);
 	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
 		const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
-		const MeshMotionFrame& motion_frame);
+		const MeshMotionFrame& motion_frame, const MeshLodView& lod_view);
 #ifndef BOREAL_DEPLOY
-	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection);
+	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection, const MeshLodView& lod_view);
 	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
 #endif
 
