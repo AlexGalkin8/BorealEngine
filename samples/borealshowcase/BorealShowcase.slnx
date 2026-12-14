@@ -47,7 +47,7 @@
     <File Path="../../engine/shaders/gpu_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />
-    <File Path="../../engine/shaders/gpu_mesh_depth_commands.hlsl" />
+    <File Path="../../engine/shaders/gpu_mesh_draw_commands.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_depth_sort.hlsl" />
     <File Path="../../engine/shaders/point_light_culling.hlsl" />
     <File Path="../../engine/shaders/point_light_sort.hlsl" />

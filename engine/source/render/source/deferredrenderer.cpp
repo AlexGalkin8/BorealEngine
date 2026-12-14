@@ -296,7 +296,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
 		camera.getViewMatrix(), view_projection, motion_frame, mesh_snapshot_version_, mesh_instance_version_,
-		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer), passes.depth_prepass) : std::nullopt;
+		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer), passes.depth_prepass,
+		passes.gbuffer && gpu_mesh_pipelines_.batched_gbuffer.variants[0]) : std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
@@ -1185,7 +1186,8 @@ bool DeferredRenderer::initPipelineStates()
 		return false;
 	}
 	if (render_device_.getInfo().supports_wave_operations &&
-		createGpuMeshInstancePipelines(pipeline_state_manager_, depth_desc, gbuffer_desc, gpu_mesh_pipelines_))
+		createGpuMeshInstancePipelines(pipeline_state_manager_, depth_desc, gbuffer_desc, gpu_mesh_pipelines_,
+			render_device_.getInfo().supports_unbounded_srv_tables))
 	{
 		gpu_mesh_culling_pass_ = GpuMeshCullingPass::create(render_device_, pipeline_state_manager_);
 	}
@@ -1276,7 +1278,9 @@ void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::
 		if (gpu_meshes)
 		{
 			const StaticMeshPipelines& gpu_pipelines = passes.depth_prepass ? gpu_mesh_pipelines_.gbuffer : gpu_mesh_pipelines_.gbuffer_depth_write;
-			drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_pipelines);
+			const StaticMeshPipelines& batched_pipelines =
+				passes.depth_prepass ? gpu_mesh_pipelines_.batched_gbuffer : gpu_mesh_pipelines_.batched_gbuffer_depth_write;
+			drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_pipelines, nullptr, &batched_pipelines);
 		}
 		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines, motion_frame);
 		drawTerrainGBuffer(command_list, terrain, view_projection, terrain_pipelines, layers);

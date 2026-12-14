@@ -154,6 +154,8 @@ private:
 	static constexpr size_t kMaxCachedTextureDescriptors = 8;
 	using TextureSrvTableKey = std::array<SIZE_T, kMaxCachedTextureDescriptors>;
 	std::map<TextureSrvTableKey, D3D12_GPU_DESCRIPTOR_HANDLE> texture_srv_tables_;
+	std::vector<const ITexture*> large_texture_srv_views_;
+	D3D12_GPU_DESCRIPTOR_HANDLE large_texture_srv_table_{};
 	ID3D12RootSignature* graphics_root_signature_ = nullptr;
 	ID3D12CommandSignature* indexed_geometry_signature_ = nullptr;
 	std::bitset<kMaxRootParameters> failed_descriptor_tables_;

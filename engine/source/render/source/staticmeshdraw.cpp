@@ -409,7 +409,7 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 }
 
 bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
-	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines)
+	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines, bool supports_texture_tables)
 {
 	GpuMeshInstancePipelines result;
 	GraphicsPipelineDesc depth = depth_desc;
@@ -441,26 +441,46 @@ bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manage
 	{
 		return false;
 	}
+	if (supports_texture_tables)
+	{
+		gbuffer.shader_state.addDefine(L"BOREAL_GPU_GBUFFER", L"1");
+		gbuffer.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 3 } });
+		gbuffer.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
+		gbuffer.indirect_draw_index_root_parameter = indirect_depth.indirect_draw_index_root_parameter;
+		gbuffer.indirect_draw_index_root_offset = indirect_depth.indirect_draw_index_root_offset;
+		StaticMeshPipelines equal_depth;
+		StaticMeshPipelines write_depth;
+		if (createStaticMeshPipelines(pipeline_state_manager, gbuffer, equal_depth))
+		{
+			gbuffer.output_merger_state.depth_stencil = gbuffer_desc.output_merger_state.depth_stencil;
+			if (createStaticMeshPipelines(pipeline_state_manager, gbuffer, write_depth))
+			{
+				result.batched_gbuffer = equal_depth;
+				result.batched_gbuffer_depth_write = write_depth;
+			}
+		}
+	}
 	pipelines = result;
 	return true;
 }
 
 
 void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines)
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines,
+	const StaticMeshPipelines* batched_gbuffer_pipelines)
 {
 	const DescriptorResource transforms = DescriptorResource::bufferSRV(&output.transforms);
 	const bool depth_only = masked_depth_pipelines != nullptr;
 	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.sorted_opaque_indices);
+	const DrawConstants shared_constants{ view_projection, output.motion_frame.previous_view_projection, 0,
+		output.motion_frame.frame_index, output.motion_frame.history_valid };
 	uint32_t submitted_depth_variants = 0;
 	size_t submitted_depth_draw_count = 0;
-	if (depth_only && output.depth_commands)
+	if (depth_only && output.draw_commands)
 	{
-		const DrawConstants constants = { view_projection, output.motion_frame.previous_view_projection, 0,
-			output.motion_frame.frame_index, output.motion_frame.history_valid };
 		for (size_t variant = 0; variant < output.depth_ranges.size(); ++variant)
 		{
-			const GpuDepthDrawRange& range = output.depth_ranges[variant];
+			const GpuMeshDrawRange& range = output.depth_ranges[variant];
 			if (range.draw_count == 0)
 			{
 				continue;
@@ -471,8 +491,8 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			{
 				continue;
 			}
-			commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
-			commands.drawIndexedGeometryIndirect(*output.depth_commands, range.draw_count, range.byte_offset);
+			commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
+			commands.drawIndexedGeometryIndirect(*output.draw_commands, range.draw_count, range.byte_offset);
 			submitted_depth_variants |= 1u << variant;
 			submitted_depth_draw_count += range.draw_count;
 		}
@@ -482,12 +502,30 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 		}
 	}
 	IPipelineState* current_pipeline = nullptr;
+	const auto gbuffer_ranges = batched_gbuffer_pipelines && output.gbuffer_materials ? output.gbuffer_ranges
+		: std::span<const GpuGBufferDrawRange>{};
+	size_t range_index = 0;
 	for (size_t i = 0; i < output.batches.size(); ++i)
 	{
+		if (range_index < gbuffer_ranges.size() && gbuffer_ranges[range_index].first_batch == i)
+		{
+			const GpuGBufferDrawRange& range = gbuffer_ranges[range_index++];
+			commands.setPipelineState(*batched_gbuffer_pipelines->variants[range.pipeline_variant]);
+			current_pipeline = nullptr;
+			commands.setDescriptorSet(1, { transforms, indices, DescriptorResource::bufferSRV(output.gbuffer_materials) });
+			commands.setDescriptorSet(2, output.gbuffer_textures);
+			if (!commands.hasDescriptorBindingFailure())
+			{
+				commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
+				commands.drawIndexedGeometryIndirect(*output.draw_commands, range.commands.draw_count, range.commands.byte_offset);
+				i += range.commands.draw_count - 1;
+				continue;
+			}
+		}
 		const GpuMeshCullingBatch& batch = output.batches[i];
 		const RenderMesh& mesh = *batch.mesh;
 		const bool masked_depth = depth_only && mesh.material.alpha_cutoff >= 0.0f;
-		const size_t variant = (batch.mirrored ? 2 : 0) + (mesh.double_sided ? 1 : 0);
+		const size_t variant = batch.getPipelineVariant();
 		if (!masked_depth && (submitted_depth_variants & (1u << variant)) != 0)
 		{
 			continue;
@@ -499,8 +537,8 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			current_pipeline = &pipeline;
 		}
 
-		const DrawConstants constants = { view_projection, output.motion_frame.previous_view_projection, batch.first_instance,
-			output.motion_frame.frame_index, output.motion_frame.history_valid };
+		DrawConstants constants = shared_constants;
+		constants.first_instance = batch.first_instance;
 		commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
 		const DescriptorResource base_color = DescriptorResource::textureSRV(mesh.base_color_texture);
 		if (masked_depth)

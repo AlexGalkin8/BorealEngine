@@ -33,3 +33,30 @@ depth sampling for deferred lighting are future work.
   pixels in `GBufferWorldNormal` changing when normal maps were disabled.
 - A copy of the same model with `TANGENT` attributes removed also changed
   the normal target with maps enabled, exercising the derivative fallback.
+
+## Indirect batching
+
+The GPU mesh path combines consecutive opaque and masked batches that use
+the same G-buffer PSO. The command order preserves equal-depth surface
+ordering. Each indirect command selects a GPU-local material record with
+the visible instance offset, material factors, and texture indices. The
+material texture table is shared across the G-buffer command list. Depth
+Prepass and G-buffer share the compute dispatch that fills the commands
+from the GPU culling counts.
+
+The batched G-buffer uses the existing unbounded SRV table capability.
+The per-batch draw path handles single batches and remains available when
+the indirect pipeline or its bindings are unavailable. The pass supports
+both equal-depth testing after Depth Prepass and writing its own depth.
+
+At 1280×720, all seven G-buffer attachments matched the per-batch path
+bit for bit in both depth modes in `test_pbr_material`, `village_street`,
+and `intel_sponza`. Depth also matched when the G-buffer wrote it.
+The D3D12 debug layer reported zero warnings and errors in all three
+scenes. The PBR test also passed with GPU-based validation enabled.
+
+| Scene | G-buffer ExecuteIndirect calls before | After |
+|---|---:|---:|
+| `test_pbr_material` | 47 | 7 |
+| `village_street` | 124 | 1 |
+| `intel_sponza` | 401 | 105 |

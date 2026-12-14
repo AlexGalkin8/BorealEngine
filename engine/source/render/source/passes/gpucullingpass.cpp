@@ -6,6 +6,7 @@
 
 #include <engine/core/utility/assert.h>
 
+#include <cmath>
 #include <cstddef>
 
 
@@ -28,6 +29,32 @@ static_assert(sizeof(GpuCullingFrustum) == 24 * sizeof(float));
 static_assert(sizeof(GpuCullingConstants) == 25 * sizeof(uint32_t));
 
 }  // namespace
+
+
+GpuCullingFrustum extractCullingFrustum(const math::Matrix4x4& view_projection)
+{
+	std::array<math::Vector4, 4> rows;
+	for (uint32_t i = 0; i < rows.size(); ++i)
+	{
+		rows[i] = { view_projection.at(i, 0), view_projection.at(i, 1), view_projection.at(i, 2), view_projection.at(i, 3) };
+	}
+	// D3D clip depth is [0, w]. The plane test is invariant to plane normalization.
+	return { rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2] };
+}
+
+
+GpuCullingAABB transformCullingBounds(const GpuCullingAABB& local_bounds, const math::Matrix4x4& world)
+{
+	const math::Vector3& center = local_bounds.center;
+	const math::Vector4 world_center = world * math::Vector4(center.x, center.y, center.z, 1.0f);
+	GpuCullingAABB bounds{ { world_center.x, world_center.y, world_center.z }, {} };
+	const math::Vector3& extent = local_bounds.half_extents;
+	for (uint32_t i = 0; i < 3; ++i)
+	{
+		bounds.half_extents[i] = std::abs(world.at(i, 0)) * extent.x + std::abs(world.at(i, 1)) * extent.y + std::abs(world.at(i, 2)) * extent.z;
+	}
+	return bounds;
+}
 
 
 std::unique_ptr<GpuCullingPass> GpuCullingPass::create(IPipelineStateManager& pipeline_state_manager)

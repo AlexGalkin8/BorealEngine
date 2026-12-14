@@ -18,6 +18,7 @@
 
 #include <engine/core/utility/log.h>
 
+#include <algorithm>
 #include <cstring>
 
 #ifdef USE_PIX
@@ -583,6 +584,17 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span
 			table = cached_table->second;
 		}
 	}
+	const bool large_texture_table = resources.size() > key.size() && std::ranges::all_of(resources,
+		[](const DescriptorResource& resource)
+		{
+			return resource.resource_type == DescriptorResource::EResourceType::kTexture &&
+				resource.view_type == DescriptorResource::EViewType::kSRV;
+		});
+	if (large_texture_table && std::ranges::equal(resources, large_texture_srv_views_, {},
+		[](const DescriptorResource& resource) { return resource.texture; }))
+	{
+		table = large_texture_srv_table_;
+	}
 	if (table.ptr == 0)
 	{
 		table = allocateDescriptorTable(resources);
@@ -593,6 +605,16 @@ void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span
 		if (cacheable)
 		{
 			texture_srv_tables_.emplace(key, table);
+		}
+		else if (large_texture_table)
+		{
+			large_texture_srv_views_.clear();
+			large_texture_srv_views_.reserve(resources.size());
+			for (const DescriptorResource& resource : resources)
+			{
+				large_texture_srv_views_.push_back(resource.texture);
+			}
+			large_texture_srv_table_ = table;
 		}
 	}
 
@@ -866,6 +888,8 @@ void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 	getRenderDevice().getCbvSrvUavDescriptorHeap()->retire(descriptor_tables_, type_, fence_value);
 	descriptor_tables_.clear();
 	texture_srv_tables_.clear();
+	large_texture_srv_views_.clear();
+	large_texture_srv_table_ = {};
 }
 
 

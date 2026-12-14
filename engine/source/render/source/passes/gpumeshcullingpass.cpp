@@ -56,33 +56,6 @@ struct DepthSortConstants
 	uint32_t destination_offset;
 };
 
-GpuCullingFrustum extractFrustum(const math::Matrix4x4& view_projection)
-{
-	std::array<math::Vector4, 4> rows;
-	for (uint32_t i = 0; i < rows.size(); ++i)
-	{
-		rows[i] = { view_projection.at(i, 0), view_projection.at(i, 1), view_projection.at(i, 2), view_projection.at(i, 3) };
-	}
-	// D3D clip depth is [0, w]. The plane test is invariant to plane normalization.
-	return { rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2] };
-}
-
-
-GpuCullingAABB transformBounds(const StaticMeshDraw& draw)
-{
-	const math::Vector3& center = draw.mesh.bounds_center;
-	const math::Vector4 world_center = draw.world * math::Vector4(center.x, center.y, center.z, 1.0f);
-	GpuCullingAABB bounds = { { world_center.x, world_center.y, world_center.z }, {} };
-	for (uint32_t i = 0; i < 3; ++i)
-	{
-		const math::Vector3& extent = draw.mesh.bounds_half_extents;
-		bounds.half_extents[i] = std::abs(draw.world.at(i, 0)) * extent.x +
-			std::abs(draw.world.at(i, 1)) * extent.y + std::abs(draw.world.at(i, 2)) * extent.z;
-	}
-	return bounds;
-}
-
-
 bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, EBufferUsage usage, const char* name = nullptr)
 {
 	if (buffer && buffer->getDesc().size >= size)
@@ -145,21 +118,21 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	{
 		return nullptr;
 	}
-	ComputePipelineDesc depth_commands_desc = {};
-	depth_commands_desc.shader_state.shader_name = "gpu_mesh_depth_commands";
-	depth_commands_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+	ComputePipelineDesc draw_commands_desc = {};
+	draw_commands_desc.shader_state.shader_name = "gpu_mesh_draw_commands";
+	draw_commands_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
-	depth_commands_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
-	IPipelineState* depth_commands_pipeline = pipeline_state_manager.createPipelineState(depth_commands_desc);
+	draw_commands_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
+	IPipelineState* draw_commands_pipeline = pipeline_state_manager.createPipelineState(draw_commands_desc);
 	return std::unique_ptr<GpuMeshCullingPass>(new GpuMeshCullingPass(render_device, *culling_pipeline, *scatter_pipeline,
-		*depth_sort_pipeline, depth_commands_pipeline));
+		*depth_sort_pipeline, draw_commands_pipeline));
 }
 
 
 std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view, const math::Matrix4x4& view_projection,
 	const MeshMotionFrame& motion_frame, uint64_t snapshot_version, uint64_t instance_version,
-	std::span<const StaticMeshTransformUpdate> transform_updates, bool sort_depth, bool batch_depth)
+	std::span<const StaticMeshTransformUpdate> transform_updates, bool sort_depth, bool batch_depth, bool batch_gbuffer)
 {
 	PROFILE_CPU("GPU mesh culling");
 	static_assert(sizeof(Instance) == 40 * sizeof(uint32_t));
@@ -264,7 +237,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.bufferUavBarrier(*frame.arguments);
 	commands.transitionBuffer(*frame.indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
 
-	const CullingConstants constants{ extractFrustum(view_projection), static_cast<uint32_t>(work_.size()),
+	const CullingConstants constants{ extractCullingFrustum(view_projection), static_cast<uint32_t>(work_.size()),
 		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()) };
 	commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
 	{
@@ -284,22 +257,25 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 			sorted_opaque_indices = frame.sorted_opaque_indices;
 		}
 	}
-	const IBuffer* depth_commands = nullptr;
-	if (batch_depth && depth_commands_pipeline_ && !batches_.empty())
+	bool has_draw_commands = false;
+	if ((batch_depth || batch_gbuffer) && draw_commands_pipeline_ && !batches_.empty())
 	{
-		if (depth_template_version_ != work_version_)
+		if (draw_layout_work_version_ != work_version_ || batch_depth_ != batch_depth || batch_gbuffer_ != batch_gbuffer)
 		{
-			rebuildDepthDrawTemplates(commands);
-			depth_template_version_ = work_version_;
+			rebuildDrawTemplates(commands, batch_depth, batch_gbuffer);
+			draw_layout_work_version_ = work_version_;
+			batch_depth_ = batch_depth;
+			batch_gbuffer_ = batch_gbuffer;
+			++draw_template_version_;
 		}
-		if (!depth_templates_.empty())
+		if (!draw_templates_.empty())
 		{
 			if (arguments_state != EResourceState::kShaderResource)
 			{
 				commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kShaderResource);
 				arguments_state = EResourceState::kShaderResource;
 			}
-			depth_commands = buildDepthDrawCommands(commands, frame);
+			has_draw_commands = buildDrawCommands(commands, frame);
 		}
 	}
 #ifndef BOREAL_DEPLOY
@@ -316,7 +292,8 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
 	return GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
-		depth_commands, depth_ranges_, motion_frame,
+		has_draw_commands ? frame.draw_commands : nullptr, depth_ranges_,
+		has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
 		static_cast<uint32_t>(opaque.size())
 #ifndef BOREAL_DEPLOY
 		, depth_sort_requested
@@ -365,7 +342,7 @@ GpuMeshCullingPass::~GpuMeshCullingPass()
 		}
 #endif
 		for (IBuffer* buffer : { frame.work, frame.indices, frame.sorted_opaque_indices, frame.depth_sort_scratch, frame.arguments,
-			frame.depth_templates, frame.depth_commands })
+			frame.draw_templates, frame.draw_commands, frame.gbuffer_materials })
 		{
 			if (buffer)
 			{
@@ -386,12 +363,12 @@ GpuMeshCullingPass::~GpuMeshCullingPass()
 
 
 GpuMeshCullingPass::GpuMeshCullingPass(IRenderDevice& render_device, IPipelineState& culling_pipeline, IPipelineState& scatter_pipeline,
-	IPipelineState& depth_sort_pipeline, IPipelineState* depth_commands_pipeline)
+	IPipelineState& depth_sort_pipeline, IPipelineState* draw_commands_pipeline)
 	: render_device_(render_device)
 	, culling_pipeline_(culling_pipeline)
 	, scatter_pipeline_(scatter_pipeline)
 	, depth_sort_pipeline_(depth_sort_pipeline)
-	, depth_commands_pipeline_(depth_commands_pipeline)
+	, draw_commands_pipeline_(draw_commands_pipeline)
 {}
 
 
@@ -457,76 +434,145 @@ void GpuMeshCullingPass::updateOpaqueLayout(std::span<const StaticMeshDraw> draw
 }
 
 
-const IBuffer* GpuMeshCullingPass::buildDepthDrawCommands(ICommandList& commands, Frame& frame)
+bool GpuMeshCullingPass::buildDrawCommands(ICommandList& commands, Frame& frame)
 {
 	constexpr uint32_t kStride = sizeof(IndexedGeometryDraw);
 	static_assert(kStride == 14 * sizeof(uint32_t));
-	const size_t size = depth_templates_.size() * kStride;
+	static_assert(sizeof(GBufferDraw) == 20 * sizeof(uint32_t));
+	const size_t size = draw_templates_.size() * kStride;
+	const size_t material_size = gbuffer_materials_.size() * sizeof(GBufferDraw);
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	constexpr EBufferUsage kTemplates = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
 	constexpr EBufferUsage kCommands = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	if (!reserveBuffer(resources, frame.depth_templates, size, kStride, kTemplates, "Opaque Depth Draw Templates") ||
-		!reserveBuffer(resources, frame.depth_commands, size, kStride, kCommands, "Opaque Depth Indirect Commands"))
+	if (!reserveBuffer(resources, frame.draw_templates, size, kStride, kTemplates, "Opaque Draw Templates") ||
+		!reserveBuffer(resources, frame.draw_commands, size, kStride, kCommands, "Opaque Indirect Commands") ||
+		(material_size != 0 && !reserveBuffer(resources, frame.gbuffer_materials, material_size, sizeof(GBufferDraw), EBufferUsage::kStructured,
+			"GBuffer Draw Materials")))
 	{
-		return nullptr;
+		return false;
 	}
-	if (frame.depth_template_version != depth_template_version_)
+	if (frame.draw_template_version != draw_template_version_)
 	{
-		frame.depth_templates->upload(depth_templates_.data(), size);
-		frame.depth_template_version = depth_template_version_;
+		if (material_size != 0 && !commands.uploadBuffer(*frame.gbuffer_materials, gbuffer_materials_.data(), material_size))
+		{
+			return false;
+		}
+		frame.draw_templates->upload(draw_templates_.data(), size);
+		frame.draw_template_version = draw_template_version_;
 	}
 
-	commands.setPipelineState(*depth_commands_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.depth_templates), DescriptorResource::bufferSRV(frame.arguments),
-		DescriptorResource::bufferUAV(frame.depth_commands) });
+	commands.setPipelineState(*draw_commands_pipeline_);
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.draw_templates), DescriptorResource::bufferSRV(frame.arguments),
+		DescriptorResource::bufferUAV(frame.draw_commands) });
 	if (commands.hasDescriptorBindingFailure())
 	{
-		return nullptr;
+		return false;
 	}
-	const uint32_t record_count = static_cast<uint32_t>(depth_templates_.size());
+	const uint32_t record_count = static_cast<uint32_t>(draw_templates_.size());
 	commands.setComputeRoot32BitConstants(1, 1, &record_count);
-	commands.transitionBuffer(*frame.depth_commands, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.transitionBuffer(*frame.draw_commands, EResourceState::kCommon, EResourceState::kUnorderedAccess);
 	{
-		PROFILE_GPU(commands, "Build opaque depth commands");
+		PROFILE_GPU(commands, "Build opaque draw commands");
 		commands.dispatch((record_count + kGroupSize - 1) / kGroupSize, 1, 1);
 	}
-	commands.transitionBuffer(*frame.depth_commands, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
-	return frame.depth_commands;
+	commands.transitionBuffer(*frame.draw_commands, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
+	return true;
 }
 
 
-void GpuMeshCullingPass::rebuildDepthDrawTemplates(const ICommandList& commands)
+void GpuMeshCullingPass::rebuildDrawTemplates(const ICommandList& commands, bool batch_depth, bool batch_gbuffer)
 {
-	depth_templates_.clear();
+	draw_templates_.clear();
 	depth_ranges_ = {};
+	gbuffer_ranges_.clear();
+	gbuffer_materials_.clear();
+	gbuffer_textures_.clear();
+	if (batch_depth)
+	{
+		appendDepthDrawTemplates(commands);
+	}
+	if (batch_gbuffer)
+	{
+		appendGBufferDrawTemplates(commands);
+	}
+}
+
+
+void GpuMeshCullingPass::appendDepthDrawTemplates(const ICommandList& commands)
+{
 	for (size_t variant = 0; variant < depth_ranges_.size(); ++variant)
 	{
-		const size_t header_index = depth_templates_.size();
-		depth_templates_.emplace_back();
+		const size_t header_index = draw_templates_.size();
+		draw_templates_.emplace_back();
 		for (uint32_t index = 0; index < batches_.size(); ++index)
 		{
 			const GpuMeshCullingBatch& batch = batches_[index];
 			const RenderMesh& mesh = *batch.mesh;
-			const size_t batch_variant = (batch.mirrored ? 2 : 0) + (mesh.double_sided ? 1 : 0);
-			if (mesh.material.alpha_cutoff >= 0.0f || variant != batch_variant)
+			if (mesh.material.alpha_cutoff >= 0.0f || variant != batch.getPipelineVariant())
 			{
 				continue;
 			}
 			const IndexedGeometryArguments geometry =
 				commands.getIndexedGeometryArguments(*mesh.vertex_buffer, mesh.vertex_stride, *mesh.index_buffer);
 			// The compute pass replaces the template's instance count with the count from mesh culling.
-			depth_templates_.push_back({ geometry, batch.first_instance, mesh.index_count, index, 0, 0, 0 });
+			draw_templates_.push_back({ geometry, batch.first_instance, mesh.index_count, index, 0, 0, 0 });
 		}
-		const uint32_t count = static_cast<uint32_t>(depth_templates_.size() - header_index - 1);
+		const uint32_t count = static_cast<uint32_t>(draw_templates_.size() - header_index - 1);
 		if (count < 2)
 		{
-			depth_templates_.resize(header_index);
+			draw_templates_.resize(header_index);
 			continue;
 		}
-		IndexedGeometryDraw& header = depth_templates_[header_index];
+		IndexedGeometryDraw& header = draw_templates_[header_index];
 		header.geometry.words[0] = count;
 		header.instance_count = UINT32_MAX;
 		depth_ranges_[variant] = { header_index * sizeof(IndexedGeometryDraw), count };
+	}
+}
+
+
+void GpuMeshCullingPass::appendGBufferDrawTemplates(const ICommandList& commands)
+{
+	std::unordered_map<const ITexture*, uint32_t> texture_indices;
+	for (uint32_t first = 0; first < batches_.size();)
+	{
+		const size_t variant = batches_[first].getPipelineVariant();
+		uint32_t end = first + 1;
+		while (end < batches_.size() && batches_[end].getPipelineVariant() == variant)
+		{
+			++end;
+		}
+		// Preserve the original draw order for surfaces that pass the same depth test.
+		if (end - first > 1)
+		{
+			const GpuMeshDrawRange range{ draw_templates_.size() * sizeof(IndexedGeometryDraw), end - first };
+			IndexedGeometryDraw& header = draw_templates_.emplace_back();
+			header.geometry.words[0] = range.draw_count;
+			header.instance_count = UINT32_MAX;
+			for (uint32_t index = first; index < end; ++index)
+			{
+				const GpuMeshCullingBatch& batch = batches_[index];
+				const RenderMesh& mesh = *batch.mesh;
+				const IndexedGeometryArguments geometry =
+					commands.getIndexedGeometryArguments(*mesh.vertex_buffer, mesh.vertex_stride, *mesh.index_buffer);
+				const uint32_t material_index = static_cast<uint32_t>(gbuffer_materials_.size());
+				draw_templates_.push_back({ geometry, material_index, mesh.index_count, index, 0, 0, 0 });
+				GBufferDraw& material = gbuffer_materials_.emplace_back(GBufferDraw{ mesh.material, batch.first_instance, {} });
+				const std::array<const ITexture*, kMeshMaterialTextureCount> textures{
+					mesh.base_color_texture, mesh.normal_texture, mesh.material_texture, mesh.emissive_texture, mesh.occlusion_texture };
+				for (size_t slot = 0; slot < textures.size(); ++slot)
+				{
+					const auto [entry, inserted] = texture_indices.try_emplace(textures[slot], static_cast<uint32_t>(gbuffer_textures_.size()));
+					if (inserted)
+					{
+						gbuffer_textures_.push_back(DescriptorResource::textureSRV(textures[slot]));
+					}
+					material.textures[slot] = entry->second;
+				}
+			}
+			gbuffer_ranges_.push_back({ range, first, variant });
+		}
+		first = end;
 	}
 }
 
@@ -626,7 +672,8 @@ bool GpuMeshCullingPass::uploadInstances(ICommandList& commands, std::span<const
 	instances.reserve(opaque.size() + translucent.size());
 	const auto append = [&instances](const StaticMeshDraw& draw)
 	{
-		instances.push_back({ draw.world, draw.previous_world, draw.motion.has_history, draw.transform_frame, transformBounds(draw) });
+		const GpuCullingAABB bounds = transformCullingBounds({ draw.mesh.bounds_center, draw.mesh.bounds_half_extents }, draw.world);
+		instances.push_back({ draw.world, draw.previous_world, draw.motion.has_history, draw.transform_frame, bounds });
 	};
 	for (uint32_t draw_index : opaque_draw_indices_)
 	{

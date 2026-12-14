@@ -5,7 +5,7 @@ StructuredBuffer<IndexedGeometryDraw> gTemplates : register(t0);
 Buffer<uint> gCulledArguments : register(t1);
 RWStructuredBuffer<IndexedGeometryDraw> gDraws : register(u0);
 
-cbuffer DepthCommandConstants : register(b0)
+cbuffer DrawCommandConstants : register(b0)
 {
     uint gRecordCount;
 }

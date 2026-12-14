@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/math/vector.h>
+#include <engine/math/matrix.h>
 
 #include <array>
 #include <cstdint>
@@ -24,13 +24,16 @@ struct GpuCullingAABB
 
 using GpuCullingFrustum = std::array<math::Vector4, 6>;
 
+GpuCullingFrustum extractCullingFrustum(const math::Matrix4x4& view_projection);
+GpuCullingAABB transformCullingBounds(const GpuCullingAABB& local_bounds, const math::Matrix4x4& world);
+
 
 class GpuCullingPass final
 {
 public:
 	static std::unique_ptr<GpuCullingPass> create(IPipelineStateManager& pipeline_state_manager);
 
-	// Planes point inward and use world space (dot(normal, position) + offset >= 0), with unit-length normals.
+	// Planes point inward and use world space (dot(normal, position) + offset >= 0).
 	// Bind AABBs as a structured SRV, indices as a structured uint UAV, and the count as a one-element typed uint UAV.
 	// Reads and writes of these buffers must be synchronized with this pass by the caller.
 	// The pass resets the count, including for empty input. Only the first visible_count[0] indices are valid, in unspecified order.

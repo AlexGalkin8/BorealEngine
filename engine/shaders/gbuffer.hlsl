@@ -1,14 +1,31 @@
 #include "mesh_material.hlsli"
+
+#ifdef BOREAL_GPU_GBUFFER
+struct GBufferDraw
+{
+    MeshMaterial material;
+    uint first_visible_instance;
+    uint base_color_texture;
+    uint normal_texture;
+    uint material_texture;
+    uint emissive_texture;
+    uint occlusion_texture;
+};
+
+StructuredBuffer<GBufferDraw> gGBufferDraws : register(t7);
+Texture2D<float4> gGBufferTextures[] : register(t8);
+#else
+Texture2D<float4> gNormalTexture : register(t1);
+Texture2D<float4> gMaterialTexture : register(t2);
+Texture2D<float4> gEmissiveTexture : register(t3);
+Texture2D<float4> gOcclusionTexture : register(t4);
+#endif
+
 #include "mesh_transform.hlsli"
 #include "mesh_motion.hlsli"
 #include "normal_encoding.hlsli"
 #include "shader_constants.hlsli"
 #include "space_transform.hlsli"
-
-Texture2D<float4> gNormalTexture : register(t1);
-Texture2D<float4> gMaterialTexture : register(t2);
-Texture2D<float4> gEmissiveTexture : register(t3);
-Texture2D<float4> gOcclusionTexture : register(t4);
 
 // Match render::EMaterialTextureType.
 static const uint kMetallicRoughnessTexture = 1;
@@ -85,7 +102,7 @@ VS_OUTPUT vertexShader(VS_INPUT input, uint instance_id : SV_InstanceID)
     return output;
 }
 
-float3 calculateWorldNormal(VS_OUTPUT input, out float3 face_normal)
+float3 calculateWorldNormal(VS_OUTPUT input, Texture2D<float4> normal_texture, float normal_scale, out float3 face_normal)
 {
     const float3 position_dx = ddx(input.world_position);
     const float3 position_dy = ddy(input.world_position);
@@ -107,7 +124,7 @@ float3 calculateWorldNormal(VS_OUTPUT input, out float3 face_normal)
     // Keep the geometric normal separate from the smooth or normal-mapped lighting normal.
     face_normal = geometric_length_squared > 0.0 ? geometric_normal * rsqrt(geometric_length_squared) : base_normal;
     const float facing = dot(base_normal, geometric_normal) < 0.0 ? -1.0 : 1.0;
-    if (gNormalScale == 0.0)
+    if (normal_scale == 0.0)
     {
         return facing * base_normal;
     }
@@ -129,8 +146,8 @@ float3 calculateWorldNormal(VS_OUTPUT input, out float3 face_normal)
 
     tangent = normalize(tangent);
     const float3 bitangent = cross(base_normal, tangent) * sign(handedness);
-    float3 mapped = gNormalTexture.SampleGrad(gLinearWrapSampler, input.normal_texcoord, uv_dx, uv_dy).xyz * 2.0 - 1.0;
-    mapped.xy *= gNormalScale;
+    float3 mapped = normal_texture.SampleGrad(gLinearWrapSampler, input.normal_texcoord, uv_dx, uv_dy).xyz * 2.0 - 1.0;
+    mapped.xy *= normal_scale;
     const float3 world_normal = tangent * mapped.x + bitangent * mapped.y + base_normal * mapped.z;
     return dot(world_normal, world_normal) > 0.0 ? facing * normalize(world_normal) : facing * base_normal;
 }
@@ -149,28 +166,28 @@ float2 calculateMotionVector(float4 current_clip_position, float4 previous_clip_
 }
 
 
-float2 calculateMaterial(float2 texcoord, out float4 specular)
+float2 calculateMaterial(float2 texcoord, MeshMaterial factors, Texture2D<float4> material_texture, out float4 specular)
 {
     // The G-buffer stores roughness in R and metallic in G. Use the material factors when no texture is present.
-    float2 material = float2(gRoughnessFactor, gMetallicFactor);
+    float2 material = float2(factors.roughness_factor, factors.metallic_factor);
     specular = 0.0;
-    if ((gMaterialFlags & kMaterialFlagSpecularGlossiness) != 0)
+    if ((factors.flags & kMaterialFlagSpecularGlossiness) != 0)
     {
         const uint3 shifts = kMaterialSpecularFactorShift + uint3(0, 8, 16);
-        specular = float4(float3((gMaterialFlags >> shifts) & 255u) / 255.0, 1.0);
+        specular = float4(float3((factors.flags >> shifts) & 255u) / 255.0, 1.0);
     }
-    if (gMaterialTextureType != 0)
+    if (factors.texture_type != 0)
     {
-        const float4 surface = gMaterialTexture.Sample(gLinearWrapSampler, texcoord);
-        if (gMaterialTextureType == kMetallicRoughnessTexture)
+        const float4 surface = material_texture.Sample(gLinearWrapSampler, texcoord);
+        if (factors.texture_type == kMetallicRoughnessTexture)
         {
             // glTF packs roughness into G and metallic into B. Each channel scales its material factor.
             material *= surface.gb;
         }
-        else if (gMaterialTextureType == kSpecularGlossinessTexture)
+        else if (factors.texture_type == kSpecularGlossinessTexture)
         {
             // The factor is stored as roughness, so convert it to glossiness before applying the alpha channel.
-            material.r = 1.0 - surface.a * (1.0 - gRoughnessFactor);
+            material.r = 1.0 - surface.a * (1.0 - factors.roughness_factor);
             specular.rgb *= surface.rgb;
         }
     }
@@ -206,9 +223,9 @@ RsmCaptureOutput pixelShader(VS_OUTPUT input)
 {
     const float4 base_color = sampleBaseColor(input.texcoord);
     float3 face_normal;
-    const float3 normal = calculateWorldNormal(input, face_normal);
+    const float3 normal = calculateWorldNormal(input, gNormalTexture, gNormalScale, face_normal);
     float4 specular;
-    const float2 material = calculateMaterial(input.metallic_roughness_texcoord, specular);
+    const float2 material = calculateMaterial(input.metallic_roughness_texcoord, loadMeshMaterial(), gMaterialTexture, specular);
     clipMaterialAlpha(base_color.a, input.color.a);
 
     RsmCaptureOutput output;
@@ -234,28 +251,45 @@ float calculateSmoothSurfaceOffset(VS_OUTPUT input, float3 face_normal)
 
 GBUFFER_OUTPUT pixelShader(VS_OUTPUT input)
 {
+#ifdef BOREAL_GPU_GBUFFER
+    const GBufferDraw draw = gGBufferDraws[gMeshDrawOffset];
+    const MeshMaterial material = draw.material;
+    const Texture2D<float4> base_color_texture = gGBufferTextures[NonUniformResourceIndex(draw.base_color_texture)];
+    const Texture2D<float4> normal_texture = gGBufferTextures[NonUniformResourceIndex(draw.normal_texture)];
+    const Texture2D<float4> material_texture = gGBufferTextures[NonUniformResourceIndex(draw.material_texture)];
+    const Texture2D<float4> emissive_texture = gGBufferTextures[NonUniformResourceIndex(draw.emissive_texture)];
+    const Texture2D<float4> occlusion_texture = gGBufferTextures[NonUniformResourceIndex(draw.occlusion_texture)];
+#else
+    const MeshMaterial material = loadMeshMaterial();
+    const Texture2D<float4> base_color_texture = gBaseColorTexture;
+    const Texture2D<float4> normal_texture = gNormalTexture;
+    const Texture2D<float4> material_texture = gMaterialTexture;
+    const Texture2D<float4> emissive_texture = gEmissiveTexture;
+    const Texture2D<float4> occlusion_texture = gOcclusionTexture;
+#endif
     GBUFFER_OUTPUT output;
-    const float4 base_color = sampleBaseColor(input.texcoord);
+    const float4 base_color = sampleBaseColor(base_color_texture, input.texcoord, material.flags);
     // Evaluate quad derivatives before alpha testing so masked pixels retain a valid normal footprint.
     float3 face_normal;
-    const float3 world_normal = calculateWorldNormal(input, face_normal);
-    output.material = calculateMaterial(input.metallic_roughness_texcoord, output.specular);
+    const float3 world_normal = calculateWorldNormal(input, normal_texture, material.normal_scale, face_normal);
+    output.material = calculateMaterial(input.metallic_roughness_texcoord, material, material_texture, output.specular);
     const float specular_roughness = calculateSpecularRoughness(output.material.r, world_normal);
-    clipMaterialAlpha(base_color.a, input.color.a);
+    clipMaterialAlpha(base_color.a, input.color.a, material.base_color_factor.a, material.alpha_cutoff);
     output.motion = calculateMotionVector(input.current_clip_position, input.previous_clip_position);
-    output.base_color = float4(base_color.rgb * input.color.rgb * gBaseColorFactor.rgb, 1.0);
+    output.base_color = float4(base_color.rgb * input.color.rgb * material.base_color_factor.rgb, 1.0);
     // Keep the asset roughness in the material target and the filtered value with the shading normal.
     output.world_normal = float4(world_normal, specular_roughness);
     const float2 encoded_face_normal = any(face_normal != 0.0) ? encodeOctahedralNormal(face_normal) : float2(0.0, 0.0);
     output.geometric_normal = float4(encoded_face_normal, calculateSmoothSurfaceOffset(input, face_normal), 0.0);
     float3 emissive = 0.0;
-    const bool unlit = isUnlitMaterial();
-    if (!unlit && any(gEmissiveFactor > 0.0))
+    const bool unlit = isUnlitMaterial(material.flags);
+    if (!unlit && any(material.emissive_factor > 0.0))
     {
-        emissive = gEmissiveTexture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * gEmissiveFactor;
+        emissive = emissive_texture.Sample(gLinearWrapSampler, input.emissive_texcoord).rgb * material.emissive_factor;
     }
     // Negative alpha identifies unlit materials. Lit materials store occlusion in [0, 1].
-    output.emissive = float4(emissive, unlit ? -1.0 : sampleMaterialOcclusion(gOcclusionTexture, input.occlusion_texcoord));
+    const float occlusion = unlit ? -1.0 : sampleMaterialOcclusion(occlusion_texture, input.occlusion_texcoord, material.occlusion_strength);
+    output.emissive = float4(emissive, occlusion);
     return output;
 }
 #endif

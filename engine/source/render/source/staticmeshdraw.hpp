@@ -83,6 +83,8 @@ struct GpuMeshInstancePipelines
 	StaticMeshPipelines masked_depth;
 	StaticMeshPipelines gbuffer;
 	StaticMeshPipelines gbuffer_depth_write;
+	StaticMeshPipelines batched_gbuffer;
+	StaticMeshPipelines batched_gbuffer_depth_write;
 };
 
 
@@ -137,9 +139,10 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame);
 bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
-	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines);
+	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines, bool supports_texture_tables);
 void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines = nullptr);
+	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines,
+	const StaticMeshPipelines* batched_gbuffer_pipelines = nullptr);
 void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const TerrainMeshes& layers);
 

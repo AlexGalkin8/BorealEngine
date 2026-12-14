@@ -10,7 +10,7 @@ cbuffer CameraCB : register(b0)
     float4x4 gViewProjection;
 #ifdef BOREAL_GPU_MESH_INSTANCES
     float4x4 gPreviousInstanceViewProjection;
-    uint gFirstVisibleInstance;
+    uint gMeshDrawOffset;
     uint gMeshFrameIndex;
     uint gMeshHistoryValid;
 #elif defined(BOREAL_GPU_TRANSLUCENCY)
@@ -34,7 +34,12 @@ StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
 
 MeshInstance getMeshInstance(uint instance_id)
 {
-    return gMeshInstances[gVisibleMeshInstances[gFirstVisibleInstance + instance_id]];
+#ifdef BOREAL_GPU_GBUFFER
+    const uint first_visible_instance = gGBufferDraws[gMeshDrawOffset].first_visible_instance;
+#else
+    const uint first_visible_instance = gMeshDrawOffset;
+#endif
+    return gMeshInstances[gVisibleMeshInstances[first_visible_instance + instance_id]];
 }
 #else
 cbuffer ForwardDrawIndex : register(b3)
