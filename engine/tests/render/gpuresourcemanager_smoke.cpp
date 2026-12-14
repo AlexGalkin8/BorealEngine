@@ -12,7 +12,7 @@ namespace {
 using Payload = std::array<uint32_t, 4>;
 
 
-bool checkUploadAllocator(render::IRenderDevice& device)
+bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destination)
 {
 	using namespace render;
 
@@ -67,22 +67,16 @@ bool checkUploadAllocator(render::IRenderDevice& device)
 		return false;
 	}
 
-	IBuffer* destination = resources.createBuffer({ sizeof(Payload), 0, sizeof(uint32_t), EBufferUsage::kStructured });
-	if (!destination)
-	{
-		return false;
-	}
-
 	ICommandList& reused = device.acquireCommandList(ECommandListType::kDirect, "Upload allocator reuse");
 	const UploadAllocation recycled = reused.allocateUpload(sizeof(Payload));
 	const Payload expected{ 41, 43, 47, 53 };
 	const bool reused_page = recycled.isValid() && recycled.offset == 0 &&
 		(recycled.buffer == upload_pages[0] || recycled.buffer == upload_pages[1]);
-	const bool uploaded = reused_page && reused.uploadBuffer(*destination, expected.data(), sizeof(expected));
+	const bool uploaded = reused_page && reused.uploadBuffer(destination, expected.data(), sizeof(expected));
 	if (uploaded)
 	{
-		reused.transitionBuffer(*destination, EResourceState::kShaderResource, EResourceState::kCopySrc);
-		reused.copyBufferToReadback(*destination, *readbacks[0], sizeof(expected));
+		reused.transitionBuffer(destination, EResourceState::kShaderResource, EResourceState::kCopySrc);
+		reused.copyBufferToReadback(destination, *readbacks[0], sizeof(expected));
 	}
 	device.submitCommandList(reused);
 	const FenceValue reuse_fence = device.executeCommandLists(ECommandListType::kDirect);
@@ -107,8 +101,7 @@ int main()
 		if (!device) return 1;
 		auto& manager = device->getResourceManager();
 
-		render::IBuffer::Desc buffer_desc{};
-		buffer_desc.size = 16;
+		const render::IBuffer::Desc buffer_desc{ sizeof(Payload), 0, sizeof(uint32_t), render::EBufferUsage::kStructured };
 		auto* first_buffer = manager.createBuffer(buffer_desc);
 		render::ITexture::Desc texture_desc{};
 		texture_desc.width = 1;
@@ -129,10 +122,8 @@ int main()
 		}
 
 		// Borrowed pointers must still refer to the original heap objects.
-		if (first_buffer->getDesc().size != 16 || first_texture->getDesc().width != 1) return 5;
-		const unsigned values[4] = {1, 2, 3, 4};
-		first_buffer->upload(values, sizeof(values));
-		if (!checkUploadAllocator(*device)) return 6;
+		if (first_buffer->getDesc().size != sizeof(Payload) || first_texture->getDesc().width != 1) return 5;
+		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
 		device.reset();
 		std::printf("PASS: resource lifetime and upload allocator checks; device teardown %d\n", iteration + 1);
 	}
