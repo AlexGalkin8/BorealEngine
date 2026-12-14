@@ -16,9 +16,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		"D3D12Buffer: copy upload buffers cannot have shader or input bindings");
 	const bool is_cpu_writable = is_copy_upload ||
 		(desc.usage & EBufferUsage::kCpuWrite) != EBufferUsage(0) ||
-		(desc.usage & EBufferUsage::kConstant) != EBufferUsage(0) ||
-		(desc.usage & EBufferUsage::kVertex) != EBufferUsage(0) ||
-		(desc.usage & EBufferUsage::kIndex) != EBufferUsage(0);
+		(desc.usage & EBufferUsage::kConstant) != EBufferUsage(0);
 
 	const bool is_readback = (desc.usage & EBufferUsage::kCpuRead) != EBufferUsage(0);
 	ASSERT_MSG_RETURN_NULL(!is_readback || desc.usage == EBufferUsage::kCpuRead,

@@ -490,7 +490,7 @@ bool ImGuiBackend::ensureBuffer(IBuffer*& buffer, size_t required_size, bool ind
 	}
 	IBuffer::Desc desc = {};
 	desc.size = required_size + required_size / 2;
-	desc.usage = index_buffer ? EBufferUsage::kIndex : EBufferUsage::kVertex;
+	desc.usage = (index_buffer ? EBufferUsage::kIndex : EBufferUsage::kVertex) | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	IBuffer* replacement = resources.createBuffer(desc);
 	if (!replacement)

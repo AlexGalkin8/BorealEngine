@@ -86,7 +86,7 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 	GpuResourceManager& resources = device.getResourceManager();
 	IBuffer::Desc desc = {};
 	desc.size = vertices.size() * sizeof(Rml::Vertex);
-	desc.usage = EBufferUsage::kVertex;
+	desc.usage = EBufferUsage::kVertex | EBufferUsage::kCpuWrite;
 	IBuffer* vertex_buffer = resources.createBuffer(desc);
 	if (!vertex_buffer)
 	{
@@ -94,7 +94,7 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 	}
 
 	desc.size = indices.size() * sizeof(int);
-	desc.usage = EBufferUsage::kIndex;
+	desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
 	IBuffer* index_buffer = resources.createBuffer(desc);
 	if (!index_buffer)
 	{

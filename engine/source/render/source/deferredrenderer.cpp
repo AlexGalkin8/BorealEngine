@@ -112,7 +112,7 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 		return nullptr;
 	}
 	GpuResourceManager& resource_manager = render_device.getResourceManager();
-	deferred_renderer->render_mesh_cache_ = std::make_unique<RenderMeshCache>(resource_manager, *deferred_renderer->default_white_texture_);
+	deferred_renderer->render_mesh_cache_ = std::make_unique<RenderMeshCache>(render_device, *deferred_renderer->default_white_texture_);
 	deferred_renderer->environment_lighting_cache_ = std::make_unique<EnvironmentLightingCache>(resource_manager);
 
 	return deferred_renderer;
@@ -138,7 +138,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		scene.getResourceManager().prepareActorModels(*placement_preview_);
 	}
 #endif
-	const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+	const FenceValue upload_fence = render_mesh_cache_->prepareModels(scene.getResourceManager());
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
 	prepare_timing_scope.finish();
@@ -909,7 +909,7 @@ FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 		PROFILE_CPU("Prepare static mesh resource references");
 		scene.prepareStaticMeshResources();
 	}
-	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager(), render_device_);
+	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager());
 	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY
 	upload_timing_scope.finish();

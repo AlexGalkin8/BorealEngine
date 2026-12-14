@@ -1,6 +1,7 @@
 #include "rendermeshcache.hpp"
 #include "modeluploadtimings.hpp"
 
+#include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 
@@ -25,6 +26,12 @@
 
 
 namespace render {
+
+static std::string makeMeshCacheKey(const std::string& path, uint32_t mesh_index, uint32_t primitive_index)
+{
+	return path + "#m" + std::to_string(mesh_index) + "p" + std::to_string(primitive_index);
+}
+
 
 static ITexture* createTextureFromLoadedTextureData(
 	GpuResourceManager& resources,
@@ -71,13 +78,14 @@ static ITexture* createTextureFromLoadedTextureData(
 }
 
 
-RenderMeshCache::RenderMeshCache(GpuResourceManager& resources, ITexture& default_white_texture)
-	: resources_(resources)
+RenderMeshCache::RenderMeshCache(IRenderDevice& render_device, ITexture& default_white_texture)
+	: render_device_(render_device)
+	, resources_(render_device.getResourceManager())
 	, default_white_texture_(default_white_texture)
 {}
 
 
-FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device)
+FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_resources)
 {
 	PROFILE_CPU("Upload model resources");
 	scene::ResourceManager::ModelUploads uploads = scene_resources.takePendingModelUploads();
@@ -91,19 +99,26 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 		if (!commands)
 		{
 			PROFILE_CPU("Acquire model upload command list");
-			commands = &render_device.acquireCommandList(ECommandListType::kDirect, "Model texture upload batch");
+			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
 		}
-		files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, *commands));
+		const FileEntry& file = files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, *commands)).first->second;
+		for (const asset::LoadedPrimitiveData& primitive : file.model->primitives)
+		{
+			if (!primitive.mesh_data.vertices.empty() && !primitive.mesh_data.indices.empty())
+			{
+				uploadMesh(makeMeshCacheKey(path, primitive.mesh_index, primitive.primitive_index), file, primitive, *commands);
+			}
+		}
 	}
 	if (!commands)
 	{
 		return 0;
 	}
 	{
-		PROFILE_CPU("Submit model texture upload batch");
+		PROFILE_CPU("Submit model upload batch");
 		const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
-		render_device.submitCommandList(*commands);
-		return render_device.executeCommandLists(ECommandListType::kDirect);
+		render_device_.submitCommandList(*commands);
+		return render_device_.executeCommandLists(ECommandListType::kDirect);
 	}
 }
 
@@ -115,7 +130,7 @@ RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle
 		return {};
 	}
 
-	const std::string mesh_cache_key = mesh.resource_path + "#m" + std::to_string(mesh.mesh_index) + "p" + std::to_string(mesh.primitive_index);
+	const std::string mesh_cache_key = makeMeshCacheKey(mesh.resource_path, mesh.mesh_index, mesh.primitive_index);
 	auto it = render_meshes_.find(mesh_cache_key);
 	if (it != render_meshes_.end())
 	{
@@ -138,51 +153,10 @@ RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle
 	const asset::LoadedMeshData& loaded_mesh = primitive_it->mesh_data;
 	ASSERT_MSG_RETURN_EMPTY(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), "Model primitive contains no mesh data");
 
-	RenderMesh gpu_data{};
-	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
-	gpu_data.index_count = static_cast<uint32_t>(loaded_mesh.indices.size());
-	applyMaterial(gpu_data, &file, primitive_it->material_index);
-
-	const float* first_position = loaded_mesh.vertices.front().position;
-	math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };
-	math::Vector3 max_position = min_position;
-	for (const asset::LoadedMeshData::Vertex& vertex : loaded_mesh.vertices)
-	{
-		const math::Vector3 position = { vertex.position[0], vertex.position[1], vertex.position[2] };
-		min_position = math::Vector3::min(min_position, position);
-		max_position = math::Vector3::max(max_position, position);
-	}
-	gpu_data.bounds_center = (min_position + max_position) * 0.5f;
-	gpu_data.bounds_half_extents = (max_position - min_position) * 0.5f;
-
-	IBuffer::Desc vertex_desc{};
-	vertex_desc.size = sizeof(asset::LoadedMeshData::Vertex) * loaded_mesh.vertices.size();
-	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
-	IBuffer* vertex_buffer = resources_.createBuffer(vertex_desc);
-	if (!vertex_buffer)
-	{
-		return { nullptr, true };
-	}
-
-	IBuffer::Desc index_desc{};
-	index_desc.size = sizeof(uint32_t) * loaded_mesh.indices.size();
-	IBuffer* index_buffer = resources_.createBuffer(index_desc);
-	creation_timer.finish();
-	if (!index_buffer)
-	{
-		resources_.releaseBuffer(*vertex_buffer);
-		return { nullptr, true };
-	}
-	ModelUploadTimer upload_timer(&ModelUploadTimings::buffer_upload_ms);
-	vertex_buffer->upload(loaded_mesh.vertices.data(), vertex_desc.size);
-	gpu_data.vertex_buffer = vertex_buffer;
-	index_buffer->upload(loaded_mesh.indices.data(), index_desc.size);
-	upload_timer.finish();
-	gpu_data.index_buffer = index_buffer;
-
-	auto [inserted_it, inserted] = render_meshes_.emplace(mesh_cache_key, std::move(gpu_data));
-	ASSERT(inserted);
-	return { &inserted_it->second };
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Retry model geometry upload");
+	const RenderMesh* uploaded = uploadMesh(mesh_cache_key, file, *primitive_it, commands);
+	render_device_.submitCommandList(commands);
+	return { uploaded, !uploaded };
 }
 
 
@@ -309,6 +283,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 	TerrainBufferReplacements replacements(resources_);
 	IBuffer::Desc vertex_desc{};
 	vertex_desc.size = vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
+	vertex_desc.usage = EBufferUsage::kVertex | EBufferUsage::kCpuWrite;
 	for (const uint32_t chunk : dirty)
 	{
 		const uint32_t chunk_x = chunk % chunks;
@@ -424,8 +399,7 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 		IBuffer::Desc desc = {};
 		desc.size = instances.size() * sizeof(InstanceData);
 		desc.stride = sizeof(InstanceData);
-		// Vertex usage selects upload memory. The instanced shader reads the structured view.
-		desc.usage = EBufferUsage::kVertex | EBufferUsage::kStructured;
+		desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
 		replacement = resources_.createBuffer(desc);
 		if (!replacement)
 		{
@@ -470,7 +444,7 @@ bool RenderMeshCache::prepareTerrainIndexBuffer()
 	}
 	IBuffer::Desc index_desc{};
 	index_desc.size = indices.size() * sizeof(uint32_t);
-	index_desc.usage = EBufferUsage::kIndex;
+	index_desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
 	terrain_index_buffer_ = resources_.createBuffer(index_desc);
 	if (!terrain_index_buffer_)
 	{
@@ -608,6 +582,64 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const as
 	}
 
 	return { std::move(model), std::move(loaded_textures) };
+}
+
+
+const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive,
+	ICommandList& commands)
+{
+	const asset::LoadedMeshData& mesh = primitive.mesh_data;
+	const size_t vertex_bytes = mesh.vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
+	const size_t index_bytes = mesh.indices.size() * sizeof(uint32_t);
+	const auto release_buffer = [this](IBuffer* buffer) { resources_.releaseBuffer(*buffer); };
+	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
+	const IBuffer::Desc vertex_desc{ vertex_bytes, 0, 0, EBufferUsage::kVertex };
+	const IBuffer::Desc index_desc{ index_bytes, 0, 0, EBufferUsage::kIndex };
+	std::unique_ptr<IBuffer, decltype(release_buffer)> vertex_buffer(resources_.createBuffer(vertex_desc), release_buffer);
+	if (!vertex_buffer)
+	{
+		return nullptr;
+	}
+	std::unique_ptr<IBuffer, decltype(release_buffer)> index_buffer(resources_.createBuffer(index_desc), release_buffer);
+	creation_timer.finish();
+	if (!index_buffer)
+	{
+		return nullptr;
+	}
+	SET_RENDER_OBJECT_DEBUG_NAME(*vertex_buffer, "Static mesh vertices");
+	SET_RENDER_OBJECT_DEBUG_NAME(*index_buffer, "Static mesh indices");
+	ModelUploadTimer upload_timer(&ModelUploadTimings::buffer_upload_ms);
+	if (!commands.uploadBuffer(*vertex_buffer, mesh.vertices.data(), vertex_bytes) ||
+		!commands.uploadBuffer(*index_buffer, mesh.indices.data(), index_bytes))
+	{
+		return nullptr;
+	}
+	upload_timer.finish();
+
+	RenderMesh gpu_data{};
+	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
+	gpu_data.index_count = static_cast<uint32_t>(mesh.indices.size());
+	applyMaterial(gpu_data, &file, primitive.material_index);
+	const float* first_position = mesh.vertices.front().position;
+	math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };
+	math::Vector3 max_position = min_position;
+	for (const asset::LoadedMeshData::Vertex& vertex : mesh.vertices)
+	{
+		const math::Vector3 position = { vertex.position[0], vertex.position[1], vertex.position[2] };
+		min_position = math::Vector3::min(min_position, position);
+		max_position = math::Vector3::max(max_position, position);
+	}
+	gpu_data.bounds_center = (min_position + max_position) * 0.5f;
+	gpu_data.bounds_half_extents = (max_position - min_position) * 0.5f;
+	gpu_data.vertex_buffer = vertex_buffer.get();
+	gpu_data.index_buffer = index_buffer.get();
+	const auto [entry, inserted] = render_meshes_.emplace(key, std::move(gpu_data));
+	if (inserted)
+	{
+		vertex_buffer.release();
+		index_buffer.release();
+	}
+	return &entry->second;
 }
 
 }  // namespace render

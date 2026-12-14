@@ -110,10 +110,10 @@ public:
 	};
 
 public:
-	RenderMeshCache(GpuResourceManager& resources, ITexture& default_white_texture);
+	RenderMeshCache(IRenderDevice& render_device, ITexture& default_white_texture);
 
 	bool hasFile(const std::string& path) const { return files_.contains(path); }
-	FenceValue prepareModels(const scene::ResourceManager& scene_resources, IRenderDevice& render_device);
+	FenceValue prepareModels(const scene::ResourceManager& scene_resources);
 	MeshResult getOrCreate(const scene::MeshHandle& mesh);
 	TerrainMeshes prepareTerrain(const scene::Terrain* terrain, const scene::TerrainMaterial& material, const scene::TerrainMaterial& cover,
 		IRenderDevice& render_device, FenceValue last_use);
@@ -144,8 +144,10 @@ private:
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<const asset::LoadedTextureData> textures,
 		ICommandList& commands);
+	const RenderMesh* uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive, ICommandList& commands);
 
 private:
+	IRenderDevice& render_device_;
 	GpuResourceManager& resources_;
 	ITexture& default_white_texture_;
 	std::unordered_map<std::string, RenderMesh> render_meshes_;

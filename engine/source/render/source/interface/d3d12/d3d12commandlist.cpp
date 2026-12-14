@@ -302,12 +302,28 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	// The buffer promotes from COMMON to COPY_DEST on its first copy.
 	const auto& upload_buffer = static_cast<const D3D12Buffer&>(*staging.buffer);
 	command_list_->CopyBufferRegion(&resource, 0, upload_buffer.getResource(), staging.offset, size);
+
+	const EBufferUsage usage = buffer.getDesc().usage;
+	D3D12_RESOURCE_STATES read_state = D3D12_RESOURCE_STATE_COMMON;
+	if ((usage & EBufferUsage::kVertex) != EBufferUsage(0))
+	{
+		read_state |= D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+	}
+	if ((usage & EBufferUsage::kIndex) != EBufferUsage(0))
+	{
+		read_state |= D3D12_RESOURCE_STATE_INDEX_BUFFER;
+	}
+	constexpr EBufferUsage kShaderReadUsage = EBufferUsage::kStructured | EBufferUsage::kRaw | EBufferUsage::kTypedUint32;
+	if (read_state == D3D12_RESOURCE_STATE_COMMON || (usage & kShaderReadUsage) != EBufferUsage(0))
+	{
+		read_state |= D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+	}
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	barrier.Transition.pResource = &resource;
 	barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+	barrier.Transition.StateAfter = read_state;
 	command_list_->ResourceBarrier(1, &barrier);
 	return true;
 }

@@ -16,6 +16,7 @@ enum class EBufferUsage : uint32_t
 	kStructured = 1 << 3,
 	kRaw = 1 << 4,
 	kUnorderedAccess = 1 << 5,
+	// Required for CPU writes to vertex and index buffers.
 	kCpuWrite = 1 << 6,
 	kTypedUint32 = 1 << 7,
 	kCpuRead = 1 << 8,
