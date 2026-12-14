@@ -530,6 +530,19 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.sorted_opaque_indices);
 	const DrawConstants shared_constants{ view_projection, output.motion_frame.previous_view_projection, 0,
 		output.motion_frame.frame_index, output.motion_frame.history_valid };
+	bool draw_commands_ready = false;
+	const auto draw_batch = [&](const GpuMeshDrawRange& range)
+	{
+		IBuffer& arguments = *output.draw_commands;
+		if (!draw_commands_ready)
+		{
+			// Keep indirect preprocessing ordered after GPU argument writes on the culling command list.
+			commands.transitionBuffer(arguments, EResourceState::kIndirectArgument, EResourceState::kCopySrc);
+			commands.transitionBuffer(arguments, EResourceState::kCopySrc, EResourceState::kIndirectArgument);
+			draw_commands_ready = true;
+		}
+		commands.drawIndexedGeometryIndirect(arguments, range.draw_count, range.byte_offset);
+	};
 	uint32_t submitted_depth_variants = 0;
 	size_t submitted_depth_draw_count = 0;
 	if (depth_only && output.draw_commands)
@@ -548,7 +561,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 				continue;
 			}
 			commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
-			commands.drawIndexedGeometryIndirect(*output.draw_commands, range.draw_count, range.byte_offset);
+			draw_batch(range);
 			submitted_depth_variants |= 1u << variant;
 			submitted_depth_draw_count += range.draw_count;
 		}
@@ -573,7 +586,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			if (!commands.hasDescriptorBindingFailure())
 			{
 				commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
-				commands.drawIndexedGeometryIndirect(*output.draw_commands, range.commands.draw_count, range.commands.byte_offset);
+				draw_batch(range.commands);
 				i += range.commands.draw_count - 1;
 				continue;
 			}
