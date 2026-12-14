@@ -1730,19 +1730,114 @@ static bool isGiPass(Pass pass)
 	return (kGiPasses & passMask(pass)) != 0;
 }
 
-static const char* getGiMethodLabel(render::EGlobalIlluminationMethod method)
+using GiMethod = render::EGlobalIlluminationMethod;
+
+static constexpr std::array kGiMethods = { GiMethod::kSsgi, GiMethod::kRsm, GiMethod::kSsgiWithRsm, GiMethod::kSoftwareProbes,
+	GiMethod::kSoftwarePixels };
+
+
+static const char* getGiMethodLabel(GiMethod method, bool compact = false)
 {
-	using enum render::EGlobalIlluminationMethod;
+	using enum GiMethod;
 	switch (method)
 	{
 	case kNone: return "Off";
 	case kSsgi: return "SSGI";
 	case kRsm: return "RSM";
 	case kSsgiWithRsm: return "SSGI + RSM";
-	case kSoftwareProbes: return "Software GI (Probes)";
-	case kSoftwarePixels: return "Software GI (Pixel Rays)";
+	case kSoftwareProbes: return compact ? "Probes" : "Software GI (Probes)";
+	case kSoftwarePixels: return compact ? "Pixel Rays" : "Software GI (Pixel Rays)";
 	}
 	return "";
+}
+
+
+static PassMask getGiMethodPasses(GiMethod method)
+{
+	switch (method)
+	{
+	case GiMethod::kSsgi: return passMask(Pass::kSsgi);
+	case GiMethod::kRsm: return passMask(Pass::kPointRsm);
+	case GiMethod::kSsgiWithRsm: return passMask(Pass::kSsgi) | passMask(Pass::kPointRsm);
+	case GiMethod::kSoftwareProbes:
+	case GiMethod::kSoftwarePixels: return passMask(Pass::kSoftwareGi);
+	case GiMethod::kNone: return 0;
+	}
+	return 0;
+}
+
+
+static GiMethod getConfiguredGiMethod(const RenderPassSettings& settings)
+{
+	if (settings.software_gi)
+	{
+		return settings.software_gi_trace_pixels ? GiMethod::kSoftwarePixels : GiMethod::kSoftwareProbes;
+	}
+	if (settings.point_light_rsm)
+	{
+		return settings.screen_space_global_illumination && settings.ssgi_rsm_hybrid ? GiMethod::kSsgiWithRsm : GiMethod::kRsm;
+	}
+	return settings.screen_space_global_illumination ? GiMethod::kSsgi : GiMethod::kNone;
+}
+
+
+static void setConfiguredGiMethod(render::IRenderer& renderer, RenderPassSettings& settings, GiMethod method)
+{
+	const PassMask passes = getGiMethodPasses(method);
+	settings.software_gi = (passes & passMask(Pass::kSoftwareGi)) != 0;
+	settings.screen_space_global_illumination = settings.software_gi || (passes & passMask(Pass::kSsgi)) != 0;
+	settings.point_light_rsm = (passes & passMask(Pass::kPointRsm)) != 0;
+	settings.ssgi_rsm_hybrid = method == GiMethod::kSsgiWithRsm;
+	if (settings.software_gi)
+	{
+		settings.software_gi_trace_pixels = method == GiMethod::kSoftwarePixels;
+	}
+
+	const DebugView view = renderer.getRenderSettings().debug_view;
+	if (view == DebugView::kSsgiRaw || view == DebugView::kRsmGather || view == DebugView::kRsmIndirect ||
+		view == DebugView::kRsmHistoryLength || view == DebugView::kSoftwareGiProbes)
+	{
+		renderer.setDebugView(DebugView::kIndirectOnly);
+	}
+	const Resource preview = renderer.getPassResourcePreview();
+	if (preview == Resource::kRsmIndirect || preview == Resource::kSsgiIndirect || preview == Resource::kSsgiRaw ||
+		preview == Resource::kSsgiSource || preview == Resource::kSoftwareGiIndirect)
+	{
+		renderer.setDebugView(DebugView::kFinal);
+	}
+}
+
+
+static bool drawGiMethodPicker(const char* label, render::IRenderer& renderer, RenderPassSettings& settings, bool compact = false)
+{
+	const GiMethod configured = getConfiguredGiMethod(settings);
+	const char* preview = configured == GiMethod::kNone ? "Select mode" : getGiMethodLabel(configured, compact);
+	if (!ImGui::BeginCombo(label, preview))
+	{
+		ImGui::SetItemTooltip("Select the global illumination mode for live rendering.");
+		return false;
+	}
+
+	bool changed = false;
+	for (GiMethod method : kGiMethods)
+	{
+		const bool selected = method == configured;
+		if (ImGui::Selectable(getGiMethodLabel(method), selected) && !selected)
+		{
+			setConfiguredGiMethod(renderer, settings, method);
+			changed = true;
+		}
+		if (method == GiMethod::kSsgiWithRsm)
+		{
+			ImGui::SetItemTooltip("Uses RSM where screen-space rays have low coverage.");
+		}
+		if (selected)
+		{
+			ImGui::SetItemDefaultFocus();
+		}
+	}
+	ImGui::EndCombo();
+	return changed;
 }
 
 
@@ -2678,13 +2773,22 @@ struct PassMapCanvasLayout
 	float column_stride = width + 36.0f * scale;
 	float row_stride = height + 15.0f * scale;
 	float header_height = ImGui::GetTextLineHeightWithSpacing() + 8.0f * scale;
+	float gi_control_height = 0.0f;
 
 	ImVec2 getNodePosition(const PassMapNode& node) const
 	{
-		return ImVec2(node.column * column_stride, header_height + node.row * row_stride);
+		const float gi_offset = node.row > 0 ? gi_control_height : 0.0f;
+		return ImVec2(node.column * column_stride, header_height + node.row * row_stride + gi_offset);
 	}
 
-	float getNodeHeight(const PassMapNode& node) const { return node.linked_tab == EPassMapTab::kNone ? height : 34.0f * scale; }
+	float getNodeHeight(const PassMapNode& node) const
+	{
+		if (node.linked_tab != EPassMapTab::kNone)
+		{
+			return 34.0f * scale;
+		}
+		return height + (node.toggle == &PassSettings::global_illumination ? gi_control_height : 0.0f);
+	}
 };
 
 
@@ -2694,10 +2798,9 @@ static void updatePassMapCanvasView(PassMapCanvasView& view, const PassMapCanvas
 	const PassMapCanvasView previous = view;
 	if (view.fit_pending)
 	{
-		const int last_row = std::ranges::max_element(nodes, {}, &PassMapNode::row)->row;
+		const PassMapNode& last = *std::ranges::max_element(nodes, {}, &PassMapNode::row);
 		const float graph_width = static_cast<float>(column_count - 1) * layout.column_stride + layout.width + kPassMapBypassMargin * layout.scale;
-		const ImVec2 graph_size(graph_width,
-			layout.header_height + last_row * layout.row_stride + layout.height);
+		const ImVec2 graph_size(graph_width, layout.getNodePosition(last).y + std::max(layout.height, layout.getNodeHeight(last)));
 		const float padding = 10.0f * layout.scale;
 		const float fit_zoom = std::min((canvas_size.x - 2.0f * padding) / graph_size.x, (canvas_size.y - 2.0f * padding) / graph_size.y);
 		view.zoom = std::clamp(fit_zoom, kPassMapMinimumZoom, kPassMapMaximumZoom);
@@ -2785,7 +2888,11 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 	ImGui::PopStyleColor();
 	if (canvas_visible)
 	{
-		const PassMapCanvasLayout layout;
+		PassMapCanvasLayout layout;
+		if (tab == EPassMapTab::kFrame)
+		{
+			layout.gi_control_height = ImGui::GetFrameHeight() + 3.0f * layout.scale;
+		}
 		const ImVec2 anchor = ImGui::GetCursorScreenPos();
 		const ImVec2 canvas_size = ImGui::GetContentRegionAvail();
 		updatePassMapCanvasView(view, layout, nodes, columns.size(), anchor, canvas_size);
@@ -2888,7 +2995,7 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 				// Keep long links in a gap between rows and clear of the column headings.
 				const float row_gap = (layout.row_stride - layout.height) * view.zoom;
 				const float lane = 0.35f + 0.15f * (source->row % 3);
-				const float lane_y = target->row == 0 ? to.y + layout.height * view.zoom + row_gap * lane : to.y - row_gap * lane;
+				const float lane_y = target->row == 0 ? to.y + node_height(*target) + row_gap * lane : to.y - row_gap * lane;
 				const float exit_x = start.x + column_gap * lane;
 				const float entry_x = bend_x.value_or(end.x - column_gap * 0.5f);
 				arrow.path = { start, ImVec2(exit_x, start.y), ImVec2(exit_x, lane_y), ImVec2(entry_x, lane_y), ImVec2(entry_x, end.y), end };
@@ -3070,8 +3177,22 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 				std::snprintf(timing_label, sizeof(timing_label), "%s --", timing_prefix);
 			}
 
-			const float metrics_y = minimum.y + 2.0f * ImGui::GetFrameHeight() + 3.0f * scale;
+			float metrics_y = minimum.y + 2.0f * ImGui::GetFrameHeight() + 3.0f * scale;
 			const float left_x = minimum.x + padding;
+			if (gi_group)
+			{
+				ImGui::SetCursorScreenPos(ImVec2(left_x, metrics_y));
+				ImGui::SetNextItemWidth(width - 2.0f * padding);
+				if (drawGiMethodPicker("##GIMode", renderer, settings, true))
+				{
+					changed = true;
+					if (renderer.getPassResourcePreview() == Resource::kNone && renderer.getRenderSettings().debug_view == DebugView::kFinal)
+					{
+						navigation.preview_link = 0;
+					}
+				}
+				metrics_y += layout.gi_control_height * view.zoom;
+			}
 			const float timing_x = std::max(left_x, maximum.x - padding - ImGui::CalcTextSize(timing_label).x);
 			const float status_right = std::max(left_x, timing_x - 8.0f * scale);
 			const float text_height = ImGui::GetTextLineHeight();
@@ -3080,13 +3201,18 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 			const bool has_skip_reason = !scheduled && state != State::kDisabled && state != State::kPending;
 			const ImVec4 status_color = scheduled ? kNormalMetricColor :
 				(has_skip_reason ? kElevatedMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-			const char* status_label = gi_group && scheduled ? getGiMethodLabel(statuses.gi_method) : getPassStatusLabel(state);
+			const char* status_label = getPassStatusLabel(state);
+			if (gi_group && scheduled)
+			{
+				status_label = statuses.gi_method == getConfiguredGiMethod(settings) ? "Running" : getGiMethodLabel(statuses.gi_method, true);
+			}
 			ImGui::SetCursorScreenPos(status_start);
 			ImGui::Dummy(ImVec2(status_right - left_x, text_height));
 			ImGui::PushStyleColor(ImGuiCol_Text, status_color);
 			ImGui::RenderTextEllipsis(&draw_list, status_start, status_end, status_right, status_right, status_label, nullptr, nullptr);
 			ImGui::PopStyleColor();
-			ImGui::SetItemTooltip(has_skip_reason ? "Skipped: %s" : "Frame status: %s", status_label);
+			const char* tooltip_status = gi_group && scheduled ? getGiMethodLabel(statuses.gi_method) : status_label;
+			ImGui::SetItemTooltip(has_skip_reason ? "Skipped: %s" : "Frame status: %s", tooltip_status);
 
 			ImGui::SetCursorScreenPos(ImVec2(timing_x, metrics_y));
 			if (has_gpu_time)
@@ -3430,13 +3556,18 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::point_light_rsm)
 	{
-		ImGui::TextWrapped("Uses the nearest shadow-casting point lights in PBR mode.");
+		ImGui::SeparatorText("Capture");
 		constexpr uint32_t kMinRsmLights = 1;
 		changed |= ImGui::SliderScalar("Max RSM lights", ImGuiDataType_U32, &settings.point_rsm_light_count, &kMinRsmLights,
 			&render::kMaxPointRsmLights, "%u", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SetItemTooltip("Limited by the point shadow cubemap budget.");
+		ImGui::SetItemTooltip("Uses the nearest shadow-casting point lights, within the point shadow cubemap budget.");
+		ImGui::SeparatorText("Gather");
 		changed |= ImGui::Checkbox("Full-resolution reference", &settings.point_rsm_full_resolution);
 		ImGui::SetItemTooltip("Evaluates the entire sample pool of each captured light at full resolution.");
+		if (settings.point_rsm_full_resolution && renderer.getRenderSettings().debug_view == render::EDebugRenderView::kRsmHistoryLength)
+		{
+			renderer.setDebugView(render::EDebugRenderView::kRsmIndirect);
+		}
 		changed |= ImGui::Checkbox("Bounce visibility", &settings.point_rsm_visibility);
 		ImGui::SetItemTooltip("Checks whether opaque imported meshes block bounced light.");
 
@@ -3466,6 +3597,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		constexpr uint32_t kSamplesPerLight[] = { render::kMinPointRsmSamplesPerLight, 16, render::kMaxPointRsmSamplesPerLight };
 		changed |= drawSampleCount("Samples per light", settings.point_rsm_samples_per_light, kSamplesPerLight);
 		ImGui::SetItemTooltip("Gather samples per pixel for each captured light.");
+		ImGui::SeparatorText("Denoising");
 		int denoiser = settings.point_rsm_use_reblur ? 1 : 0;
 		if (ImGui::Combo("Denoiser", &denoiser, "Built-in\0NVIDIA NRD (REBLUR)\0"))
 		{
@@ -3477,18 +3609,19 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 			changed = true;
 		}
 		ImGui::SetItemTooltip("REBLUR accumulates its own history and gathers fresh samples at every pixel.");
-		ImGui::BeginDisabled(settings.point_rsm_use_reblur);
-		changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
-		ImGui::BeginDisabled(!settings.point_rsm_temporal);
-		int update_pattern = static_cast<int>(settings.point_rsm_update_pattern);
-		if (ImGui::Combo("Update pattern", &update_pattern, "Every pixel\0Checkerboard\0Tiles 64x16\0"))
+		if (!settings.point_rsm_use_reblur)
 		{
-			settings.point_rsm_update_pattern = static_cast<render::EPointRsmUpdatePattern>(update_pattern);
-			changed = true;
+			changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
+			ImGui::BeginDisabled(!settings.point_rsm_temporal);
+			int update_pattern = static_cast<int>(settings.point_rsm_update_pattern);
+			if (ImGui::Combo("Update pattern", &update_pattern, "Every pixel\0Checkerboard\0Tiles 64x16\0"))
+			{
+				settings.point_rsm_update_pattern = static_cast<render::EPointRsmUpdatePattern>(update_pattern);
+				changed = true;
+			}
+			ImGui::SetItemTooltip("Checkerboard and tiles reuse compatible history on alternating pixels or 64 x 16 blocks of the gather buffer.");
+			ImGui::EndDisabled();
 		}
-		ImGui::SetItemTooltip("Checkerboard and tiles reuse compatible history on alternating pixels or 64 x 16 blocks of the gather buffer.");
-		ImGui::EndDisabled();
-		ImGui::EndDisabled();
 		ImGui::EndDisabled();
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
@@ -3546,147 +3679,154 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 }
 
 
-static bool drawGlobalIlluminationSettings(scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
+static void drawGiFrameStatus(const render::RenderPassFrameStatus& frame, GiMethod configured, bool enabled)
 {
-	enum class Mode { kSsgi, kRsm, kSsgiWithRsm, kSoftware };
-	const bool mixed = settings.screen_space_global_illumination && settings.ssgi_rsm_hybrid;
-	const Mode requested = settings.software_gi ? Mode::kSoftware :
-		(settings.point_light_rsm ? (mixed ? Mode::kSsgiWithRsm : Mode::kRsm) : Mode::kSsgi);
-	int choice = static_cast<int>(requested);
-	const char* modes[] = { "SSGI", "RSM", "SSGI + RSM", "Software GI" };
-	bool changed = ImGui::Combo("Mode", &choice, modes, static_cast<int>(std::size(modes)));
-	ImGui::SetItemTooltip("SSGI + RSM uses RSM where screen-space rays have low coverage.");
-	const Mode mode = static_cast<Mode>(choice);
-	const bool show_ssgi = mode == Mode::kSsgi || mode == Mode::kSsgiWithRsm;
-	const bool show_rsm = mode == Mode::kRsm || mode == Mode::kSsgiWithRsm;
+	using State = render::ERenderPassStatus;
+	const State state = frame.get(Pass::kGlobalIllumination);
+	const char* active = frame.gi_method == GiMethod::kNone ? getPassStatusLabel(state) : getGiMethodLabel(frame.gi_method);
+	ImGui::TextDisabled("Last frame");
+	ImGui::SameLine();
+	const ImVec4 status_color = state == State::kDisabled || state == State::kPending ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) :
+		(wasPassScheduled(state) && frame.gi_method == configured ? kNormalMetricColor : kElevatedMetricColor);
+	ImGui::TextColored(status_color, "%s", active);
+	const PassMask missing = enabled ? getGiMethodPasses(configured) & ~getGiMethodPasses(frame.gi_method) : 0;
+	for (Pass pass : { Pass::kSsgi, Pass::kPointRsm, Pass::kSoftwareGi })
+	{
+		const State pass_state = frame.get(pass);
+		if ((missing & passMask(pass)) != 0 && pass_state != state && pass_state != State::kDisabled && pass_state != State::kPending &&
+			!wasPassScheduled(pass_state))
+		{
+			ImGui::TextDisabled("%s  %s", findPassMapPass(pass)->name, getPassStatusLabel(pass_state));
+		}
+	}
+}
+
+
+static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettings& settings)
+{
+	if (!settings.software_gi_trace_pixels)
+	{
+		return drawSampleCount("Rays per probe", settings.software_gi_rays_per_probe, render::kSoftwareGiRayBudgets);
+	}
+
+	using render::ESoftwareGiPixelResolution;
+	constexpr std::array kResolutions = { ESoftwareGiPixelResolution::kQuarter, ESoftwareGiPixelResolution::kHalf,
+		ESoftwareGiPixelResolution::kFull, ESoftwareGiPixelResolution::k1080p };
+	constexpr const char* kResolutionLabels[] = { "Quarter", "Half", "Full", "Fixed" };
+	const auto selected = std::ranges::find(kResolutions, settings.software_gi_pixel_resolution);
+	int resolution = selected == kResolutions.end() ? 1 : static_cast<int>(selected - kResolutions.begin());
+	const render::RenderSettings& render_settings = renderer.getRenderSettings();
+	char labels[kResolutions.size()][24];
+	const char* items[kResolutions.size()];
+	for (size_t index = 0; index < kResolutions.size(); ++index)
+	{
+		const auto [width, height] = render::getSoftwareGiPixelTraceSize(render_settings.render_width, render_settings.render_height,
+			kResolutions[index]);
+		std::snprintf(labels[index], sizeof(labels[index]), "%u x %u (%s)", width, height, kResolutionLabels[index]);
+		items[index] = labels[index];
+	}
+	bool changed = ImGui::Combo("Trace Resolution", &resolution, items, static_cast<int>(kResolutions.size()));
 	if (changed)
 	{
-		settings.software_gi = mode == Mode::kSoftware;
-		settings.screen_space_global_illumination = show_ssgi || settings.software_gi;
-		settings.point_light_rsm = show_rsm;
-		settings.ssgi_rsm_hybrid = mode == Mode::kSsgiWithRsm;
-		const DebugView view = renderer.getRenderSettings().debug_view;
-		if (view == DebugView::kSsgiRaw || view == DebugView::kRsmGather || view == DebugView::kRsmIndirect ||
-			view == DebugView::kRsmHistoryLength || view == DebugView::kSoftwareGiProbes)
-		{
-			renderer.setDebugView(DebugView::kIndirectOnly);
-		}
+		settings.software_gi_pixel_resolution = kResolutions[resolution];
+	}
+	ImGui::SetItemTooltip("Fixed stays at 1920 x 1080 when the viewport resizes. Changing the trace size resets temporal history.");
+	changed |= ImGui::SliderScalar("Rays per Pixel", ImGuiDataType_U32, &settings.software_gi_rays_per_pixel,
+		&render::kSoftwareGiMinRaysPerPixel, &render::kSoftwareGiMaxRaysPerPixel, "%u", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame. Changing this resets temporal history.");
+	int denoiser = static_cast<int>(settings.software_gi_pixel_denoiser);
+	if (ImGui::Combo("Denoiser", &denoiser, "Temporal + Bilateral\0NVIDIA NRD (REBLUR)\0NVIDIA NRD (RELAX)\0"))
+	{
+		settings.software_gi_pixel_denoiser = static_cast<render::ESoftwareGiDenoiser>(denoiser);
+		changed = true;
+	}
+	ImGui::SetItemTooltip("NRD requires the optional SDK runtime. The built-in filter is used if NRD is unavailable.");
+	return changed;
+}
+
+
+static bool drawGlobalIlluminationSettings(scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
+{
+	const GiMethod mode = getConfiguredGiMethod(settings);
+	switch (mode)
+	{
+	case GiMethod::kSsgi: return drawPassSettings(*findPassMapPass(Pass::kSsgi), scene, renderer, settings);
+	case GiMethod::kRsm: return drawPassSettings(*findPassMapPass(Pass::kPointRsm), scene, renderer, settings);
+	case GiMethod::kSoftwareProbes:
+	case GiMethod::kSoftwarePixels: return drawSoftwareGiSettings(renderer, settings);
+	case GiMethod::kNone:
+		ImGui::TextDisabled("Select a GI mode to show its settings.");
+		return false;
+	case GiMethod::kSsgiWithRsm: break;
 	}
 
-	const render::RenderPassFrameStatus& frame = renderer.getPassFrameStatus();
-	const auto state = frame.get(Pass::kGlobalIllumination);
-	const char* active = frame.gi_method == render::EGlobalIlluminationMethod::kNone && state != render::ERenderPassStatus::kDisabled
-		? getPassStatusLabel(state) : getGiMethodLabel(frame.gi_method);
-	ImGui::Text("Last frame  %s", active);
-	if (frame.gi_method == render::EGlobalIlluminationMethod::kSsgi)
+	bool changed = false;
+	if (ImGui::BeginTabBar("Hybrid GI settings"))
 	{
-		if (mode == Mode::kSsgiWithRsm)
+		for (Pass pass : { Pass::kSsgi, Pass::kPointRsm })
 		{
-			ImGui::TextDisabled("RSM  %s", getPassStatusLabel(frame.get(Pass::kPointRsm)));
-		}
-		else if (mode == Mode::kSoftware)
-		{
-			ImGui::TextDisabled("Software GI  %s", getPassStatusLabel(frame.get(Pass::kSoftwareGi)));
-		}
-	}
-
-	if (mode == Mode::kSoftware)
-	{
-		ImGui::SeparatorText("Radeon Rays");
-		int method = settings.software_gi_trace_pixels ? 1 : 0;
-		if (ImGui::Combo("Tracing", &method, "Probes\0Pixel Rays\0"))
-		{
-			settings.software_gi_trace_pixels = method == 1;
-			if (settings.software_gi_trace_pixels && renderer.getRenderSettings().debug_view == DebugView::kSoftwareGiProbes)
+			const PassControls& controls = *findPassMapPass(pass);
+			if (ImGui::BeginTabItem(pass == Pass::kSsgi ? "SSGI" : "RSM"))
 			{
-				renderer.setDebugView(DebugView::kIndirectOnly);
+				ImGui::PushID(controls.name);
+				changed |= drawPassSettings(controls, scene, renderer, settings);
+				ImGui::PopID();
+				ImGui::EndTabItem();
 			}
-			changed = true;
 		}
-		ImGui::SetItemTooltip("Pixel Rays traces at the selected resolution and accumulates the result across frames.");
-		if (settings.software_gi_trace_pixels)
-		{
-			int denoiser = static_cast<int>(settings.software_gi_pixel_denoiser);
-			if (ImGui::Combo("Denoiser", &denoiser, "Temporal + Bilateral\0NVIDIA NRD (REBLUR)\0NVIDIA NRD (RELAX)\0"))
-			{
-				settings.software_gi_pixel_denoiser = static_cast<render::ESoftwareGiDenoiser>(denoiser);
-				changed = true;
-			}
-			ImGui::SetItemTooltip("NRD requires the optional SDK runtime. The built-in filter is used if NRD is unavailable.");
-			using render::ESoftwareGiPixelResolution;
-			constexpr std::array kResolutions = { ESoftwareGiPixelResolution::kQuarter, ESoftwareGiPixelResolution::kHalf,
-				ESoftwareGiPixelResolution::kFull, ESoftwareGiPixelResolution::k1080p };
-			constexpr const char* kResolutionLabels[] = { "Quarter", "Half", "Full", "Fixed" };
-			const auto selected = std::ranges::find(kResolutions, settings.software_gi_pixel_resolution);
-			int resolution = selected == kResolutions.end() ? 1 : static_cast<int>(selected - kResolutions.begin());
-			const auto& render_settings = renderer.getRenderSettings();
-			char labels[kResolutions.size()][24];
-			const char* items[kResolutions.size()];
-			for (size_t index = 0; index < kResolutions.size(); ++index)
-			{
-				const auto [width, height] = render::getSoftwareGiPixelTraceSize(render_settings.render_width, render_settings.render_height,
-					kResolutions[index]);
-				std::snprintf(labels[index], sizeof(labels[index]), "%u x %u (%s)", width, height, kResolutionLabels[index]);
-				items[index] = labels[index];
-			}
-			if (ImGui::Combo("Trace Resolution", &resolution, items, static_cast<int>(kResolutions.size())))
-			{
-				settings.software_gi_pixel_resolution = kResolutions[resolution];
-				changed = true;
-			}
-			ImGui::SetItemTooltip("Fixed stays at 1920 x 1080 when the viewport resizes. Changing the trace size resets temporal history.");
-			changed |= ImGui::SliderScalar("Rays per Pixel", ImGuiDataType_U32, &settings.software_gi_rays_per_pixel,
-				&render::kSoftwareGiMinRaysPerPixel, &render::kSoftwareGiMaxRaysPerPixel, "%u", ImGuiSliderFlags_AlwaysClamp);
-			ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame. Changing this resets temporal history.");
-		}
-		else
-		{
-			changed |= drawSampleCount("Rays per probe", settings.software_gi_rays_per_probe, render::kSoftwareGiRayBudgets);
-		}
-	}
-	if (show_ssgi)
-	{
-		ImGui::SeparatorText("SSGI");
-		ImGui::PushID("SSGI");
-		changed |= drawPassSettings(*findPassMapPass(Pass::kSsgi), scene, renderer, settings);
-		ImGui::PopID();
-	}
-	if (show_rsm)
-	{
-		ImGui::SeparatorText("Point Light RSM");
-		ImGui::PushID("RSM");
-		changed |= drawPassSettings(*findPassMapPass(Pass::kPointRsm), scene, renderer, settings);
-		ImGui::PopID();
-	}
-
-	ImGui::SeparatorText("Debug View");
-	const auto draw_view = [&renderer](const char* name, DebugView view)
-	{
-		if (ImGui::RadioButton(name, renderer.getRenderSettings().debug_view == view))
-		{
-			renderer.setDebugView(view);
-		}
-	};
-	draw_view("Final", DebugView::kFinal);
-	draw_view("Indirect Only", DebugView::kIndirectOnly);
-	if (show_ssgi)
-	{
-		draw_view("SSGI Raw", DebugView::kSsgiRaw);
-	}
-	if (show_rsm)
-	{
-		draw_view("RSM Gather", DebugView::kRsmGather);
-		draw_view("RSM Indirect", DebugView::kRsmIndirect);
-		if (!settings.point_rsm_full_resolution && !settings.point_rsm_use_reblur)
-		{
-			draw_view("RSM History Length", DebugView::kRsmHistoryLength);
-		}
-	}
-	if (mode == Mode::kSoftware)
-	{
-		draw_view("Software GI Probes", DebugView::kSoftwareGiProbes);
+		ImGui::EndTabBar();
 	}
 	return changed;
+}
+
+
+static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings& settings)
+{
+	struct Preview
+	{
+		DebugView view;
+		const char* label;
+		PassMask passes = 0;
+	};
+	static constexpr Preview kPreviews[] = {
+		{ DebugView::kFinal, "Final" },
+		{ DebugView::kIndirectOnly, "Indirect Only" },
+		{ DebugView::kSsgiRaw, "SSGI Raw", passMask(Pass::kSsgi) },
+		{ DebugView::kRsmGather, "RSM Gather", passMask(Pass::kPointRsm) },
+		{ DebugView::kRsmIndirect, "RSM Indirect", passMask(Pass::kPointRsm) },
+		{ DebugView::kRsmHistoryLength, "RSM History Length", passMask(Pass::kPointRsm) },
+		{ DebugView::kSoftwareGiProbes, "Software GI Probes", passMask(Pass::kSoftwareGi) },
+	};
+	const DebugView current = renderer.getRenderSettings().debug_view;
+	const auto selected = std::ranges::find(kPreviews, current, &Preview::view);
+	const bool resource_preview = renderer.getPassResourcePreview() != Resource::kNone;
+	const char* label = resource_preview ? "Pass Map resource" : (selected != std::end(kPreviews) ? selected->label : "Other debug view");
+	if (!ImGui::BeginCombo("Debug View", label))
+	{
+		return;
+	}
+
+	const GiMethod method = getConfiguredGiMethod(settings);
+	const PassMask passes = getGiMethodPasses(method);
+	for (const Preview& option : kPreviews)
+	{
+		if ((option.passes != 0 && (option.passes & passes) == 0) ||
+			(option.view == DebugView::kRsmHistoryLength && (settings.point_rsm_full_resolution || settings.point_rsm_use_reblur)) ||
+			(option.view == DebugView::kSoftwareGiProbes && method != GiMethod::kSoftwareProbes))
+		{
+			continue;
+		}
+		const bool active = option.view == current && !resource_preview;
+		if (ImGui::Selectable(option.label, active))
+		{
+			renderer.setDebugView(option.view);
+		}
+		if (active)
+		{
+			ImGui::SetItemDefaultFocus();
+		}
+	}
+	ImGui::EndCombo();
 }
 
 
@@ -3748,6 +3888,35 @@ static void drawPassProfiles(const PassControls& pass, const render::RenderSetti
 	}
 }
 
+
+static void drawGiProfile(const render::IRenderer& renderer, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled)
+{
+	if (!detailed_timings_enabled)
+	{
+		ImGui::TextDisabled("Detailed timing collection is off.");
+		return;
+	}
+
+	const PassMask executed = getGiMethodPasses(renderer.getPassFrameStatus().gi_method);
+	if (executed == 0)
+	{
+		ImGui::TextDisabled("Waiting for a GI pass to run.");
+		return;
+	}
+
+	for (Pass pass : { Pass::kSsgi, Pass::kPointRsm, Pass::kSoftwareGi })
+	{
+		if ((executed & passMask(pass)) != 0)
+		{
+			const PassControls& controls = *findPassMapPass(pass);
+			if (ImGui::CollapsingHeader(controls.name, ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				drawPassProfiles(controls, renderer.getRenderSettings(), timings, true);
+			}
+		}
+	}
+}
+
 #endif
 
 
@@ -3763,35 +3932,45 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 	{
 		RenderPassSettings settings = renderer.getRenderSettings().passes;
 		bool changed = drawPassEnabled("Enabled", pass, settings);
-		ImGui::SeparatorText("Settings");
-		changed |= gi_group ? drawGlobalIlluminationSettings(scene, renderer, settings) : drawPassSettings(pass, scene, renderer, settings);
+		if (gi_group)
+		{
+			changed |= drawGiMethodPicker("Mode", renderer, settings);
+			drawGiFrameStatus(renderer.getPassFrameStatus(), getConfiguredGiMethod(settings), settings.global_illumination);
+			drawGiPreview(renderer, settings);
+
+#ifdef BOREAL_PROFILING
+			if (ImGui::BeginTabBar("GI sections"))
+			{
+				if (ImGui::BeginTabItem("Settings"))
+				{
+					changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Profile"))
+				{
+					drawGiProfile(renderer, timings, detailed_timings_enabled);
+					ImGui::EndTabItem();
+				}
+				ImGui::EndTabBar();
+			}
+#else
+			ImGui::SeparatorText("Settings");
+			changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
+#endif
+		}
+		else
+		{
+			ImGui::SeparatorText("Settings");
+			changed |= drawPassSettings(pass, scene, renderer, settings);
+#ifdef BOREAL_PROFILING
+			ImGui::SeparatorText("Profile");
+			drawPassProfiles(pass, renderer.getRenderSettings(), timings, detailed_timings_enabled);
+#endif
+		}
 		if (changed)
 		{
 			renderer.setPassSettings(settings);
 		}
-
-#ifdef BOREAL_PROFILING
-		ImGui::SeparatorText("Profile");
-		if (gi_group && detailed_timings_enabled)
-		{
-			for (Pass method : { Pass::kPointRsm, Pass::kSsgi, Pass::kSoftwareGi })
-			{
-				const PassControls& child = *findPassMapPass(method);
-				if (ImGui::CollapsingHeader(child.name))
-				{
-					drawPassProfiles(child, renderer.getRenderSettings(), timings, true);
-				}
-			}
-		}
-		else if (gi_group)
-		{
-			ImGui::TextDisabled("Detailed timing collection is off.");
-		}
-		else
-		{
-			drawPassProfiles(pass, renderer.getRenderSettings(), timings, detailed_timings_enabled);
-		}
-#endif
 	}
 	ImGui::End();
 }
