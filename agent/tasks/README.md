@@ -34,6 +34,12 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [038 — RmlUi Designer](038-rmlui-designer.md) | Planned. |
 | [040 — Cornell Box indirect lighting comparison](040-cornell-gi-comparison.md) | In progress. Reference captures and comparison procedure. |
 | [041 — Batch depth-only shadow draws](041-shadow-draw-batching.md) | Complete. CSM atlas and cubemap depth comparisons passed. |
+| [042 — D3D12 Work Lists](042-d3d12-work-lists.md) | Planned. G-buffer prototype before CSM and point shadows, conditional on SDK and driver support. |
+| [043 — Shader profile export](043-shader-profile-export.md) | Planned. Export DXC artifacts first, then attach GPU-specific metrics. |
+| [044 — FidelityFX SPD for reflection depth hierarchy](044-spd-hiz-sssr.md) | Planned. Compare reference and SPD pyramids with the same traversal. |
+| [045 — FidelityFX Brixelizer GI](045-brixelizer-gi.md) | Planned as the next GI implementation. |
+| [046 — Hi-Z occlusion culling](046-hiz-occlusion-culling.md) | Planned after the depth-pyramid work in 044. |
+| [047 — Hybrid reflections with Radeon Rays](047-hybrid-reflections.md) | Planned. Current SSR plus software fallback, SSSR comparison, then denoising. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

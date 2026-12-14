@@ -60,3 +60,23 @@ scenes. The PBR test also passed with GPU-based validation enabled.
 | `test_pbr_material` | 47 | 7 |
 | `village_street` | 124 | 1 |
 | `intel_sponza` | 401 | 105 |
+
+### Ordering GPU-generated indirect commands
+
+In `many_lights`, a 120-frame pan and sidestep exposed missing cube instances
+in the depth buffer with grouped indirect draws. Eight of the 21 sampled
+camera poses differed from the per-draw CPU path. GPU readback included the
+missing instances in both visibility lists and in the indirect draw records.
+Disabling RSM or depth sorting did not resolve the discrepancy.
+
+The depth and G-buffer command lists now transition the GPU-written command
+buffer back to `INDIRECT_ARGUMENT` before consuming their first group.
+D3D12 can preprocess a command list's indirect draws at the start of that
+list in the absence of such a transition. The transition orders that work
+after the culling command list that writes the arguments.
+[DirectX specification](https://microsoft.github.io/DirectX-Specs/d3d/IndirectDrawing.html#implementation-details)
+
+After the fix, the sampled depth matched the per-draw CPU path on all 21
+camera poses in Release with default settings, GPU sorting disabled, and an
+eight-light RSM budget. The depth and G-buffer still used grouped draws.
+Captures and results are under `engine/build/checks/moving-geometry-final/`.

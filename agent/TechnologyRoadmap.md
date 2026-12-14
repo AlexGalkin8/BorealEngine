@@ -1,6 +1,6 @@
 # BorealEngine technology roadmap
 
-Updated 2026-11-23. This proposal consolidates the attached planning and research
+Updated 2026-12-14. This proposal consolidates the attached planning and research
 notes into adoption candidates. The [project roadmap](Roadmap.md) owns the
 baseline milestones and the [backlog](tasks/Backlog.md) owns near-term work.
 Technology choices below are open unless covered by an existing decision.
@@ -21,10 +21,15 @@ Keep the minimal ImGui editor on its parallel track.
 | During M3–M6 | Shared pass contracts, capture markers, reference scenes and GPU timings; editor diagnostics | Document depth, coverage, spaces, formats, lifetime and color conversion. Establish a reproducible raster baseline. |
 | First image-quality work after M4 | One directional shadow map with PCF and bias controls; gradient sky; then sky-derived diffuse lighting, depth-based AO and optional bloom or grading | Compare fixed reference captures. Add cascades when one map cannot cover the reference scene. Share the sun direction with the directional light. Add analytic sky, LUT atmosphere and specular IBL as separate models or capabilities. |
 | First local lighting and screen effects | Sample depth and reconstruct position; point and spot lights through a simple light loop; GTAO, SSR with fallback, then evaluate SSGI | Validate reconstruction after resize; compare lights at known radii and angles. Profile light counts before tiling or clustering. Use a depth pyramid only when a selected consumer needs it. |
+| Next reflections iteration | [Hybrid reflections with Radeon Rays](tasks/047-hybrid-reflections.md) | Fill current SSR misses with software rays, compare against an SSSR hybrid, then evaluate reflection denoising. |
 | Before the first temporal effect | Motion vectors, jitter, reprojection, history ownership and resets; validate with TAA | Check static and moving geometry, camera cuts, disocclusion and resize. Record history cost before reusing it for denoising, temporal upscaling, motion blur or volumetric fog. |
 | Scene scale, alongside feature work | Draw counters, CPU bounds and frustum culling; instancing and mesh LOD; small terrain. Decide forward transparency before particles, glass or water; start with height fog before froxels | Measure with a heavier scene. Use the results to prioritize Hi-Z occlusion, indirect draws, meshlets, terrain tiling or streaming. Keep visibility buffers and virtualized geometry as separate architecture candidates. |
+| After the reference Hi-Z work | [Hi-Z occlusion culling](tasks/046-hiz-occlusion-culling.md) | Compare opaque submission with and without culling. Include hierarchy construction and draw preparation in the measured cost. |
+| When a compatible SDK and driver are available | [D3D12 Tier 1 Work Lists](tasks/042-d3d12-work-lists.md) | Compare G-buffer submission and coverage with `ExecuteIndirect` in `intel_sponza` and `many_lights`. Extend to CSM and depth-only cubemap shadows after the first comparison. |
 | When pass composition needs it | Incremental render graph | Show a concrete recurring problem in toggles, resource lifetime, transitions or pass ordering. Compare the same reference frame throughout migration. |
-| After raster and temporal baselines | DXR prototype and dynamic GI comparison | Validate a small RT feature and a fallback, then compare indirect-light candidates at the same quality settings. |
+| Next for indirect lighting | [Stable software GI](tasks/040-cornell-gi-comparison.md#software-gi-milestone) | Measure Hybrid SSGI/RSM at 1080p in motion. Follow the recorded quality and frame-time gaps when selecting a fix or a software BVH experiment. |
+| Next GI implementation | [Brixelizer GI diffuse prototype](tasks/045-brixelizer-gi.md) | Use the software GI milestone as the comparison baseline. Verify adapter support, then measure SDF updates, GI cost, memory and quality against Hybrid SSGI/RSM and Radeon Rays Software GI. |
+| After the software GI milestone | DXR prototype and [ReSTIR GI](tasks/040-cornell-gi-comparison.md#restir-gi-plan) | Validate hardware visibility, establish a one-bounce DXR baseline, and measure the gain from temporal and spatial resampling. |
 | Separate game UI track | [RmlUi HUD prototype](tasks/035-rmlui-hud.md) rendered through the RHI | Verify layout, text, assets, scaling, clipping and data binding. Evaluate Figma automation after the prototype. |
 | Research only | Vendor upscalers and frame generation, neural textures and radiance caching, RTX Mega Geometry and emerging DirectX features | Verify SDK availability, primary specs, feature queries, licensing, driver/GPU support and the fallback before proposing integration. |
 
@@ -36,15 +41,13 @@ Validate resource transitions and capture parity at each split. Add persistent
 history, optional features and diagnostics when they have a consumer. Measure
 memory and scheduling pressure before aliasing or async compute.
 
-**DXR and GI.** Query capabilities on each test adapter. Make geometry readable
-to shaders, build BLAS for static meshes and TLAS for instances, then validate
-a single RayQuery for visibility or AO. Use an offline or reference-mode
-path-traced image for comparisons. Evaluate sky ambient plus AO as a baseline,
-SSGI as a screen-space option, and DDGI or ReSTIR GI as later candidates.
-Define scene-change and temporal stability cases, include denoising cost where
-applicable, and retain a raster fallback. The RTX 3070 Ti noted in the DXR draft
-is a prototype test adapter candidate. The project target remains RTX 3060,
-i7-8700K and 16 GB at 1920×1080 and 60 FPS.
+**GI.** Establish stable diffuse GI using the software rendering path before
+starting DXR. Use Hybrid SSGI/RSM as the starting point and Cycles as the
+image-quality reference. Evaluate a software BVH probe cache if off-screen
+lighting remains a blocker. ReSTIR GI is the next hardware GI target after
+the software milestone. [Task 040](tasks/040-cornell-gi-comparison.md#software-gi-milestone)
+tracks quality, integration and full pass cost. The project target remains
+RTX 3060, i7-8700K and 16 GB at 1920×1080 and 60 FPS.
 
 **Game UI and Figma.** Use RmlUi for the first HUD prototype. Use the Figma
 design and exported assets to author one RML and RCSS screen. Validate layout,
