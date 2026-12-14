@@ -94,7 +94,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\render\imguibackend.h" />
-    <ClInclude Include="..\..\include\engine\render\rmluibackend.h" />
+    <ClInclude Include="..\..\include\engine\render\ui\rmluibackend.h" />
     <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h" />
     <ClInclude Include="..\..\include\engine\render\debug\viewportguides.h" />
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h" />
@@ -205,7 +205,7 @@
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
     <ClCompile Include="source\environmentlighting.cpp" />
-    <ClCompile Include="source\rmluibackend.cpp">
+    <ClCompile Include="source\ui\rmluibackend.cpp">
       <AdditionalIncludeDirectories>$(BorealRmlUiBuild)\RmlUi-6.2\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>RMLUI_STATIC_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>

@@ -13,6 +13,12 @@
     <Filter Include="source\debug">
       <UniqueIdentifier>{d25de497-71c2-44ef-8b1a-3dafc56719ec}</UniqueIdentifier>
     </Filter>
+    <Filter Include="include\ui">
+      <UniqueIdentifier>{5b49e607-bc44-4522-bae4-da61bdce5718}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\ui">
+      <UniqueIdentifier>{fae0e31e-f974-42e7-8ff7-e005dcb29875}</UniqueIdentifier>
+    </Filter>
     <Filter Include="include\interface">
       <UniqueIdentifier>{9a5d8db3-ce40-491f-b7b6-d8673b926505}</UniqueIdentifier>
     </Filter>
@@ -42,8 +48,8 @@
     <ClInclude Include="..\..\include\engine\render\debug\viewportguides.h">
       <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\engine\render\rmluibackend.h">
-      <Filter>include</Filter>
+    <ClInclude Include="..\..\include\engine\render\ui\rmluibackend.h">
+      <Filter>include\ui</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h">
       <Filter>include\debug</Filter>
@@ -374,8 +380,8 @@
     <ClCompile Include="source\debug\viewportguides.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
-    <ClCompile Include="source\rmluibackend.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\ui\rmluibackend.cpp">
+      <Filter>source\ui</Filter>
     </ClCompile>
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp">
       <Filter>third_party\imgui</Filter>
