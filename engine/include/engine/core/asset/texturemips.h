@@ -3,7 +3,9 @@
 #include <engine/core/asset/assetallocator.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <span>
+#include <string_view>
 #include <vector>
 
 
@@ -12,6 +14,13 @@ namespace asset {
 struct LoadedMaterialData;
 struct LoadedTextureData;
 
+inline constexpr std::string_view kPackagedTextureDirectory = "cooked-textures";
+
+enum class ETexturePreparation
+{
+	kRuntime,
+	kCook,
+};
 
 struct MaterialTextureUsage
 {
@@ -29,6 +38,7 @@ struct MaterialTextureUsage
 std::vector<MaterialTextureUsage> getMaterialTextureUsage(std::span<const LoadedMaterialData> materials, size_t texture_count);
 TexturePixels packTexturePixels(const LoadedTextureData& texture);
 void appendTextureMips(TexturePixels& pixels, uint32_t width, uint32_t height, bool srgb);
-void prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usage);
+bool prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usage, const std::filesystem::path& package_root = {},
+	ETexturePreparation preparation = ETexturePreparation::kRuntime);
 
 }  // namespace asset

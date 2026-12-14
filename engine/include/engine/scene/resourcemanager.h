@@ -5,6 +5,7 @@
 #include <engine/core/jobs/jobmanager.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -29,11 +30,13 @@ public:
 	static std::unique_ptr<ResourceManager> create();
 
 	uint64_t getGeometryRevision() const;
+	const std::filesystem::path& getPackagedTextureRoot() const;
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const;
     const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path);
 	void prepareActorModels(const StaticMeshActor& actor) const;
 	bool loadTerrainMaterial(const std::string& material_path);
 	static std::string terrainMaterialResourceKey(const std::string& material_path);
+	void setPackagedTextureRoot(std::filesystem::path root);
 
 	// Geometry stays shared after the texture upload payload is transferred to the renderer.
 	ModelUploads takePendingModelUploads() const;

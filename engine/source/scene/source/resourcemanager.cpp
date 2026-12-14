@@ -20,6 +20,8 @@ class ResourceManager::Impl
 {
 public:
 	uint64_t getGeometryRevision() const { return geometry_revision_; }
+	const std::filesystem::path& getPackagedTextureRoot() const { return packaged_texture_root_; }
+	void setPackagedTextureRoot(std::filesystem::path root) { packaged_texture_root_ = std::move(root); }
 
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const
 	{
@@ -109,9 +111,9 @@ public:
 				asset::LoadedTextureData& texture = model.textures[index];
 				if ((usage[index].srgb || usage[index].usesLinear()) && (!texture.pixel_data.empty() || !texture.encoded_data.empty()))
 				{
-					preparation.push_back(jobs.schedule("Prepare material texture", [&texture, texture_usage = usage[index]]()
+					preparation.push_back(jobs.schedule("Prepare material texture", [this, &texture, texture_usage = usage[index]]()
 					{
-						asset::prepareMaterialTexture(texture, texture_usage);
+						asset::prepareMaterialTexture(texture, texture_usage, packaged_texture_root_);
 					}));
 				}
 			}
@@ -168,6 +170,7 @@ private:
 
 private:
 	ImportedModels models_by_path_;
+	std::filesystem::path packaged_texture_root_;
 	uint64_t geometry_revision_ = 0;
 	// The cache does not erase imported models. Map entries stay valid across rehashes.
 	std::vector<const ImportedModels::value_type*> pending_models_;
@@ -181,6 +184,12 @@ std::unique_ptr<ResourceManager> ResourceManager::create()
 uint64_t ResourceManager::getGeometryRevision() const
 {
 	return impl_->getGeometryRevision();
+}
+
+
+const std::filesystem::path& ResourceManager::getPackagedTextureRoot() const
+{
+	return impl_->getPackagedTextureRoot();
 }
 
 
@@ -215,6 +224,12 @@ bool ResourceManager::loadTerrainMaterial(const std::string& material_path)
 std::string ResourceManager::terrainMaterialResourceKey(const std::string& material_path)
 {
 	return "terrain material:" + material_path;
+}
+
+
+void ResourceManager::setPackagedTextureRoot(std::filesystem::path root)
+{
+	impl_->setPackagedTextureRoot(std::move(root));
 }
 
 

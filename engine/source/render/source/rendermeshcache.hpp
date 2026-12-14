@@ -4,6 +4,7 @@
 #include <engine/render/interface/common.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -144,7 +145,7 @@ private:
 	void applyTerrainMaterial(const FileEntry* file);
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<asset::LoadedTextureData> textures,
-		ICommandList& commands);
+		const std::filesystem::path& package_root, ICommandList& commands);
 	const RenderMesh* uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive, ICommandList& commands);
 
 private:

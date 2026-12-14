@@ -12,6 +12,7 @@
 
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
+#include <engine/core/asset/texturemips.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/core/utility/utility.h>
@@ -1083,6 +1084,18 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 	}
 
 	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input);
+#ifdef BOREAL_DEPLOY
+	if (scene)
+	{
+		const std::filesystem::path data_root(utility::translateStringToWString(data_root_path.empty() ? kDataDirectory : data_root_path));
+		const std::filesystem::path packaged_textures = data_root / asset::kPackagedTextureDirectory;
+		scene->getResourceManager().setPackagedTextureRoot(packaged_textures);
+		if (external_resources)
+		{
+			external_resources->setPackagedTextureRoot(packaged_textures);
+		}
+	}
+#endif
 	if (scene && terrain)
 	{
 		scene->setTerrain(std::move(terrain));

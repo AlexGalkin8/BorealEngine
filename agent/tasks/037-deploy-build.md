@@ -70,3 +70,18 @@ to launch the second scene.
   The package and import table contain no PIX, RenderDoc, or debug-layer
   dependencies. No PDB or developer UI shaders are staged.
 - Validation on a separate machine without Visual Studio remains pending.
+
+## Cooked material textures
+
+The Deploy build runs the CPU-only BorealTextureCooker over the staged levels.
+It uses the runtime scene importer and texture format policy to write BC mip
+chains under `data/cooked-textures`. Source models are staged alongside them.
+The game reads the packaged chains and falls back to RGBA8 if a chain is missing.
+Debug and Release continue to use the writable local texture cache.
+
+Local verification covered the default Showcase Deploy build, a single selected
+Showcase level, a two-level Showcase package, and terrain materials. A Deploy
+render probe loaded 72 packaged BC textures in Intel Sponza and 11 in
+`test_pbr_material` from a package in a path with spaces. Both rendered six
+frames from a different working directory with an empty local cache. The
+packaged mip chains and source model were unchanged after the run.

@@ -141,7 +141,7 @@ TexturePixels readCachedTexture(const std::filesystem::path& path, size_t size)
 }
 
 
-void writeCachedTexture(const std::filesystem::path& path, const TexturePixels& bytes)
+bool writeCachedTexture(const std::filesystem::path& path, const TexturePixels& bytes)
 {
 	static std::atomic<uint64_t> next_file{ 0 };
 	std::filesystem::path temporary = path;
@@ -155,10 +155,12 @@ void writeCachedTexture(const std::filesystem::path& path, const TexturePixels& 
 		std::filesystem::rename(temporary, path, error);
 		if (!error)
 		{
-			return;
+			return true;
 		}
 	}
 	std::filesystem::remove(temporary, error);
+	// Another texture job can write the same content-addressed block chain.
+	return std::filesystem::file_size(path, error) == bytes.size() && !error;
 }
 
 
@@ -243,7 +245,7 @@ std::filesystem::path getNormalRgbCachePath(std::filesystem::path path)
 }
 
 
-void buildMaterialMips(MaterialTextureMips& mips, TexturePixels pixels, uint32_t width, uint32_t height, bool srgb,
+bool buildMaterialMips(MaterialTextureMips& mips, TexturePixels pixels, uint32_t width, uint32_t height, bool srgb,
 	EMaterialTextureCompression compression, std::filesystem::path cache_path)
 {
 	if (compression == EMaterialTextureCompression::kBC5)
@@ -275,13 +277,10 @@ void buildMaterialMips(MaterialTextureMips& mips, TexturePixels pixels, uint32_t
 	if (mips.pixels.empty())
 	{
 		mips.pixels = std::move(pixels);
-		return;
+		return compression == EMaterialTextureCompression::kNone;
 	}
 	mips.compression = compression;
-	if (!cache_path.empty())
-	{
-		writeCachedTexture(cache_path, mips.pixels);
-	}
+	return cache_path.empty() || writeCachedTexture(cache_path, mips.pixels);
 }
 
 
@@ -325,20 +324,26 @@ std::filesystem::path loadCachedMips(MaterialTextureMips& mips, const std::files
 }  // namespace
 
 
-void prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usage)
+bool prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usage, const std::filesystem::path& package_root,
+	ETexturePreparation preparation)
 {
+	const bool cook = preparation == ETexturePreparation::kCook;
+	if (cook && package_root.empty())
+	{
+		return false;
+	}
 	bool need_srgb = usage.srgb && texture.srgb_mips.pixels.empty();
 	bool need_linear = usage.usesLinear() && texture.linear_mips.pixels.empty();
 	if ((!need_srgb && !need_linear) || texture.width <= 0 || texture.height <= 0 ||
 		texture.width > kMaxTextureDimension || texture.height > kMaxTextureDimension ||
 		(texture.pixel_data.empty() && texture.encoded_data.empty()))
 	{
-		return;
+		return !cook || (!need_srgb && !need_linear);
 	}
 
 	const uint32_t width = static_cast<uint32_t>(texture.width);
 	const uint32_t height = static_cast<uint32_t>(texture.height);
-	static const EMaterialTextureCompression preferred_compression = []
+	static const EMaterialTextureCompression local_compression = []
 	{
 		const auto setting = readEnvironment(L"BOREAL_TEXTURE_COMPRESSION");
 		const std::wstring_view value = setting ? std::wstring_view(setting.get()) : std::wstring_view{};
@@ -348,9 +353,11 @@ void prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usa
 		}
 		return value == L"bc7" ? EMaterialTextureCompression::kBC7 : EMaterialTextureCompression::kBC1;
 	}();
+	const bool packaged = !package_root.empty();
+	const EMaterialTextureCompression preferred_compression = packaged ? EMaterialTextureCompression::kBC1 : local_compression;
 	const bool compression_enabled = preferred_compression != EMaterialTextureCompression::kNone &&
 		width % kBlockWidth == 0 && height % kBlockWidth == 0;
-	const EMaterialTextureCompression linear_compression = compression_enabled ? getLinearCompression(usage) : EMaterialTextureCompression::kNone;
+	EMaterialTextureCompression linear_compression = compression_enabled ? getLinearCompression(usage) : EMaterialTextureCompression::kNone;
 	EMaterialTextureCompression srgb_compression = EMaterialTextureCompression::kNone;
 	if (compression_enabled && !usage.preserve_alpha_mask)
 	{
@@ -359,11 +366,25 @@ void prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usa
 	}
 	const bool compress_srgb = srgb_compression != EMaterialTextureCompression::kNone;
 	const bool compress_linear = linear_compression != EMaterialTextureCompression::kNone;
+	if (cook)
+	{
+		need_srgb &= compress_srgb;
+		need_linear &= compress_linear;
+	}
 	std::filesystem::path srgb_cache;
 	std::filesystem::path linear_cache;
 	if ((need_srgb && compress_srgb) || (need_linear && compress_linear))
 	{
-		const std::filesystem::path& directory = getTextureCacheDirectory();
+		const std::filesystem::path directory = packaged ? package_root / kTextureCacheVersion : getTextureCacheDirectory();
+		if (cook)
+		{
+			std::error_code error;
+			std::filesystem::create_directories(directory, error);
+			if (error)
+			{
+				return false;
+			}
+		}
 		if (!directory.empty())
 		{
 			const bool encoded = !texture.encoded_data.empty();
@@ -385,24 +406,37 @@ void prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usa
 	{
 		TexturePixels{}.swap(texture.encoded_data);
 		TexturePixels{}.swap(texture.pixel_data);
-		return;
+		return true;
 	}
 
+	if (packaged && !cook)
+	{
+		if ((need_srgb && compress_srgb) || (need_linear && compress_linear))
+		{
+			LOG_WARNING("Assets", "Missing cooked BC mips for texture '{}'. Loading its source as RGBA8.", texture.uri);
+		}
+		srgb_compression = EMaterialTextureCompression::kNone;
+		linear_compression = EMaterialTextureCompression::kNone;
+		srgb_cache.clear();
+		linear_cache.clear();
+	}
 	TexturePixels pixels = takeTexturePixels(texture);
 	if (pixels.empty())
 	{
 		LOG_WARNING("Assets", "Could not prepare texture '{}'.", texture.uri);
-		return;
+		return false;
 	}
+	bool success = true;
 	if (need_srgb)
 	{
-		buildMaterialMips(texture.srgb_mips, need_linear ? pixels : std::move(pixels), width, height, true,
+		success = buildMaterialMips(texture.srgb_mips, need_linear ? pixels : std::move(pixels), width, height, true,
 			srgb_compression, std::move(srgb_cache));
 	}
 	if (need_linear)
 	{
-		buildMaterialMips(texture.linear_mips, std::move(pixels), width, height, false, linear_compression, std::move(linear_cache));
+		success &= buildMaterialMips(texture.linear_mips, std::move(pixels), width, height, false, linear_compression, std::move(linear_cache));
 	}
+	return success;
 }
 
 }  // namespace asset

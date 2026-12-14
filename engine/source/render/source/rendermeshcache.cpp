@@ -105,7 +105,8 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 			PROFILE_CPU("Acquire model upload command list");
 			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
 		}
-		const FileEntry& file = files_.emplace(path, prepareFile(std::move(upload.model), upload.textures, *commands)).first->second;
+		const FileEntry& file = files_.emplace(path, prepareFile(std::move(upload.model), upload.textures,
+			scene_resources.getPackagedTextureRoot(), *commands)).first->second;
 		for (const asset::LoadedPrimitiveData& primitive : file.model->primitives)
 		{
 			if (!primitive.mesh_data.vertices.empty() && !primitive.mesh_data.indices.empty())
@@ -571,7 +572,7 @@ void RenderMeshCache::applyMaterial(RenderMesh& mesh, const FileEntry* file, int
 
 
 RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const asset::LoadedModelData> model,
-	std::span<asset::LoadedTextureData> textures, ICommandList& commands)
+	std::span<asset::LoadedTextureData> textures, const std::filesystem::path& package_root, ICommandList& commands)
 {
 	PROFILE_CPU("Prepare model material textures");
 	const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model->materials, textures.size());
@@ -583,7 +584,7 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const as
 		{
 			PROFILE_CPU("Prepare material texture synchronously");
 			const ModelUploadTimer preparation_timer(&ModelUploadTimings::texture_preparation_ms);
-			asset::prepareMaterialTexture(texture, usage[index]);
+			asset::prepareMaterialTexture(texture, usage[index], package_root);
 		}
 		if (usage[index].srgb)
 		{

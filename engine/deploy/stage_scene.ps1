@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProjectRoot,
     [Parameter(Mandatory = $true)][string]$OutputRoot,
+    [Parameter(Mandatory = $true)][string]$TextureCooker,
     [string]$SceneName,
     [string]$SceneList
 )
@@ -213,6 +214,11 @@ function Write-PackageData([string]$Destination) {
         Write-PackageJson (Join-Path $Destination "scenes/$name/$name.json") $scenes[$name]
     }
     Write-PackageJson (Join-Path $Destination 'settings.json') $settings
+
+    & $TextureCooker $Destination @level_names
+    if ($LASTEXITCODE -ne 0) {
+        throw "Texture cooker failed for Deploy levels '$($level_names -join ', ')' with exit code $LASTEXITCODE."
+    }
 }
 
 function Replace-PackageData {
@@ -263,6 +269,7 @@ try {
     $output_data = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'data'
     $settings_path = Join-Path $project_dir 'data/settings.json'
     Require-File $settings_path 'settings file'
+    Require-File $TextureCooker 'texture cooker'
     $settings = Read-JsonFile $settings_path
     $engine_settings = [ordered]@{}
     foreach ($entry in $settings.engine) {
@@ -277,7 +284,7 @@ try {
         throw "Invalid Deploy scene name: '$SceneName'"
     }
 
-    $level_names = if ($SceneList) { $SceneList.Split('|') | Select-Object -Unique } else { $SceneName }
+    $level_names = @(if ($SceneList) { $SceneList.Split('|') | Select-Object -Unique } else { $SceneName })
     if ($SceneName -notin $level_names) {
         throw "Startup level '$SceneName' is missing from the Deploy selection."
     }

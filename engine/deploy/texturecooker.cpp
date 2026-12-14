@@ -1,0 +1,85 @@
+#include <engine/core/asset/texturemips.h>
+#include <engine/core/jobs/jobmanager.h>
+#include <engine/core/utility/log.h>
+#include <engine/core/utility/utility.h>
+#include <engine/scene/resourcemanager.h>
+#include <engine/scene/scene.h>
+#include <engine/scene/sceneloader.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+
+
+static bool cookScene(core::JobManager& jobs, const std::filesystem::path& package_root,
+	const std::string& data_root, const std::string& scene_name)
+{
+	const std::unique_ptr<scene::Scene> scene = scene::SceneLoader::loadFromFile(scene_name, data_root);
+	if (!scene)
+	{
+		LOG_ERROR("Texture cooker", "Could not import packaged level '{}'.", scene_name);
+		return false;
+	}
+
+	scene::ResourceManager::ModelUploads uploads = scene->getResourceManager().takePendingModelUploads();
+	std::atomic<bool> failed{ false };
+	std::atomic<size_t> cooked{ 0 };
+	std::vector<core::JobHandle> preparation;
+	for (auto& [path, upload] : uploads)
+	{
+		const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(upload.model->materials, upload.textures.size());
+		for (size_t index = 0; index < usage.size(); ++index)
+		{
+			if (!usage[index].srgb && !usage[index].usesLinear())
+			{
+				continue;
+			}
+			preparation.push_back(jobs.schedule("Cook material texture",
+				[&failed, &cooked, &package_root, &path, &texture = upload.textures[index], texture_usage = usage[index]]()
+				{
+					if (!asset::prepareMaterialTexture(texture, texture_usage, package_root, asset::ETexturePreparation::kCook))
+					{
+						LOG_ERROR("Texture cooker", "Could not stage BC mips for texture '{}' from '{}'.", texture.uri, path);
+						failed.store(true, std::memory_order_relaxed);
+						return;
+					}
+					const size_t count = static_cast<size_t>(texture.linear_mips.compression != asset::EMaterialTextureCompression::kNone)
+						+ static_cast<size_t>(texture.srgb_mips.compression != asset::EMaterialTextureCompression::kNone);
+					cooked.fetch_add(count, std::memory_order_relaxed);
+				}));
+		}
+	}
+	for (const core::JobHandle& job : preparation)
+	{
+		job.wait();
+	}
+	std::printf("Staged %zu BC mip chains for '%s'.\n", cooked.load(std::memory_order_relaxed), scene_name.c_str());
+	return !failed.load(std::memory_order_relaxed);
+}
+
+
+int wmain(int argc, wchar_t* argv[])
+{
+	if (argc < 3)
+	{
+		LOG_ERROR("Texture cooker", "Usage: BorealTextureCooker <staged-data-root> <level> [level ...]");
+		return 1;
+	}
+
+	const std::filesystem::path package_root = std::filesystem::path(argv[1]) / asset::kPackagedTextureDirectory;
+	const std::string data_root = utility::translateWStringToString(argv[1]);
+	const uint32_t worker_count = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1u;
+	const std::unique_ptr<core::JobManager> jobs = core::JobManager::create(worker_count);
+	for (int index = 2; index < argc; ++index)
+	{
+		if (!cookScene(*jobs, package_root, data_root, utility::translateWStringToString(argv[index])))
+		{
+			return 1;
+		}
+	}
+	return 0;
+}

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <BorealTextureCookerPath>$(MSBuildThisFileDirectory)build\bin\texturecooker\x64\Deploy\BorealTextureCooker.exe</BorealTextureCookerPath>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' != ''">
     <OutDir Condition="'$(BorealDeployLevels)' == ''">$(ProjectDir)build\bin\$(Platform)\Deploy-$(BorealDeployScene)\</OutDir>
   </PropertyGroup>
@@ -13,7 +16,12 @@
     <Error Condition="'$(BorealDeployLevels)' != '' And $([System.Text.RegularExpressions.Regex]::IsMatch('$(BorealDeployLevels)', '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*(\|[\p{L}\p{N}_-][\p{L}\p{N} _-]*)*\z')) != 'true'"
            Text="BorealDeployLevels must contain level names separated by |." />
   </Target>
-  <Target Name="StageDeployApplication" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime"
+  <Target Name="BuildDeployTextureCooker" Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)deploy\texturecooker.vcxproj" Targets="Build"
+             Properties="Configuration=Deploy;Platform=x64;BorealUseAssimp=$(BorealUseAssimp)"
+             RemoveProperties="OutDir;IntDir;TargetName" />
+  </Target>
+  <Target Name="StageDeployApplication" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime;BuildDeployTextureCooker"
           Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
     <PropertyGroup>
       <BorealShaderRoot>$(MSBuildThisFileDirectory)shaders\</BorealShaderRoot>
@@ -28,7 +36,7 @@
     <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
     <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
     <Exec Condition="'$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '' Or '$(BorealStageDefaultScene)' != 'false'"
-          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildThisFileDirectory)deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; $(BorealDeploySceneArgument) $(BorealDeployLevelsArgument)" />
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildThisFileDirectory)deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; -TextureCooker &quot;$(BorealTextureCookerPath)&quot; $(BorealDeploySceneArgument) $(BorealDeployLevelsArgument)" />
     <Copy SourceFiles="$(BorealSdkLicenses)sdk_license.rtf;$(BorealSdkLicenses)sdk_third_party_notices.rtf"
           DestinationFolder="$(OutDir)licenses" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\assimp\source\LICENSE"
