@@ -279,6 +279,7 @@ struct ComputePipelineDesc
 {
 	ShaderState shader_state;
 	ResourceLayoutState resource_layout_state;
+	std::vector<uint8_t> shader_bytecode;
 };
 
 		

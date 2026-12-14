@@ -48,6 +48,14 @@ struct GpuGBufferDrawRange
 };
 
 
+struct GpuMeshDrawSettings
+{
+	bool sort_depth;
+	bool batch_depth;
+	bool batch_gbuffer;
+};
+
+
 struct GpuMeshCullingOutput
 {
 	static constexpr uint32_t kArgumentWords = 5;
@@ -58,7 +66,7 @@ struct GpuMeshCullingOutput
 	const IBuffer& sorted_opaque_indices;
 	const IBuffer& arguments;
 	std::span<const GpuMeshCullingBatch> batches;
-	const IBuffer* draw_commands;
+	IBuffer* draw_commands;
 	std::array<GpuMeshDrawRange, 4> depth_ranges;
 	const IBuffer* gbuffer_materials;
 	std::span<const GpuGBufferDrawRange> gbuffer_ranges;
@@ -80,7 +88,7 @@ public:
 	std::optional<GpuMeshCullingOutput> execute(std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
 		const math::Matrix4x4& view_projection, const MeshLodView& lod_view, const MeshMotionFrame& motion_frame,
 		uint64_t snapshot_version, uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates,
-		bool sort_depth, bool batch_depth, bool batch_gbuffer);
+		const GpuMeshDrawSettings& draw_settings);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	std::optional<GpuMeshCullingStats> getStats() const { return stats_; }

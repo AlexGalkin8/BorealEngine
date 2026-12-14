@@ -49,6 +49,11 @@ public:
 
 	ECommandListType getType() const { return type_; }
 	ID3D12GraphicsCommandList* getD3D12CommandList() const { return command_list_; }
+	void invalidateComputeBindings()
+	{
+		compute_root_signature_ = nullptr;
+		compute_pipeline_bound_ = false;
+	}
 
 #ifdef BOREAL_PROFILING
 	void setProfiler(core::IProfiler* profiler) { profiler_ = profiler; }
@@ -82,6 +87,7 @@ public:
 
 	// Pipeline
 	void setPipelineState(IPipelineState& pipeline_state) override;
+	void setComputeRootConstantBuffer(uint32_t root_parameter_index, const UploadAllocation& constants) override;
 	void setPrimitiveTopology(EPrimitiveTopology topology) override;
 	void setGraphicsRoot32BitConstants(
 		uint32_t root_parameter_index,

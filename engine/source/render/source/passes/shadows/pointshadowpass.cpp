@@ -51,7 +51,7 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 	}
 
 	GraphicsPipelineDesc reflective_desc{};
-	reflective_desc.shader_state.shader_name = "point_rsm_capture";
+	reflective_desc.shader_state.shader_name = "gi/point_rsm_capture";
 	reflective_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	reflective_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32);
 	reflective_desc.output_merger_state.depth_stencil.format = kPointShadowMapFormat;

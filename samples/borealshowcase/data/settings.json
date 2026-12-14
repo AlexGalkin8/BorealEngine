@@ -1,7 +1,7 @@
 {
   "engine": [
     { "data_root_path"    : "data"          },
-    { "default_scene_name": "test_pbr_material" },
+    { "default_scene_name": "cornell_box_spheres" },
     { "input_config_name" : "input"         },
     { "window_name"       : "Boreal Showcase"},
     { "window_width"      : 1280            },

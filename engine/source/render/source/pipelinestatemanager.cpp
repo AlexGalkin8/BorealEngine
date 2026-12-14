@@ -2,6 +2,7 @@
 #include "interface/renderdevice.h"
 #include "interface/pipelinestate.hpp"
 #include "interface/shader.hpp"
+#include "shadercompiler.hpp"
 #include "interface/d3d12/d3d12shadercompiler.hpp"
 #include "interface/d3d12/d3d12pipelinestatemanager.hpp"
 
@@ -191,6 +192,11 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 		key << name.size() << ':' << name << value.size() << ':' << value;
 	}
 	key << '|' << desc.resource_layout_state.makeHash();
+	if (!desc.shader_bytecode.empty())
+	{
+		const std::string_view bytecode(reinterpret_cast<const char*>(desc.shader_bytecode.data()), desc.shader_bytecode.size());
+		key << '|' << bytecode.size() << ':' << std::hash<std::string_view>{}(bytecode);
+	}
 	return key.str();
 }
 
@@ -252,6 +258,11 @@ GraphicsCompiledShaders IPipelineStateManager::compileShaders(const GraphicsPipe
 ComputeCompiledShaders IPipelineStateManager::compileShaders(const ComputePipelineDesc& desc, ShaderCompileOptions options)
 {
 	ComputeCompiledShaders compiled_shaders = {};
+	if (!desc.shader_bytecode.empty())
+	{
+		compiled_shaders.compute_shader = std::make_unique<IShader>(std::vector<uint8_t>(desc.shader_bytecode), nullptr);
+		return compiled_shaders;
+	}
 	compiled_shaders.compute_shader = shader_compiler_->compile(
 		translateShaderStageToShaderType(EComputeShaderStage::kCompute),
 		desc.shader_state.shader_name,

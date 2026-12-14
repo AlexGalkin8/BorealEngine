@@ -25,6 +25,12 @@
     <Filter Include="source\passes">
       <UniqueIdentifier>{f15fd381-46bf-4d05-94f7-805486d6432a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\passes\gi">
+      <UniqueIdentifier>{63aaaa16-f2c8-4aa6-9ba5-b818ffa271fa}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\shadows">
+      <UniqueIdentifier>{d6fb0a24-1a1c-4340-a677-50c1177ea5c3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\interface">
       <UniqueIdentifier>{3eec57a4-f3d1-495a-b33e-112549ab64ae}</UniqueIdentifier>
     </Filter>
@@ -99,8 +105,8 @@
     <ClInclude Include="source\staticmeshdraw.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\shadowdrawbatch.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\shadows\shadowdrawbatch.hpp">
+      <Filter>source\passes\shadows</Filter>
     </ClInclude>
     <ClInclude Include="source\pointlightorder.hpp">
       <Filter>source</Filter>
@@ -147,29 +153,41 @@
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\screenspaceglobalilluminationpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\gi\globalilluminationpass.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\screenspaceglobalilluminationpass.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\softwaregipass.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\nrddiffusedenoiser.hpp">
+      <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\directionalshadowpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp">
+      <Filter>source\passes\shadows</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\pointlightcullingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\pointshadowpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\shadows\pointshadowpass.hpp">
+      <Filter>source\passes\shadows</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\pointreflectiveshadowmappass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\gi\pointreflectiveshadowmappass.hpp">
+      <Filter>source\passes\gi</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\pointrsmvisibility.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\gi\pointrsmvisibility.hpp">
+      <Filter>source\passes\gi</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\rsmvisibilitygeometry.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\gi\rsmvisibilitygeometry.hpp">
+      <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\ambientocclusionpass.hpp">
       <Filter>source\passes</Filter>
@@ -261,6 +279,9 @@
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
@@ -284,8 +305,8 @@
     <ClCompile Include="source\staticmeshdraw.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\shadowdrawbatch.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\passes\shadows\shadowdrawbatch.cpp">
+      <Filter>source\passes\shadows</Filter>
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">
       <Filter>source</Filter>
@@ -341,29 +362,38 @@
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\screenspaceglobalilluminationpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\gi\screenspaceglobalilluminationpass.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwaregipass.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\nrddiffusedenoiser.cpp">
+      <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\directionalshadowpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp">
+      <Filter>source\passes\shadows</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\pointlightcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\pointshadowpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\shadows\pointshadowpass.cpp">
+      <Filter>source\passes\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\pointreflectiveshadowmappass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\gi\pointreflectiveshadowmappass.cpp">
+      <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\pointrsmvisibility.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp">
+      <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\rsmvisibilitygeometry.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\gi\rsmvisibilitygeometry.cpp">
+      <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\ambientocclusionpass.cpp">
       <Filter>source\passes</Filter>
@@ -465,6 +495,9 @@
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12renderdevice.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\renderdevice.cpp">

@@ -11,13 +11,14 @@
 #include "passes/deferredlightingpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
 #include "passes/ambientocclusionpass.hpp"
-#include "passes/directionalshadowpass.hpp"
-#include "passes/pointshadowpass.hpp"
-#include "passes/pointreflectiveshadowmappass.hpp"
+#include "passes/shadows/directionalshadowpass.hpp"
+#include "passes/shadows/pointshadowpass.hpp"
+#include "passes/gi/pointreflectiveshadowmappass.hpp"
 #include "passes/skypass.hpp"
 #include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
-#include "passes/screenspaceglobalilluminationpass.hpp"
+#include "passes/gi/screenspaceglobalilluminationpass.hpp"
+#include "passes/gi/softwaregipass.hpp"
 #include "passes/screenspacereflectionspass.hpp"
 
 #include "interface/gpuresourcemanager.h"
@@ -63,8 +64,8 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	{
 		return nullptr;
 	}
-	deferred_renderer->screen_space_global_illumination_pass_ = ScreenSpaceGlobalIlluminationPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->screen_space_global_illumination_pass_)
+	deferred_renderer->global_illumination_pass_ = ScreenSpaceGlobalIlluminationPass::create(render_device, pipeline_state_manager);
+	if (!deferred_renderer->global_illumination_pass_)
 	{
 		return nullptr;
 	}
@@ -184,14 +185,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	const EDebugRenderView debug_view = render_settings_.debug_view;
 	const bool show_ssgi_raw = debug_view == EDebugRenderView::kSsgiRaw;
-	const bool show_rsm_gather = debug_view == EDebugRenderView::kRsmGather;
+	const bool show_rsm_history = debug_view == EDebugRenderView::kRsmHistoryLength;
+	const bool show_rsm_gather = debug_view == EDebugRenderView::kRsmGather || show_rsm_history;
 	const bool show_rsm = show_rsm_gather || debug_view == EDebugRenderView::kRsmIndirect;
-	const bool show_indirect = show_ssgi_raw || show_rsm || debug_view == EDebugRenderView::kIndirectOnly;
+	const bool show_software_gi_probes = debug_view == EDebugRenderView::kSoftwareGiProbes;
+	const bool show_indirect = show_ssgi_raw || show_rsm || show_software_gi_probes || debug_view == EDebugRenderView::kIndirectOnly;
 	const bool isolate_lighting = show_indirect || debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly;
-	const bool use_indirect = passes.deferred_lighting && passes.gbuffer &&
+	const bool use_indirect = passes.global_illumination && passes.deferred_lighting && passes.gbuffer &&
 		(show_indirect || debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR);
-	const bool capture_point_rsm = use_indirect && passes.point_light_rsm && !show_ssgi_raw &&
-		render_settings_.lighting_model == ELightingModel::kPBR;
 	const bool composite_reflections = passes.screen_space_reflections && passes.deferred_lighting && passes.gbuffer && specular_brdf_lut &&
 		render_settings_.lighting_model == ELightingModel::kPBR && render_settings_.debug_view == EDebugRenderView::kFinal;
 #ifndef BOREAL_DEPLOY
@@ -300,10 +301,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		gpu_mesh_culling_pass_->resetStats();
 	}
 #endif
+	const GpuMeshDrawSettings draw_settings{
+		.sort_depth = passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer),
+		.batch_depth = passes.depth_prepass,
+		.batch_gbuffer = passes.gbuffer && gpu_mesh_pipelines_.batched_gbuffer.variants[0],
+	};
 	const auto culling_output = use_gpu_culling ? gpu_mesh_culling_pass_->execute(opaque.first(mesh_instance_count), draws.translucent,
-		view_projection, lod_view, motion_frame, mesh_snapshot_version_, mesh_instance_version_,
-		mesh_transform_updates_, passes.gpu_sorting && (passes.depth_prepass || passes.gbuffer), passes.depth_prepass,
-		passes.gbuffer && gpu_mesh_pipelines_.batched_gbuffer.variants[0]) : std::nullopt;
+		view_projection, lod_view, motion_frame, mesh_snapshot_version_, mesh_instance_version_, mesh_transform_updates_, draw_settings)
+		: std::nullopt;
 	const GpuMeshCullingOutput* gpu_meshes = culling_output ? &*culling_output : nullptr;
 	const std::span<const StaticMeshDraw> camera_draws = gpu_meshes ? opaque.subspan(mesh_instance_count) : opaque;
 	if (passes.depth_prepass)
@@ -320,15 +325,42 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 #endif
 
+	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
+	bool use_software_gi = false;
+	const scene::PointLight* software_gi_pixel_light = nullptr;
+	if ((passes.software_gi || show_software_gi_probes) && use_indirect && !show_rsm && !show_ssgi_raw && !rendering_isolated_actor &&
+		render_settings_.lighting_model == ELightingModel::kPBR)
+	{
+		const auto light = std::ranges::find_if(point_lights, isPointLightActive);
+		if (light != point_lights.end())
+		{
+			if (!software_gi_initialized_)
+			{
+				software_gi_pass_ = SoftwareGiPass::create(render_device_, pipeline_state_manager_);
+				software_gi_initialized_ = true;
+			}
+			const bool trace_pixels = passes.software_gi_trace_pixels && !show_software_gi_probes;
+			use_software_gi = software_gi_pass_ && software_gi_pass_->prepare(
+				opaque.first(mesh_instance_count), mesh_instance_version_, *light, passes.software_gi_rays_per_probe, trace_pixels);
+			if (use_software_gi && trace_pixels)
+			{
+				software_gi_pixel_light = &*light;
+			}
+		}
+	}
+	if (software_gi_pass_ && !software_gi_pixel_light)
+	{
+		software_gi_pass_->invalidatePixelHistory();
+	}
+	const bool capture_point_rsm = use_indirect && !use_software_gi && !show_software_gi_probes && passes.point_light_rsm && !show_ssgi_raw &&
+		(!show_rsm_history || !passes.point_rsm_full_resolution) && render_settings_.lighting_model == ELightingModel::kPBR;
 	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
 		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
-	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
 	if (use_point_shadows)
 	{
 		buildPointLightOrder(point_lights, camera.getPosition(), point_shadow_order_, true);
 	}
-	const uint32_t rsm_light_limit = passes.point_rsm_full_resolution ? kMaxPointRsmLights : getPointRsmSampleCount(passes.point_rsm_sample_count);
-	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, std::min(kMaxPointRsmLights, rsm_light_limit)) : 0u;
+	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, kMaxPointRsmLights) : 0u;
 	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	const bool sun_casts_shadows =
 		passes.directional_shadows && sun.enabled && sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
@@ -356,11 +388,32 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
 	// The scene BVH includes geometry outside the isolated editor preview.
 	const scene::Scene* visibility_scene = passes.point_rsm_visibility && !rendering_isolated_actor ? &scene : nullptr;
-	const EPointRsmOutput rsm_view = show_rsm_gather ? EPointRsmOutput::kGather :
-		(show_indirect ? EPointRsmOutput::kIndirect : EPointRsmOutput::kComposite);
+	bool request_hybrid = passes.ssgi_rsm_hybrid && passes.screen_space_global_illumination && !show_rsm && !reflective_maps.empty();
+	if (request_hybrid && !deferred_lighting_pass_->getRsmSourceLighting())
+	{
+		FrameTargetResize targets(render_device_.getResourceManager());
+		const uint32_t width = scene_lighting_hdr_->getWidth();
+		const uint32_t height = scene_lighting_hdr_->getHeight();
+		deferred_lighting_pass_->allocateRsmSourceLighting(width, height, targets);
+		global_illumination_pass_->allocateHybridTargets(width, height, targets);
+		request_hybrid = targets.apply();
+	}
+	const EPointRsmOutput rsm_view = show_rsm_history ? EPointRsmOutput::kHistoryLength : show_rsm_gather ? EPointRsmOutput::kGather :
+		(show_indirect || request_hybrid ? EPointRsmOutput::kIndirect : EPointRsmOutput::kComposite);
 	ITexture* rsm_target = reflective_maps.empty() ? nullptr :
 		point_rsm_pass_->prepare(reflective_maps, visibility_scene, *scene_lighting_hdr_, rsm_view, passes);
-	const bool use_ssgi = use_indirect && !show_rsm && passes.screen_space_global_illumination && !rsm_target;
+	const bool use_hybrid = request_hybrid && rsm_target;
+	const bool use_ssgi = use_indirect && !use_software_gi && !show_software_gi_probes && !show_rsm &&
+		passes.screen_space_global_illumination && (!rsm_target || use_hybrid);
+	std::array<uint32_t, kMaxPointRsmLights> rsm_light_indices;
+	if (use_hybrid)
+	{
+		std::transform(reflective_maps.begin(), reflective_maps.end(), rsm_light_indices.begin(), [&point_lights](const PointReflectiveShadowMap& map)
+		{
+			return static_cast<uint32_t>(map.light - point_lights.data());
+		});
+	}
+	const std::span<const uint32_t> rsm_lights = std::span(rsm_light_indices).first(use_hybrid ? reflective_maps.size() : 0);
 
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
@@ -388,7 +441,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			environment.diffuse_irradiance,
 			environment.specular_radiance,
 			specular_brdf_lut,
-			point_shadows.maps
+			point_shadows.maps,
+			rsm_lights
 		};
 
 		deferred_lighting_pass_->execute(
@@ -420,23 +474,29 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 	if (use_ssgi)
 	{
-		screen_space_global_illumination_pass_->execute(camera, {
+		const ITexture* rsm_source_lighting = use_hybrid ? deferred_lighting_pass_->getRsmSourceLighting() : nullptr;
+		global_illumination_pass_->execute(camera, {
 			depth_texture, *gbuffer_normal_, deferred_lighting_pass_->getSsgiSourceLighting(), *gbuffer_base_color_, *gbuffer_material_,
-			*gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_
+			*gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_,
+			rsm_source_lighting, rsm_lights
 		}, previous_view_projection_, passes, render_settings_.lighting_model);
-		if (!show_indirect)
+		if (!show_indirect || use_hybrid)
 		{
-			screen_space_global_illumination_pass_->composite(*scene_lighting_hdr_);
+			global_illumination_pass_->composite(*scene_lighting_hdr_, use_hybrid ? rsm_output : nullptr, rsm_source_lighting, show_indirect);
 		}
 	}
 	else
 	{
-		screen_space_global_illumination_pass_->invalidateHistory();
+		global_illumination_pass_->invalidateHistory();
 		if (show_indirect && !rsm_output)
 		{
-			screen_space_global_illumination_pass_->clearOutput(show_ssgi_raw);
+			global_illumination_pass_->clearOutput(show_ssgi_raw);
 		}
 	}
+
+	const ITexture* software_gi_output = use_software_gi ? software_gi_pass_->resolve(camera, {
+		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_
+	}, show_indirect ? nullptr : scene_lighting_hdr_, show_software_gi_probes, software_gi_pixel_light, passes) : nullptr;
 
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
 	if (passes.sky && !isolate_lighting)
@@ -480,9 +540,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
 	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
-	const ITexture& indirect_output = rsm_output ? *rsm_output : screen_space_global_illumination_pass_->getOutput(show_ssgi_raw);
+	const ITexture* indirect_output = software_gi_output ? software_gi_output : (use_hybrid ? scene_lighting_hdr_ : rsm_output);
 	const PostprocessInputs postprocess_inputs = {
-		show_indirect ? indirect_output : scene_color_hdr,
+		show_indirect ? (indirect_output ? *indirect_output : global_illumination_pass_->getOutput(show_ssgi_raw)) : scene_color_hdr,
 		depth_texture,
 		*gbuffer_base_color_,
 		*gbuffer_normal_,
@@ -521,8 +581,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	add_texture(Resource::kSsgiSource, use_ssgi ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr);
 	add_texture(Resource::kLightingHdr, scene_lighting_hdr_);
 	add_texture(Resource::kRsmIndirect, rsm_output);
-	add_texture(Resource::kSsgiIndirect, use_ssgi && !show_ssgi_raw ? &screen_space_global_illumination_pass_->getOutput(false) : nullptr);
-	add_texture(Resource::kSsgiRaw, use_ssgi ? &screen_space_global_illumination_pass_->getOutput(true) : nullptr);
+	add_texture(Resource::kSsgiIndirect, use_ssgi && !show_ssgi_raw ? &global_illumination_pass_->getOutput(false) : nullptr);
+	add_texture(Resource::kSsgiRaw, use_ssgi ? &global_illumination_pass_->getOutput(true) : nullptr);
+	add_texture(Resource::kSoftwareGiIndirect, software_gi_output);
 	add_texture(Resource::kReflectionHits, trace_reflections ? &screen_space_reflections_pass_->getHitTexture() : nullptr);
 	add_texture(Resource::kOpaqueColor, composite_reflections ? &opaque_color_hdr : nullptr);
 	add_texture(Resource::kFogColor, &scene_color_hdr != &opaque_color_hdr ? &scene_color_hdr : nullptr);
@@ -657,12 +718,17 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	pass_frame_status_.set(Pass::kPointLightCulling, passes.tiled_point_lights, light_culling_status);
 	pass_frame_status_.set(Pass::kDeferredLighting, passes.deferred_lighting);
 
-	const State ssgi_status = use_ssgi ? State::kScheduled : (rsm_output && !show_rsm ? State::kUsingPointRsm : deferred_blocker);
-	pass_frame_status_.set(Pass::kSsgi, passes.screen_space_global_illumination, ssgi_status);
+	const State ssgi_blocker = use_software_gi ? State::kUsingSoftwareGi : deferred_blocker;
+	const State ssgi_status = use_ssgi ? State::kScheduled : (rsm_output && !show_rsm ? State::kUsingPointRsm : ssgi_blocker);
+	pass_frame_status_.set(Pass::kSsgi, passes.global_illumination && passes.screen_space_global_illumination, ssgi_status);
 	State rsm_status = deferred_blocker;
 	if (rsm_output)
 	{
 		rsm_status = State::kScheduled;
+	}
+	else if (use_software_gi)
+	{
+		rsm_status = State::kUsingSoftwareGi;
 	}
 	else if (use_indirect && !show_ssgi_raw)
 	{
@@ -679,7 +745,36 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			rsm_status = reflective_maps.empty() ? State::kNoCaptures : State::kPreparationFailed;
 		}
 	}
-	pass_frame_status_.set(Pass::kPointRsm, passes.point_light_rsm, rsm_status);
+	pass_frame_status_.set(Pass::kPointRsm, passes.global_illumination && passes.point_light_rsm, rsm_status);
+	State software_status = deferred_blocker;
+	if (software_gi_output)
+	{
+		software_status = show_software_gi_probes ? State::kDebugOutput : State::kScheduled;
+	}
+	else if (use_indirect && !show_ssgi_raw && !show_rsm && !rendering_isolated_actor)
+	{
+		software_status = pbr ? State::kPreparationFailed : State::kNeedsPbr;
+	}
+	pass_frame_status_.set(Pass::kSoftwareGi, passes.global_illumination && (passes.software_gi || show_software_gi_probes), software_status);
+	using GiMethod = EGlobalIlluminationMethod;
+	GiMethod& gi_method = pass_frame_status_.gi_method;
+	gi_method = GiMethod::kNone;
+	if (software_gi_output)
+	{
+		gi_method = software_gi_pixel_light ? GiMethod::kSoftwarePixels : GiMethod::kSoftwareProbes;
+	}
+	else if (use_ssgi)
+	{
+		gi_method = use_hybrid ? GiMethod::kSsgiWithRsm : GiMethod::kSsgi;
+	}
+	else if (rsm_output)
+	{
+		gi_method = GiMethod::kRsm;
+	}
+	const State gi_blocker = passes.software_gi ? software_status : (passes.point_light_rsm ? rsm_status : ssgi_status);
+	const bool any_gi_enabled = passes.software_gi || passes.screen_space_global_illumination || passes.point_light_rsm || show_software_gi_probes;
+	pass_frame_status_.set(Pass::kGlobalIllumination, passes.global_illumination && any_gi_enabled,
+		gi_method != GiMethod::kNone ? State::kScheduled : gi_blocker);
 
 	const State sky_status = isolate_lighting ? State::kDebugView : (environment.radiance ? State::kScheduled : State::kNoEnvironment);
 	pass_frame_status_.set(Pass::kSky, passes.sky, sky_status);
@@ -820,10 +915,27 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			graph.read(Pass::kSsgi, { Resource::kGBufferMotion });
 		}
 		graph.write(Pass::kSsgi, { Resource::kSsgiRaw, Resource::kSsgiIndirect });
+		if (use_hybrid)
+		{
+			graph.read(Pass::kSsgi, { Resource::kRsmIndirect });
+		}
 		if (!show_indirect)
 		{
 			graph.read(Pass::kSsgi, { scene_color });
+		}
+		if (!show_indirect || use_hybrid)
+		{
 			graph.write(Pass::kSsgi, { scene_color });
+		}
+	}
+	if (software_gi_output)
+	{
+		graph.read(Pass::kSoftwareGi, { Resource::kDepth, Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial });
+		graph.write(Pass::kSoftwareGi, { Resource::kSoftwareGiIndirect });
+		if (!show_indirect)
+		{
+			graph.read(Pass::kSoftwareGi, { scene_color });
+			graph.write(Pass::kSoftwareGi, { scene_color });
 		}
 	}
 	if (passes.sky && !isolate_lighting && environment.radiance)
@@ -854,7 +966,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		graph.read(Pass::kForwardTranslucency, { scene_color, Resource::kDepth });
 		graph.write(Pass::kForwardTranslucency, { scene_color });
 	}
-	if (show_indirect)
+	if (show_indirect && software_gi_output)
+	{
+		scene_color = Resource::kSoftwareGiIndirect;
+	}
+	else if (show_indirect && !use_hybrid)
 	{
 		scene_color = rsm_output ? Resource::kRsmIndirect : (show_ssgi_raw ? Resource::kSsgiRaw : Resource::kSsgiIndirect);
 	}
@@ -866,6 +982,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (software_gi_pass_)
+	{
+		software_gi_pass_->recordSubmission(frame_fence);
+	}
 	shadow_draw_batch_.recordSubmission(frame_fence);
 	directional_shadow_pass_->recordSubmission(frame_fence);
 	if (gpu_mesh_culling_pass_)
@@ -989,7 +1109,7 @@ void DeferredRenderer::invalidateMotionHistory()
 	rendered_foliage_last_frame_ = false;
 	mesh_history_valid_ = false;
 	postprocess_pass_->invalidateTaaHistory();
-	screen_space_global_illumination_pass_->invalidateHistory();
+	global_illumination_pass_->invalidateHistory();
 	point_rsm_pass_->invalidateHistory();
 }
 
@@ -1147,7 +1267,7 @@ void DeferredRenderer::allocateResizableTextures(uint32_t width, uint32_t height
 	directional_shadow_pass_->resize(width, height, targets);
 	ambient_occlusion_pass_->resize(width, height, targets);
 	deferred_lighting_pass_->resize(width, height, targets);
-	screen_space_global_illumination_pass_->resize(width, height, targets);
+	global_illumination_pass_->resize(width, height, targets);
 	point_rsm_pass_->resize(width, height, targets);
 	screen_space_reflections_pass_->resize(width, height, targets);
 	postprocess_pass_->resize(width, height, targets);

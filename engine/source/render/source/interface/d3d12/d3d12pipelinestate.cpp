@@ -304,7 +304,7 @@ static constexpr D3D12_DESCRIPTOR_RANGE translateDescriptorRangeToD3D12Descripto
 	}
 	d3d12_range.NumDescriptors = range.num_descriptors;
 	d3d12_range.BaseShaderRegister = range.base_shader_register;
-	d3d12_range.RegisterSpace = 0;
+	d3d12_range.RegisterSpace = range.register_space;
 	d3d12_range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 	return d3d12_range;
 }
@@ -471,6 +471,20 @@ static Microsoft::WRL::ComPtr<ID3D12RootSignature> createRootSignature(ID3D12Dev
 	RootParametersStorage root_parameters = {};
 	D3D12_ROOT_SIGNATURE_DESC desc = translateResourceLayoutStateToD3D12RootSignatureDesc(root_parameters, descriptor_ranges, layout);
 	desc.Flags = flags;
+	std::vector<D3D12_STATIC_SAMPLER_DESC> custom_samplers;
+	for (const StaticSampler& sampler : layout.getStaticClampSamplers())
+	{
+		D3D12_STATIC_SAMPLER_DESC native = kStaticSamplers[static_cast<size_t>(
+			sampler.linear ? EStaticSamplerSlot::kLinearClamp : EStaticSamplerSlot::kPointClamp)];
+		native.ShaderRegister = sampler.shader_register;
+		native.RegisterSpace = sampler.register_space;
+		custom_samplers.push_back(native);
+	}
+	if (!custom_samplers.empty())
+	{
+		desc.NumStaticSamplers = static_cast<UINT>(custom_samplers.size());
+		desc.pStaticSamplers = custom_samplers.data();
+	}
 
 	Microsoft::WRL::ComPtr<ID3DBlob> serialized_root_signature;
 	Microsoft::WRL::ComPtr<ID3DBlob> error_blob;

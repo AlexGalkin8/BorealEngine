@@ -38,12 +38,8 @@
     <File Path="../../engine/shaders/blue_noise_2d.hlsli" />
     <File Path="../../engine/shaders/screen_space_noise.hlsli" />
     <File Path="../../engine/shaders/hemisphere_sampling.hlsli" />
-    <File Path="../../engine/shaders/screen_space_global_illumination.hlsl" />
     <File Path="../../engine/shaders/screen_space_filter.hlsli" />
     <File Path="../../engine/shaders/screen_space_trace.hlsli" />
-    <File Path="../../engine/shaders/ssgi_filter.hlsl" />
-    <File Path="../../engine/shaders/ssgi_material.hlsli" />
-    <File Path="../../engine/shaders/ssgi_composite.hlsl" />
     <File Path="../../engine/shaders/gpu_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />
@@ -60,11 +56,25 @@
     <File Path="../../engine/shaders/translucent_sort.hlsl" />
     <File Path="../../engine/shaders/point_light_data.hlsli" />
     <File Path="../../engine/shaders/frustum_culling.hlsli" />
-    <File Path="../../engine/shaders/point_rsm_capture.hlsl" />
-    <File Path="../../engine/shaders/point_rsm_samples.hlsl" />
-    <File Path="../../engine/shaders/point_rsm_gather.hlsl" />
     <File Path="../../engine/shaders/bvh.hlsli" />
-    <File Path="../../engine/shaders/point_rsm_resolve.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/gi/">
+    <File Path="../../engine/shaders/gi/point_rsm_capture.hlsl" />
+    <File Path="../../engine/shaders/gi/point_rsm_samples.hlsl" />
+    <File Path="../../engine/shaders/gi/point_rsm_gather.hlsl" />
+    <File Path="../../engine/shaders/gi/point_rsm_resolve.hlsl" />
+    <File Path="../../engine/shaders/gi/rsm_bvh.hlsli" />
+    <File Path="../../engine/shaders/gi/rsm_bvh_refit.hlsl" />
+    <File Path="../../engine/shaders/gi/screen_space_global_illumination.hlsl" />
+    <File Path="../../engine/shaders/gi/ssgi_filter.hlsl" />
+    <File Path="../../engine/shaders/gi/ssgi_material.hlsli" />
+    <File Path="../../engine/shaders/gi/ssgi_composite.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_common.hlsli" />
+    <File Path="../../engine/shaders/gi/software_gi_probe_view.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_pixel_history.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_pixel_resolve.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_resolve.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_update.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="../../engine/third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

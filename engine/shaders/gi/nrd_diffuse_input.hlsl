@@ -1,0 +1,80 @@
+#include "space_transform.hlsli"
+#include "gi/point_rsm_coordinates.hlsli"
+
+Texture2D<float> gDepth : register(t0);
+Texture2D<float4> gNormal : register(t1);
+Texture2D<float2> gMaterial : register(t2);
+Texture2D<float2> gMotion : register(t3);
+#ifdef NRD_RSM_INPUT
+Texture2D<float4> gRadiance : register(t4);
+#else
+StructuredBuffer<float4> gRadiance : register(t4);
+#endif
+RWTexture2D<float4> gNrdRadiance : register(u0);
+RWTexture2D<float4> gNrdNormalRoughness : register(u1);
+RWTexture2D<float2> gNrdMotion : register(u2);
+RWTexture2D<float> gNrdViewZ : register(u3);
+#ifndef NRD_RSM_INPUT
+RWTexture2D<float4> gResolveSurface : register(u4);
+#endif
+
+cbuffer NrdDiffuseInput : register(b0)
+{
+    uint2 gTraceSize;
+    uint gSampleCount;
+    float gNear;
+    float gFar;
+    uint gReblur;
+    uint gGatherDivisor;
+}
+
+float4 packNrdNormalRoughness(float3 normal, float roughness)
+{
+    // NRD's RGB10A2 encoding stores projected XY, signed roughness, and a two-bit material ID.
+    const float3 octahedral = normal / dot(abs(normal), 1.0);
+    const float signed_roughness = (normal.z < 0.0 ? -1.0 : 1.0) * max(roughness, 3.0 / 1024.0);
+    const float3 packed = float3(octahedral.y + octahedral.x, octahedral.y - octahedral.x, signed_roughness);
+    return float4(packed * 0.5 + 0.5, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void computeShader(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= gTraceSize))
+    {
+        return;
+    }
+
+    uint width, height;
+    gDepth.GetDimensions(width, height);
+#ifdef NRD_RSM_INPUT
+    // Match the receiver used by Point RSM Gather for each low-resolution pixel.
+    const uint2 receiver = getRsmReceiverPixel(id.xy, gTraceSize, uint2(width, height), gGatherDivisor);
+    const float4 signal = gRadiance.Load(int3(id.xy, 0));
+#else
+    const float2 scale = float2(width, height) / float2(gTraceSize);
+    const uint2 receiver = min(uint2((float2(id.xy) + 0.5) * scale), uint2(width, height) - 1);
+    const float4 signal = gRadiance[id.y * gTraceSize.x + id.x] / float(gSampleCount);
+#endif
+    const int3 pixel = int3(receiver, 0);
+    const float depth = gDepth.Load(pixel);
+    const float3 n = gNormal.Load(pixel).xyz;
+    const bool valid = depth < 1.0 && dot(n, n) > 1e-6;
+    const float view_z = valid ? linearizeDepth(depth, gNear, gFar) : 2.0 * gFar;
+    const float3 normal = valid ? normalize(n) : float3(0.0, 0.0, 1.0);
+    const float3 rgb = clamp(signal.rgb, 0.0, 65504.0);
+    // RELAX consumes linear RGB and distance in scene units. REBLUR expects YCoCg and normalized distance.
+    float3 packed_radiance = rgb;
+    if (gReblur != 0)
+    {
+        const float luma = dot(rgb, float3(0.25, 0.5, 0.25));
+        packed_radiance = float3(luma, (rgb.r - rgb.b) * 0.5, rgb.g - luma);
+    }
+    gNrdRadiance[id.xy] = valid ? float4(packed_radiance, min(signal.w, 65504.0)) : 0.0;
+    gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, gMaterial.Load(pixel).x);
+    gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
+    gNrdViewZ[id.xy] = view_z;
+#ifndef NRD_RSM_INPUT
+    gResolveSurface[id.xy] = valid ? float4(normal, view_z) : 0.0;
+#endif
+}

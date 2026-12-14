@@ -2,6 +2,8 @@
 #define BOREAL_SHADER_CONSTANTS_HLSLI
 
 static const float kPi = 3.14159265358979323846;
+static const float3 kLinearRec709LuminanceWeights = float3(0.2126, 0.7152, 0.0722);
+static const float kMaxRsmHistoryFrames = 32.0;
 
 static const float kMinHalfVectorLengthSquared = 1e-8;
 static const float kMinViewVectorLengthSquared = 1e-20;

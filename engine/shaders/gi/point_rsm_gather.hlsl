@@ -1,7 +1,9 @@
 #include "fullscreen_triangle.hlsli"
 #include "normal_encoding.hlsli"
-#include "rsm_bvh.hlsli"
-#include "ssgi_material.hlsli"
+#include "gi/point_rsm_coordinates.hlsli"
+#include "gi/rsm_bvh.hlsli"
+#include "shader_constants.hlsli"
+#include "gi/ssgi_material.hlsli"
 
 struct RsmReceiver
 {
@@ -47,11 +49,12 @@ cbuffer PointRsmGatherConstants : register(b0)
     float gFarPlane;
     uint gHistoryValid;
     uint gFrameIndex;
-    uint gSampleCount;
+    uint gSamplesPerLight;
     uint gLightCount;
     uint gGatherDivisor;
     uint gUpdatePattern;
     uint gPoolSize;
+    uint2 gGatherSize;
 #else
     uint gActiveSampleCount;
 #endif
@@ -135,7 +138,15 @@ float calculateRsmVisibility(uint index, uint first_tap, uint tap_count, RsmRece
     return float(visible_taps) / float(tap_count);
 }
 
-void accumulateRsmSample(inout float3 irradiance, uint index, uint first_tap, uint tap_count, RsmReceiver receiver, uint node_count)
+struct RsmIrradiance
+{
+    float3 rgb;
+#ifdef POINT_RSM_REBLUR
+    float2 weighted_distance;
+#endif
+};
+
+void accumulateRsmSample(inout RsmIrradiance irradiance, uint index, uint first_tap, uint tap_count, RsmReceiver receiver, uint node_count)
 {
     const float4 emitter = gSamples.Load(int3(index, 0, 0));
     const float3 to_emitter = emitter.xyz - receiver.position;
@@ -158,12 +169,16 @@ void accumulateRsmSample(inout float3 irradiance, uint index, uint first_tap, ui
     // A finite emitter footprint keeps the point-sample form factor bounded near the receiver.
     const float denominator = max(distance_squared, 1e-6) * (distance_squared + emitter.w);
     const float visibility = calculateRsmVisibility(index, first_tap, tap_count, receiver, to_emitter, node_count);
-    irradiance += flux.rgb * (visibility * receiver_cosine_scaled * emitter_cosine_scaled / denominator);
+    const float3 contribution = flux.rgb * (visibility * receiver_cosine_scaled * emitter_cosine_scaled / denominator);
+    irradiance.rgb += contribution;
+#ifdef POINT_RSM_REBLUR
+    const float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
+    irradiance.weighted_distance += float2(weight * sqrt(distance_squared), weight);
+#endif
 }
 
 #ifdef POINT_RSM_FAST
 
-static const float kMaxHistoryFrames = 32.0;
 static const float kMinHistoryNormalAlignment = 0.90;
 static const float kStaticMotionTolerancePixels = 1.5;
 static const float kMinFreshHistoryWeight = 0.5;
@@ -183,11 +198,10 @@ uint selectRsmSample(uint2 pixel, uint stratum, uint stratum_begin, uint stratum
     hash *= 0x846ca68bu;
     hash ^= hash >> 16u;
 
-    // Use an odd stride for power-of-two strata and unit stride for the other sizes.
+    // An odd stride visits each candidate in a power-of-two stratum before repeating.
     const uint mask = stratum_size - 1u;
-    const bool power_of_two = (stratum_size & mask) == 0;
     const uint stride = (hash >> 5u) | 1u;
-    const uint offset = power_of_two ? (hash + sample_frame * stride) & mask : (hash % stratum_size + sample_frame) % stratum_size;
+    const uint offset = (hash + sample_frame * stride) & mask;
     const uint index = stratum_begin + offset;
     // Cycle the endpoint for each emitter across visits while keeping one visibility ray per selected emitter.
     const uint cycle = sample_frame / stratum_size;
@@ -195,13 +209,12 @@ uint selectRsmSample(uint2 pixel, uint stratum, uint stratum_begin, uint stratum
     return index;
 }
 
-float4 sampleRsmHistory(float2 history_pixel_center, float expected_depth, float3 normal, bool try_reuse, out float4 reusable_history)
+float4 sampleRsmHistory(float2 history_pixel_center, uint2 full_dimensions, float expected_depth, float3 normal,
+    bool try_reuse, out float4 reusable_history)
 {
-    uint width, height;
-    gHistorySurface.GetDimensions(width, height);
-    const int2 dimensions = int2(width, height);
+    const int2 dimensions = int2(gGatherSize);
     // History texels map to the full-resolution pixel indices sampled by Gather.
-    const float2 history_texel = (history_pixel_center - 0.5) / gGatherDivisor;
+    const float2 history_texel = getRsmGatherPosition(history_pixel_center, gGatherSize, full_dimensions, gGatherDivisor);
     const int2 base_pixel = int2(floor(history_texel));
     const float2 fraction = frac(history_texel);
     const float depth_tolerance = clamp(expected_depth * 0.01, 0.02, 0.12);
@@ -275,7 +288,7 @@ float4 loadRsmHistory(float3 receiver, float3 normal, int2 pixel, int2 full_dime
         return 0.0;
     }
 
-    return sampleRsmHistory(static_pixel, previous_clip.w, normal, try_reuse, reusable_history);
+    return sampleRsmHistory(static_pixel, uint2(full_dimensions), previous_clip.w, normal, try_reuse, reusable_history);
 }
 
 FastRsmOutput pixelShader(float4 position : SV_POSITION)
@@ -284,7 +297,7 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
     gDepth.GetDimensions(width, height);
     const int2 dimensions = int2(width, height);
     const uint2 gather_pixel = uint2(position.xy);
-    const int2 pixel = int2(gather_pixel) * int(gGatherDivisor);
+    const int2 pixel = int2(getRsmReceiverPixel(gather_pixel, gGatherSize, uint2(dimensions), gGatherDivisor));
     const int3 coordinates = int3(pixel, 0);
     const float depth = gDepth.Load(coordinates);
     const float3 normal = gWorldNormal.Load(coordinates).xyz;
@@ -295,13 +308,14 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 
     const float3 world_position = reconstructWorldPosition(getPixelCenter(pixel), depth, dimensions, gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
+    FastRsmOutput output;
+    output.surface = float4(linearizeDepth(depth, gNearPlane, gFarPlane), encodeOctahedralNormal(receiver.normal), 1.0);
+#ifndef POINT_RSM_REBLUR
     const uint kTiles64x16 = 2u;
     const uint2 update_group = gUpdatePattern == kTiles64x16 ? gather_pixel / uint2(64, 16) : gather_pixel;
     const bool try_reuse = gUpdatePattern != 0 && ((update_group.x + update_group.y + gFrameIndex) & 1u) != 0;
     float4 reusable_history;
     const float4 history = loadRsmHistory(world_position, receiver.normal, pixel, dimensions, try_reuse, reusable_history);
-    FastRsmOutput output;
-    output.surface = float4(linearizeDepth(depth, gNearPlane, gFarPlane), encodeOctahedralNormal(receiver.normal), 1.0);
     [branch]
     if (reusable_history.a > 0.0)
     {
@@ -312,40 +326,45 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 
     // A pixel traces every other frame. Using the frame pair keeps its walk through each stratum complete.
     const uint sample_frame = gUpdatePattern != 0 ? gFrameIndex / 2 : gFrameIndex;
+#else
+    const uint sample_frame = gFrameIndex;
+#endif
     const uint node_count = gVisibilityTlasNodes[0].escape_index;
-    float3 irradiance = 0.0;
-    const uint strata_per_light = gSampleCount / gLightCount;
-    const uint extra_strata = gSampleCount % gLightCount;
+    RsmIrradiance irradiance = (RsmIrradiance)0;
+    const uint stratum_size = gPoolSize / gSamplesPerLight;
     [loop]
     for (uint light_index = 0; light_index < gLightCount; ++light_index)
     {
-        const uint stratum_count = strata_per_light + (light_index < extra_strata ? 1u : 0u);
-        const uint small_size = gPoolSize / stratum_count;
-        const uint large_count = gPoolSize % stratum_count;
-        uint start = light_index * gPoolSize;
-        float3 light_irradiance = 0.0;
-        float3 extra_irradiance = 0.0;
+        const uint light_pool_start = light_index * gPoolSize;
+        RsmIrradiance light_irradiance = (RsmIrradiance)0;
         [loop]
-        for (uint stratum = 0; stratum < stratum_count; ++stratum)
+        for (uint stratum = 0; stratum < gSamplesPerLight; ++stratum)
         {
-            const bool large_stratum = stratum < large_count;
-            const uint stratum_size = small_size + (large_stratum ? 1u : 0u);
+            const uint stratum_begin = light_pool_start + stratum * stratum_size;
             uint visibility_tap;
-            const uint index = selectRsmSample(pixel, light_index * gPoolSize + stratum, start, stratum_size, sample_frame, visibility_tap);
-            float3 contribution = 0.0;
-            accumulateRsmSample(contribution, index, visibility_tap, 1, receiver, node_count);
-            light_irradiance += contribution;
-            extra_irradiance += large_stratum ? contribution : 0.0;
-            start += stratum_size;
+            const uint index = selectRsmSample(pixel, light_pool_start + stratum, stratum_begin, stratum_size, sample_frame, visibility_tap);
+            accumulateRsmSample(light_irradiance, index, visibility_tap, 1, receiver, node_count);
         }
         // Each sampled emitter represents the number of candidates in its stratum.
-        irradiance += light_irradiance * small_size + extra_irradiance;
+        irradiance.rgb += light_irradiance.rgb * stratum_size;
+#ifdef POINT_RSM_REBLUR
+        irradiance.weighted_distance += light_irradiance.weighted_distance * stratum_size;
+#endif
     }
 
     // The resolve applies receiver reflectance.
-    irradiance *= 1.0 / (kPi * kPi);
-    const float frame_count = min(history.a + 1.0, kMaxHistoryFrames);
-    output.lighting = float4(lerp(history.rgb, irradiance, rcp(frame_count)), frame_count);
+    irradiance.rgb *= 1.0 / (kPi * kPi);
+#ifdef POINT_RSM_REBLUR
+    // Approximate the first diffuse bounce distance using the visible emitters that carry energy.
+    const float normalization = 3.0 + 0.1 * output.surface.x;
+    const float hit_distance = irradiance.weighted_distance.y > 0.0
+        ? clamp(irradiance.weighted_distance.x / (irradiance.weighted_distance.y * normalization), 1e-4, 1.0)
+        : 1.0;
+    output.lighting = float4(irradiance.rgb, hit_distance);
+#else
+    const float frame_count = min(history.a + 1.0, kMaxRsmHistoryFrames);
+    output.lighting = float4(lerp(history.rgb, irradiance.rgb, rcp(frame_count)), frame_count);
+#endif
     return output;
 }
 
@@ -368,7 +387,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     const float3 world_position = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
     const uint node_count = gVisibilityTlasNodes[0].escape_index;
-    float3 irradiance = 0.0;
+    RsmIrradiance irradiance = (RsmIrradiance)0;
     [loop]
     for (uint index = 0; index < gActiveSampleCount; ++index)
     {
@@ -378,7 +397,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     }
 
     // Lambertian conversion at the emitter and at the receiver contributes one factor of 1/pi each.
-    return float4(irradiance * diffuse * (1.0 / (kPi * kPi)), 1.0);
+    return float4(irradiance.rgb * diffuse * (1.0 / (kPi * kPi)), 1.0);
 }
 
 #endif

@@ -42,7 +42,7 @@ std::unique_ptr<IPipelineState> D3D12PipelineStateManager::createPipelineStateIn
 	std::unique_ptr<D3D12ComputePipelineState> pipeline =
 		D3D12ComputePipelineState::create(getRenderDevice().getD3D12Device(), desc, compileShaders(desc, options));
 #ifndef BOREAL_DEPLOY
-	if (pipeline)
+	if (pipeline && desc.shader_bytecode.empty())
 	{
 		registerPipeline(pipeline.get(), std::move(dependencies));
 	}

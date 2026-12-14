@@ -63,7 +63,7 @@ struct DirectionalLight
 
 inline constexpr uint32_t kMaxPointLights = 1024;
 inline constexpr uint32_t kDefaultPointShadowMapBudget = 4;
-inline constexpr uint32_t kMaxPointShadowMaps = 16;
+inline constexpr uint32_t kMaxPointShadowMaps = 96;
 
 struct PointLight
 {

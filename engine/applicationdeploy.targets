@@ -30,11 +30,12 @@
       <BorealDeployLevelsArgument Condition="'$(BorealDeployLevels)' != ''">-SceneList &quot;$(BorealDeployLevels)&quot;</BorealDeployLevelsArgument>
     </PropertyGroup>
     <ItemGroup>
-      <DeployShader Include="$(BorealShaderRoot)*.hlsl;$(BorealShaderRoot)*.hlsli"
+      <DeployShader Include="$(BorealShaderRoot)**\*.hlsl;$(BorealShaderRoot)**\*.hlsli"
                     Exclude="$(BorealShaderRoot)imgui.hlsl;$(BorealShaderRoot)editor_grid.hlsl;$(BorealShaderRoot)frame_preview.hlsl;$(BorealShaderRoot)pass_resource_preview.hlsl" />
     </ItemGroup>
     <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
-    <Copy SourceFiles="@(DeployShader)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(DeployShader)" DestinationFiles="@(DeployShader->'$(OutDir)shaders\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
     <Exec Condition="'$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '' Or '$(BorealStageDefaultScene)' != 'false'"
           Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildThisFileDirectory)deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; -TextureCooker &quot;$(BorealTextureCookerPath)&quot; $(BorealDeploySceneArgument) $(BorealDeployLevelsArgument)" />
     <Copy SourceFiles="$(BorealSdkLicenses)sdk_license.rtf;$(BorealSdkLicenses)sdk_third_party_notices.rtf"

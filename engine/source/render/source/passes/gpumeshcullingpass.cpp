@@ -136,7 +136,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view_projection, const MeshLodView& lod_view,
 	const MeshMotionFrame& motion_frame, uint64_t snapshot_version, uint64_t instance_version,
-	std::span<const StaticMeshTransformUpdate> transform_updates, bool sort_depth, bool batch_depth, bool batch_gbuffer)
+	std::span<const StaticMeshTransformUpdate> transform_updates, const GpuMeshDrawSettings& draw_settings)
 {
 	PROFILE_CPU("GPU mesh culling");
 	static_assert(sizeof(Instance) == 40 * sizeof(uint32_t));
@@ -184,7 +184,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	constexpr EBufferUsage kIndices = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 	constexpr EBufferUsage kArguments = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
 	const size_t depth_sort_groups = depth_sort_work_.empty() ? work_.size() : depth_sort_work_.size();
-	const bool depth_sort_requested = sort_depth && max_batch_size_ > 1;
+	const bool depth_sort_requested = draw_settings.sort_depth && max_batch_size_ > 1;
 	const bool can_sort_depth = depth_sort_requested && depth_sort_groups <= kMaxWorkGroups;
 	const size_t work_count = work_.size() + depth_sort_work_.size();
 	// The final argument slot stores the compacted translucent count.
@@ -274,14 +274,14 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		}
 	}
 	bool has_draw_commands = false;
-	if ((batch_depth || batch_gbuffer) && draw_commands_pipeline_ && !batches_.empty())
+	if ((draw_settings.batch_depth || draw_settings.batch_gbuffer) && draw_commands_pipeline_ && !batches_.empty())
 	{
-		if (draw_layout_work_version_ != work_version_ || batch_depth_ != batch_depth || batch_gbuffer_ != batch_gbuffer)
+		if (draw_layout_work_version_ != work_version_ || batch_depth_ != draw_settings.batch_depth || batch_gbuffer_ != draw_settings.batch_gbuffer)
 		{
-			rebuildDrawTemplates(commands, batch_depth, batch_gbuffer);
+			rebuildDrawTemplates(commands, draw_settings.batch_depth, draw_settings.batch_gbuffer);
 			draw_layout_work_version_ = work_version_;
-			batch_depth_ = batch_depth;
-			batch_gbuffer_ = batch_gbuffer;
+			batch_depth_ = draw_settings.batch_depth;
+			batch_gbuffer_ = draw_settings.batch_gbuffer;
 			++draw_template_version_;
 		}
 		if (!draw_templates_.empty())

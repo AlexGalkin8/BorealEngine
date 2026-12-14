@@ -56,6 +56,11 @@ enum class ETextureFormat
 	kBC6H_Sf16,
 	kBC7_Unorm,
 	kBC7_Unorm_Srgb,
+	kR8_Unorm,
+	kR8_Uint,
+	kR16_Uint,
+	kR16_Float,
+	kRGB10A2_Unorm,
 };
 
 enum class EShaderType

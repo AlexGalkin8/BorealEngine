@@ -76,8 +76,9 @@
   <Import Project="$(BorealEngineDirectory)\applicationruntime.targets" />
   <Target Name="StageGameShaders" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
     <ItemGroup>
-      <GameShaders Include="$(BorealEngineDirectory)\shaders\*.hlsl;$(BorealEngineDirectory)\shaders\*.hlsli" />
+      <GameShaders Include="$(BorealEngineDirectory)\shaders\**\*.hlsl;$(BorealEngineDirectory)\shaders\**\*.hlsli" />
     </ItemGroup>
-    <Copy SourceFiles="@(GameShaders)" DestinationFolder="$(OutDir)shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(GameShaders)" DestinationFiles="@(GameShaders->'$(OutDir)shaders\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
   </Target>
 </Project>

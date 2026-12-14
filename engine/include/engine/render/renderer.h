@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <memory>
@@ -60,6 +61,8 @@ enum class EDebugRenderView : uint32_t
 	kSsgiRaw = 15,
 	kRsmGather = 16,
 	kRsmIndirect = 17,
+	kRsmHistoryLength = 18,
+	kSoftwareGiProbes = 19,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -85,8 +88,10 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
 	{ "SSGI raw", EDebugRenderView::kSsgiRaw },
 	{ "RSM Gather", EDebugRenderView::kRsmGather },
+	{ "RSM History Length", EDebugRenderView::kRsmHistoryLength },
 	{ "RSM Indirect", EDebugRenderView::kRsmIndirect },
 	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
+	{ "Software GI Probes", EDebugRenderView::kSoftwareGiProbes },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
 
@@ -131,6 +136,7 @@ enum class EScreenSpaceNoisePattern : uint32_t
 
 enum class EPointRsmResolution : uint32_t
 {
+	k1080p = 0,
 	kFull = 1,
 	kHalf = 2,
 	kQuarter = 4,
@@ -166,15 +172,25 @@ inline constexpr float kMinSsgiTraceDistance = 0.2f;
 inline constexpr float kDefaultSsgiTraceDistance = 1.0f;
 inline constexpr float kMaxSsgiTraceDistance = 3.0f;
 inline constexpr uint32_t kMaxPointShadowStrengthPercent = 100;
-inline constexpr uint32_t kMinPointRsmSampleCount = 4;
-inline constexpr uint32_t kDefaultPointRsmSampleCount = 8;
-inline constexpr uint32_t kMaxPointRsmSampleCount = 32;
+inline constexpr uint32_t kMinPointRsmSamplesPerLight = 8;
+inline constexpr uint32_t kDefaultPointRsmSamplesPerLight = 16;
+inline constexpr uint32_t kMaxPointRsmSamplesPerLight = 32;
 inline constexpr uint32_t kMaxPointRsmLights = 8;
 inline constexpr uint32_t kDefaultPointRsmLightCount = 2;
 
-inline uint32_t getPointRsmSampleCount(uint32_t requested)
+constexpr std::array<uint32_t, 2> getPointRsmGatherSize(uint32_t width, uint32_t height, EPointRsmResolution resolution)
 {
-	return std::bit_floor(std::clamp(requested, kMinPointRsmSampleCount, kMaxPointRsmSampleCount));
+	if (resolution == EPointRsmResolution::k1080p)
+	{
+		return { 1920, 1080 };
+	}
+	const uint32_t divisor = static_cast<uint32_t>(resolution);
+	return { (width + divisor - 1) / divisor, (height + divisor - 1) / divisor };
+}
+
+constexpr uint32_t getPointRsmSamplesPerLight(uint32_t requested)
+{
+	return std::bit_floor(std::clamp(requested, kMinPointRsmSamplesPerLight, kMaxPointRsmSamplesPerLight));
 }
 
 inline constexpr uint32_t kAutoSsrStepCount = 0;
@@ -190,6 +206,39 @@ inline constexpr float kMaxExposureAdaptationRate = 10.0f;
 inline constexpr float kDefaultExposureBrightenRate = 1.0f;
 inline constexpr float kDefaultExposureDarkenRate = 3.0f;
 
+inline constexpr uint32_t kSoftwareGiDefaultRaysPerProbe = 96;
+inline constexpr uint32_t kSoftwareGiRayBudgets[] = { kSoftwareGiDefaultRaysPerProbe, 192, 384 };
+inline constexpr uint32_t kSoftwareGiMinRaysPerPixel = 1;
+inline constexpr uint32_t kSoftwareGiMaxRaysPerPixel = 16;
+inline constexpr uint32_t kSoftwareGiMaxTraceWidth = 1920;
+inline constexpr uint32_t kSoftwareGiMaxTraceHeight = 1080;
+
+enum class ESoftwareGiPixelResolution : uint32_t
+{
+	k1080p = 0,
+	kQuarter = 4,
+	kHalf = 2,
+	kFull = 1,
+};
+
+enum class ESoftwareGiDenoiser : uint32_t
+{
+	kTemporalBilateral = 0,
+	kReblur = 1,
+	kRelax = 2,
+};
+
+constexpr std::array<uint32_t, 2> getSoftwareGiPixelTraceSize(uint32_t width, uint32_t height, ESoftwareGiPixelResolution resolution)
+{
+	if (resolution == ESoftwareGiPixelResolution::k1080p)
+	{
+		return { kSoftwareGiMaxTraceWidth, kSoftwareGiMaxTraceHeight };
+	}
+	const uint32_t divisor = static_cast<uint32_t>(resolution);
+	return { (std::min(width, kSoftwareGiMaxTraceWidth) + divisor - 1) / divisor,
+		(std::min(height, kSoftwareGiMaxTraceHeight) + divisor - 1) / divisor };
+}
+
 struct RenderPassSettings
 {
 	bool gpu_mesh_culling = true;
@@ -201,12 +250,20 @@ struct RenderPassSettings
 	bool ambient_occlusion = true;
 	bool ambient_occlusion_blur = true;
 	bool deferred_lighting = true;
+	bool global_illumination = true;
 	bool screen_space_global_illumination = true;
-	bool point_light_rsm = false;
+	bool software_gi = true;
+	bool software_gi_trace_pixels = true;
+	uint32_t software_gi_rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
+	uint32_t software_gi_rays_per_pixel = kSoftwareGiMinRaysPerPixel;
+	ESoftwareGiPixelResolution software_gi_pixel_resolution = ESoftwareGiPixelResolution::k1080p;
+	ESoftwareGiDenoiser software_gi_pixel_denoiser = ESoftwareGiDenoiser::kReblur;
+	bool point_light_rsm = true;
 	bool point_rsm_full_resolution = false;
 	bool point_rsm_visibility = true;
+	bool point_rsm_use_reblur = true;
 	bool point_rsm_temporal = true;
-	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::kHalf;
+	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::k1080p;
 	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
 	bool tiled_point_lights = true;
@@ -230,7 +287,7 @@ struct RenderPassSettings
 	float exposure_brighten_rate = kDefaultExposureBrightenRate;
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	uint32_t point_shadow_strength_percent = kMaxPointShadowStrengthPercent;
-	uint32_t point_rsm_sample_count = kDefaultPointRsmSampleCount;
+	uint32_t point_rsm_samples_per_light = kDefaultPointRsmSamplesPerLight;
 	uint32_t point_rsm_light_count = kDefaultPointRsmLightCount;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
@@ -238,6 +295,7 @@ struct RenderPassSettings
 	EScreenSpaceNoisePattern ssao_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	bool ssgi_temporal = true;
+	bool ssgi_rsm_hybrid = true;
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
 	float ssgi_max_trace_distance = kDefaultSsgiTraceDistance;
 	EScreenSpaceNoisePattern ssr_noise_pattern = EScreenSpaceNoisePattern::kIgn;

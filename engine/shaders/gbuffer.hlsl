@@ -212,7 +212,7 @@ float calculateSpecularRoughness(float perceptual_roughness, float3 world_normal
 
 
 #if defined(BOREAL_POINT_RSM)
-#include "ssgi_material.hlsli"
+#include "gi/ssgi_material.hlsli"
 
 struct RsmCaptureOutput
 {

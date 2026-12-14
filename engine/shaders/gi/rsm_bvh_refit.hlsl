@@ -1,4 +1,4 @@
-#include "rsm_bvh.hlsli"
+#include "gi/rsm_bvh.hlsli"
 
 ByteAddressBuffer gUpdates : register(t0);
 RWStructuredBuffer<BvhNode> gTlasNodes : register(u0);

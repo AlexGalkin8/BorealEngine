@@ -1,8 +1,8 @@
 #pragma once
 
 #include "passes/forwardtranslucencypass.hpp"
+#include "passes/shadows/shadowdrawbatch.hpp"
 #include "renderer.h"
-#include "shadowdrawbatch.hpp"
 #include "staticmeshdraw.hpp"
 
 #include <engine/math/matrix.h>
@@ -27,7 +27,8 @@ class GpuMeshCullingPass;
 class PointReflectiveShadowMapPass;
 class PostprocessPass;
 class DeferredLightingPass;
-class ScreenSpaceGlobalIlluminationPass;
+class IGlobalIlluminationPass;
+class SoftwareGiPass;
 class ScreenSpaceReflectionsPass;
 class ITexture;
 class FrameTargetResize;
@@ -91,7 +92,9 @@ private:
 	std::unique_ptr<PointReflectiveShadowMapPass> point_rsm_pass_;
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
-	std::unique_ptr<ScreenSpaceGlobalIlluminationPass> screen_space_global_illumination_pass_;
+	std::unique_ptr<IGlobalIlluminationPass> global_illumination_pass_;
+	std::unique_ptr<SoftwareGiPass> software_gi_pass_;
+	bool software_gi_initialized_ = false;
 	std::unique_ptr<ISkyPass> sky_pass_;
 	std::unique_ptr<ScreenSpaceReflectionsPass> screen_space_reflections_pass_;
 	std::unique_ptr<IFogPass> fog_pass_;

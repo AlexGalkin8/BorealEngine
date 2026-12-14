@@ -18,8 +18,10 @@ enum class ERenderPass : uint8_t
 	kSsao,
 	kPointLightCulling,
 	kDeferredLighting,
+	kGlobalIllumination,
 	kSsgi,
 	kPointRsm,
+	kSoftwareGi,
 	kSky,
 	kSsr,
 	kFog,
@@ -56,6 +58,7 @@ enum class ERenderPassStatus : uint8_t
 	kNeedsSpecularBrdf,
 	kUsingFxaa,
 	kUsingPointRsm,
+	kUsingSoftwareGi,
 	kNoCaptures,
 	kPreparationFailed,
 	kNoConsumers,
@@ -75,6 +78,16 @@ enum class ERenderPassStatus : uint8_t
 
 inline constexpr size_t kRenderPassCount = static_cast<size_t>(ERenderPass::kCount);
 
+enum class EGlobalIlluminationMethod : uint8_t
+{
+	kNone,
+	kSsgi,
+	kRsm,
+	kSsgiWithRsm,
+	kSoftwareProbes,
+	kSoftwarePixels,
+};
+
 struct RenderPassFrameStatus
 {
 	ERenderPassStatus get(ERenderPass pass) const { return statuses[static_cast<size_t>(pass)]; }
@@ -90,6 +103,7 @@ struct RenderPassFrameStatus
 	}
 
 	std::array<ERenderPassStatus, kRenderPassCount> statuses{};
+	EGlobalIlluminationMethod gi_method = EGlobalIlluminationMethod::kNone;
 };
 
 }  // namespace render

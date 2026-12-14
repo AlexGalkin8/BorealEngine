@@ -40,6 +40,7 @@
     </MSVCPreviewEnabled>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\..\nrd.props" />
   <Import Project="..\..\winpixeventruntime.props" Condition="'$(Configuration)' != 'Deploy'" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
@@ -114,7 +115,7 @@
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
-    <ClInclude Include="source\shadowdrawbatch.hpp" />
+    <ClInclude Include="source\passes\shadows\shadowdrawbatch.hpp" />
     <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
     <ClInclude Include="source\passes\deferredlightingpass.hpp" />
@@ -130,14 +131,18 @@
     <ClInclude Include="source\passes\motionblurpass.hpp" />
     <ClInclude Include="source\passes\depthoffieldpass.hpp" />
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp" />
-    <ClInclude Include="source\passes\screenspaceglobalilluminationpass.hpp" />
+    <ClInclude Include="source\passes\gi\globalilluminationpass.hpp" />
+    <ClInclude Include="source\passes\gi\screenspaceglobalilluminationpass.hpp" />
+    <ClInclude Include="source\passes\gi\softwaregipass.hpp" />
+    <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp" />
+    <ClInclude Include="source\passes\gi\nrddiffusedenoiser.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
-    <ClInclude Include="source\passes\directionalshadowpass.hpp" />
+    <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
-    <ClInclude Include="source\passes\pointshadowpass.hpp" />
-    <ClInclude Include="source\passes\pointreflectiveshadowmappass.hpp" />
-    <ClInclude Include="source\passes\pointrsmvisibility.hpp" />
-    <ClInclude Include="source\passes\rsmvisibilitygeometry.hpp" />
+    <ClInclude Include="source\passes\shadows\pointshadowpass.hpp" />
+    <ClInclude Include="source\passes\gi\pointreflectiveshadowmappass.hpp" />
+    <ClInclude Include="source\passes\gi\pointrsmvisibility.hpp" />
+    <ClInclude Include="source\passes\gi\rsmvisibilitygeometry.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
     <ClInclude Include="source\passes\gpucullingpass.hpp" />
     <ClInclude Include="source\passes\gpumeshcullingpass.hpp" />
@@ -157,6 +162,7 @@
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestate.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestatemanager.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shader.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shadercompiler.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12swapchain.hpp" />
@@ -174,7 +180,7 @@
     <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
-    <ClCompile Include="source\shadowdrawbatch.cpp" />
+    <ClCompile Include="source\passes\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
     <ClCompile Include="source\passes\deferredlightingpass.cpp" />
     <ClCompile Include="source\passes\postprocesspass.cpp" />
@@ -193,14 +199,20 @@
     <ClCompile Include="source\passes\motionblurpass.cpp" />
     <ClCompile Include="source\passes\depthoffieldpass.cpp" />
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
-    <ClCompile Include="source\passes\screenspaceglobalilluminationpass.cpp" />
+    <ClCompile Include="source\passes\gi\screenspaceglobalilluminationpass.cpp" />
+    <ClCompile Include="source\passes\gi\softwaregipass.cpp" />
+    <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp" />
+    <ClCompile Include="source\passes\gi\nrddiffusedenoiser.cpp">
+      <AdditionalIncludeDirectories Condition="'$(BorealUseNrd)' == 'true'">$(BorealNrdRoot)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions Condition="'$(BorealUseNrd)' == 'true'">BOREAL_NRD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp" />
-    <ClCompile Include="source\passes\directionalshadowpass.cpp" />
+    <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
-    <ClCompile Include="source\passes\pointshadowpass.cpp" />
-    <ClCompile Include="source\passes\pointreflectiveshadowmappass.cpp" />
-    <ClCompile Include="source\passes\pointrsmvisibility.cpp" />
-    <ClCompile Include="source\passes\rsmvisibilitygeometry.cpp" />
+    <ClCompile Include="source\passes\shadows\pointshadowpass.cpp" />
+    <ClCompile Include="source\passes\gi\pointreflectiveshadowmappass.cpp" />
+    <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp" />
+    <ClCompile Include="source\passes\gi\rsmvisibilitygeometry.cpp" />
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
@@ -239,6 +251,9 @@
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestatemanager.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12renderdevice.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
+      <AdditionalIncludeDirectories>..\..\third_party\radeonrays\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12shader.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shadercompiler.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12swapchain.cpp" />

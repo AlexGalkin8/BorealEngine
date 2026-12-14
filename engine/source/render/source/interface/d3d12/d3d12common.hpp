@@ -26,7 +26,7 @@
 
 namespace render {
 
-inline constexpr uint32_t kD3D12DSVDescriptorCount = 256;
+inline constexpr uint32_t kD3D12DSVDescriptorCount = 1024;
 inline constexpr uint32_t kD3D12RTVDescriptorCount = 1024;
 inline constexpr uint32_t kD3D12SRVDescriptorCount = 2048;
 inline constexpr uint32_t kD3D12ShaderVisibleDescriptorCount = 16384;
@@ -76,13 +76,17 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 			return DXGI_FORMAT_UNKNOWN;
 
 		// 8-bit single channel
-		//case ETextureFormat::kR8_Unorm:             return DXGI_FORMAT_R8_UNORM;
 		//case ETextureFormat::kR8_Snorm:             return DXGI_FORMAT_R8_SNORM;
 		//case ETextureFormat::R8_Uint:              return DXGI_FORMAT_R8_UINT;
 		//case ETextureFormat::R8_Sint:              return DXGI_FORMAT_R8_SINT;
 
 		// 8-bit two channels
 		case ETextureFormat::kRG8_Unorm:          return DXGI_FORMAT_R8G8_UNORM;
+		case ETextureFormat::kR8_Unorm:             return DXGI_FORMAT_R8_UNORM;
+		case ETextureFormat::kR8_Uint:              return DXGI_FORMAT_R8_UINT;
+		case ETextureFormat::kR16_Uint:             return DXGI_FORMAT_R16_UINT;
+		case ETextureFormat::kR16_Float:            return DXGI_FORMAT_R16_FLOAT;
+		case ETextureFormat::kRGB10A2_Unorm:        return DXGI_FORMAT_R10G10B10A2_UNORM;
 		//case ETextureFormat::R8G8_SNORM:          return DXGI_FORMAT_R8G8_SNORM;
 		//case ETextureFormat::R8G8_UINT:           return DXGI_FORMAT_R8G8_UINT;
 		//case ETextureFormat::R8G8_SINT:           return DXGI_FORMAT_R8G8_SINT;

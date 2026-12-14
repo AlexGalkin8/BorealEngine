@@ -545,6 +545,15 @@ void D3D12CommandList::setComputeRoot32BitConstants(uint32_t root_parameter_inde
 }
 
 
+void D3D12CommandList::setComputeRootConstantBuffer(uint32_t root_parameter_index, const UploadAllocation& constants)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && compute_pipeline_bound_ && constants.isValid(), "Compute CBV requires a pipeline and upload data");
+	ASSERT_MSG_RETURN_VOID(constants.offset % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT == 0, "Compute CBV offset must be aligned");
+	const D3D12Buffer& buffer = static_cast<const D3D12Buffer&>(*constants.buffer);
+	command_list_->SetComputeRootConstantBufferView(root_parameter_index, buffer.getResource()->GetGPUVirtualAddress() + constants.offset);
+}
+
+
 void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_, "Called while not recording");

@@ -1,7 +1,7 @@
 #include "forwardtranslucencypass.hpp"
 
 #include "deferredrenderformats.hpp"
-#include "directionalshadowpass.hpp"
+#include "shadows/directionalshadowpass.hpp"
 #include "gpumeshcullingpass.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"

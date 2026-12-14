@@ -80,6 +80,7 @@ enum class EPassMapStatusFilter
 
 struct PassMapNavigation
 {
+	bool gi_expanded = false;
 	std::array<PassMapCanvasView, 2> views{};
 	EPassMapTab active_tab = EPassMapTab::kFrame;
 	EPassMapTab requested_tab = EPassMapTab::kNone;

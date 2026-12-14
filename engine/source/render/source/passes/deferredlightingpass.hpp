@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pointshadowpass.hpp"
+#include "shadows/pointshadowpass.hpp"
 #include "interface/common.h"
 
 #ifndef BOREAL_DEPLOY
@@ -53,6 +53,7 @@ struct DeferredLightingInputs
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
+	std::span<const uint32_t> rsm_light_indices;
 };
 
 
@@ -64,6 +65,7 @@ public:
 	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
 	const ITexture& getSpecularResponse() const { return *specular_response_; }
 	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
+	const ITexture* getRsmSourceLighting() const { return rsm_source_lighting_; }
 #ifndef BOREAL_DEPLOY
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const;
 	ERenderPassStatus getPointLightCullingStatus() const { return point_light_culling_status_; }
@@ -72,6 +74,7 @@ public:
 #endif
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
 		bool output_ssgi_source, EDebugRenderView debug_view);
@@ -85,6 +88,8 @@ private:
 		IPipelineState& lighting_ssgi;
 		IPipelineState& reflection;
 		IPipelineState& reflection_ssgi;
+		IPipelineState& lighting_hybrid;
+		IPipelineState& reflection_hybrid;
 	};
 
 	DeferredLightingPass(IRenderDevice& render_device, const PipelineStates& pipelines);
@@ -111,6 +116,7 @@ private:
 	ITexture* specular_ibl_ = nullptr;
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
+	ITexture* rsm_source_lighting_ = nullptr;
 #ifndef BOREAL_DEPLOY
 	ERenderPassStatus point_light_culling_status_ = ERenderPassStatus::kPending;
 	ERenderPassStatus point_light_sort_status_ = ERenderPassStatus::kPending;

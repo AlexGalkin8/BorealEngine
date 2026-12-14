@@ -42,6 +42,7 @@ constexpr uint32_t kLightingBufferCount = 3;
 constexpr uint32_t kPointShadowSlotsPerWord = 4;
 constexpr uint32_t kPointShadowSlotBits = 8;
 constexpr uint32_t kPointShadowSlotWords = scene::kMaxPointLights / kPointShadowSlotsPerWord;
+constexpr uint32_t kPointShadowRsmFlag = 1u << (kPointShadowSlotBits - 1);
 
 struct DirectionalLightConstants
 {
@@ -85,7 +86,7 @@ static_assert(sizeof(PointLightConstants) == 32);
 static_assert(offsetof(LightingConstants, point_shadow_near_planes) == 112);
 static_assert(offsetof(LightingConstants, point_shadow_slots) == 112 + scene::kMaxPointShadowMaps * sizeof(float));
 static_assert(kPointShadowSlotWords % 4 == 0 && scene::kMaxPointLights % kPointShadowSlotsPerWord == 0);
-static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < (1u << kPointShadowSlotBits));
+static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < kPointShadowRsmFlag);
 
 IBuffer* createStructuredUploadBuffer(GpuResourceManager& resources, size_t size, uint32_t stride)
 {
@@ -131,8 +132,17 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	IPipelineState* reflection_ssgi_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
 	ASSERT_MSG_RETURN_NULL(reflection_ssgi_pipeline_state, "Failed to create the deferred lighting reflection and SSGI pipeline");
 
+	ssgi_desc.shader_state.addDefine(L"SSGI_RSM_SOURCE", L"1");
+	ssgi_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	IPipelineState* hybrid_pipeline_state = pipeline_state_manager.createPipelineState(ssgi_desc);
+	lighting_desc.shader_state.addDefine(L"SSGI_RSM_SOURCE", L"1");
+	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+	IPipelineState* reflection_hybrid_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
+	ASSERT_MSG_RETURN_NULL(hybrid_pipeline_state && reflection_hybrid_pipeline_state, "Failed to create the deferred hybrid lighting pipelines");
+
 	std::unique_ptr<DeferredLightingPass> pass(new DeferredLightingPass(render_device,
-		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state }));
+		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state,
+			*hybrid_pipeline_state, *reflection_hybrid_pipeline_state }));
 	IBuffer::Desc buffer_desc = {};
 	buffer_desc.size = kLightingBufferSize;
 	buffer_desc.usage = EBufferUsage::kConstant;
@@ -197,6 +207,21 @@ void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetRe
 	targets.allocate(specular_ibl_, desc, "SsrSpecularIbl");
 	targets.allocate(specular_response_, desc, "SsrSpecularResponse");
 	targets.allocate(ssgi_source_lighting_, desc, "SsgiSourceLighting");
+	if (rsm_source_lighting_)
+	{
+		allocateRsmSourceLighting(width, height, targets);
+	}
+}
+
+
+void DeferredLightingPass::allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets)
+{
+	ITexture::Desc desc = {};
+	desc.width = width;
+	desc.height = height;
+	desc.format = kSceneLightingFormat;
+	desc.render_target = true;
+	targets.allocate(rsm_source_lighting_, desc, "SsgiRsmSourceLighting");
 }
 
 
@@ -254,8 +279,13 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			{
 				const uint32_t slot = static_cast<uint32_t>(shadow - inputs.point_shadow_maps.begin());
 				const uint32_t shift = (light_index % kPointShadowSlotsPerWord) * kPointShadowSlotBits;
-				// Zero means the light has no shadow map this frame.
-				constants.point_shadow_slots[light_index / kPointShadowSlotsPerWord] |= (slot + 1) << shift;
+				// Zero means no shadow map. The high bit marks the lights captured for RSM this frame.
+				uint32_t packed_slot = slot + 1;
+				if (std::find(inputs.rsm_light_indices.begin(), inputs.rsm_light_indices.end(), light_index) != inputs.rsm_light_indices.end())
+				{
+					packed_slot |= kPointShadowRsmFlag;
+				}
+				constants.point_shadow_slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
 			}
 		}
 		point_lights_.push_back({
@@ -343,11 +373,21 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	{
 		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	}
+	const bool output_rsm_source = output_ssgi_source && !inputs.rsm_light_indices.empty();
+	if (output_rsm_source)
+	{
+		command_list.transitionTexture(*rsm_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	}
 	if (output_specular)
 	{
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		if (output_ssgi_source)
+		if (output_rsm_source)
+		{
+			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_, rsm_source_lighting_ });
+			command_list.setPipelineState(pipelines_.reflection_hybrid);
+		}
+		else if (output_ssgi_source)
 		{
 			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_ });
 			command_list.setPipelineState(pipelines_.reflection_ssgi);
@@ -357,6 +397,11 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
 			command_list.setPipelineState(pipelines_.reflection);
 		}
+	}
+	else if (output_rsm_source)
+	{
+		command_list.setRenderTargets({ &lighting_target, ssgi_source_lighting_, rsm_source_lighting_ });
+		command_list.setPipelineState(pipelines_.lighting_hybrid);
 	}
 	else if (output_ssgi_source)
 	{
@@ -392,6 +437,10 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	descriptors.back() = DescriptorResource::bufferCBV(&lighting_buffer);
 	command_list.setDescriptorSet(0, descriptors);
 	command_list.draw(3, 0);
+	if (output_rsm_source)
+	{
+		command_list.transitionTexture(*rsm_source_lighting_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	}
 	if (output_specular)
 	{
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kRenderTarget, EResourceState::kShaderResource);

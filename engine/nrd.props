@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <BorealNrdRoot Condition="'$(BorealNrdRoot)' == ''">$(MSBuildThisFileDirectory)build\nrd\NRD-4.18.0</BorealNrdRoot>
+    <BorealNrdRuntime>$(BorealNrdRoot)\_Bin\Release\NRD.dll</BorealNrdRuntime>
+    <BorealUseNrd Condition="'$(BorealUseNrd)' == '' And Exists('$(BorealNrdRoot)\Include\NRD.h') And Exists('$(BorealNrdRuntime)')">true</BorealUseNrd>
+  </PropertyGroup>
+</Project>

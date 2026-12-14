@@ -36,6 +36,7 @@ enum class EPassMapResource : uint8_t
 	kRsmIndirect,
 	kSsgiIndirect,
 	kSsgiRaw,
+	kSoftwareGiIndirect,
 	kReflectionHits,
 	kOpaqueColor,
 	kFogColor,

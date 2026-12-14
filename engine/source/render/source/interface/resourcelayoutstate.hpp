@@ -4,6 +4,7 @@
 
 #include <variant>
 #include <array>
+#include <vector>
 
 namespace render {
 
@@ -25,8 +26,15 @@ struct DescriptorRange
 	DescriptorType descriptors_type = DescriptorType::kCBV;
 	uint32_t base_shader_register = 0;
 	uint32_t num_descriptors = 0;
+	uint32_t register_space = 0;
 };
 
+struct StaticSampler
+{
+	uint32_t shader_register;
+	uint32_t register_space;
+	bool linear;
+};
 
 class RootParameter
 {
@@ -197,6 +205,8 @@ public:
 	const auto end() const { return root_parameters_.begin() + num_root_parameters_; }
 
 	size_t getNumRootParameters() const { return num_root_parameters_; }
+	void addStaticClampSampler(StaticSampler sampler) { static_samplers_.push_back(sampler); }
+	const std::vector<StaticSampler>& getStaticClampSamplers() const { return static_samplers_; }
 
 	// Make a hash of the resource layout state for use in pipeline state caching
 	uint64_t makeHash() const
@@ -222,6 +232,7 @@ public:
 					combine(static_cast<uint64_t>(table->ranges[r].descriptors_type));
 					combine(table->ranges[r].base_shader_register);
 					combine(table->ranges[r].num_descriptors);
+					combine(table->ranges[r].register_space);
 				}
 			}
 			else if (auto* constants = std::get_if<RootParameter::Constants32Bits>(&param.getVariant()))
@@ -240,12 +251,20 @@ public:
 			}
 		}
 
+		combine(static_samplers_.size());
+		for (const StaticSampler& sampler : static_samplers_)
+		{
+			combine(sampler.shader_register);
+			combine(sampler.register_space);
+			combine(sampler.linear);
+		}
 		return hash;
 	}
 
 private:
 	uint32_t num_root_parameters_ = 0;
 	std::array<RootParameter, kMaxRootParameters> root_parameters_;
+	std::vector<StaticSampler> static_samplers_;
 };
 
 }  // namespace render

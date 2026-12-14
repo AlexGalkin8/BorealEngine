@@ -25,6 +25,7 @@ class IRenderDevice;
 class IPipelineState;
 class IPipelineStateManager;
 class ITexture;
+class NrdDiffuseDenoiser;
 struct PointReflectiveShadowMap;
 struct RenderPassSettings;
 enum class EPointRsmUpdatePattern : uint32_t;
@@ -34,6 +35,7 @@ enum class EPointRsmOutput
 	kComposite,
 	kIndirect,
 	kGather,
+	kHistoryLength,
 };
 
 
@@ -75,6 +77,7 @@ private:
 		IPipelineState& gather_reference;
 		IPipelineState& composite_reference;
 		IPipelineState& gather_temporal;
+		IPipelineState& gather_reblur;
 		IPipelineState& resolve;
 		IPipelineState& composite;
 		IPipelineState& refit;
@@ -96,8 +99,9 @@ private:
 		uint32_t light_count = 0;
 		uint64_t capture_geometry_revision = 0;
 		uint64_t visibility_revision = 0;
-		uint32_t sample_count = 0;
+		uint32_t samples_per_light = 0;
 		EPointRsmUpdatePattern update_pattern = {};
+		bool reblur = false;
 
 		bool operator==(const HistorySource&) const = default;
 	};
@@ -106,7 +110,7 @@ private:
 
 	bool initTextures(uint32_t width, uint32_t height, bool needs_indirect_target, const RenderPassSettings& settings);
 	void allocateLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	void allocateHistory(uint32_t width, uint32_t height, uint32_t divisor, FrameTargetResize& targets);
+	void allocateHistory(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	const ITexture& drawIndirect(ICommandList& commands, const scene::Camera& camera, const PointRsmInputs& inputs, ITexture& target,
 		EPointRsmOutput output, const RenderPassSettings& settings);
 
@@ -114,16 +118,19 @@ private:
 	IRenderDevice& render_device_;
 	const Pipelines pipelines_;
 	PointRsmVisibility visibility_;
+	std::unique_ptr<NrdDiffuseDenoiser> nrd_;
 	ITexture* samples_ = nullptr;
 	ITexture* indirect_lighting_ = nullptr;
 	std::array<ITexture*, 2> history_{};
 	std::array<ITexture*, 2> history_surfaces_{};
 	HistorySource history_source_{};
 	FenceValue last_use_ = 0;
-	uint32_t history_divisor_ = 0;
+	EPointRsmResolution history_resolution_ = EPointRsmResolution::kFull;
 	uint32_t history_index_ = 0;
 	uint32_t frame_index_ = 0;
 	bool history_valid_ = false;
+	bool nrd_initialized_ = false;
+	bool nrd_fallback_reported_ = false;
 };
 
 }  // namespace render
