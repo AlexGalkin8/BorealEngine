@@ -43,24 +43,18 @@ constexpr std::array<CubeFace, 6> kCubeFaces = {{
 
 std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
-	GraphicsPipelineDesc depth_desc = {};
-	depth_desc.shader_state.shader_name = "directional_shadow_depth";
-	depth_desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex;
-	depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
-	depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
-	depth_desc.output_merger_state.depth_stencil.format = kPointShadowMapFormat;
-	StaticMeshPipelines depth_pipelines;
-	StaticMeshPipelines masked_depth_pipelines;
-	StaticMeshPipelines foliage_depth_pipelines;
-	if (!createStaticMeshPipelines(pipeline_state_manager, depth_desc, depth_pipelines)
-		|| !createMaskedDepthPipelines(pipeline_state_manager, depth_desc, masked_depth_pipelines)
-		|| !createMaskedDepthPipelines(pipeline_state_manager, depth_desc, foliage_depth_pipelines, true))
+	ShadowDepthPipelines depth_pipelines;
+	if (!createShadowDepthPipelines(pipeline_state_manager, kPointShadowMapFormat,
+		render_device.getInfo().supports_unbounded_srv_tables, depth_pipelines))
 	{
 		return nullptr;
 	}
 
-	GraphicsPipelineDesc reflective_desc = depth_desc;
+	GraphicsPipelineDesc reflective_desc{};
 	reflective_desc.shader_state.shader_name = "point_rsm_capture";
+	reflective_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
+	reflective_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32);
+	reflective_desc.output_merger_state.depth_stencil.format = kPointShadowMapFormat;
 	configureStaticMeshMaterialPipeline(reflective_desc);
 	reflective_desc.output_merger_state.addRenderTarget(kPointRsmReflectanceFormat);
 	reflective_desc.output_merger_state.addRenderTarget(kPointRsmNormalFormat);
@@ -78,13 +72,13 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 		return nullptr;
 	}
 
-	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines, masked_depth_pipelines,
-		foliage_depth_pipelines, reflective_pipelines, reflective_foliage_pipelines));
+	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines, reflective_pipelines,
+		reflective_foliage_pipelines));
 }
 
 
 PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order,
-	const StaticMeshDrawList& draws, uint32_t shadow_budget, uint32_t reflective_budget)
+	const StaticMeshDrawList& draws, uint32_t shadow_budget, uint32_t reflective_budget, const ShadowDrawBatchView& batch)
 {
 	PointShadowOutput output;
 	const uint32_t map_limit = std::min(shadow_budget, scene::kMaxPointShadowMaps);
@@ -171,7 +165,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			else
 			{
 				commands->setDepthStencil(*shadow_map, face_index);
-				drawStaticMeshDepth(*commands, draws, view_projection, depth_pipelines_, masked_depth_pipelines_, foliage_depth_pipelines_);
+				drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
 			}
 		}
 		commands->transitionTexture(*shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
@@ -228,13 +222,10 @@ PointShadowPass::~PointShadowPass()
 }
 
 
-PointShadowPass::PointShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
-	const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
+PointShadowPass::PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
 	const StaticMeshPipelines& reflective_pipelines, const StaticMeshPipelines& reflective_foliage_pipelines)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)
-	, masked_depth_pipelines_(masked_depth_pipelines)
-	, foliage_depth_pipelines_(foliage_depth_pipelines)
 	, reflective_pipelines_(reflective_pipelines)
 	, reflective_foliage_pipelines_(reflective_foliage_pipelines)
 {}

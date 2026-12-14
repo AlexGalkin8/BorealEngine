@@ -16,7 +16,7 @@ struct MeshMaterial
     float occlusion_strength;
 };
 
-#if !defined(BOREAL_GPU_TRANSLUCENCY) && !defined(BOREAL_GPU_GBUFFER)
+#if !defined(BOREAL_GPU_TRANSLUCENCY) && !defined(BOREAL_GPU_GBUFFER) && !defined(BOREAL_BATCHED_SHADOWS)
 Texture2D<float4> gBaseColorTexture : register(t0);
 
 cbuffer MaterialCB : register(b1)
@@ -74,7 +74,7 @@ void clipMaterialAlpha(float texture_alpha, float vertex_alpha, float color_fact
     }
 }
 
-#if !defined(BOREAL_GPU_TRANSLUCENCY) && !defined(BOREAL_GPU_GBUFFER)
+#if !defined(BOREAL_GPU_TRANSLUCENCY) && !defined(BOREAL_GPU_GBUFFER) && !defined(BOREAL_BATCHED_SHADOWS)
 bool isUnlitMaterial() { return isUnlitMaterial(gMaterialFlags); }
 float4 sampleBaseColor(float2 uv) { return sampleBaseColor(gBaseColorTexture, uv, gMaterialFlags); }
 float sampleMaterialOcclusion(Texture2D<float4> texture_source, float2 uv) { return sampleMaterialOcclusion(texture_source, uv, gOcclusionStrength); }

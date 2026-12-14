@@ -4,7 +4,8 @@ static const float4x4 gWorld = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0
 
 cbuffer CameraCB : register(b0)
 {
-#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES) && !defined(BOREAL_GPU_TRANSLUCENCY)
+#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES) && !defined(BOREAL_GPU_TRANSLUCENCY) && \
+    !defined(BOREAL_BATCHED_SHADOWS)
     float4x4 gWorld;
 #endif
     float4x4 gViewProjection;
@@ -15,6 +16,8 @@ cbuffer CameraCB : register(b0)
     uint gMeshHistoryValid;
 #elif defined(BOREAL_GPU_TRANSLUCENCY)
     uint gTranslucentInstanceBegin;
+#elif defined(BOREAL_BATCHED_SHADOWS)
+    uint gShadowDrawIndex;
 #endif
 }
 
@@ -52,7 +55,7 @@ float4x4 getTranslucentWorldMatrix()
     return gMeshInstances[gTranslucentInstanceBegin + gForwardDrawIndex].world;
 }
 #endif
-#else
+#elif !defined(BOREAL_BATCHED_SHADOWS)
 float4 transformMeshPositionToClipSpace(float3 position)
 {
     return projectMeshWorldPosition(mul(gWorld, float4(position, 1.0)));
@@ -83,6 +86,8 @@ MeshVertexTransform loadMeshVertexTransform(uint instance_id)
     MeshVertexTransform transform;
 #ifdef BOREAL_GPU_TRANSLUCENCY
     transform.world = getTranslucentWorldMatrix();
+#elif defined(BOREAL_BATCHED_SHADOWS)
+    transform.world = gShadowDraws[gShadowDrawIndex].world;
 #else
     transform.world = gWorld;
 #endif

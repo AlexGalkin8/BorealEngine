@@ -51,6 +51,7 @@ static constexpr D3D12_RESOURCE_STATES translateResourceState(EResourceState sta
 	case EResourceState::kShaderResource:  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	case EResourceState::kUnorderedAccess: return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	case EResourceState::kIndirectArgument: return D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+	case EResourceState::kShaderResourceIndirectArgument: return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 	default:                               return D3D12_RESOURCE_STATE_COMMON;
 	}
 }

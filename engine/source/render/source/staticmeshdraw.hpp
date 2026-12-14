@@ -130,8 +130,10 @@ void configureStaticMeshMaterialPipeline(GraphicsPipelineDesc& desc);
 bool createStaticMeshPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& base_desc, StaticMeshPipelines& pipelines);
 bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& opaque_desc,
 	StaticMeshPipelines& pipelines, bool foliage = false, bool gpu_instances = false);
+size_t getStaticMeshDepthVariant(const StaticMeshDraw& draw);
 void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines);
+	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines,
+	uint32_t skip_variants = 0);
 #ifndef BOREAL_DEPLOY
 void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines);

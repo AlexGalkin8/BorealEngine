@@ -93,6 +93,9 @@
     <ClInclude Include="source\staticmeshdraw.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\shadowdrawbatch.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\pointlightorder.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -273,6 +276,9 @@
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\staticmeshdraw.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\shadowdrawbatch.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">

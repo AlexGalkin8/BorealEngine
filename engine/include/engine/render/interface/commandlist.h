@@ -95,6 +95,7 @@ enum class EResourceState
 	kShaderResource,
 	kUnorderedAccess,
 	kIndirectArgument,
+	kShaderResourceIndirectArgument,
 };
 
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "staticmeshdraw.hpp"
+#include "shadowdrawbatch.hpp"
 
 #include <engine/core/utility/utility.h>
 #include <engine/render/interface/common.h>
@@ -55,7 +55,7 @@ public:
 	static std::unique_ptr<PointShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	PointShadowOutput execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order, const StaticMeshDrawList& draws,
-		uint32_t shadow_budget, uint32_t reflective_budget);
+		uint32_t shadow_budget, uint32_t reflective_budget, const ShadowDrawBatchView& batch);
 	void recordSubmission(FenceValue fence);
 	~PointShadowPass();
 
@@ -67,17 +67,14 @@ private:
 	};
 
 private:
-	PointShadowPass(IRenderDevice& render_device, const StaticMeshPipelines& depth_pipelines,
-		const StaticMeshPipelines& masked_depth_pipelines, const StaticMeshPipelines& foliage_depth_pipelines,
+	PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
 		const StaticMeshPipelines& reflective_pipelines, const StaticMeshPipelines& reflective_foliage_pipelines);
 
 	bool initReflectiveTargets(uint32_t slot);
 
 private:
 	IRenderDevice& render_device_;
-	StaticMeshPipelines depth_pipelines_;
-	StaticMeshPipelines masked_depth_pipelines_;
-	StaticMeshPipelines foliage_depth_pipelines_;
+	ShadowDepthPipelines depth_pipelines_;
 	StaticMeshPipelines reflective_pipelines_;
 	StaticMeshPipelines reflective_foliage_pipelines_;
 	std::array<ITexture*, scene::kMaxPointShadowMaps> shadow_maps_{};

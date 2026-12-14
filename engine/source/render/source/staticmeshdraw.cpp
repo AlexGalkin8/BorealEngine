@@ -302,12 +302,23 @@ bool createMaskedDepthPipelines(IPipelineStateManager& pipeline_state_manager, c
 }
 
 
+size_t getStaticMeshDepthVariant(const StaticMeshDraw& draw)
+{
+	return (draw.mesh.material.alpha_cutoff >= 0.0f ? 4 : 0) + (draw.mirrored ? 2 : 0) + (draw.mesh.double_sided ? 1 : 0);
+}
+
+
 void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines)
+	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines,
+	uint32_t skip_variants)
 {
 	IPipelineState* current_pipeline = nullptr;
 	for (const StaticMeshDraw& draw : draws)
 	{
+		if (skip_variants && !draw.instance_buffer && (skip_variants & (1u << getStaticMeshDepthVariant(draw))) != 0)
+		{
+			continue;
+		}
 		const bool masked = draw.mesh.material.alpha_cutoff >= 0.0f;
 		const StaticMeshPipelines& pipelines = draw.instance_buffer ? foliage_pipelines : (masked ? masked_pipelines : opaque_pipelines);
 		IPipelineState& pipeline = pipelines.getPipeline(draw);

@@ -1,3 +1,19 @@
+#ifdef BOREAL_BATCHED_SHADOWS
+struct ShadowDrawData
+{
+    float4x4 world;
+    float alpha_cutoff;
+    float alpha_factor;
+    uint material_flags;
+    uint texture_index;
+};
+
+StructuredBuffer<ShadowDrawData> gShadowDraws : register(t5);
+#ifdef ALPHA_MASKED
+Texture2D<float4> gShadowTextures[] : register(t8);
+#endif
+#endif
+
 #include "mesh_transform.hlsli"
 
 #ifdef ALPHA_MASKED
@@ -35,8 +51,15 @@ float pixelShader(DepthVertex input) : SV_TARGET
 #else
 void pixelShader(DepthVertex input)
 {
+#ifdef BOREAL_BATCHED_SHADOWS
+    const ShadowDrawData draw = gShadowDraws[gShadowDrawIndex];
+    const Texture2D<float4> texture_source = gShadowTextures[NonUniformResourceIndex(draw.texture_index)];
+    const float alpha = sampleBaseColor(texture_source, input.uv, draw.material_flags).a;
+    clipMaterialAlpha(alpha, input.alpha, draw.alpha_factor, draw.alpha_cutoff);
+#else
     const float alpha = sampleBaseColor(input.uv).a;
     clipMaterialAlpha(alpha, input.alpha);
+#endif
 }
 #endif
 

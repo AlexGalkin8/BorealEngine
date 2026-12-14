@@ -114,6 +114,7 @@
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
+    <ClInclude Include="source\shadowdrawbatch.hpp" />
     <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
     <ClInclude Include="source\passes\deferredlightingpass.hpp" />
@@ -173,6 +174,7 @@
     <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
+    <ClCompile Include="source\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
     <ClCompile Include="source\passes\deferredlightingpass.cpp" />
     <ClCompile Include="source\passes\postprocesspass.cpp" />

@@ -314,14 +314,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 #endif
 
-	const bool has_shadow = passes.directional_shadows && directional_shadow_pass_->execute(
-		scene.getDirectionalLight(),
-		camera,
-		depth_texture,
-		*gbuffer_normal_,
-		render_settings_.debug_view == EDebugRenderView::kShadowMap,
-		draws.opaque);
-
 	const bool use_point_shadows = passes.point_shadows && (passes.point_shadow_strength_percent > 0 || capture_point_rsm) &&
 		passes.deferred_lighting && passes.gbuffer && debug_view != EDebugRenderView::kDiffuseIblOnly;
 	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
@@ -331,8 +323,29 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 	const uint32_t rsm_light_limit = passes.point_rsm_full_resolution ? kMaxPointRsmLights : getPointRsmSampleCount(passes.point_rsm_sample_count);
 	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, std::min(kMaxPointRsmLights, rsm_light_limit)) : 0u;
+	const scene::DirectionalLight& sun = scene.getDirectionalLight();
+	const bool sun_casts_shadows =
+		passes.directional_shadows && sun.enabled && sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
+	const uint32_t point_shadow_budget = scene.getPointShadowMapBudget();
+	const size_t point_shadow_count = std::min<size_t>(point_shadow_budget, point_shadow_order_.size());
+	const bool cull_cascades = sun_casts_shadows && std::min(sun.cascade_shadow_distance, camera.getFarPlane()) > camera.getNearPlane()
+		&& directional_shadow_pass_->supportsCascadeCulling();
+	const ShadowDrawBatchView shadow_batch = sun_casts_shadows || (use_point_shadows && point_shadow_count > rsm_budget)
+		? shadow_draw_batch_.prepare(opaque.first(mesh_instance_count), mesh_instance_version_, cull_cascades) : ShadowDrawBatchView{};
+	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
+	const bool show_reflection_color = debug_view == EDebugRenderView::kScreenSpaceReflectionColor;
+	const bool draw_translucency = passes.forward_translucency && !show_reflection_color && !isolate_lighting && !draws.translucent.empty();
+	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
+	const TranslucentShadowReceivers translucent_receivers{
+		gpu_meshes ? &gpu_meshes->transforms : nullptr,
+		gpu_meshes ? gpu_meshes->opaque_count : 0u,
+		draw_translucency ? static_cast<uint32_t>(draws.translucent.size()) : 0u
+	};
+	const bool has_shadow = passes.directional_shadows && directional_shadow_pass_->execute(
+		sun, camera, depth_texture, *gbuffer_normal_, show_shadow_map, passes.gbuffer, draws.opaque, shadow_batch, translucent_receivers);
+
 	const PointShadowOutput point_shadows = use_point_shadows
-		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, scene.getPointShadowMapBudget(), rsm_budget)
+		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, point_shadow_budget, rsm_budget, shadow_batch)
 		: PointShadowOutput{};
 	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
 	// The scene BVH includes geometry outside the isolated editor preview.
@@ -425,7 +438,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
 	}
 
-	const bool show_reflection_color = render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionColor;
 	const bool show_reflections = show_reflection_color || render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionHits;
 	const bool trace_reflections = show_reflections || composite_reflections;
 	if (trace_reflections)
@@ -446,8 +458,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		drawWorldGrid(camera, scene_color_hdr, viewport_grid_spacing_);
 	}
 #endif
-	// Reflection hits were traced against opaque depth, so their preview must sample opaque lighting.
-	const bool draw_translucency = passes.forward_translucency && !show_reflection_color && !isolate_lighting && !draws.translucent.empty();
 	if (draw_translucency)
 	{
 		const ForwardTranslucencyInputs inputs = {
@@ -462,7 +472,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 
 	ITexture& shadow_visibility = has_shadow ? directional_shadow_pass_->getOutput() : *default_white_texture_;
-	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
 	ITexture& shadow_debug_source = show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
 
 	const ITexture& indirect_output = rsm_output ? *rsm_output : screen_space_global_illumination_pass_->getOutput(show_ssgi_raw);
@@ -851,6 +860,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	shadow_draw_batch_.recordSubmission(frame_fence);
+	directional_shadow_pass_->recordSubmission(frame_fence);
 	if (gpu_mesh_culling_pass_)
 	{
 		gpu_mesh_culling_pass_->recordSubmission(frame_fence);
@@ -1071,6 +1082,7 @@ DeferredRenderer::~DeferredRenderer()
 
 DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings)
 	: IRenderer(render_device, render_settings)
+	, shadow_draw_batch_(render_device)
 {}
 
 

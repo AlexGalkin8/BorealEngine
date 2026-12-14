@@ -48,6 +48,10 @@
     <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />
     <File Path="../../engine/shaders/gpu_mesh_draw_commands.hlsl" />
+    <File Path="../../engine/shaders/csm_caster_culling.hlsl" />
+    <File Path="../../engine/shaders/csm_receiver_mask.hlsl" />
+    <File Path="../../engine/shaders/csm_receiver_tiles.hlsli" />
+    <File Path="../../engine/shaders/csm_translucent_receivers.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_depth_sort.hlsl" />
     <File Path="../../engine/shaders/point_light_culling.hlsl" />
     <File Path="../../engine/shaders/point_light_sort.hlsl" />

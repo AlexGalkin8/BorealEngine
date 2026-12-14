@@ -2,6 +2,7 @@
 
 #include "passes/forwardtranslucencypass.hpp"
 #include "renderer.h"
+#include "shadowdrawbatch.hpp"
 #include "staticmeshdraw.hpp"
 
 #include <engine/math/matrix.h>
@@ -83,6 +84,7 @@ private:
 private:
 	std::unique_ptr<GpuMeshCullingPass> gpu_mesh_culling_pass_;
 	GpuMeshInstancePipelines gpu_mesh_pipelines_;
+	ShadowDrawBatch shadow_draw_batch_;
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
 	std::unique_ptr<PointShadowPass> point_shadow_pass_;
 	std::unique_ptr<PointReflectiveShadowMapPass> point_rsm_pass_;

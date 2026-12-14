@@ -34,6 +34,12 @@ static const float2 kPcssDisk[kPcssSampleCount] =
     float2(-0.82, -0.04), float2(0.62, -0.65), float2(-0.07, 0.92), float2(-0.58, -0.75)
 };
 
+float getDirectionalShadowFilterFootprint(DirectionalShadowSamplingConstants shadow)
+{
+    // Cover the blocker search, comparison taps and bilinear footprint with a texel of margin.
+    return shadow.light_angular_radius_tangent > 0.0 ? max(kMaxPcssRadius, kMaxBlockerSearchRadius) + 2.0 : 3.0;
+}
+
 float2 shadowAtlasUv(ShadowTile tile, float2 position)
 {
     // Keep the bilinear comparison footprint inside this cascade.
@@ -116,12 +122,28 @@ float filterPcss(Texture2D<float> shadow_depth, ShadowTile tile, float compariso
     return visibility;
 }
 
-float sampleShadow(Texture2D<float> shadow_depth, DirectionalShadowSamplingConstants shadow, float3 receiver, uint cascade, bool use_cascades)
+float3 projectDirectionalShadowReceiver(DirectionalShadowSamplingConstants shadow, float3 receiver, uint cascade)
 {
     const uint row = cascade * 3;
     const float4 world = float4(receiver, 1.0);
-    const float3 ndc = float3(dot(shadow.light_projection_rows[row], world),
+    return float3(dot(shadow.light_projection_rows[row], world),
         dot(shadow.light_projection_rows[row + 1], world), dot(shadow.light_projection_rows[row + 2], world));
+}
+
+uint selectDirectionalShadowCascade(DirectionalShadowSamplingConstants shadow, float view_depth)
+{
+    return view_depth < shadow.split_depths_and_blend.x ? 0 : (view_depth < shadow.split_depths_and_blend.y ? 1 : 2);
+}
+
+float getDirectionalShadowBlendStart(DirectionalShadowSamplingConstants shadow, uint cascade)
+{
+    const float near_depth = cascade == 0 ? shadow.camera_near : shadow.split_depths_and_blend[cascade - 1];
+    return lerp(shadow.split_depths_and_blend[cascade], near_depth, shadow.split_depths_and_blend.w);
+}
+
+float sampleShadow(Texture2D<float> shadow_depth, DirectionalShadowSamplingConstants shadow, float3 receiver, uint cascade, bool use_cascades)
+{
+    const float3 ndc = projectDirectionalShadowReceiver(shadow, receiver, cascade);
     const float2 uv = ndcToUv(ndc.xy);
     if (any(uv < 0.0) || any(uv >= 1.0) || ndc.z <= 0.0 || ndc.z >= 1.0)
         return 1.0;
@@ -140,7 +162,7 @@ float sampleShadow(Texture2D<float> shadow_depth, DirectionalShadowSamplingConst
     const float tile_weight = saturate(distance_to_edge / kMinPcssRadius);
     if (shadow.light_angular_radius_tangent > 0.0 && distance_to_edge > kMinPcssRadius + 0.5)
     {
-        const float radius = min(estimatePenumbraRadius(shadow_depth, tile, shadow, row, ndc.z, comparison_depth), distance_to_edge - 0.5);
+        const float radius = min(estimatePenumbraRadius(shadow_depth, tile, shadow, cascade * 3, ndc.z, comparison_depth), distance_to_edge - 0.5);
         return filterPcss(shadow_depth, tile, comparison_depth, radius);
     }
 
@@ -158,10 +180,9 @@ float evaluateDirectionalShadow(Texture2D<float> shadow_depth, DirectionalShadow
     if (!use_cascades)
         return sampleShadow(shadow_depth, shadow, receiver, 0, false);
 
-    const uint cascade = view_depth < shadow.split_depths_and_blend.x ? 0 : (view_depth < shadow.split_depths_and_blend.y ? 1 : 2);
-    const float near_depth = cascade == 0 ? shadow.camera_near : shadow.split_depths_and_blend[cascade - 1];
+    const uint cascade = selectDirectionalShadowCascade(shadow, view_depth);
     const float far_depth = shadow.split_depths_and_blend[cascade];
-    const float blend_start = lerp(far_depth, near_depth, shadow.split_depths_and_blend.w);
+    const float blend_start = getDirectionalShadowBlendStart(shadow, cascade);
     const float visibility = sampleShadow(shadow_depth, shadow, receiver, cascade, true);
     if (view_depth <= blend_start)
         return visibility;
