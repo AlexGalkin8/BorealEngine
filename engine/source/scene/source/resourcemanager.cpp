@@ -82,29 +82,46 @@ public:
 	{
 		ModelUploads uploads;
 		uploads.reserve(pending_models_.size());
-		for (const auto* pending : pending_models_)
+		for (auto* pending : pending_models_)
 		{
-			const auto& [path, model] = *pending;
-			uploads.emplace(path, ModelUpload{ model.data, std::move(model.data->textures) });
+			auto& [path, model] = *pending;
+			uploads.emplace(path, ModelUpload{ model.data, std::move(model.data->textures), std::move(model.mesh_lods) });
 		}
 		pending_models_.clear();
 		return uploads;
 	}
 
-	core::JobHandle scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
+	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
 	{
 		std::vector<core::JobHandle> preparation;
+		const std::filesystem::path mesh_lod_root = packaged_texture_root_.empty()
+			? std::filesystem::path{} : packaged_texture_root_.parent_path() / asset::kPackagedMeshLodDirectory;
 #ifndef BOREAL_DEPLOY
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
-		for (const auto* pending : pending_models_)
+		for (auto* pending : pending_models_)
 		{
-			const auto& [path, imported] = *pending;
+			auto& [path, imported] = *pending;
 			if (has_gpu_model(path))
 			{
 				continue;
 			}
 			asset::LoadedModelData& model = *imported.data;
+			for (size_t index = 0; index < model.primitives.size(); ++index)
+			{
+				const asset::LoadedPrimitiveData& primitive = model.primitives[index];
+				if (asset::canPrepareMeshLods(model, primitive))
+				{
+					if (imported.mesh_lods.empty())
+					{
+						imported.mesh_lods.resize(model.primitives.size());
+					}
+					preparation.push_back(jobs.schedule("Prepare mesh LODs", [&primitive, &lods = imported.mesh_lods[index], mesh_lod_root]()
+					{
+						asset::prepareMeshLods(primitive.mesh_data, lods, mesh_lod_root);
+					}));
+				}
+			}
 			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, model.textures.size());
 			for (size_t index = 0; index < usage.size(); ++index)
 			{
@@ -124,13 +141,13 @@ public:
 		}
 
 #ifndef BOREAL_DEPLOY
-		return jobs.schedule("Finish material texture preparation", [start, count = preparation.size()]()
+		return jobs.schedule("Finish model asset preparation", [start, count = preparation.size()]()
 		{
 			const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-			LOG_INFO("Scene", "Prepared {} material textures in {:.2f} ms.", count, milliseconds);
+			LOG_INFO("Scene", "Finished {} texture and mesh preparation jobs in {:.2f} ms.", count, milliseconds);
 		}, preparation);
 #else
-		return jobs.schedule("Finish material texture preparation", []() {}, preparation);
+		return jobs.schedule("Finish model asset preparation", []() {}, preparation);
 #endif
 	}
 
@@ -139,6 +156,7 @@ private:
 	{
 		std::shared_ptr<asset::LoadedModelData> data;
 		std::unordered_map<uint64_t, const asset::LoadedMeshData*> opaque_meshes;
+		std::vector<asset::MeshLods> mesh_lods;
 	};
 
 	using ImportedModels = std::unordered_map<std::string, ImportedModel>;
@@ -146,7 +164,7 @@ private:
 private:
 	const asset::LoadedModelData& storeModel(const std::string& path, asset::LoadedModelData model)
 	{
-		ImportedModel imported{ std::make_shared<asset::LoadedModelData>(std::move(model)), {} };
+		ImportedModel imported{ std::make_shared<asset::LoadedModelData>(std::move(model)), {}, {} };
 		for (const asset::LoadedPrimitiveData& primitive : imported.data->primitives)
 		{
 			const int32_t material = primitive.material_index;
@@ -173,7 +191,7 @@ private:
 	std::filesystem::path packaged_texture_root_;
 	uint64_t geometry_revision_ = 0;
 	// The cache does not erase imported models. Map entries stay valid across rehashes.
-	std::vector<const ImportedModels::value_type*> pending_models_;
+	std::vector<ImportedModels::value_type*> pending_models_;
 };
 
 std::unique_ptr<ResourceManager> ResourceManager::create()
@@ -239,9 +257,9 @@ ResourceManager::ModelUploads ResourceManager::takePendingModelUploads() const
 }
 
 
-core::JobHandle ResourceManager::scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
+core::JobHandle ResourceManager::scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
 {
-	return impl_->scheduleTexturePreparation(jobs, has_gpu_model);
+	return impl_->scheduleAssetPreparation(jobs, has_gpu_model);
 }
 
 

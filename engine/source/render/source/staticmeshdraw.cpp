@@ -10,6 +10,7 @@
 #include <engine/scene/scene.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <set>
 
@@ -69,6 +70,19 @@ bool hasMirroredWinding(const math::Matrix4x4& world)
 }
 
 }  // namespace
+
+
+float getMeshErrorScale(const math::Matrix4x4& world)
+{
+	const math::Vector3 x{ world.m00, world.m10, world.m20 };
+	const math::Vector3 y{ world.m01, world.m11, world.m21 };
+	const math::Vector3 z{ world.m02, world.m12, world.m22 };
+	const float xy = std::abs(x.dot(y));
+	const float xz = std::abs(x.dot(z));
+	const float yz = std::abs(y.dot(z));
+	// The largest absolute row sum of A^T A bounds the squared scale, including shear.
+	return std::sqrt(std::max({ x.lengthSq() + xy + xz, y.lengthSq() + xy + yz, z.lengthSq() + xz + yz }));
+}
 
 
 IPipelineState& StaticMeshPipelines::getPipeline(const StaticMeshDraw& draw) const

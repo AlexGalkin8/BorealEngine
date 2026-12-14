@@ -84,9 +84,9 @@ private:
 private:
 	math::Matrix4x4 buildLightViewProjection(const scene::DirectionalLight& light) const;
 	const IBuffer* prepareCascadeDraws(ICommandList& commands, const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-		const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers);
+		const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers, float far_lod_error);
 	const IBuffer* cullCascadeCasters(ICommandList& commands, const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-		const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask);
+		const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask, float far_lod_error);
 	bool buildReceiverMask(ICommandList& commands, const ShadowReceiverMaskInputs& receivers, IBuffer& receiver_rows) const;
 	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 

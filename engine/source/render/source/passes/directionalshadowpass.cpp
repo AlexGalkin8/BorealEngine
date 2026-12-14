@@ -55,10 +55,11 @@ struct CascadeCullConstants
 	uint32_t argument_count;
 	uint32_t reset_counts;
 	uint32_t use_receiver_mask;
+	float far_lod_error;
 };
 
 static_assert(sizeof(CascadeCullUpload) == (kDirectionalShadowCascadeCount * 24 + kShadowDrawRangeCount) * sizeof(uint32_t));
-static_assert(sizeof(CascadeCullConstants) == 5 * sizeof(uint32_t));
+static_assert(sizeof(CascadeCullConstants) == 6 * sizeof(uint32_t));
 
 
 struct ShadowResolveConstants
@@ -104,7 +105,7 @@ static void storeProjection(DirectionalShadowSamplingConstants& constants, uint3
 
 
 static math::Matrix4x4 buildCascadeProjection(const scene::Camera& camera, const math::Vector3& direction,
-	float near_depth, float far_depth, float& depth_range)
+	float near_depth, float far_depth, float& depth_range, float& texel_size)
 {
 	const math::Vector3 forward = (camera.getTarget() - camera.getPosition()).normalize();
 	const math::Vector3 up = std::abs(direction.y) < 0.99f ? math::Vector3(0.0f, 1.0f, 0.0f) : math::Vector3(0.0f, 0.0f, 1.0f);
@@ -116,7 +117,7 @@ static math::Matrix4x4 buildCascadeProjection(const scene::Camera& camera, const
 	const float sphere_radius = std::sqrt(half_width * half_width + half_height * half_height + half_depth * half_depth);
 	// Leave room for texel snapping and the 3x3 filter around the frustum bounds.
 	const float radius = sphere_radius * static_cast<float>(kCascadeSize) / static_cast<float>(kCascadeSize - 4);
-	const float texel_size = 2.0f * radius / static_cast<float>(kCascadeSize);
+	texel_size = 2.0f * radius / static_cast<float>(kCascadeSize);
 	math::Vector3 center = camera.getPosition() + forward * ((near_depth + far_depth) * 0.5f);
 	const float light_x = light_right.dot(center);
 	const float light_y = light_up.dot(center);
@@ -240,6 +241,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 			const math::Vector3 direction = light.direction_to_light.normalize();
 			float split_near = constants.camera_near;
 			float overlap_near = split_near;
+			float far_texel_size = 0.0f;
 			for (uint32_t cascade = 0; cascade < kDirectionalShadowCascadeCount; ++cascade)
 			{
 				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kDirectionalShadowCascadeCount);
@@ -250,7 +252,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 				constants.split_depths_and_blend[cascade] = split_far;
 				float depth_range;
 				math::Matrix4x4& projection = projections[cascade];
-				projection = buildCascadeProjection(camera, direction, overlap_near, split_far, depth_range);
+				projection = buildCascadeProjection(camera, direction, overlap_near, split_far, depth_range, far_texel_size);
 				storeProjection(constants, cascade, projection);
 #ifndef BOREAL_DEPLOY
 				volumes_[volume_count_++] = { projection, split_far };
@@ -263,7 +265,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 			const ShadowResolveConstants resolve{ inverse_view_projection, constants };
 			const ShadowReceiverMaskInputs receivers{ depth_texture, world_normal, resolve, camera, translucent };
 			const IBuffer* culled_arguments = prepareCascadeDraws(commands, projections, batch,
-				allow_receiver_culling && !show_shadow_map ? &receivers : nullptr);
+				allow_receiver_culling && !show_shadow_map ? &receivers : nullptr, far_texel_size);
 			PROFILE_GPU(commands, "Shadow cascades");
 			commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 			for (uint32_t cascade = 0; cascade < projections.size(); ++cascade)
@@ -354,7 +356,7 @@ math::Matrix4x4 DirectionalShadowPass::buildLightViewProjection(const scene::Dir
 
 const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands,
 	const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-	const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers)
+	const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers, float far_lod_error)
 {
 	if (!culling_pipeline_ || !batch.arguments || !batch.culling_candidates ||
 		batch.candidate_count == 0 || batch.candidate_count > kCullGroupSize * kMaxDispatchGroups)
@@ -382,13 +384,13 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	}
 	active_culling_frame_ = &frame;
 	const bool use_receiver_mask = receivers && receiver_mask_pipeline_ && buildReceiverMask(commands, *receivers, *frame.receiver_rows);
-	return cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask);
+	return cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask, far_lod_error);
 }
 
 
 const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-	const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask)
+	const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask, float far_lod_error)
 {
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	const size_t size = static_cast<size_t>(batch.argument_count) * sizeof(IndexedGeometryDraw) * projections.size();
@@ -436,12 +438,13 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	}
 	PROFILE_GPU(commands, "Cull cascade casters");
 	commands.transitionBuffer(arguments, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-	CascadeCullConstants constants{ static_cast<uint32_t>(upload.offset), batch.candidate_count, batch.argument_count, 1, use_receiver_mask };
+	const CascadeCullConstants constants{
+		static_cast<uint32_t>(upload.offset), batch.candidate_count, batch.argument_count, 1, use_receiver_mask, far_lod_error };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch(1, 1, 1);
 	commands.bufferUavBarrier(arguments);
-	constants.reset_counts = 0;
-	commands.setComputeRoot32BitConstants(1, 1, &constants.reset_counts, 3);
+	const uint32_t reset_counts = 0;
+	commands.setComputeRoot32BitConstants(1, 1, &reset_counts, 3);
 	commands.dispatch((batch.candidate_count + kCullGroupSize - 1) / kCullGroupSize, kDirectionalShadowCascadeCount, 1);
 	commands.transitionBuffer(arguments, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
 	return &arguments;

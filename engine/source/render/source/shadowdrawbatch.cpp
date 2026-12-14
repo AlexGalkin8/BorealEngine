@@ -35,9 +35,12 @@ struct ShadowCullCandidate
 	GpuCullingAABB bounds;
 	uint32_t command_index;
 	uint32_t range_begin;
+	std::array<MeshLodRange, asset::kMeshLodCount> lods;
 };
 
-static_assert(sizeof(ShadowCullCandidate) == 8 * sizeof(uint32_t));
+static_assert(asset::kMeshLodCount == 2);
+static_assert(sizeof(MeshLodRange) == 3 * sizeof(uint32_t));
+static_assert(sizeof(ShadowCullCandidate) == 14 * sizeof(uint32_t));
 
 bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, const char* name)
 {
@@ -192,7 +195,16 @@ bool ShadowDrawBatch::upload(Frame& frame, std::span<const StaticMeshDraw> draws
 				{
 					bounds.half_extents[axis] += 0.0001f + 0.000002f * (std::abs(bounds.center[axis]) + bounds.half_extents[axis]);
 				}
-				candidates.push_back({ bounds, static_cast<uint32_t>(arguments.size()), range_begin });
+				ShadowCullCandidate candidate{ bounds, static_cast<uint32_t>(arguments.size()), range_begin, mesh.lods };
+				if (std::ranges::any_of(candidate.lods, [](const MeshLodRange& lod) { return lod.index_count != 0; }))
+				{
+					const float scale = getMeshErrorScale(draw->world);
+					for (MeshLodRange& lod : candidate.lods)
+					{
+						lod.error *= scale;
+					}
+				}
+				candidates.push_back(candidate);
 			}
 			arguments.push_back({ geometry, index, mesh.index_count, 1, 0, 0, 0 });
 			ShadowDrawData& instance = instances.emplace_back(ShadowDrawData{

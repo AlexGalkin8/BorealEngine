@@ -114,6 +114,8 @@ struct MeshMotionFrame
 	uint32_t history_valid;
 };
 
+float getMeshErrorScale(const math::Matrix4x4& world);
+
 StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMeshCache& mesh_cache, const ActorWorldTransforms& previous_transforms,
 	uint32_t frame_index, ActorWorldTransforms& current_transforms
 #ifndef BOREAL_DEPLOY

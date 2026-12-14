@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/asset/meshlod.h>
 #include <engine/core/asset/modelloader.h>
 
 #include <engine/core/jobs/jobmanager.h>
@@ -22,6 +23,7 @@ public:
 	{
 		std::shared_ptr<const asset::LoadedModelData> model;
 		std::vector<asset::LoadedTextureData> textures;
+		std::vector<asset::MeshLods> mesh_lods;
 	};
 
 	using ModelUploads = std::unordered_map<std::string, ModelUpload>;
@@ -40,7 +42,7 @@ public:
 
 	// Geometry stays shared after the texture upload payload is transferred to the renderer.
 	ModelUploads takePendingModelUploads() const;
-	core::JobHandle scheduleTexturePreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
+	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
 
 	~ResourceManager();
 

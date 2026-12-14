@@ -2,11 +2,19 @@
 #include "frustum_culling.hlsli"
 #include "indexed_geometry_draw.hlsli"
 
+struct ShadowCasterLod
+{
+    uint first_index;
+    uint index_count;
+    float error;
+};
+
 struct ShadowCullCandidate
 {
     CullingAABB bounds;
     uint command_index;
     uint range_begin;
+    ShadowCasterLod lods[2];
 };
 
 StructuredBuffer<IndexedGeometryDraw> gTemplates : register(t0);
@@ -22,6 +30,7 @@ cbuffer CascadeCullConstants : register(b0)
     uint gArgumentCount;
     uint gResetCounts;
     uint gUseReceiverMask;
+    float gFarLodError;
 }
 
 static const uint kRangeCount = 8;
@@ -84,9 +93,25 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
+    IndexedGeometryDraw draw = gTemplates[candidate.command_index];
+    if (thread_id.y == kCascadeCount - 1)
+    {
+        // Ranges share the LOD0 vertex buffer. Keep the coarsest range within one shadow texel.
+        [unroll]
+        for (uint level = 0; level < 2; ++level)
+        {
+            const ShadowCasterLod lod = candidate.lods[level];
+            if (lod.index_count != 0 && lod.error <= gFarLodError)
+            {
+                draw.first_index = lod.first_index;
+                draw.index_count = lod.index_count;
+            }
+        }
+    }
+
     // The first word of each range is the GPU count consumed by ExecuteIndirect.
     const uint header = thread_id.y * gArgumentCount + candidate.range_begin;
     uint visible_index;
     InterlockedAdd(gCascadeDraws[header].vertex_buffer.x, 1, visible_index);
-    gCascadeDraws[header + 1 + visible_index] = gTemplates[candidate.command_index];
+    gCascadeDraws[header + 1 + visible_index] = draw;
 }

@@ -426,20 +426,20 @@ void Engine::updateSceneChange()
 		if (!discard_scene_load_ && loaded_scene_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
 			loading_scene_name_ == scene_change_result_.scene_name)
 		{
-			scene_texture_job_ = loaded_scene_->getResourceManager().scheduleTexturePreparation(*job_manager_, [this](const std::string& path)
+			scene_preparation_job_ = loaded_scene_->getResourceManager().scheduleAssetPreparation(*job_manager_, [this](const std::string& path)
 			{
 				return renderer_->hasModelResources(path);
 			});
 		}
 	}
 
-	if (scene_texture_job_)
+	if (scene_preparation_job_)
 	{
-		if (!scene_texture_job_.isFinished())
+		if (!scene_preparation_job_.isFinished())
 		{
 			return;
 		}
-		scene_texture_job_ = {};
+		scene_preparation_job_ = {};
 	}
 
 	if (!loading_scene_name_.empty())

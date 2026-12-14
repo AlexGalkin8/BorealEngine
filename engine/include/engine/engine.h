@@ -153,7 +153,7 @@ private:
 	bool discard_scene_load_ = false;
 	std::unique_ptr<scene::Scene> loaded_scene_;
 	core::JobHandle scene_load_job_;
-	core::JobHandle scene_texture_job_;
+	core::JobHandle scene_preparation_job_;
 	render::FenceValue scene_upload_fence_ = 0;
 	std::unique_ptr<core::JobManager> job_manager_;
 

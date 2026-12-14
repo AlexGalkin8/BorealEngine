@@ -105,8 +105,9 @@ FenceValue RenderMeshCache::prepareModels(const scene::ResourceManager& scene_re
 			PROFILE_CPU("Acquire model upload command list");
 			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
 		}
-		const FileEntry& file = files_.emplace(path, prepareFile(std::move(upload.model), upload.textures,
-			scene_resources.getPackagedTextureRoot(), *commands)).first->second;
+		FileEntry prepared = prepareFile(std::move(upload.model), upload.textures, scene_resources.getPackagedTextureRoot(), *commands);
+		prepared.mesh_lods = std::move(upload.mesh_lods);
+		FileEntry& file = files_.emplace(path, std::move(prepared)).first->second;
 		for (const asset::LoadedPrimitiveData& primitive : file.model->primitives)
 		{
 			if (!primitive.mesh_data.vertices.empty() && !primitive.mesh_data.indices.empty())
@@ -147,7 +148,7 @@ RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle
 	{
 		return {};
 	}
-	const FileEntry& file = file_cache_it->second;
+	FileEntry& file = file_cache_it->second;
 	const std::vector<asset::LoadedPrimitiveData>& cached_primitives = file.model->primitives;
 	auto primitive_it = std::find_if(cached_primitives.begin(), cached_primitives.end(), [&mesh](const asset::LoadedPrimitiveData& entry)
 	{
@@ -598,26 +599,64 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const as
 		}
 	}
 
-	return { std::move(model), std::move(loaded_textures) };
+	return { std::move(model), std::move(loaded_textures), {},
+		package_root.empty() ? std::filesystem::path{} : package_root.parent_path() / asset::kPackagedMeshLodDirectory };
 }
 
 
-const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive,
+const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, FileEntry& file, const asset::LoadedPrimitiveData& primitive,
 	ICommandList& commands)
 {
 	const asset::LoadedMeshData& mesh = primitive.mesh_data;
+	const size_t primitive_index = static_cast<size_t>(&primitive - file.model->primitives.data());
+	asset::MeshLods synchronous_lods;
+	asset::MeshLods& lods = file.mesh_lods.empty() ? synchronous_lods : file.mesh_lods[primitive_index];
+	if (file.mesh_lods.empty() && asset::canPrepareMeshLods(*file.model, primitive))
+	{
+		PROFILE_CPU("Prepare mesh LODs synchronously");
+		asset::prepareMeshLods(mesh, lods, file.mesh_lod_package_root);
+	}
+
+	RenderMesh gpu_data{};
+	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
+	gpu_data.index_count = static_cast<uint32_t>(mesh.indices.size());
+	std::span<const uint32_t> indices = mesh.indices;
+	asset::AssetVector<uint32_t, asset::EAssetMemoryPool::kMesh> combined;
+	size_t total_indices = indices.size();
+	for (const asset::MeshLod& lod : lods)
+	{
+		total_indices += lod.indices.size();
+	}
+	if (total_indices > indices.size() && total_indices <= UINT32_MAX / sizeof(uint32_t))
+	{
+		combined.reserve(total_indices);
+		combined.assign(indices.begin(), indices.end());
+		for (size_t level = 0; level < lods.size(); ++level)
+		{
+			const asset::MeshLod& lod = lods[level];
+			gpu_data.lods[level] = { static_cast<uint32_t>(combined.size()), static_cast<uint32_t>(lod.indices.size()), lod.error };
+			combined.insert(combined.end(), lod.indices.begin(), lod.indices.end());
+		}
+		indices = combined;
+	}
+
 	const size_t vertex_bytes = mesh.vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
-	const size_t index_bytes = mesh.indices.size() * sizeof(uint32_t);
 	const auto release_buffer = [this](IBuffer* buffer) { resources_.releaseBuffer(*buffer); };
 	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
 	const IBuffer::Desc vertex_desc{ vertex_bytes, 0, 0, EBufferUsage::kVertex };
-	const IBuffer::Desc index_desc{ index_bytes, 0, 0, EBufferUsage::kIndex };
 	std::unique_ptr<IBuffer, decltype(release_buffer)> vertex_buffer(resources_.createBuffer(vertex_desc), release_buffer);
 	if (!vertex_buffer)
 	{
 		return nullptr;
 	}
-	std::unique_ptr<IBuffer, decltype(release_buffer)> index_buffer(resources_.createBuffer(index_desc), release_buffer);
+	std::unique_ptr<IBuffer, decltype(release_buffer)> index_buffer(
+		resources_.createBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex }), release_buffer);
+	if (!index_buffer && !combined.empty())
+	{
+		indices = mesh.indices;
+		gpu_data.lods = {};
+		index_buffer.reset(resources_.createBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex }));
+	}
 	creation_timer.finish();
 	if (!index_buffer)
 	{
@@ -627,15 +666,13 @@ const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, const File
 	SET_RENDER_OBJECT_DEBUG_NAME(*index_buffer, "Static mesh indices");
 	ModelUploadTimer upload_timer(&ModelUploadTimings::buffer_upload_ms);
 	if (!commands.uploadBuffer(*vertex_buffer, mesh.vertices.data(), vertex_bytes) ||
-		!commands.uploadBuffer(*index_buffer, mesh.indices.data(), index_bytes))
+		!commands.uploadBuffer(*index_buffer, indices.data(), indices.size_bytes()))
 	{
 		return nullptr;
 	}
 	upload_timer.finish();
 
-	RenderMesh gpu_data{};
-	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
-	gpu_data.index_count = static_cast<uint32_t>(mesh.indices.size());
+	lods = {};
 	applyMaterial(gpu_data, &file, primitive.material_index);
 	const float* first_position = mesh.vertices.front().position;
 	math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };

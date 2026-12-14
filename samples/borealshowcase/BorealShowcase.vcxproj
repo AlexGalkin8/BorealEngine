@@ -190,7 +190,7 @@
           DestinationFiles="@(DeployData->'$(OutDir)data\%(Identity)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)deploy\motion_vectors_settings.json" DestinationFolder="$(OutDir)data"
           Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" SkipUnchangedFiles="true" />
-    <Exec Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''"
+    <Exec Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''"
           Command="&quot;$(BorealTextureCookerPath)&quot; &quot;$(OutDir)data&quot; test_pbr_material motion_vectors" />
     <Copy SourceFiles="$(ProjectDir)deploy\third-party-notices.md" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

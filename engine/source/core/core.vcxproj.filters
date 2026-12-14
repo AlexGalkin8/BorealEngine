@@ -29,6 +29,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\core\asset\meshlod.h">
+      <Filter>include\asset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\meshoptimizer\meshoptimizer.h">
+      <Filter>third_party</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\third_party\directxtex\BC.h">
       <Filter>third_party</Filter>
     </ClInclude>
@@ -120,6 +126,18 @@
     </ClCompile>
     <ClCompile Include="source\texturemips.cpp">
       <Filter>source\asset</Filter>
+    </ClCompile>
+    <ClCompile Include="source\meshlod.cpp">
+      <Filter>source\asset</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\meshoptimizer\allocator.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\meshoptimizer\simplifier.cpp">
+      <Filter>third_party</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\meshoptimizer\vcacheoptimizer.cpp">
+      <Filter>third_party</Filter>
     </ClCompile>
     <ClCompile Include="source\texturepreparation.cpp">
       <Filter>source\asset</Filter>

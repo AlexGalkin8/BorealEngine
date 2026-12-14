@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/asset/gltfloader.h>
+#include <engine/core/asset/meshlod.h>
 #include <engine/render/interface/common.h>
 
 #include <cstdint>
@@ -60,6 +61,13 @@ struct MaterialConstants
 
 static_assert(sizeof(MaterialConstants) == 14 * sizeof(uint32_t));
 
+struct MeshLodRange
+{
+	uint32_t first_index = 0;
+	uint32_t index_count = 0;
+	float error = 0.0f;
+};
+
 struct RenderMesh
 {
 	IBuffer* vertex_buffer = nullptr;
@@ -76,6 +84,7 @@ struct RenderMesh
 	bool double_sided = false;
 	uint32_t vertex_stride = 0;
 	uint32_t index_count = 0;
+	std::array<MeshLodRange, asset::kMeshLodCount> lods{};
 };
 
 struct TerrainMeshes
@@ -133,6 +142,8 @@ private:
 	{
 		std::shared_ptr<const asset::LoadedModelData> model;
 		std::vector<MaterialTextures> textures;
+		std::vector<asset::MeshLods> mesh_lods;
+		std::filesystem::path mesh_lod_package_root;
 	};
 
 	struct RetiredBuffer
@@ -146,7 +157,7 @@ private:
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<asset::LoadedTextureData> textures,
 		const std::filesystem::path& package_root, ICommandList& commands);
-	const RenderMesh* uploadMesh(const std::string& key, const FileEntry& file, const asset::LoadedPrimitiveData& primitive, ICommandList& commands);
+	const RenderMesh* uploadMesh(const std::string& key, FileEntry& file, const asset::LoadedPrimitiveData& primitive, ICommandList& commands);
 
 private:
 	IRenderDevice& render_device_;
