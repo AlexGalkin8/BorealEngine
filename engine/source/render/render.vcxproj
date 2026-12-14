@@ -101,7 +101,7 @@
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h" />
     <ClInclude Include="..\..\include\engine\render\interface\common.h" />
     <ClInclude Include="..\..\include\engine\render\interface\renderdevice.h" />
-    <ClInclude Include="..\..\include\engine\render\interface\gpuframecapturer.h" />
+    <ClInclude Include="..\..\include\engine\render\debug\gpuframecapturer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h" />
     <ClInclude Include="..\..\include\engine\render\interface\swapchain.h" />
     <ClInclude Include="..\..\include\engine\render\interface\texture.h" />
@@ -143,7 +143,7 @@
     <ClInclude Include="source\passes\gpumeshcullingpass.hpp" />
     <ClInclude Include="source\passes\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
-    <ClInclude Include="source\gpuframecapturebackends.hpp" />
+    <ClInclude Include="source\debug\gpuframecapturebackends.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
@@ -215,9 +215,9 @@
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp" Condition="'$(Configuration)' != 'Deploy'" />
-    <ClCompile Include="source\gpuframecapturer.cpp" Condition="'$(Configuration)' != 'Deploy'" />
-    <ClCompile Include="source\pixcapturer.cpp" Condition="'$(Configuration)' != 'Deploy'" />
-    <ClCompile Include="source\renderdoccapturer.cpp" Condition="'$(Configuration)' != 'Deploy'">
+    <ClCompile Include="source\debug\gpuframecapturer.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\pixcapturer.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\renderdoccapturer.cpp" Condition="'$(Configuration)' != 'Deploy'">
       <AdditionalIncludeDirectories>..\..\third_party\renderdoc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ClCompile Include="source\interface\buffer.cpp" />

@@ -72,8 +72,8 @@
     <ClInclude Include="..\..\include\engine\render\interface\texture.h">
       <Filter>include\interface</Filter>
     </ClInclude>
-    <ClInclude Include="source\gpuframecapturebackends.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\debug\gpuframecapturebackends.hpp">
+      <Filter>source\debug</Filter>
     </ClInclude>
     <ClInclude Include="source\environmentlighting.hpp">
       <Filter>source</Filter>
@@ -243,8 +243,8 @@
     <ClInclude Include="..\..\include\engine\render\interface\renderdevice.h">
       <Filter>include\interface</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\include\engine\render\interface\gpuframecapturer.h">
-      <Filter>include\interface</Filter>
+    <ClInclude Include="..\..\include\engine\render\debug\gpuframecapturer.h">
+      <Filter>include\debug</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp">
       <Filter>source\interface\d3d12</Filter>
@@ -389,14 +389,14 @@
     <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp">
       <Filter>third_party\imgui</Filter>
     </ClCompile>
-    <ClCompile Include="source\gpuframecapturer.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\debug\gpuframecapturer.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
-    <ClCompile Include="source\pixcapturer.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\debug\pixcapturer.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
-    <ClCompile Include="source\renderdoccapturer.cpp">
-      <Filter>source</Filter>
+    <ClCompile Include="source\debug\renderdoccapturer.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\renderer.cpp">
       <Filter>source</Filter>

@@ -5,7 +5,7 @@
 #include "texture.h"
 #include "buffer.h"
 #ifndef BOREAL_DEPLOY
-#include "gpuframecapturer.h"
+#include <engine/render/debug/gpuframecapturer.h>
 
 #include <array>
 #endif

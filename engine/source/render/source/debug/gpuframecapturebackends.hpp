@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interface/gpuframecapturer.h"
+#include <engine/render/debug/gpuframecapturer.h>
 
 
 namespace render {

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef BOREAL_DEPLOY
-#include <engine/render/interface/gpuframecapturer.h>
+#include <engine/render/debug/gpuframecapturer.h>
 #endif
 
 #include <string>
