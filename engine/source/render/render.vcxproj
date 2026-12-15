@@ -217,8 +217,8 @@
     <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp" />
     <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp" />
     <ClCompile Include="source\passes\gi\diffuseskybrixelizer.cpp">
-      <AdditionalIncludeDirectories Condition="'$(BorealUseBrixelizer)' == 'true' And '$(Configuration)' != 'Deploy'">$(BorealBrixelizerRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions Condition="'$(BorealUseBrixelizer)' == 'true' And '$(Configuration)' != 'Deploy'">BOREAL_BRIXELIZER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories Condition="'$(BorealBrixelizerEnabled)' == 'true'">$(BorealBrixelizerRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions Condition="'$(BorealBrixelizerEnabled)' == 'true'">BOREAL_BRIXELIZER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="source\passes\gi\rsmvisibilitygeometry.cpp" />
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
@@ -285,6 +285,7 @@
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="..\..\third_party\rmlui\rmlui.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\..\brixelizer.targets" />
   <Target Name="EnsureWinPixEventRuntimePackage" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' != 'Deploy'">
     <Error Condition="!Exists('$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime\pix3.h')"
       Text="Restore the WinPixEventRuntime NuGet package before building BorealEngine." />

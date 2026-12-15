@@ -99,6 +99,10 @@ To build Assimp ahead of time, use:
 The script builds the x64 Debug and Release variants. Use `-Configuration Debug` or
 `-Configuration Release` for a single variant.
 
+Debug and Release builds download the pinned FidelityFX SDK and build Brixelizer
+when the runtime is missing. MSBuild stages the runtime and shader includes beside the executable.
+Use `/p:BorealUseBrixelizer=false` to build without it.
+
 Open the solution for the application you want to build and restore its NuGet packages,
 and select **Debug | x64** or **Release | x64**.
 

@@ -2,6 +2,7 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="nrd.props" />
   <Import Project="brixelizer.props" />
+  <Import Project="brixelizer.targets" />
   <PropertyGroup>
     <BorealRadeonRaysBuild>$(MSBuildThisFileDirectory)build\radeonrays</BorealRadeonRaysBuild>
   </PropertyGroup>
@@ -22,8 +23,8 @@
     <Copy SourceFiles="$(BorealNrdRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(BorealNrdRoot)\LICENSE.txt" DestinationFiles="$(OutDir)licenses\NRD-LICENSE.txt" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyBrixelizerRuntime" AfterTargets="Build"
-          Condition="'$(Platform)' == 'x64' And '$(Configuration)' != 'Deploy' And '$(BorealUseBrixelizer)' == 'true'">
+  <Target Name="CopyBrixelizerRuntime" AfterTargets="Build" DependsOnTargets="EnsureBrixelizerDependency"
+          Condition="'$(BorealBrixelizerEnabled)' == 'true'">
     <ItemGroup>
       <BrixelizerShaderInclude Include="$(BorealBrixelizerRoot)\include\FidelityFX\gpu\**\*.h" />
     </ItemGroup>

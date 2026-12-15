@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="EnsureBrixelizerDependency" BeforeTargets="PrepareForBuild"
+          Condition="'$(BorealBrixelizerEnabled)' == 'true' And
+            (!Exists('$(BorealBrixelizerRuntime)') Or
+             !Exists('$(BorealBrixelizerRoot)\include\FidelityFX\host\ffx_brixelizer.h') Or
+             !Exists('$(BorealBrixelizerRoot)\include\FidelityFX\gpu\brixelizer\ffx_brixelizer_trace_ops.h') Or
+             !Exists('$(BorealBrixelizerRoot)\LICENSE.txt'))">
+    <Message Text="Building the FidelityFX Brixelizer runtime." Importance="High" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildThisFileDirectory)..\scripts\build_brixelizer.ps1&quot; -InstallDirectory &quot;$(BorealBrixelizerRoot)&quot; -IfMissing" />
+  </Target>
+</Project>

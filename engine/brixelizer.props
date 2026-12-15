@@ -3,6 +3,7 @@
   <PropertyGroup>
     <BorealBrixelizerRoot Condition="'$(BorealBrixelizerRoot)' == ''">$(MSBuildThisFileDirectory)build\brixelizer</BorealBrixelizerRoot>
     <BorealBrixelizerRuntime>$(BorealBrixelizerRoot)\boreal-brixelizer.dll</BorealBrixelizerRuntime>
-    <BorealUseBrixelizer Condition="'$(BorealUseBrixelizer)' == '' And '$(Configuration)' != 'Deploy' And Exists('$(BorealBrixelizerRuntime)') And Exists('$(BorealBrixelizerRoot)\include\FidelityFX\host\ffx_brixelizer.h')">true</BorealUseBrixelizer>
+    <BorealUseBrixelizer Condition="'$(BorealUseBrixelizer)' == ''">true</BorealUseBrixelizer>
+    <BorealBrixelizerEnabled Condition="'$(Platform)' == 'x64' And '$(Configuration)' != 'Deploy' And '$(BorealUseBrixelizer)' == 'true'">true</BorealBrixelizerEnabled>
   </PropertyGroup>
 </Project>
