@@ -17,13 +17,14 @@ struct PointLight;
 
 namespace render {
 
-class D3D12RadeonRays;
+class RadeonRaysScene;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 class SoftwareGiPixelTrace;
 struct RenderPassSettings;
+struct SharedPrimaryRays;
 struct StaticMeshDraw;
 
 
@@ -36,6 +37,7 @@ struct SoftwareGiReceivers
 	const ITexture& emissive;
 	const ITexture& specular;
 	const ITexture& motion;
+	const ITexture* geometric_normal = nullptr;
 };
 
 struct SoftwareGiLights
@@ -53,13 +55,23 @@ struct SoftwareGiLights
 	bool operator==(const SoftwareGiLights&) const = default;
 };
 
+struct SoftwareGiSky
+{
+	const ITexture* environment = nullptr;
+	float intensity = 0.0f;
+	bool isolate = false;
+
+	bool active() const { return environment && intensity > 0.0f; }
+	bool operator==(const SoftwareGiSky&) const = default;
+};
+
 struct SoftwareGiLightingConstants
 {
 	SoftwareGiLights lights;
 	uint32_t rays_per_probe = 0;
 	uint32_t ray_count = 0;
 	uint32_t trace_sun = 0;
-	uint32_t padding = 0;
+	uint32_t bounce_index = 0;
 };
 
 static_assert(sizeof(SoftwareGiLights) == 16 * sizeof(uint32_t));
@@ -68,33 +80,40 @@ static_assert(sizeof(SoftwareGiLightingConstants) == 20 * sizeof(uint32_t));
 class SoftwareGiPass final
 {
 public:
-	static std::unique_ptr<SoftwareGiPass> create(IRenderDevice& device, IPipelineStateManager& pipeline_states, const ITexture& white_texture);
+	static std::unique_ptr<SoftwareGiPass> create(IRenderDevice& device, IPipelineStateManager& pipeline_states, const ITexture& white_texture,
+		RadeonRaysScene& ray_scene);
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
 	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, uint32_t rays_per_probe,
 		bool trace_pixels);
 	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target, bool show_probes,
-		const SoftwareGiLights* pixel_lights, const RenderPassSettings& settings);
+		const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);
+	const ITexture* resolveSpecular(const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+		std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, const SoftwareGiSky& sky,
+		const RenderPassSettings& settings);
 	void invalidatePixelHistory();
+	void invalidateSpecularHistory();
 	void recordSubmission(uint64_t fence);
 
 	~SoftwareGiPass();
 
 private:
 	struct Geometry;
-	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, std::unique_ptr<D3D12RadeonRays> tracer, IPipelineState& shadow_rays,
+	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& shadow_rays,
 		IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view);
 
-	bool buildGeometry(std::span<const StaticMeshDraw> draws, uint64_t geometry_version);
+	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
 	bool traceProbes(uint32_t rays_per_probe);
 	bool updateProbes(SoftwareGiLights lights);
 
 private:
 	IRenderDevice& device_;
 	const ITexture& white_texture_;
-	std::unique_ptr<D3D12RadeonRays> tracer_;
+	RadeonRaysScene& ray_scene_;
 	std::unique_ptr<SoftwareGiPixelTrace> pixel_trace_;
+	std::unique_ptr<SoftwareGiPixelTrace> specular_trace_;
 	bool pixel_trace_initialized_ = false;
+	bool specular_trace_initialized_ = false;
 	IPipelineState& shadow_rays_pipeline_;
 	IPipelineState& reduce_pipeline_;
 	IPipelineState& resolve_pipeline_;
@@ -103,6 +122,7 @@ private:
 	std::unique_ptr<Geometry> geometry_;
 	std::vector<std::unique_ptr<Geometry>> retired_;
 	ITexture* indirect_ = nullptr;
+	ITexture* specular_ = nullptr;
 	uint64_t last_use_ = 0;
 	bool used_this_frame_ = false;
 };

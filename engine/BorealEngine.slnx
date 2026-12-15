@@ -128,6 +128,8 @@
     <File Path="shaders/gi/ssgi_material.hlsli" />
     <File Path="shaders/gi/ssgi_composite.hlsl" />
     <File Path="shaders/gi/software_gi_common.hlsli" />
+    <File Path="shaders/gi/software_gi_sky.hlsl" />
+    <File Path="shaders/gi/diffuse_sky_sampling.hlsli" />
     <File Path="shaders/gi/software_gi_probe_view.hlsl" />
     <File Path="shaders/gi/software_gi_pixel_history.hlsl" />
     <File Path="shaders/gi/nrd_diffuse_input.hlsl" />

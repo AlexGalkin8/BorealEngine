@@ -135,6 +135,7 @@
     <ClInclude Include="source\passes\gi\globalilluminationpass.hpp" />
     <ClInclude Include="source\passes\gi\screenspaceglobalilluminationpass.hpp" />
     <ClInclude Include="source\passes\gi\softwaregipass.hpp" />
+    <ClInclude Include="source\passes\gi\radeonraysscene.hpp" />
     <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp" />
     <ClInclude Include="source\passes\gi\nrddiffusedenoiser.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
@@ -204,6 +205,7 @@
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
     <ClCompile Include="source\passes\gi\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\gi\softwaregipass.cpp" />
+    <ClCompile Include="source\passes\gi\radeonraysscene.cpp" />
     <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp" />
     <ClCompile Include="source\passes\gi\nrddiffusedenoiser.cpp">
       <AdditionalIncludeDirectories Condition="'$(BorealUseNrd)' == 'true'">$(BorealNrdRoot)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

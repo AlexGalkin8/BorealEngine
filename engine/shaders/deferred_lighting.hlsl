@@ -28,7 +28,7 @@ TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t15);
 StructuredBuffer<PointLight> gPointLights : register(t12);
 Buffer<uint> gPointLightTileMasks : register(t13);
 Buffer<uint> gPointLightIndices : register(t14);
-Texture2D<float4> gDiffuseSkyVisibility : register(SKY_VISIBILITY_REGISTER);
+Texture2D<float4> gDiffuseSky : register(SKY_IRRADIANCE_REGISTER);
 
 cbuffer Lighting : register(b0)
 {
@@ -59,7 +59,7 @@ static const uint kPointShadowStrengthShift = 8;
 static const uint kPointShadowRsmFlag = 0x80u;
 static const uint kIsolateLighting = 2u;
 static const uint kUnfilteredPointShadows = 4u;
-static const uint kDiffuseSkyVisibility = 8u;
+static const uint kDiffuseSkyIrradiance = 16u;
 
 float getCubeFaceDepth(float3 direction)
 {
@@ -379,15 +379,12 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     float3 lighting = 0.0;
     if (lighting_model == kLightingPBR && gDiffuseIblIntensity > 0.0 && diffuse_weight > 0.0)
     {
-        const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
-        float3 ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
-        if ((gLightingFlags & kDiffuseSkyVisibility) != 0)
-        {
-            // Both terms estimate occlusion. Keep the stronger one where they overlap.
-            ambient_visibility = min(ambient_visibility, gDiffuseSkyVisibility.Load(pixel_position).rgb);
-        }
+        // The traced integral already includes geometric occlusion.
+        const float3 irradiance_over_pi = (gLightingFlags & kDiffuseSkyIrradiance) != 0
+            ? gDiffuseSky.Load(pixel_position).rgb
+            : gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0) * sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         const float ibl_diffuse_weight = use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0);
-        lighting = gDiffuseIblIntensity * ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
+        lighting = gDiffuseIblIntensity * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }
     // Specular radiance evaluated for the camera does not describe what the SSGI ray sees at the hit.
     ssgi_source = lighting * emissive_and_occlusion.a;

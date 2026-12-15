@@ -155,7 +155,7 @@ struct Textures
 
 struct NrdDiffuseDenoiser::Impl
 {
-	explicit Impl(IRenderDevice& device, bool reblur, bool xegtao) : device(device), reblur(reblur), xegtao(xegtao) {}
+	explicit Impl(IRenderDevice& device, bool reblur, EInput input) : device(device), reblur(reblur), input(input) {}
 	~Impl()
 	{
 		if (instance)
@@ -176,7 +176,7 @@ struct NrdDiffuseDenoiser::Impl
 
 	IRenderDevice& device;
 	bool reblur;
-	bool xegtao;
+	EInput input;
 	HMODULE module = nullptr;
 	nrd::Instance* instance = nullptr;
 	decltype(&nrd::DestroyInstance) destroy = nullptr;
@@ -210,12 +210,16 @@ bool NrdDiffuseDenoiser::Impl::createPipelines()
 		input.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(InputConstants) / sizeof(uint32_t));
 		return manager.createPipelineState(input);
 	};
-	if (!xegtao)
+	const bool lighting = input == EInput::kDiffuseLighting;
+	const wchar_t* texture_define = L"NRD_RSM_INPUT";
+	switch (input)
 	{
-		prepare_inputs = create_input(nullptr, 5);
+	case EInput::kDiffuseLighting: prepare_inputs = create_input(nullptr, 5); break;
+	case EInput::kXeGtao: texture_define = L"NRD_XEGTAO_INPUT"; break;
+	case EInput::kSky: texture_define = L"NRD_SKY_INPUT"; break;
 	}
-	prepare_texture_inputs = create_input(xegtao ? L"NRD_XEGTAO_INPUT" : L"NRD_RSM_INPUT", 4);
-	if ((!xegtao && !prepare_inputs) || !prepare_texture_inputs)
+	prepare_texture_inputs = create_input(texture_define, 4);
+	if ((lighting && !prepare_inputs) || !prepare_texture_inputs)
 	{
 		return false;
 	}
@@ -337,24 +341,30 @@ bool NrdDiffuseDenoiser::Impl::recordDispatches(ICommandList& commands, const nr
 
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser)
 {
-	return create(device, denoiser, false);
+	return create(device, denoiser, EInput::kDiffuseLighting);
 }
 
 
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice& device)
 {
-	return create(device, ESoftwareGiDenoiser::kRelax, true);
+	return create(device, ESoftwareGiDenoiser::kRelax, EInput::kXeGtao);
 }
 
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, bool xegtao)
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForSky(IRenderDevice& device)
+{
+	return create(device, ESoftwareGiDenoiser::kRelax, EInput::kSky);
+}
+
+
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, EInput input)
 {
 	const auto directory = utility::getExecutableDirectory();
 	if (directory.empty())
 	{
 		return nullptr;
 	}
-	auto impl = std::make_unique<Impl>(device, denoiser == ESoftwareGiDenoiser::kReblur, xegtao);
+	auto impl = std::make_unique<Impl>(device, denoiser == ESoftwareGiDenoiser::kReblur, input);
 	const auto path = std::filesystem::path(directory) / L"NRD.dll";
 	impl->module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 	if (!impl->module)
@@ -389,7 +399,7 @@ std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& de
 	{
 		return nullptr;
 	}
-	if (xegtao)
+	if (input != EInput::kDiffuseLighting)
 	{
 		decltype(&nrd::SetDenoiserSettings) set_denoiser_settings = nullptr;
 		nrd::RelaxSettings settings{};
@@ -537,6 +547,7 @@ struct NrdDiffuseDenoiser::Impl {};
 
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForSky(IRenderDevice&) { return nullptr; }
 bool NrdDiffuseDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
 ITexture* NrdDiffuseDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
 	IBuffer&, ITexture&, uint32_t, bool) { return nullptr; }

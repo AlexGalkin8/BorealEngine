@@ -8,6 +8,16 @@ Texture2D<float4> gNormal : register(t1);
 
 #ifdef SOFTWARE_GI_GENERATE_RAYS
 RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+#ifdef SOFTWARE_GI_SPECULAR
+#include "normal_encoding.hlsli"
+#include "pbr_lighting.hlsli"
+Texture2D<float2> gGeometricNormal : register(t2);
+Texture2D<float4> gBaseColor : register(t3);
+Texture2D<float2> gMaterial : register(t4);
+Texture2D<float4> gEmissive : register(t5);
+Texture2D<float4> gSpecular : register(t6);
+RWStructuredBuffer<float4> gSpecularWeights : register(u1);
+#endif
 #else
 StructuredBuffer<float4> gRadiance : register(t2);
 Texture2D<float4> gPreviousLight : register(t3);
@@ -26,6 +36,10 @@ cbuffer SoftwareGiPixelConstants : register(b0)
     uint gHistoryValid;
     float gTraceDistance;
     uint gSampleCount;
+    float gCameraX;
+    float gCameraY;
+    float gCameraZ;
+    uint gSpecularAntiAliasing;
 }
 
 float2 sampleSequence(uint2 pixel, uint sample_index)
@@ -35,6 +49,26 @@ float2 sampleSequence(uint2 pixel, uint sample_index)
     const float2 offset = float2(hash & 65535u, hash >> 16) / 65536.0;
     return frac(offset + float(sample_index) * float2(0.7548776662, 0.5698402909));
 }
+
+#if defined(SOFTWARE_GI_GENERATE_RAYS) && defined(SOFTWARE_GI_SPECULAR)
+// Sample the visible GGX normals in tangent space, then transform the half vector back to world space.
+float3 sampleVisibleGgxNormal(float3 view, float alpha, float2 random)
+{
+    const float3 stretched_view = normalize(float3(alpha * view.xy, max(view.z, kMinSpecularNdotV)));
+    const float tangent_length_squared = dot(stretched_view.xy, stretched_view.xy);
+    const float3 tangent = tangent_length_squared > 0.0
+        ? float3(-stretched_view.y, stretched_view.x, 0.0) * rsqrt(tangent_length_squared)
+        : float3(1.0, 0.0, 0.0);
+    const float3 bitangent = cross(stretched_view, tangent);
+    const float radius = sqrt(random.x);
+    float sine, cosine;
+    sincos(2.0 * kPi * random.y, sine, cosine);
+    const float x = radius * cosine;
+    const float y = lerp(sqrt(max(0.0, 1.0 - x * x)), radius * sine, 0.5 * (1.0 + stretched_view.z));
+    const float3 stretched_normal = x * tangent + y * bitangent + sqrt(max(0.0, 1.0 - x * x - y * y)) * stretched_view;
+    return normalize(float3(alpha * stretched_normal.xy, max(0.0, stretched_normal.z)));
+}
+#endif
 
 [numthreads(8, 8, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
@@ -49,9 +83,16 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float2 source_scale = float2(width, height) / float2(gTraceSize);
     const uint2 pixel = min(uint2((float2(id.xy) + 0.5) * source_scale), uint2(width, height) - 1);
     const float depth = gDepth.Load(int3(pixel, 0));
-    const float3 surface_normal = gNormal.Load(int3(pixel, 0)).xyz;
+    const float4 normal_data = gNormal.Load(int3(pixel, 0));
+    const float3 surface_normal = normal_data.xyz;
     const float length_squared = dot(surface_normal, surface_normal);
-    const bool valid = depth < 1.0 && length_squared > 1e-6;
+    bool valid = depth < 1.0 && length_squared > 1e-6;
+#if defined(SOFTWARE_GI_GENERATE_RAYS) && defined(SOFTWARE_GI_SPECULAR)
+    const int3 texel = int3(pixel, 0);
+    const float occlusion = gEmissive.Load(texel).a;
+    const float4 base_color = gBaseColor.Load(texel);
+    valid = valid && occlusion >= 0.0 && base_color.a > 0.0;
+#endif
     const uint index = id.x + id.y * gTraceSize.x;
 #ifdef SOFTWARE_GI_GENERATE_RAYS
     // Keep neighboring pixels contiguous for each sample within a batch.
@@ -60,19 +101,46 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     if (valid)
     {
         const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gInverseViewProjection);
-        const float3 normal = surface_normal * rsqrt(length_squared);
+        const float3 surface_unit = surface_normal * rsqrt(length_squared);
+#ifdef SOFTWARE_GI_SPECULAR
+        const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(texel));
+        const float3 view = normalize(float3(gCameraX, gCameraY, gCameraZ) - p);
+        const float3 normal = correctSpecularNormal(surface_unit, face_normal, view);
+        const float2 material = gMaterial.Load(texel);
+        const float4 specular = gSpecular.Load(texel);
+        const float3 f0 = specular.a > 0.0 ? specular.rgb : lerp(kDielectricF0, base_color.rgb, material.g);
+        const float roughness = max(kMinPbrRoughness, max(material.r, gSpecularAntiAliasing != 0 ? normal_data.w : 0.0));
+        const float alpha = roughness * roughness;
+#else
+        const float3 face_normal = surface_unit;
+        const float3 normal = surface_unit;
+#endif
         float3 tangent, bitangent;
         buildOrthonormalBasis(normal, tangent, bitangent);
-        ray.origin = p + normal * kSoftwareGiRayBias;
+        ray.origin = p + face_normal * kSoftwareGiRayBias;
         ray.min_t = kSoftwareGiRayBias;
         ray.max_t = gTraceDistance;
         for (uint sample_index = 0; sample_index < gSampleCount; ++sample_index)
         {
             const float2 xi = sampleSequence(id.xy, gSampleOffset + sample_index);
+            const uint sample_address = index + sample_index * pixel_count;
+#ifdef SOFTWARE_GI_SPECULAR
+            const float3 local_view = float3(dot(view, tangent), dot(view, bitangent), dot(view, normal));
+            const float3 local_half = sampleVisibleGgxNormal(local_view, alpha, xi);
+            const float3 half_dir = local_half.x * tangent + local_half.y * bitangent + local_half.z * normal;
+            ray.direction = reflect(-view, half_dir);
+            const float n_dot_l = dot(normal, ray.direction);
+            const bool visible = n_dot_l > 0.0 && dot(face_normal, ray.direction) > 0.0 && local_view.z > 0.0;
+            ray.max_t = visible ? gTraceDistance : 0.0;
+            // Visible-normal PDF cancels GGX D, view masking, and the hemisphere cosine.
+            const float3 weight = visible ? fresnelSchlick(f0, dot(view, half_dir)) * maskingSmithGGX(n_dot_l, alpha) * occlusion : 0.0;
+            gSpecularWeights[sample_address] = float4(weight, 0.0);
+#else
             const float phi = 2.0 * kPi * xi.y;
             const float radius = sqrt(xi.x);
             ray.direction = normal * sqrt(1.0 - xi.x) + radius * (tangent * cos(phi) + bitangent * sin(phi));
-            gRays[index + sample_index * pixel_count] = ray;
+#endif
+            gRays[sample_address] = ray;
         }
     }
     else
@@ -80,6 +148,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         for (uint sample_index = 0; sample_index < gSampleCount; ++sample_index)
         {
             gRays[index + sample_index * pixel_count] = ray;
+#ifdef SOFTWARE_GI_SPECULAR
+            gSpecularWeights[index + sample_index * pixel_count] = 0.0;
+#endif
         }
     }
 #else

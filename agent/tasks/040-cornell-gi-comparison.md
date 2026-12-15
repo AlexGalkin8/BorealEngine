@@ -710,3 +710,18 @@ and 1.77 ms for the refined PCSS at 0.35 m. With GI disabled, PCF and PCSS with 
 The Release Editor and Showcase builds, deferred lighting shader variants, and directional resolve and culling shaders passed.
 Directional Unfiltered, PCF and 1° PCSS were captured in `test_pbr_material` at +1 EV. Captures and logs are under
 `engine/build/checks/point-shadow-pcss/`.
+
+### Second diffuse bounce in Software Pixel GI
+
+The Pixel Rays settings expose one or two diffuse bounces and default to one. The second ray starts at the first hit, samples a
+cosine-weighted hemisphere, and evaluates the directional light and its visibility at the second hit. The combined signal uses the
+same REBLUR pass and first-hit distance as the single-bounce mode. Switching modes resets GI history.
+
+The Intel Sponza Release comparison used one primary ray per pixel at 1920 × 1080, 0 EV, and sunlight only. Under the right arch
+at (902, 420), REBLUR output increased from 0.01664 to 0.02003 in linear luminance. Cycles measured 0.01766 and 0.01982 with one
+and two diffuse bounces on the same patch. The second-bounce increment in Boreal exceeds the Cycles increment on this patch.
+Over 96 measured frames on the RTX 3070 Ti Laptop GPU, the median GI time rose from 26.79 to 62.57 ms. The extra ray generation
+and tracing took 35.25 ms, including 22.69 ms for closest hits and 11.43 ms for sun visibility. These timings come from the
+engine's D3D12 timestamp queries. Single-frame PIX playback measured 47.71 and 110.55 ms for the entire GI scope, with 62.31 ms
+in the second-bounce scope. The Release Showcase build and all five DXC shader variants passed. Measurements and PIX captures
+are under `engine/build/checks/sponza-second-bounce/`.

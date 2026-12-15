@@ -1,4 +1,7 @@
 #include "space_transform.hlsli"
+#ifdef NRD_SKY_INPUT
+#include "normal_encoding.hlsli"
+#endif
 #include "gi/point_rsm_coordinates.hlsli"
 #ifdef NRD_XEGTAO_INPUT
 #include "xegtao/XeGTAOTypes.hlsli"
@@ -6,11 +9,15 @@
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gNormal : register(t1);
+#ifdef NRD_SKY_INPUT
+Texture2D<float2> gGeometricNormal : register(t2);
+#else
 Texture2D<float2> gMaterial : register(t2);
+#endif
 Texture2D<float2> gMotion : register(t3);
 #if defined(NRD_XEGTAO_INPUT)
 Texture2D<uint> gWorkingVisibility : register(t4);
-#elif defined(NRD_RSM_INPUT)
+#elif defined(NRD_RSM_INPUT) || defined(NRD_SKY_INPUT)
 Texture2D<float4> gRadiance : register(t4);
 #else
 StructuredBuffer<float4> gRadiance : register(t4);
@@ -19,7 +26,7 @@ RWTexture2D<float4> gNrdRadiance : register(u0);
 RWTexture2D<float4> gNrdNormalRoughness : register(u1);
 RWTexture2D<float2> gNrdMotion : register(u2);
 RWTexture2D<float> gNrdViewZ : register(u3);
-#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT)
+#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
 RWTexture2D<float4> gResolveSurface : register(u4);
 #endif
 
@@ -58,6 +65,12 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     // Diffuse RELAX uses the RGB signal. The AO instance disables distance reconstruction and pre-blur.
     const float4 signal = float4(visibility.xxx, 1.0);
     const float roughness = 1.0;
+#elif defined(NRD_SKY_INPUT)
+    const uint stride = max(gGatherDivisor, 1u);
+    const uint2 receiver = min(id.xy * stride + stride / 2, uint2(width, height) - 1);
+    // The sky signal has no representative surface hit distance.
+    const float4 signal = float4(gRadiance.Load(int3(id.xy, 0)).rgb, 1.0);
+    const float roughness = 1.0;
 #elif defined(NRD_RSM_INPUT)
     // Match the receiver used by Point RSM Gather for each low-resolution pixel.
     const uint2 receiver = getRsmReceiverPixel(id.xy, gTraceSize, uint2(width, height), gGatherDivisor);
@@ -68,14 +81,18 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float4 signal = gRadiance[id.y * gTraceSize.x + id.x] / float(gSampleCount);
 #endif
     const int3 pixel = int3(receiver, 0);
-#ifndef NRD_XEGTAO_INPUT
+#if !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
     const float roughness = gMaterial.Load(pixel).x;
 #endif
     const float depth = gDepth.Load(pixel);
     const float3 n = gNormal.Load(pixel).xyz;
     const bool valid = depth < 1.0 && dot(n, n) > 1e-6;
     const float view_z = valid ? linearizeDepth(depth, gNear, gFar) : 2.0 * gFar;
+#ifdef NRD_SKY_INPUT
+    const float3 normal = valid ? decodeOctahedralNormal(gGeometricNormal.Load(pixel)) : float3(0.0, 0.0, 1.0);
+#else
     const float3 normal = valid ? normalize(n) : float3(0.0, 0.0, 1.0);
+#endif
     const float3 rgb = clamp(signal.rgb, 0.0, 65504.0);
     // RELAX consumes linear RGB and distance in scene units. REBLUR expects YCoCg and normalized distance.
     float3 packed_radiance = rgb;
@@ -88,7 +105,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, roughness);
     gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
     gNrdViewZ[id.xy] = view_z;
-#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT)
+#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
     gResolveSurface[id.xy] = valid ? float4(normal, view_z) : 0.0;
 #endif
 }

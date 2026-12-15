@@ -1795,7 +1795,7 @@ static void setConfiguredGiMethod(render::IRenderer& renderer, RenderPassSetting
 
 	const DebugView view = renderer.getRenderSettings().debug_view;
 	if (view == DebugView::kSsgiRaw || view == DebugView::kRsmGather || view == DebugView::kRsmIndirect ||
-		view == DebugView::kRsmHistoryLength || view == DebugView::kSoftwareGiProbes)
+		view == DebugView::kRsmHistoryLength || view == DebugView::kSoftwareGiProbes || view == DebugView::kSoftwareGiSkyBounce)
 	{
 		renderer.setDebugView(DebugView::kIndirectOnly);
 	}
@@ -1917,6 +1917,7 @@ static constexpr PassMapResourceEntry kPassMapResources[] = {
 	{ "HDR after lens flare", std::nullopt },
 	{ "Auto exposure (EV)", std::nullopt },
 	{ "Tone-mapped color", std::nullopt },
+	{ "Diffuse Sky HDR", std::nullopt },
 };
 
 static_assert(std::size(kPassMapResources) == render::kPassMapResourceCount);
@@ -3601,12 +3602,12 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
-		changed |= ImGui::Checkbox("Diffuse IBL sky visibility", &settings.diffuse_ibl_sky_visibility);
+		changed |= ImGui::Checkbox("Diffuse Sky HDR", &settings.diffuse_ibl_sky_visibility);
 		if (settings.diffuse_ibl_sky_visibility)
 		{
 			using SkyVisibility = render::EDiffuseSkyVisibilityMethod;
 			const bool brixelizer = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer;
-			if (ImGui::BeginCombo("Sky visibility method", brixelizer ? "Brixelizer" : "Radeon Rays"))
+			if (ImGui::BeginCombo("Diffuse Sky method", brixelizer ? "Brixelizer" : "Radeon Rays"))
 			{
 				if (ImGui::Selectable("Radeon Rays", !brixelizer))
 				{
@@ -3621,18 +3622,45 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 				}
 				if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 				{
-					ImGui::SetTooltip("Build the Brixelizer runtime with scripts/build_brixelizer.ps1, then rebuild Showcase.");
+					ImGui::SetTooltip("Build Debug or Release with BorealUseBrixelizer enabled to stage the runtime.");
 				}
 				ImGui::EndCombo();
 			}
-			constexpr uint32_t kSkyRayCounts[] = { 1, 2, 4, 8 };
-			changed |= drawSampleCount("Sky rays per pixel", settings.diffuse_ibl_sky_rays_per_pixel, kSkyRayCounts);
+			constexpr uint32_t kBrixelizerRayCounts[] = { 1, 2, 4, render::kMaxBrixelizerSkyRayCount };
+			constexpr uint32_t kRadeonRayCounts[] = { 1, 2, 4, 8, 16, render::kMaxRadeonSkyRayCount };
+			const bool use_brixelizer = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer;
+			if (use_brixelizer && settings.diffuse_ibl_sky_rays_per_pixel > render::kMaxBrixelizerSkyRayCount)
+			{
+				settings.diffuse_ibl_sky_rays_per_pixel = render::kMaxBrixelizerSkyRayCount;
+				changed = true;
+			}
+			const auto sky_ray_counts = use_brixelizer ? std::span<const uint32_t>(kBrixelizerRayCounts) : std::span<const uint32_t>(kRadeonRayCounts);
+			changed |= drawSampleCount("Sky rays per pixel", settings.diffuse_ibl_sky_rays_per_pixel, sky_ray_counts);
 			const float max_distance = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer ? render::kMaxBrixelizerSkyDistance : 500.0f;
 			float distance = std::min(settings.diffuse_ibl_sky_trace_distance, max_distance);
 			if (ImGui::DragFloat("Sky trace distance", &distance, 1.0f, 1.0f, max_distance, "%.0f m", ImGuiSliderFlags_AlwaysClamp))
 			{
 				settings.diffuse_ibl_sky_trace_distance = distance;
 				changed = true;
+			}
+			if (!use_brixelizer)
+			{
+				changed |= ImGui::Checkbox("Half-resolution sky trace", &settings.diffuse_ibl_sky_half_resolution);
+				ImGui::SetItemTooltip("Trace at half width and height. Reconstruct with depth and geometric normals.");
+				changed |= ImGui::Checkbox("NRD RELAX sky irradiance", &settings.diffuse_ibl_sky_nrd_relax);
+				ImGui::SetItemTooltip("Filter the directional HDR sky lighting used by Diffuse IBL.");
+			}
+			if (ImGui::Button("Preview Diffuse Sky HDR"))
+			{
+				renderer.setPassResourcePreview(Resource::kDiffuseSkyIrradiance);
+			}
+			ImGui::SetItemTooltip("Shows the visible sky contribution before scene intensity and material response.");
+		}
+		if (renderer.getPassResourcePreview() == Resource::kDiffuseSkyIrradiance)
+		{
+			if (ImGui::Button("Return to Final"))
+			{
+				renderer.setDebugView(DebugView::kFinal);
 			}
 		}
 	}
@@ -3717,6 +3745,8 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{
+		changed |= ImGui::Checkbox("Software specular reflections", &settings.software_specular_reflections);
+		ImGui::SetItemTooltip("Trace reflections against scene geometry with Radeon Rays. SSR can still supply on-screen hits.");
 		changed |= drawScreenSpaceNoisePattern(settings.ssr_noise_pattern);
 		constexpr uint32_t kStepCounts[] = { render::kAutoSsrStepCount, render::kMinSsrStepCount, 32, 64, 128, render::kMaxSsrStepCount };
 		changed |= drawSampleCount("Trace steps", settings.ssr_step_count, kStepCounts);
@@ -3833,6 +3863,13 @@ static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettin
 	changed |= ImGui::SliderScalar("Rays per Pixel", ImGuiDataType_U32, &settings.software_gi_rays_per_pixel,
 		&render::kSoftwareGiMinRaysPerPixel, &render::kSoftwareGiMaxRaysPerPixel, "%u", ImGuiSliderFlags_AlwaysClamp);
 	ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame. Changing this resets temporal history.");
+	changed |= ImGui::SliderScalar("Diffuse Bounces", ImGuiDataType_U32, &settings.software_gi_diffuse_bounces,
+		&render::kSoftwareGiMinDiffuseBounces, &render::kSoftwareGiMaxDiffuseBounces, "%u", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("Later bounces evaluate directional light and Sky Bounce. Changing the count resets temporal history.");
+	changed |= ImGui::Checkbox("Share Diffuse Sky Rays", &settings.share_sky_gi_primary_rays);
+	ImGui::SetItemTooltip("Reuse one closest hit per pixel when Radeon Rays HDR Diffuse Sky and Software GI trace the same receiver grid.");
+	changed |= ImGui::Checkbox("Sky Bounce", &settings.software_gi_sky_bounce);
+	ImGui::SetItemTooltip("Trace four visibility rays at each diffuse bounce and sample the scene HDRI along unoccluded directions.");
 	int denoiser = static_cast<int>(settings.software_gi_pixel_denoiser);
 	if (ImGui::Combo("Denoiser", &denoiser, "Temporal + Bilateral\0NVIDIA NRD (REBLUR)\0NVIDIA NRD (RELAX)\0"))
 	{
@@ -3895,6 +3932,7 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 		{ DebugView::kRsmIndirect, "RSM Indirect", passMask(Pass::kPointRsm) },
 		{ DebugView::kRsmHistoryLength, "RSM History Length", passMask(Pass::kPointRsm) },
 		{ DebugView::kSoftwareGiProbes, "Software GI Probes", passMask(Pass::kSoftwareGi) },
+		{ DebugView::kSoftwareGiSkyBounce, "Sky Bounce Only", passMask(Pass::kSoftwareGi) },
 	};
 	const DebugView current = renderer.getRenderSettings().debug_view;
 	const auto selected = std::ranges::find(kPreviews, current, &Preview::view);
@@ -3911,7 +3949,8 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 	{
 		if ((option.passes != 0 && (option.passes & passes) == 0) ||
 			(option.view == DebugView::kRsmHistoryLength && (settings.point_rsm_full_resolution || settings.point_rsm_use_reblur)) ||
-			(option.view == DebugView::kSoftwareGiProbes && method != GiMethod::kSoftwareProbes))
+			(option.view == DebugView::kSoftwareGiProbes && method != GiMethod::kSoftwareProbes) ||
+			(option.view == DebugView::kSoftwareGiSkyBounce && method != GiMethod::kSoftwarePixels))
 		{
 			continue;
 		}

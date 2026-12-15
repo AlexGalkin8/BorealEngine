@@ -48,6 +48,7 @@ enum class EPassMapResource : uint8_t
 	kLensFlareColor,
 	kAutoExposure,
 	kToneMappedColor,
+	kDiffuseSkyIrradiance,
 	kCount,
 };
 

@@ -5,7 +5,18 @@ StructuredBuffer<SoftwareGiRay> gRays : register(t0);
 StructuredBuffer<SoftwareGiHit> gHits : register(t1);
 StructuredBuffer<float3> gVertices : register(t2);
 
-#ifdef SOFTWARE_GI_SHADOW_RAYS
+#if defined(SOFTWARE_GI_BOUNCE_RADIANCE) || defined(SOFTWARE_GI_ACCUMULATED_BOUNCES)
+struct SoftwareGiBouncePath
+{
+    float3 throughput;
+    float3 radiance;
+};
+#endif
+
+#if defined(SOFTWARE_GI_BOUNCE_RAYS)
+#include "hemisphere_sampling.hlsli"
+RWStructuredBuffer<SoftwareGiRay> gBounceRays : register(u0);
+#elif defined(SOFTWARE_GI_SHADOW_RAYS)
 RWStructuredBuffer<SoftwareGiRay> gShadowRays : register(u0);
 #else
 #define BOREAL_MESH_MATERIAL_NO_BINDINGS
@@ -40,13 +51,37 @@ StructuredBuffer<SurfaceMaterial> gMaterials : register(t6);
 StructuredBuffer<SurfaceVertex> gSurfaceVertices : register(t7);
 Texture2D<float4> gMaterialTextures[] : register(t8);
 
+#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
+StructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(t0, space1);
+#endif
+
+#if defined(SOFTWARE_GI_PIXEL_RADIANCE) || defined(SOFTWARE_GI_BOUNCE_RADIANCE)
+StructuredBuffer<float4> gSkyIrradiance : register(t0, space2);
+#endif
+
 #ifdef SOFTWARE_GI_PIXEL_RADIANCE
+#ifdef SOFTWARE_GI_SPECULAR
+#include "environment_sampling.hlsli"
+Texture2D<float4> gSpecularEnvironment : register(t1, space2);
+StructuredBuffer<float4> gSpecularWeights : register(t2, space2);
+#endif
 RWStructuredBuffer<float4> gRadiance : register(u0);
+#elif defined(SOFTWARE_GI_BOUNCE_RADIANCE)
+RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
 #else
 RWStructuredBuffer<SoftwareGiProbe> gProbes : register(u0);
 #endif
 #endif
 
+#ifdef SOFTWARE_GI_BOUNCE_RAYS
+cbuffer SoftwareGiBounce : register(b0)
+{
+    uint gPixelCount;
+    uint gRayCount;
+    uint gSampleOffset;
+    uint gBounceIndex;
+}
+#else
 cbuffer SoftwareGiLight : register(b0)
 {
     float3 gPointPosition;
@@ -60,27 +95,58 @@ cbuffer SoftwareGiLight : register(b0)
     uint gRaysPerProbe;
     uint gRayCount;
     uint gTraceSun;
-    uint gLightPadding;
+    uint gBounceIndex;
 #ifdef SOFTWARE_GI_PIXEL_RADIANCE
     uint gPixelCount;
     uint gAccumulateSamples;
     uint gPixelDenoiser;
     float gViewDepthOffset;
     float3 gViewDepthDirection;
+    float gSkyIntensity;
+#elif defined(SOFTWARE_GI_BOUNCE_RADIANCE)
+    float gSkyIntensity;
 #endif
 }
+#endif
 
-void getHitSurface(SoftwareGiHit hit, out float3 position, out float3 normal)
+#if defined(SOFTWARE_GI_BOUNCE_RAYS)
+[numthreads(64, 1, 1)]
+void computeShader(uint3 id : SV_DispatchThreadID)
 {
-    const uint i = 3 * hit.primitive_index;
-    const float3 a = gVertices[i];
-    const float3 ab = gVertices[i + 1] - a;
-    const float3 ac = gVertices[i + 2] - a;
-    position = a + hit.uv.x * ab + hit.uv.y * ac;
-    normal = normalize(cross(ab, ac));
+    const uint index = id.x;
+    if (index >= gRayCount)
+    {
+        return;
+    }
+    const SoftwareGiRay incoming = gRays[index];
+    const SoftwareGiHit hit = gHits[index];
+    SoftwareGiRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
+    if (incoming.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    {
+        float3 position, normal;
+        getSoftwareGiHitSurface(gVertices, hit, position, normal);
+        if (dot(normal, incoming.direction) < 0.0)
+        {
+            // Use a separate sequence at each depth, indexed by the absolute sample number.
+            const uint pixel_index = index % gPixelCount;
+            const uint sample_index = gSampleOffset + index / gPixelCount;
+            uint hash = (pixel_index * 747796405u) ^ (sample_index * 2891336453u + gBounceIndex * 277803737u);
+            hash = (hash ^ (hash >> 16)) * 2246822519u;
+            hash ^= hash >> 13;
+            const float2 xi = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
+            float3 tangent, bitangent;
+            buildOrthonormalBasis(normal, tangent, bitangent);
+            float sine, cosine;
+            sincos(2.0 * kPi * xi.y, sine, cosine);
+            ray.origin = position + normal * kSoftwareGiRayBias;
+            ray.min_t = kSoftwareGiRayBias;
+            ray.direction = normal * sqrt(1.0 - xi.x) + sqrt(xi.x) * (tangent * cosine + bitangent * sine);
+            ray.max_t = incoming.max_t;
+        }
+    }
+    gBounceRays[index] = ray;
 }
-
-#ifdef SOFTWARE_GI_SHADOW_RAYS
+#elif defined(SOFTWARE_GI_SHADOW_RAYS)
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
@@ -94,7 +160,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     if (gRays[index].max_t > 0.0 && hit.instance != kSoftwareGiMiss)
     {
         float3 position, normal;
-        getHitSurface(hit, position, normal);
+        getSoftwareGiHitSurface(gVertices, hit, position, normal);
         if (dot(normal, gRays[index].direction) < 0.0)
         {
             shadow.origin = position + normal * kSoftwareGiRayBias;
@@ -160,7 +226,7 @@ float3 getHitDiffuseReflectance(SoftwareGiHit hit)
     return base_color * ((1.0 - saturate(metallic)) * 0.96);
 }
 
-float3 evaluateHitLighting(uint index, SoftwareGiHit hit, float3 position, float3 normal)
+float3 evaluateHitIrradiance(uint index, float3 position, float3 normal)
 {
     float3 irradiance = 0.0;
     if (gPointRadius > 0.0 && (gPointShadows == 0 || gPointOccluded[index] == kSoftwareGiMiss))
@@ -176,10 +242,50 @@ float3 evaluateHitLighting(uint index, SoftwareGiHit hit, float3 position, float
     {
         irradiance += gSunGain * saturate(dot(normal, gSunDirection));
     }
-    return any(irradiance > 0.0) ? getHitDiffuseReflectance(hit) * (irradiance / kPi) : 0.0;
+    return irradiance;
 }
 
-#ifdef SOFTWARE_GI_PIXEL_RADIANCE
+#if defined(SOFTWARE_GI_BOUNCE_RADIANCE)
+[numthreads(64, 1, 1)]
+void computeShader(uint3 id : SV_DispatchThreadID)
+{
+    const uint index = id.x;
+    if (index >= gRayCount)
+    {
+        return;
+    }
+    SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
+    if (gBounceIndex > 1)
+    {
+        path = gBouncePaths[index];
+    }
+    const SoftwareGiRay ray = gRays[index];
+    const SoftwareGiHit hit = gHits[index];
+    if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    {
+        float3 position, normal;
+        getSoftwareGiHitSurface(gVertices, hit, position, normal);
+        if (dot(normal, ray.direction) < 0.0)
+        {
+            // Cosine-weighted sampling cancels the Lambert cosine and 1/pi in the sampling weight.
+            path.throughput *= getHitDiffuseReflectance(hit);
+            float3 incoming = 0.0;
+            if (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss)
+            {
+                const float cosine = saturate(dot(normal, gSunDirection));
+                incoming = gSunGain * (cosine / kPi);
+            }
+            if (gSkyIntensity > 0.0)
+            {
+                // Sky rays already integrate irradiance divided by pi at this hit.
+                incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
+            }
+            path.radiance += path.throughput * incoming;
+        }
+    }
+    gBouncePaths[index] = path;
+}
+#elif defined(SOFTWARE_GI_PIXEL_RADIANCE)
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
@@ -202,10 +308,26 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
         {
             float3 position, normal;
-            getHitSurface(hit, position, normal);
+            getSoftwareGiHitSurface(gVertices, hit, position, normal);
             if (dot(normal, ray.direction) < 0.0)
             {
-                signal.rgb += evaluateHitLighting(index, hit, position, normal);
+                float3 incoming = evaluateHitIrradiance(index, position, normal) / kPi;
+#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
+                incoming += gBouncePaths[index].radiance;
+#endif
+                if (gSkyIntensity > 0.0)
+                {
+                    incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
+                }
+                if (any(incoming > 0.0))
+                {
+                    const float3 reflected = getHitDiffuseReflectance(hit) * incoming;
+#ifdef SOFTWARE_GI_SPECULAR
+                    signal.rgb += gSpecularWeights[index].rgb * reflected;
+#else
+                    signal.rgb += reflected;
+#endif
+                }
                 if (track_hit_distance)
                 {
                     // Distance describes the bounce geometry even when that surface is in shadow.
@@ -214,6 +336,12 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 }
             }
         }
+#ifdef SOFTWARE_GI_SPECULAR
+        else if (ray.max_t > 0.0)
+        {
+            signal.rgb += gSpecularWeights[index].rgb * max(sampleEquirectangular(gSpecularEnvironment, ray.direction), 0.0);
+        }
+#endif
         signal.w += track_hit_distance ? hit_distance : 0.0;
     }
     if (gAccumulateSamples != 0)
@@ -246,14 +374,15 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (hit.instance != kSoftwareGiMiss)
         {
             float3 position, normal;
-            getHitSurface(hit, position, normal);
+            getSoftwareGiHitSurface(gVertices, hit, position, normal);
             distance = length(position - ray.origin);
             const bool front_face = dot(normal, ray.direction) < 0.0;
             front_hits += front_face ? 1 : 0;
             back_hits += front_face ? 0 : 1;
             if (front_face)
             {
-                radiance = evaluateHitLighting(index, hit, position, normal);
+                const float3 irradiance = evaluateHitIrradiance(index, position, normal);
+                radiance = any(irradiance > 0.0) ? getHitDiffuseReflectance(hit) * (irradiance / kPi) : 0.0;
             }
         }
         const float3 weight = abs(ray.direction);

@@ -41,6 +41,9 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     const int2 base = int2(position.xy * trace_scale);
     float3 irradiance = 0.0;
     float weight_sum = 0.0;
+#ifdef SOFTWARE_GI_SPECULAR
+    const float roughness = gMaterial.Load(pixel).r;
+#endif
     [unroll]
     for (int y = -1; y <= 1; ++y)
     {
@@ -61,7 +64,12 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
             const float relative_depth = abs(surface.w - view_z) / max(0.025, view_z * 0.015);
             const uint2 receiver = min(uint2((float2(sample_pixel) + 0.5) * source_scale), uint2(output_width, output_height) - 1);
             const float2 delta = (float2(receiver) + 0.5 - position.xy) * trace_scale;
-            const float weight = plane_weight * exp2(-dot(delta, delta) - relative_depth * relative_depth);
+            float weight = plane_weight * exp2(-dot(delta, delta) - relative_depth * relative_depth);
+#ifdef SOFTWARE_GI_SPECULAR
+            const float tap_roughness = gMaterial.Load(int3(receiver, 0)).r;
+            const float roughness_weight = saturate(1.0 - abs(tap_roughness - roughness) * 8.0);
+            weight *= roughness_weight * exp2(-dot(delta, delta) * lerp(8.0, 0.0, roughness));
+#endif
             irradiance += gLight.Load(int3(sample_pixel, 0)).rgb * weight;
             weight_sum += weight;
         }
@@ -71,6 +79,10 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         const float luma_minus_cg = irradiance.x - irradiance.z;
         irradiance = max(float3(luma_minus_cg + irradiance.y, irradiance.x + irradiance.z, luma_minus_cg - irradiance.y), 0.0);
     }
+#ifdef SOFTWARE_GI_SPECULAR
+    return weight_sum > 1e-5 ? float4(irradiance / weight_sum, 1.0) : 0.0;
+#else
     const float3 diffuse = calculateSsgiDiffuseReflectance(albedo.rgb, gMaterial.Load(pixel).y, gSpecular.Load(pixel), ao);
     return float4(diffuse * irradiance / max(weight_sum, 1e-5), 0.0);
+#endif
 }

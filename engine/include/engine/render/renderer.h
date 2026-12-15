@@ -63,6 +63,7 @@ enum class EDebugRenderView : uint32_t
 	kRsmIndirect = 17,
 	kRsmHistoryLength = 18,
 	kSoftwareGiProbes = 19,
+	kSoftwareGiSkyBounce = 20,
 };
 
 #ifndef BOREAL_DEPLOY
@@ -92,6 +93,7 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "RSM Indirect", EDebugRenderView::kRsmIndirect },
 	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
 	{ "Software GI Probes", EDebugRenderView::kSoftwareGiProbes },
+	{ "Software GI Sky Bounce", EDebugRenderView::kSoftwareGiSkyBounce },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
 
@@ -135,6 +137,8 @@ enum class EDiffuseSkyVisibilityMethod
 	kBrixelizer,
 };
 
+inline constexpr uint32_t kMaxRadeonSkyRayCount = 32;
+inline constexpr uint32_t kMaxBrixelizerSkyRayCount = 8;
 inline constexpr float kMaxBrixelizerSkyDistance = 200.0f;
 bool isBrixelizerSkyVisibilityAvailable();
 
@@ -241,6 +245,8 @@ inline constexpr uint32_t kSoftwareGiDefaultRaysPerProbe = 96;
 inline constexpr uint32_t kSoftwareGiRayBudgets[] = { kSoftwareGiDefaultRaysPerProbe, 192, 384 };
 inline constexpr uint32_t kSoftwareGiMinRaysPerPixel = 1;
 inline constexpr uint32_t kSoftwareGiMaxRaysPerPixel = 16;
+inline constexpr uint32_t kSoftwareGiMinDiffuseBounces = 1;
+inline constexpr uint32_t kSoftwareGiMaxDiffuseBounces = 6;
 inline constexpr uint32_t kSoftwareGiMaxTraceWidth = 1920;
 inline constexpr uint32_t kSoftwareGiMaxTraceHeight = 1080;
 
@@ -285,9 +291,12 @@ struct RenderPassSettings
 	bool screen_space_global_illumination = true;
 	bool software_gi = true;
 	bool software_gi_trace_pixels = true;
+	bool software_gi_sky_bounce = true;
+	bool share_sky_gi_primary_rays = true;
 	uint32_t software_gi_rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
 	uint32_t software_gi_rays_per_pixel = kSoftwareGiMinRaysPerPixel;
-	ESoftwareGiPixelResolution software_gi_pixel_resolution = ESoftwareGiPixelResolution::k1080p;
+	uint32_t software_gi_diffuse_bounces = 1;
+	ESoftwareGiPixelResolution software_gi_pixel_resolution = ESoftwareGiPixelResolution::kFull;
 	ESoftwareGiDenoiser software_gi_pixel_denoiser = ESoftwareGiDenoiser::kReblur;
 	bool point_light_rsm = true;
 	bool point_rsm_full_resolution = false;
@@ -297,13 +306,16 @@ struct RenderPassSettings
 	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::k1080p;
 	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
-	bool diffuse_ibl_sky_visibility = false;
+	bool diffuse_ibl_sky_visibility = true;
 	EDiffuseSkyVisibilityMethod diffuse_ibl_sky_method = EDiffuseSkyVisibilityMethod::kRadeonRays;
+	bool diffuse_ibl_sky_half_resolution = false;
+	bool diffuse_ibl_sky_nrd_relax = true;
 	uint32_t diffuse_ibl_sky_rays_per_pixel = 4;
 	float diffuse_ibl_sky_trace_distance = 200.0f;
 	bool tiled_point_lights = true;
 	bool sky = true;
 	bool screen_space_reflections = true;
+	bool software_specular_reflections = false;
 	bool fog = true;
 	bool forward_translucency = true;
 	bool postprocess = true;

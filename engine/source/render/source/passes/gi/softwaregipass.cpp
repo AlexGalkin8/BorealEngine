@@ -1,5 +1,6 @@
 #include "softwaregipass.hpp"
 #include "softwaregipixeltrace.hpp"
+#include "radeonraysscene.hpp"
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
@@ -22,8 +23,6 @@
 #include <array>
 #include <cmath>
 #include <iterator>
-#include <numeric>
-#include <unordered_map>
 
 
 namespace render {
@@ -45,32 +44,6 @@ struct ProbeRay
 };
 
 static_assert(sizeof(ProbeRay) == kRayStride);
-
-struct SurfaceVertex
-{
-	math::Vector2 base_uv;
-	math::Vector2 metallic_uv;
-	math::Vector3 color;
-};
-
-struct SurfaceTriangle
-{
-	uint32_t vertices[3];
-	uint32_t material;
-};
-
-struct SurfaceMaterial
-{
-	math::Vector3 base_color_factor;
-	float metallic_factor;
-	uint32_t base_color_texture;
-	uint32_t metallic_texture;
-	uint32_t flags;
-};
-
-static_assert(sizeof(SurfaceVertex) == 28);
-static_assert(sizeof(SurfaceTriangle) == 16);
-static_assert(sizeof(SurfaceMaterial) == 28);
 
 struct ResolveConstants
 {
@@ -148,26 +121,7 @@ struct SoftwareGiPass::Geometry : ProbeBuffers
 {
 	using ProbeBuffers::ProbeBuffers;
 
-	struct Mesh : ProbeBuffers
-	{
-		using ProbeBuffers::ProbeBuffers;
-
-		IBuffer* vertices = nullptr;
-		IBuffer* triangles = nullptr;
-		IBuffer* materials = nullptr;
-		IBuffer* surface_vertices = nullptr;
-		IBuffer* bvh = nullptr;
-		std::vector<DescriptorResource> textures;
-		std::unique_ptr<ProbeBuffers> build_buffers;
-		FenceValue build_fence = 0;
-		math::Vector3 origin;
-		math::Vector3 step;
-		float trace_distance = 0.0f;
-		uint64_t version = 0;
-	};
-
-	// Budget changes retain the BLAS and material buffers until every batch using them is retired.
-	std::shared_ptr<Mesh> mesh;
+	uint64_t version = 0;
 	IBuffer* rays = nullptr;
 	IBuffer* hits = nullptr;
 	IBuffer* trace_scratch = nullptr;
@@ -184,15 +138,8 @@ struct SoftwareGiPass::Geometry : ProbeBuffers
 
 
 std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IPipelineStateManager& pipeline_states,
-	const ITexture& white_texture)
+	const ITexture& white_texture, RadeonRaysScene& ray_scene)
 {
-	auto tracer = D3D12RadeonRays::create(device);
-	if (!tracer)
-	{
-		LOG_WARNING("Software GI", "Radeon Rays unavailable. Build the runtime with engine/third_party/radeonrays/build.ps1.");
-		return nullptr;
-	}
-
 	ComputePipelineDesc update{};
 	update.shader_state.shader_name = "gi/software_gi_update";
 	update.resource_layout_state[0] = RootParameter::makeDescriptorTable({
@@ -229,7 +176,7 @@ std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IP
 		return nullptr;
 	}
 	return std::unique_ptr<SoftwareGiPass>(
-		new SoftwareGiPass(device, white_texture, std::move(tracer), *shadow_rays, *reduce, *resolve_state, *composite, *probe_view_state));
+		new SoftwareGiPass(device, white_texture, ray_scene, *shadow_rays, *reduce, *resolve_state, *composite, *probe_view_state));
 }
 
 
@@ -259,15 +206,30 @@ bool SoftwareGiPass::prepare(std::span<const StaticMeshDraw> draws, uint64_t geo
 	uint32_t rays_per_probe, bool trace_pixels)
 {
 	PROFILE_CPU("Software GI");
-	if ((!geometry_ || geometry_->mesh->version != geometry_version) && !buildGeometry(draws, geometry_version))
+	if (!ray_scene_.prepare(draws, geometry_version, &white_texture_))
 	{
 		return false;
+	}
+	const auto& mesh = ray_scene_.geometry();
+	const auto extent = mesh.bounds.size();
+	if (mesh.vertex_count < 6 || extent.x <= 0.01f || extent.y <= 0.01f || extent.z <= 0.01f)
+	{
+		return false;
+	}
+	if (!geometry_ || geometry_->version != geometry_version)
+	{
+		if (geometry_)
+		{
+			retired_.push_back(std::move(geometry_));
+		}
+		geometry_ = std::make_unique<Geometry>(device_.getResourceManager());
+		geometry_->version = geometry_version;
 	}
 	if (trace_pixels)
 	{
 		if (!pixel_trace_initialized_)
 		{
-			pixel_trace_ = SoftwareGiPixelTrace::create(device_, *tracer_, composite_pipeline_);
+			pixel_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_);
 			pixel_trace_initialized_ = true;
 		}
 		return pixel_trace_ != nullptr;
@@ -281,45 +243,34 @@ bool SoftwareGiPass::prepare(std::span<const StaticMeshDraw> draws, uint64_t geo
 
 
 const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target,
-	bool show_probes, const SoftwareGiLights* pixel_lights, const RenderPassSettings& settings)
+	bool show_probes, const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+	const SharedPrimaryRays& primary)
 {
-	const uint32_t width = receivers.depth.getWidth();
-	const uint32_t height = receivers.depth.getHeight();
-	if (!indirect_ || indirect_->getWidth() != width || indirect_->getHeight() != height)
+	if (!ensureOutput(indirect_, receivers.depth, "SoftwareGiIndirect"))
 	{
-		if (indirect_ && last_use_ != 0)
-		{
-			device_.waitForDirectQueue(last_use_);
-		}
-		ITexture::Desc desc{};
-		desc.width = width;
-		desc.height = height;
-		desc.format = kSceneLightingFormat;
-		desc.render_target = true;
-		FrameTargetResize resize(device_.getResourceManager());
-		resize.allocate(indirect_, desc, "SoftwareGiIndirect");
-		if (!resize.apply())
-		{
-			return nullptr;
-		}
+		return nullptr;
 	}
+	const uint32_t width = indirect_->getWidth();
+	const uint32_t height = indirect_->getHeight();
 
-	const auto& mesh = *geometry_->mesh;
+	const auto& mesh = ray_scene_.geometry();
 	if (pixel_lights)
 	{
 		geometry_->used = true;
 		used_this_frame_ = true;
-		SoftwareGiLights lights = *pixel_lights;
+		SoftwareGiLights lights = sky.isolate ? SoftwareGiLights{} : *pixel_lights;
 		lights.sun_trace_distance = mesh.trace_distance;
 		const SoftwareGiTraceGeometry trace_geometry{
 			*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices, mesh.textures, mesh.trace_distance, mesh.version
 		};
-		return pixel_trace_->execute(camera, receivers, *indirect_, trace_geometry, lights, settings, composite_target, last_use_)
+		return pixel_trace_->execute(camera, receivers, *indirect_, trace_geometry, lights, sky, settings, primary, composite_target, last_use_)
 			? indirect_ : nullptr;
 	}
 
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Software GI resolve");
-	const ResolveConstants constants{ camera.buildInverseViewProjection(camera.getPosition()), mesh.origin, show_probes ? 1u : 0u, mesh.step };
+	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
+	const math::Vector3 origin = mesh.bounds.min + step * 0.5f;
+	const ResolveConstants constants{ camera.buildInverseViewProjection(camera.getPosition()), origin, show_probes ? 1u : 0u, step };
 	commands.transitionTexture(receivers.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	commands.transitionTexture(*indirect_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	transition(commands, { geometry_->probes }, EResourceState::kCommon, EResourceState::kShaderResource);
@@ -339,7 +290,7 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 	if (show_probes && !commands.hasDescriptorBindingFailure())
 	{
 		PROFILE_GPU(commands, "Draw probe markers");
-		const ProbeViewConstants marker_constants{ camera.getViewProjectionMatrix(), mesh.origin, 13.0f, mesh.step,
+		const ProbeViewConstants marker_constants{ camera.getViewProjectionMatrix(), origin, 13.0f, step,
 			1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
 		commands.setPipelineState(probe_view_pipeline_);
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::bufferSRV(geometry_->probes) });
@@ -367,6 +318,55 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 }
 
 
+const ITexture* SoftwareGiPass::resolveSpecular(const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, const SoftwareGiSky& sky,
+	const RenderPassSettings& settings)
+{
+	PROFILE_CPU("Software specular");
+	if (!ray_scene_.prepare(draws, geometry_version, &white_texture_))
+	{
+		return nullptr;
+	}
+	if (!specular_trace_initialized_)
+	{
+		specular_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_, true);
+		specular_trace_initialized_ = true;
+	}
+	if (!specular_trace_ || !ensureOutput(specular_, receivers.depth, "SoftwareSpecularRadiance"))
+	{
+		return nullptr;
+	}
+	const auto& mesh = ray_scene_.geometry();
+	const SoftwareGiTraceGeometry geometry{
+		*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices, mesh.textures, mesh.trace_distance, mesh.version
+	};
+	lights.sun_trace_distance = mesh.trace_distance;
+	used_this_frame_ = true;
+	return specular_trace_->execute(camera, receivers, *specular_, geometry, lights, sky, settings, {}, nullptr, last_use_) ? specular_ : nullptr;
+}
+
+
+bool SoftwareGiPass::ensureOutput(ITexture*& output, const ITexture& depth, const char* name)
+{
+	if (output && output->getWidth() == depth.getWidth() && output->getHeight() == depth.getHeight())
+	{
+		return true;
+	}
+	if (output && last_use_ != 0)
+	{
+		device_.waitForDirectQueue(last_use_);
+	}
+	ITexture::Desc desc{};
+	desc.width = depth.getWidth();
+	desc.height = depth.getHeight();
+	desc.format = kSceneLightingFormat;
+	desc.render_target = true;
+	FrameTargetResize resize(device_.getResourceManager());
+	resize.allocate(output, desc, name);
+	return resize.apply();
+}
+
+
 void SoftwareGiPass::invalidatePixelHistory()
 {
 	if (pixel_trace_)
@@ -376,9 +376,17 @@ void SoftwareGiPass::invalidatePixelHistory()
 }
 
 
+void SoftwareGiPass::invalidateSpecularHistory()
+{
+	if (specular_trace_)
+	{
+		specular_trace_->invalidateHistory();
+	}
+}
+
+
 void SoftwareGiPass::recordSubmission(uint64_t fence)
 {
-	tracer_->recordSubmission(fence);
 	if (fence != 0)
 	{
 		const auto mark_use = [fence](Geometry& geometry)
@@ -387,10 +395,6 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 			{
 				geometry.fence = fence;
 				geometry.used = false;
-				if (geometry.mesh->build_buffers && geometry.mesh->build_fence == 0)
-				{
-					geometry.mesh->build_fence = fence;
-				}
 			}
 		};
 		if (geometry_)
@@ -406,11 +410,6 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 			last_use_ = fence;
 			used_this_frame_ = false;
 		}
-	}
-	if (geometry_ && geometry_->mesh->build_fence != 0 && geometry_->mesh->build_buffers &&
-		device_.isDirectQueueComplete(geometry_->mesh->build_fence))
-	{
-		geometry_->mesh->build_buffers.reset();
 	}
 	std::erase_if(retired_, [this](const auto& geometry)
 	{
@@ -429,15 +428,19 @@ SoftwareGiPass::~SoftwareGiPass()
 	{
 		device_.getResourceManager().releaseTexture(*indirect_);
 	}
+	if (specular_)
+	{
+		device_.getResourceManager().releaseTexture(*specular_);
+	}
 }
 
 
-SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, std::unique_ptr<D3D12RadeonRays> tracer,
+SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene,
 	IPipelineState& shadow_rays,
 	IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view)
 	: device_(device)
 	, white_texture_(white_texture)
-	, tracer_(std::move(tracer))
+	, ray_scene_(ray_scene)
 	, shadow_rays_pipeline_(shadow_rays)
 	, reduce_pipeline_(reduce)
 	, resolve_pipeline_(resolve)
@@ -447,207 +450,22 @@ SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_text
 }
 
 
-bool SoftwareGiPass::buildGeometry(std::span<const StaticMeshDraw> draws, uint64_t geometry_version)
-{
-	PROFILE_CPU("Software GI geometry");
-	size_t triangle_count = 0;
-	for (const StaticMeshDraw& draw : draws)
-	{
-		if (draw.mesh.source_geometry && draw.mesh.alpha_mode == asset::EAlphaMode::kOpaque)
-		{
-			const size_t mesh_triangle_count = draw.mesh.source_geometry->indices.size() / 3;
-			if (mesh_triangle_count > UINT32_MAX / 3 - triangle_count)
-			{
-				return false;
-			}
-			triangle_count += mesh_triangle_count;
-		}
-	}
-	std::vector<math::Vector3> vertices;
-	std::vector<SurfaceTriangle> triangles;
-	std::vector<SurfaceMaterial> materials;
-	std::vector<SurfaceVertex> surface_vertices;
-	std::vector<DescriptorResource> textures{ DescriptorResource::textureSRV(&white_texture_) };
-	std::unordered_map<const ITexture*, uint32_t> texture_slots{ { &white_texture_, 0u } };
-	std::unordered_map<const asset::LoadedMeshData*, uint32_t> vertex_offsets;
-	vertices.reserve(triangle_count * 3);
-	triangles.reserve(triangle_count);
-	materials.reserve(draws.size());
-	const auto texture_slot = [&](const ITexture* texture) -> uint32_t
-	{
-		if (!texture)
-		{
-			return 0;
-		}
-		const auto [slot, inserted] = texture_slots.try_emplace(texture, static_cast<uint32_t>(textures.size()));
-		if (inserted)
-		{
-			textures.push_back(DescriptorResource::textureSRV(texture));
-		}
-		return slot->second;
-	};
-	math::AABB bounds;
-	for (const StaticMeshDraw& draw : draws)
-	{
-		if (!draw.mesh.source_geometry || draw.mesh.alpha_mode != asset::EAlphaMode::kOpaque)
-		{
-			continue;
-		}
-		const auto& mesh = *draw.mesh.source_geometry;
-		const auto [offset, inserted] = vertex_offsets.try_emplace(&mesh, static_cast<uint32_t>(surface_vertices.size()));
-		if (inserted)
-		{
-			if (mesh.vertices.size() > UINT32_MAX - surface_vertices.size())
-			{
-				return false;
-			}
-			for (const auto& vertex : mesh.vertices)
-			{
-				surface_vertices.push_back({ { vertex.texcoord[0], vertex.texcoord[1] },
-					{ vertex.metallic_roughness_texcoord[0], vertex.metallic_roughness_texcoord[1] },
-					{ vertex.color[0], vertex.color[1], vertex.color[2] } });
-			}
-		}
-		const MaterialConstants& material = draw.mesh.material;
-		const float* color = material.base_color_factor;
-		const bool has_metallic_map = material.material_texture_type == EMaterialTextureType::kMetallicRoughness;
-		const uint32_t material_index = static_cast<uint32_t>(materials.size());
-		materials.push_back({ { color[0], color[1], color[2] }, material.metallic_factor,
-			texture_slot(draw.mesh.base_color_texture), has_metallic_map ? texture_slot(draw.mesh.material_texture) : 0u, material.flags });
-		for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
-		{
-			std::array<math::Vector3, 3> world_vertices;
-			SurfaceTriangle triangle{ {}, material_index };
-			for (uint32_t corner = 0; corner < 3; ++corner)
-			{
-				const uint32_t order = draw.mirrored && corner != 0 ? 3 - corner : corner;
-				const uint32_t index = mesh.indices[i + order];
-				if (index >= mesh.vertices.size())
-				{
-					return false;
-				}
-				const float* position = mesh.vertices[index].position;
-				const math::Vector4 world = draw.world * math::Vector4{ position[0], position[1], position[2], 1.0f };
-				const math::Vector3 point{ world.x, world.y, world.z };
-				if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
-				{
-					return false;
-				}
-				world_vertices[corner] = point;
-				triangle.vertices[corner] = offset->second + index;
-			}
-			const float area_squared = (world_vertices[1] - world_vertices[0]).cross(world_vertices[2] - world_vertices[0]).lengthSq();
-			if (!std::isfinite(area_squared) || area_squared <= 1e-20f)
-			{
-				continue;
-			}
-			for (const auto& point : world_vertices)
-			{
-				vertices.push_back(point);
-				bounds.expand(point);
-			}
-			triangles.push_back(triangle);
-		}
-	}
-
-	const math::Vector3 extent = bounds.size();
-	if (triangles.size() < 2 || extent.x <= 0.01f || extent.y <= 0.01f || extent.z <= 0.01f)
-	{
-		return false;
-	}
-
-	auto next = std::make_unique<Geometry>(device_.getResourceManager());
-	next->mesh = std::make_shared<Geometry::Mesh>(device_.getResourceManager());
-	auto& mesh = *next->mesh;
-	mesh.version = geometry_version;
-	mesh.textures = std::move(textures);
-	mesh.step = extent * (1.0f / kGridSize);
-	mesh.origin = bounds.min + mesh.step * 0.5f;
-	mesh.trace_distance = std::sqrt(extent.lengthSq());
-
-	const uint32_t vertex_count = static_cast<uint32_t>(vertices.size());
-	std::vector<uint32_t> indices(vertex_count);
-	std::iota(indices.begin(), indices.end(), 0u);
-	constexpr auto structured = EBufferUsage::kStructured;
-	constexpr auto uav = EBufferUsage::kUnorderedAccess;
-	mesh.build_buffers = std::make_unique<ProbeBuffers>(device_.getResourceManager());
-	mesh.vertices = mesh.allocate(vertices.size() * sizeof(vertices.front()), sizeof(math::Vector3), structured | uav, "SoftwareGiVertices");
-	mesh.triangles = mesh.allocate(triangles.size() * sizeof(SurfaceTriangle), sizeof(SurfaceTriangle), structured, "SoftwareGiTriangles");
-	mesh.materials = mesh.allocate(materials.size() * sizeof(SurfaceMaterial), sizeof(SurfaceMaterial), structured, "SoftwareGiMaterials");
-	mesh.surface_vertices = mesh.allocate(surface_vertices.size() * sizeof(SurfaceVertex), sizeof(SurfaceVertex), structured,
-		"SoftwareGiSurfaceVertices");
-	IBuffer* index_buffer = mesh.build_buffers->allocate(indices.size() * sizeof(uint32_t), sizeof(uint32_t), structured | uav,
-		"SoftwareGiIndices");
-	size_t bvh_size = 0;
-	size_t build_scratch_size = 0;
-	if (!mesh.vertices || !mesh.triangles || !mesh.materials || !mesh.surface_vertices || !index_buffer ||
-		!tracer_->getBuildSizes(*mesh.vertices, *index_buffer, vertex_count, bvh_size, build_scratch_size))
-	{
-		return false;
-	}
-	mesh.bvh = mesh.allocate(bvh_size, 4, uav, "SoftwareGiBvh");
-	IBuffer* build_scratch = mesh.build_buffers->allocate(build_scratch_size, 4, uav, "SoftwareGiBuildScratch");
-	if (!mesh.bvh || !build_scratch)
-	{
-		return false;
-	}
-
-	ICommandList& build = device_.acquireCommandList(ECommandListType::kDirect, "Software GI build BVH");
-	const auto upload_surface = [&]<typename T>(IBuffer& buffer, const std::vector<T>& data)
-	{
-		if (!build.uploadBuffer(buffer, data.data(), data.size() * sizeof(T)))
-		{
-			return false;
-		}
-		build.transitionBuffer(buffer, EResourceState::kShaderResource, EResourceState::kCommon);
-		return true;
-	};
-	const bool uploaded = build.uploadBuffer(*mesh.vertices, vertices.data(), vertices.size() * sizeof(vertices.front())) &&
-		upload_surface(*mesh.triangles, triangles) && upload_surface(*mesh.materials, materials) &&
-		upload_surface(*mesh.surface_vertices, surface_vertices) &&
-		build.uploadBuffer(*index_buffer, indices.data(), indices.size() * sizeof(indices.front()));
-	bool built = false;
-	if (uploaded)
-	{
-		transition(build, { mesh.vertices, index_buffer }, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
-		transition(build, { mesh.bvh, build_scratch }, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		built = tracer_->build(build, *mesh.vertices, *index_buffer, vertex_count, *mesh.bvh, *build_scratch);
-		transition(build, { mesh.vertices, index_buffer, mesh.bvh, build_scratch }, EResourceState::kUnorderedAccess, EResourceState::kCommon);
-	}
-	device_.submitCommandList(build);
-	next->used = true;
-	used_this_frame_ = true;
-	if (!built)
-	{
-		retired_.push_back(std::move(next));
-		return false;
-	}
-
-	if (geometry_)
-	{
-		retired_.push_back(std::move(geometry_));
-	}
-	geometry_ = std::move(next);
-	LOG_INFO("Software GI", "Built Radeon Rays geometry with {} triangles.", triangles.size());
-	return true;
-}
-
-
 bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 {
 	PROFILE_CPU("Software GI probe rays");
 	auto next = std::make_unique<Geometry>(device_.getResourceManager());
-	next->mesh = geometry_->mesh;
+	next->version = geometry_->version;
 	next->rays_per_probe = rays_per_probe;
-	const auto& mesh = *next->mesh;
+	const auto& mesh = ray_scene_.geometry();
+	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
+	const math::Vector3 grid_origin = mesh.bounds.min + step * 0.5f;
 	const uint32_t ray_count = kProbeCount * rays_per_probe;
 	std::vector<ProbeRay> rays;
 	rays.reserve(ray_count);
 	for (uint32_t probe = 0; probe < kProbeCount; ++probe)
 	{
 		const math::Vector3 grid_index{ float(probe % kGridSize), float(probe / kGridSize % kGridSize), float(probe / (kGridSize * kGridSize)) };
-		const math::Vector3 origin = mesh.origin + math::Vector3{
-			mesh.step.x * grid_index.x, mesh.step.y * grid_index.y, mesh.step.z * grid_index.z };
+		const math::Vector3 origin = grid_origin + math::Vector3{ step.x * grid_index.x, step.y * grid_index.y, step.z * grid_index.z };
 		const float rotation = std::fmod(float(probe) * 2.39996323f, 6.28318531f);
 		for (uint32_t i = 0; i < rays_per_probe; ++i)
 		{
@@ -663,7 +481,7 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 	constexpr auto uav = EBufferUsage::kUnorderedAccess;
 	next->rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiRays");
 	next->hits = next->allocate(ray_count * kHitStride, kHitStride, structured | uav, "SoftwareGiHits");
-	next->trace_scratch = next->allocate(tracer_->getTraceScratchSize(ray_count), 4, uav, "SoftwareGiTraceScratch");
+	next->trace_scratch = next->allocate(ray_scene_.tracer().getTraceScratchSize(ray_count), 4, uav, "SoftwareGiTraceScratch");
 	next->shadow_rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiShadowRays");
 	next->shadow_hits = next->allocate(ray_count * sizeof(uint32_t), sizeof(uint32_t), structured | uav, "SoftwareGiShadowHits");
 	next->sun_shadow_hits = next->allocate(ray_count * sizeof(uint32_t), sizeof(uint32_t), structured | uav, "SoftwareGiSunShadowHits");
@@ -679,7 +497,7 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 	{
 		transition(trace, { next->rays }, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
 		transition(trace, { mesh.bvh, next->hits, next->trace_scratch }, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		traced = tracer_->trace(trace, *mesh.bvh, *next->rays, *next->hits, *next->trace_scratch, ray_count, true);
+		traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *next->rays, *next->hits, *next->trace_scratch, ray_count, true);
 		transition(trace, { mesh.bvh, next->rays, next->hits, next->trace_scratch }, EResourceState::kUnorderedAccess, EResourceState::kCommon);
 	}
 	device_.submitCommandList(trace);
@@ -701,7 +519,7 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 bool SoftwareGiPass::updateProbes(SoftwareGiLights lights)
 {
 	auto& geometry = *geometry_;
-	const auto& mesh = *geometry.mesh;
+	const auto& mesh = ray_scene_.geometry();
 	const uint32_t ray_count = kProbeCount * geometry.rays_per_probe;
 	lights.sun_trace_distance = mesh.trace_distance;
 	if (geometry.probes_valid && lights == geometry.lights)
@@ -757,7 +575,7 @@ bool SoftwareGiPass::updateProbes(SoftwareGiLights lights)
 		ICommandList& trace = device_.acquireCommandList(ECommandListType::kDirect, "Software GI shadow hits");
 		const auto trace_buffers = { mesh.bvh, geometry.shadow_rays, &hits, geometry.trace_scratch };
 		transition(trace, trace_buffers, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		const bool traced = tracer_->trace(trace, *mesh.bvh, *geometry.shadow_rays, hits, *geometry.trace_scratch, ray_count, false);
+		const bool traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *geometry.shadow_rays, hits, *geometry.trace_scratch, ray_count, false);
 		transition(trace, trace_buffers, EResourceState::kUnorderedAccess, EResourceState::kCommon);
 		device_.submitCommandList(trace);
 		return traced;

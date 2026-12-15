@@ -29,6 +29,7 @@ class PostprocessPass;
 class DeferredLightingPass;
 class IGlobalIlluminationPass;
 class SoftwareGiPass;
+class RadeonRaysScene;
 class ScreenSpaceReflectionsPass;
 class ITexture;
 class FrameTargetResize;
@@ -72,6 +73,7 @@ private:
 	bool initTextures();
 	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool initPipelineStates();
+	RadeonRaysScene* getRadeonRaysScene();
 
 	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
 		const MeshLodView& lod_view);
@@ -91,6 +93,8 @@ private:
 	std::unique_ptr<PointShadowPass> point_shadow_pass_;
 	std::unique_ptr<PointReflectiveShadowMapPass> point_rsm_pass_;
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
+	std::unique_ptr<RadeonRaysScene> radeon_rays_scene_;
+	bool radeon_rays_scene_initialized_ = false;
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<IGlobalIlluminationPass> global_illumination_pass_;
 	std::unique_ptr<SoftwareGiPass> software_gi_pass_;

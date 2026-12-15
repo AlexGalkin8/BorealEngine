@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shadows/pointshadowpass.hpp"
+#include "gi/radeonraysscene.hpp"
 #include "interface/common.h"
 
 #ifndef BOREAL_DEPLOY
@@ -25,6 +26,7 @@ namespace render {
 
 class FrameTargetResize;
 class DiffuseSkyRadeonRays;
+class RadeonRaysScene;
 class IBuffer;
 class IPipelineState;
 class IPipelineStateManager;
@@ -37,6 +39,14 @@ enum class ELightingModel : uint32_t;
 struct RenderPassSettings;
 struct PointLightConstants;
 struct StaticMeshDraw;
+struct MeshMotionFrame;
+
+
+struct DiffuseSkyResult
+{
+	const ITexture* texture = nullptr;
+	SharedPrimaryRays primary;
+};
 
 
 struct DeferredLightingInputs
@@ -53,7 +63,7 @@ struct DeferredLightingInputs
 	const ITexture& white_fallback;
 	const ITexture& black_cube_fallback;
 	const ITexture* diffuse_irradiance;
-	const ITexture* diffuse_sky_visibility;
+	DiffuseSkyResult diffuse_sky;
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
@@ -79,9 +89,10 @@ public:
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	const ITexture* traceDiffuseSkyVisibility(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
+	DiffuseSkyResult traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
 		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws, uint64_t geometry_version,
-		const RenderPassSettings& passes);
+		const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes, RadeonRaysScene* ray_scene,
+		bool share_primary);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
 		bool output_ssgi_source, EDebugRenderView debug_view);
@@ -124,7 +135,7 @@ private:
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
 	ITexture* rsm_source_lighting_ = nullptr;
-	ITexture* sky_visibility_ = nullptr;
+	ITexture* sky_irradiance_ = nullptr;
 	std::unique_ptr<DiffuseSkyRadeonRays> sky_radeon_rays_;
 	std::unique_ptr<DiffuseSkyBrixelizer> sky_brixelizer_;
 	bool sky_radeon_rays_initialized_ = false;

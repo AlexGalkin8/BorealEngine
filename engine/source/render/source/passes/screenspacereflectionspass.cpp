@@ -50,7 +50,8 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the screen-space reflections pipeline");
 	desc.shader_state.shader_name = "ssr_composite";
 	desc.resource_layout_state = {};
-	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 4 } });
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 2);
 	desc.output_merger_state = {};
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -106,7 +107,8 @@ void ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 }
 
 
-ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response) const
+ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response,
+	const ITexture* software_specular, bool use_ssr) const
 {
 	ITexture& output = *composited_color_;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSR composite");
@@ -115,9 +117,12 @@ ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, cons
 	commands.setPipelineState(composite_pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, {
-		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(hit_texture_),
-		DescriptorResource::textureSRV(&specular_ibl), DescriptorResource::textureSRV(&specular_response)
+		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(use_ssr ? hit_texture_ : &opaque_hdr),
+		DescriptorResource::textureSRV(&specular_ibl), DescriptorResource::textureSRV(&specular_response),
+		DescriptorResource::textureSRV(software_specular ? software_specular : &specular_ibl)
 	});
+	const uint32_t flags[] = { use_ssr ? 1u : 0u, software_specular ? 1u : 0u };
+	commands.setGraphicsRoot32BitConstants(1, 2, flags);
 	commands.draw(3, 0);
 	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
