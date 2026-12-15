@@ -10,6 +10,7 @@
 
 namespace scene {
 class Camera;
+struct DirectionalLight;
 struct PointLight;
 }  // namespace scene
 
@@ -37,29 +38,43 @@ struct SoftwareGiReceivers
 	const ITexture& motion;
 };
 
-struct SoftwareGiLight
+struct SoftwareGiLights
 {
-	math::Vector3 position;
-	float radius;
-	math::Vector3 gain;
-	uint32_t trace_visibility;
-	uint32_t rays_per_probe;
-	uint32_t ray_count;
+	math::Vector3 point_position{};
+	float point_radius = 0.0f;
+	math::Vector3 point_gain{};
+	uint32_t point_shadows = 0;
+	math::Vector3 sun_direction{};
+	uint32_t sun_shadows = 0;
+	math::Vector3 sun_gain{};
+	float sun_trace_distance = 0.0f;
 
-	bool operator==(const SoftwareGiLight&) const = default;
+	bool active() const { return point_radius > 0.0f || sun_direction.lengthSq() > 0.0f; }
+	bool operator==(const SoftwareGiLights&) const = default;
 };
 
-static_assert(sizeof(SoftwareGiLight) == 10 * sizeof(uint32_t));
+struct SoftwareGiLightingConstants
+{
+	SoftwareGiLights lights;
+	uint32_t rays_per_probe = 0;
+	uint32_t ray_count = 0;
+	uint32_t trace_sun = 0;
+	uint32_t padding = 0;
+};
+
+static_assert(sizeof(SoftwareGiLights) == 16 * sizeof(uint32_t));
+static_assert(sizeof(SoftwareGiLightingConstants) == 20 * sizeof(uint32_t));
 
 class SoftwareGiPass final
 {
 public:
-	static std::unique_ptr<SoftwareGiPass> create(IRenderDevice& device, IPipelineStateManager& pipeline_states);
+	static std::unique_ptr<SoftwareGiPass> create(IRenderDevice& device, IPipelineStateManager& pipeline_states, const ITexture& white_texture);
 
-	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, const scene::PointLight& light, uint32_t rays_per_probe,
+	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
+	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, uint32_t rays_per_probe,
 		bool trace_pixels);
 	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target, bool show_probes,
-		const scene::PointLight* pixel_light, const RenderPassSettings& settings);
+		const SoftwareGiLights* pixel_lights, const RenderPassSettings& settings);
 	void invalidatePixelHistory();
 	void recordSubmission(uint64_t fence);
 
@@ -67,15 +82,16 @@ public:
 
 private:
 	struct Geometry;
-	SoftwareGiPass(IRenderDevice& device, std::unique_ptr<D3D12RadeonRays> tracer, IPipelineState& shadow_rays,
+	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, std::unique_ptr<D3D12RadeonRays> tracer, IPipelineState& shadow_rays,
 		IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view);
 
 	bool buildGeometry(std::span<const StaticMeshDraw> draws, uint64_t geometry_version);
 	bool traceProbes(uint32_t rays_per_probe);
-	bool updateProbes(const scene::PointLight& light);
+	bool updateProbes(SoftwareGiLights lights);
 
 private:
 	IRenderDevice& device_;
+	const ITexture& white_texture_;
 	std::unique_ptr<D3D12RadeonRays> tracer_;
 	std::unique_ptr<SoftwareGiPixelTrace> pixel_trace_;
 	bool pixel_trace_initialized_ = false;

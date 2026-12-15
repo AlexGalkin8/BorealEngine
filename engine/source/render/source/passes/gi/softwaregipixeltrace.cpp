@@ -37,14 +37,15 @@ static_assert(sizeof(FrameConstants) == 54 * sizeof(uint32_t));
 
 struct PixelLightingConstants
 {
-	SoftwareGiLight light;
+	SoftwareGiLightingConstants lighting;
 	uint32_t pixel_count;
 	uint32_t accumulate;
 	uint32_t denoiser;
-	float view_depth[4]{};
+	float view_depth_offset;
+	float view_depth_direction[3];
 };
 
-static_assert(sizeof(PixelLightingConstants) == 17 * sizeof(uint32_t));
+static_assert(sizeof(PixelLightingConstants) == 27 * sizeof(uint32_t));
 
 struct ResolveConstants
 {
@@ -109,7 +110,7 @@ struct SoftwareGiPixelTrace::Buffers
 
 	~Buffers()
 	{
-		for (IBuffer* buffer : { rays, hits, shadow_rays, shadow_hits, scratch, radiance })
+		for (IBuffer* buffer : { rays, hits, shadow_rays, shadow_hits, sun_shadow_hits, scratch, radiance })
 		{
 			if (buffer)
 			{
@@ -133,6 +134,7 @@ struct SoftwareGiPixelTrace::Buffers
 	IBuffer* hits = nullptr;
 	IBuffer* shadow_rays = nullptr;
 	IBuffer* shadow_hits = nullptr;
+	IBuffer* sun_shadow_hits = nullptr;
 	IBuffer* scratch = nullptr;
 	IBuffer* radiance = nullptr;
 	ITexture* light[2]{};
@@ -143,7 +145,8 @@ struct SoftwareGiPixelTrace::Buffers
 std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& composite)
 {
 	auto& pipeline_states = device.getPipelineStateManager();
-	const auto compute = [&](const char* name, const wchar_t* define, uint32_t srv_count, uint32_t uav_count, uint32_t constants)
+	const auto compute = [&](const char* name, const wchar_t* define, uint32_t srv_count, uint32_t uav_count, uint32_t constants,
+		bool material_textures = false)
 	{
 		ComputePipelineDesc desc{};
 		desc.shader_state.shader_name = name;
@@ -154,13 +157,17 @@ std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice
 		desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 			DescriptorRange{ DescriptorType::kSRV, 0, srv_count }, DescriptorRange{ DescriptorType::kUAV, 0, uav_count } });
 		desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, constants);
+		if (material_textures)
+		{
+			desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
+		}
 		return pipeline_states.createPipelineState(desc);
 	};
 	constexpr uint32_t kFrameConstants = sizeof(FrameConstants) / sizeof(uint32_t);
-	constexpr uint32_t kLightConstants = sizeof(SoftwareGiLight) / sizeof(uint32_t);
+	constexpr uint32_t kLightConstants = sizeof(SoftwareGiLightingConstants) / sizeof(uint32_t);
 	auto* generate = compute("gi/software_gi_pixel_history", L"SOFTWARE_GI_GENERATE_RAYS", 2, 1, kFrameConstants);
-	auto* shadow = compute("gi/software_gi_update", L"SOFTWARE_GI_SHADOW_RAYS", 5, 1, kLightConstants);
-	auto* shade = compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 5, 1, sizeof(PixelLightingConstants) / sizeof(uint32_t));
+	auto* shadow = compute("gi/software_gi_update", L"SOFTWARE_GI_SHADOW_RAYS", 3, 1, kLightConstants);
+	auto* shade = compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, sizeof(PixelLightingConstants) / sizeof(uint32_t), true);
 	auto* history = compute("gi/software_gi_pixel_history", nullptr, 5, 2, kFrameConstants);
 
 	GraphicsPipelineDesc desc{};
@@ -181,7 +188,7 @@ std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice
 
 
 bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture& result,
-	const SoftwareGiTraceGeometry& geometry, SoftwareGiLight light, const RenderPassSettings& settings, ITexture* composite_target,
+	const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const RenderPassSettings& settings, ITexture* composite_target,
 	uint64_t previous_fence)
 {
 	const auto [trace_width, trace_height] = getSoftwareGiPixelTraceSize(result.getWidth(), result.getHeight(),
@@ -202,7 +209,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		invalidateHistory();
 	}
 	auto& buffers = *buffers_;
-	const bool use_history = history_valid_ && previous_light_ == light && geometry_version_ == geometry.version;
+	const bool use_history = history_valid_ && previous_lights_ == lights && geometry_version_ == geometry.version;
 	using Method = ESoftwareGiDenoiser;
 	const auto denoiser = settings.software_gi_pixel_denoiser;
 	const bool nrd_requested = denoiser == Method::kReblur || denoiser == Method::kRelax;
@@ -254,18 +261,36 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	};
 
 	const auto record_shading = [&](IPipelineState& pipeline, [[maybe_unused]] const char* label, IBuffer& output, uint32_t thread_count,
-		const auto& constants)
+		const auto& constants, bool shade_hits)
 	{
 		PROFILE_GPU(commands, label);
-		const auto inputs = { buffers.rays, buffers.hits, &geometry.vertices, &geometry.diffuse, buffers.shadow_hits };
+		const auto inputs = { buffers.rays, buffers.hits, &geometry.vertices };
+		const auto surface_inputs = { &geometry.triangles, buffers.shadow_hits, buffers.sun_shadow_hits,
+			&geometry.materials, &geometry.surface_vertices };
 		transition(commands, inputs, State::kCommon, State::kShaderResource);
 		transition(commands, { &output }, State::kCommon, State::kUnorderedAccess);
 		commands.setPipelineState(pipeline);
-		commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(buffers.rays), DescriptorResource::bufferSRV(buffers.hits),
-			DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferSRV(&geometry.diffuse),
-			DescriptorResource::bufferSRV(buffers.shadow_hits), DescriptorResource::bufferUAV(&output) });
+		if (shade_hits)
+		{
+			transition(commands, surface_inputs, State::kCommon, State::kShaderResource);
+			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(buffers.rays), DescriptorResource::bufferSRV(buffers.hits),
+				DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferSRV(&geometry.triangles),
+				DescriptorResource::bufferSRV(buffers.shadow_hits), DescriptorResource::bufferSRV(buffers.sun_shadow_hits),
+				DescriptorResource::bufferSRV(&geometry.materials), DescriptorResource::bufferSRV(&geometry.surface_vertices),
+				DescriptorResource::bufferUAV(&output) });
+			commands.setDescriptorSet(2, geometry.textures);
+		}
+		else
+		{
+			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(buffers.rays), DescriptorResource::bufferSRV(buffers.hits),
+				DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferUAV(&output) });
+		}
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		commands.dispatch((thread_count + 63) / 64, 1, 1);
+		if (shade_hits)
+		{
+			transition(commands, surface_inputs, State::kShaderResource, State::kCommon);
+		}
 		transition(commands, inputs, State::kShaderResource, State::kCommon);
 		transition(commands, { &output }, State::kUnorderedAccess, State::kCommon);
 		return !commands.hasDescriptorBindingFailure();
@@ -275,20 +300,23 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	{
 		frame.sample_count = std::min(rays_per_batch, rays_per_pixel - first_sample);
 		frame.sample_offset = sample_offset_ + first_sample;
-		SoftwareGiLight batch_light = light;
 		const uint32_t ray_count = pixel_count * frame.sample_count;
-		batch_light.ray_count = ray_count;
+		const auto trace_shadows = [&](IBuffer& hits, bool trace_sun)
+		{
+			const SoftwareGiLightingConstants constants{ lights, 0u, ray_count, trace_sun ? 1u : 0u };
+			return record_shading(shadow_, "Generate shadow rays", *buffers.shadow_rays, ray_count, constants, false) &&
+				trace(commands, geometry.bvh, *buffers.shadow_rays, hits, ray_count, false);
+		};
 		const bool traced = record_frame(generate_, "Generate rays", { DescriptorResource::textureSRV(&receivers.depth),
 			DescriptorResource::textureSRV(&receivers.normal), DescriptorResource::bufferUAV(buffers.rays) }, true, 0) &&
-			trace(commands, geometry.bvh, ray_count, true);
-		const bool visibility_ready = traced && (!light.trace_visibility ||
-			(record_shading(shadow_, "Generate shadow rays", *buffers.shadow_rays, ray_count, batch_light) &&
-				trace(commands, geometry.bvh, ray_count, false)));
+			trace(commands, geometry.bvh, *buffers.rays, *buffers.hits, ray_count, true);
+		const bool visibility_ready = traced && (!lights.point_shadows || trace_shadows(*buffers.shadow_hits, false)) &&
+			(!lights.sun_shadows || trace_shadows(*buffers.sun_shadow_hits, true));
 		const auto& view = camera.getViewMatrix();
 		const auto signal = try_nrd ? denoiser : Method::kTemporalBilateral;
-		const PixelLightingConstants lighting{ batch_light, pixel_count, first_sample != 0 ? 1u : 0u, static_cast<uint32_t>(signal),
-			{ view.m20, view.m21, view.m22, view.m23 } };
-		if (!visibility_ready || !record_shading(shade_, "Shade hits", *buffers.radiance, pixel_count, lighting))
+		const PixelLightingConstants lighting{ { lights, 0u, ray_count }, pixel_count, first_sample != 0 ? 1u : 0u,
+			static_cast<uint32_t>(signal), view.m23, { view.m20, view.m21, view.m22 } };
+		if (!visibility_ready || !record_shading(shade_, "Shade hits", *buffers.radiance, pixel_count, lighting, true))
 		{
 			device_.submitCommandList(commands);
 			invalidateHistory();
@@ -357,7 +385,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	history_valid_ = true;
 	previous_denoiser_ = filtered ? denoiser : Method::kTemporalBilateral;
 	previous_view_projection_ = camera.getViewProjectionMatrix();
-	previous_light_ = light;
+	previous_lights_ = lights;
 	previous_rays_per_pixel_ = rays_per_pixel;
 	geometry_version_ = geometry.version;
 	sample_offset_ += rays_per_pixel;
@@ -413,13 +441,14 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 	next->hits = next->allocateRayBuffer(16, "PixelGiHits");
 	next->shadow_rays = next->allocateRayBuffer(32, "PixelGiShadowRays");
 	next->shadow_hits = next->allocateRayBuffer(4, "PixelGiShadowHits");
+	next->sun_shadow_hits = next->allocateRayBuffer(4, "PixelGiSunShadowHits");
 	next->scratch = next->allocateBuffer(scratch_size, 4, "PixelGiTraceScratch", true);
 	next->radiance = next->allocateBuffer(size_t{width} * height * 16, 16, "PixelGiRadiance");
 	next->light[0] = next->allocateTexture("PixelGiHistoryLight0");
 	next->light[1] = next->allocateTexture("PixelGiHistoryLight1");
 	next->surface[0] = next->allocateTexture("PixelGiHistorySurface0");
 	next->surface[1] = next->allocateTexture("PixelGiHistorySurface1");
-	if (!next->rays || !next->hits || !next->shadow_rays || !next->shadow_hits || !next->scratch || !next->radiance ||
+	if (!next->rays || !next->hits || !next->shadow_rays || !next->shadow_hits || !next->sun_shadow_hits || !next->scratch || !next->radiance ||
 		!next->light[0] || !next->light[1] || !next->surface[0] || !next->surface[1])
 	{
 		return false;
@@ -434,15 +463,13 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 }
 
 
-bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, uint32_t ray_count, bool closest)
+bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest)
 {
 	auto& buffers = *buffers_;
-	IBuffer* rays = closest ? buffers.rays : buffers.shadow_rays;
-	IBuffer* hits = closest ? buffers.hits : buffers.shadow_hits;
 	PROFILE_GPU(commands, closest ? "Trace closest hits" : "Trace shadow hits");
-	transition(commands, { &geometry, rays, hits, buffers.scratch }, State::kCommon, State::kUnorderedAccess);
-	const bool success = tracer_.trace(commands, geometry, *rays, *hits, *buffers.scratch, ray_count, closest);
-	transition(commands, { &geometry, rays, hits, buffers.scratch }, State::kUnorderedAccess, State::kCommon);
+	transition(commands, { &geometry, &rays, &hits, buffers.scratch }, State::kCommon, State::kUnorderedAccess);
+	const bool success = tracer_.trace(commands, geometry, rays, hits, *buffers.scratch, ray_count, closest);
+	transition(commands, { &geometry, &rays, &hits, buffers.scratch }, State::kUnorderedAccess, State::kCommon);
 	return success;
 }
 

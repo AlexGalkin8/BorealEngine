@@ -4,32 +4,69 @@
 StructuredBuffer<SoftwareGiRay> gRays : register(t0);
 StructuredBuffer<SoftwareGiHit> gHits : register(t1);
 StructuredBuffer<float3> gVertices : register(t2);
-StructuredBuffer<float3> gDiffuse : register(t3);
 
 #ifdef SOFTWARE_GI_SHADOW_RAYS
 RWStructuredBuffer<SoftwareGiRay> gShadowRays : register(u0);
-#elif defined(SOFTWARE_GI_PIXEL_RADIANCE)
-StructuredBuffer<uint> gOccluded : register(t4);
+#else
+#define BOREAL_MESH_MATERIAL_NO_BINDINGS
+#include "mesh_material.hlsli"
+
+struct SurfaceTriangle
+{
+    uint3 vertices;
+    uint material;
+};
+
+struct SurfaceMaterial
+{
+    float3 base_color_factor;
+    float metallic_factor;
+    uint base_color_texture;
+    uint metallic_texture;
+    uint flags;
+};
+
+struct SurfaceVertex
+{
+    float2 base_uv;
+    float2 metallic_uv;
+    float3 color;
+};
+
+StructuredBuffer<SurfaceTriangle> gTriangles : register(t3);
+StructuredBuffer<uint> gPointOccluded : register(t4);
+StructuredBuffer<uint> gSunOccluded : register(t5);
+StructuredBuffer<SurfaceMaterial> gMaterials : register(t6);
+StructuredBuffer<SurfaceVertex> gSurfaceVertices : register(t7);
+Texture2D<float4> gMaterialTextures[] : register(t8);
+
+#ifdef SOFTWARE_GI_PIXEL_RADIANCE
 RWStructuredBuffer<float4> gRadiance : register(u0);
 #else
-StructuredBuffer<uint> gOccluded : register(t4);
 RWStructuredBuffer<SoftwareGiProbe> gProbes : register(u0);
+#endif
 #endif
 
 cbuffer SoftwareGiLight : register(b0)
 {
-    float3 gLightPosition;
-    float gLightRadius;
-    float3 gLightGain;
-    uint gTraceVisibility;
+    float3 gPointPosition;
+    float gPointRadius;
+    float3 gPointGain;
+    uint gPointShadows;
+    float3 gSunDirection;
+    uint gSunShadows;
+    float3 gSunGain;
+    float gSunTraceDistance;
     uint gRaysPerProbe;
     uint gRayCount;
+    uint gTraceSun;
+    uint gLightPadding;
 #ifdef SOFTWARE_GI_PIXEL_RADIANCE
     uint gPixelCount;
     uint gAccumulateSamples;
     uint gPixelDenoiser;
-    float3 gViewDepthDirection;
     float gViewDepthOffset;
+    float3 gViewDepthDirection;
 #endif
 }
 
@@ -61,13 +98,26 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (dot(normal, gRays[index].direction) < 0.0)
         {
             shadow.origin = position + normal * kSoftwareGiRayBias;
-            const float3 to_light = gLightPosition - shadow.origin;
-            const float distance = length(to_light);
-            if (distance > 2.0 * kSoftwareGiRayBias && distance < gLightRadius && dot(normal, to_light) > 0.0)
+            if (gTraceSun != 0)
             {
-                shadow.min_t = kSoftwareGiRayBias;
-                shadow.direction = to_light / distance;
-                shadow.max_t = distance - kSoftwareGiRayBias;
+                if (dot(normal, gSunDirection) > 0.0)
+                {
+                    // The BVH bounds diagonal covers all possible blockers from a hit inside the scene.
+                    shadow.min_t = kSoftwareGiRayBias;
+                    shadow.direction = gSunDirection;
+                    shadow.max_t = gSunTraceDistance;
+                }
+            }
+            else
+            {
+                const float3 to_light = gPointPosition - shadow.origin;
+                const float distance = length(to_light);
+                if (distance > 2.0 * kSoftwareGiRayBias && distance < gPointRadius && dot(normal, to_light) > 0.0)
+                {
+                    shadow.min_t = kSoftwareGiRayBias;
+                    shadow.direction = to_light / distance;
+                    shadow.max_t = distance - kSoftwareGiRayBias;
+                }
             }
         }
     }
@@ -75,14 +125,58 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 }
 #else
 
-float3 evaluateHitLighting(SoftwareGiHit hit, float3 position, float3 normal)
+float3 getHitDiffuseReflectance(SoftwareGiHit hit)
 {
-    const float3 to_light = gLightPosition - position;
-    const float distance_squared = dot(to_light, to_light);
-    const float cosine = saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6)));
-    const float cutoff = saturate(1.0 - distance_squared / max(gLightRadius * gLightRadius, 1e-6));
-    const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
-    return gDiffuse[hit.primitive_index] * gLightGain * (cosine * attenuation / kPi);
+    const SurfaceTriangle hit_triangle = gTriangles[hit.primitive_index];
+    const SurfaceMaterial material = gMaterials[hit_triangle.material];
+    const SurfaceVertex a = gSurfaceVertices[hit_triangle.vertices.x];
+    const SurfaceVertex b = gSurfaceVertices[hit_triangle.vertices.y];
+    const SurfaceVertex c = gSurfaceVertices[hit_triangle.vertices.z];
+    const float3 weights = float3(1.0 - hit.uv.x - hit.uv.y, hit.uv);
+
+    float3 base_color = material.base_color_factor * (a.color * weights.x + b.color * weights.y + c.color * weights.z);
+    if (material.base_color_texture != 0)
+    {
+        const float2 uv = a.base_uv * weights.x + b.base_uv * weights.y + c.base_uv * weights.z;
+        const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.base_color_texture)];
+        // Secondary rays have no screen-space derivatives. Sample an explicit mip from the same sRGB view as the G-buffer.
+        if ((material.flags & kMaterialFlagClampBaseColorU) != 0)
+        {
+            base_color *= texture_source.SampleLevel(gLinearClampUSampler, uv, 0.0).rgb;
+        }
+        else
+        {
+            base_color *= texture_source.SampleLevel(gLinearWrapSampler, uv, 0.0).rgb;
+        }
+    }
+
+    float metallic = material.metallic_factor;
+    if (material.metallic_texture != 0)
+    {
+        const float2 uv = a.metallic_uv * weights.x + b.metallic_uv * weights.y + c.metallic_uv * weights.z;
+        const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.metallic_texture)];
+        metallic *= texture_source.SampleLevel(gLinearWrapSampler, uv, 0.0).b;
+    }
+    return base_color * ((1.0 - saturate(metallic)) * 0.96);
+}
+
+float3 evaluateHitLighting(uint index, SoftwareGiHit hit, float3 position, float3 normal)
+{
+    float3 irradiance = 0.0;
+    if (gPointRadius > 0.0 && (gPointShadows == 0 || gPointOccluded[index] == kSoftwareGiMiss))
+    {
+        const float3 to_light = gPointPosition - position;
+        const float distance_squared = dot(to_light, to_light);
+        const float cosine = saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6)));
+        const float cutoff = saturate(1.0 - distance_squared / max(gPointRadius * gPointRadius, 1e-6));
+        const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
+        irradiance += gPointGain * (cosine * attenuation);
+    }
+    if (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss)
+    {
+        irradiance += gSunGain * saturate(dot(normal, gSunDirection));
+    }
+    return any(irradiance > 0.0) ? getHitDiffuseReflectance(hit) * (irradiance / kPi) : 0.0;
 }
 
 #ifdef SOFTWARE_GI_PIXEL_RADIANCE
@@ -104,18 +198,14 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         const SoftwareGiRay ray = gRays[index];
         const SoftwareGiHit hit = gHits[index];
-        const bool lit = gTraceVisibility == 0 || gOccluded[index] == kSoftwareGiMiss;
         float hit_distance = reblur ? 1.0 : ray.max_t;
-        if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss && (lit || track_hit_distance))
+        if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
         {
             float3 position, normal;
             getHitSurface(hit, position, normal);
             if (dot(normal, ray.direction) < 0.0)
             {
-                if (lit)
-                {
-                    signal.rgb += evaluateHitLighting(hit, position, normal);
-                }
+                signal.rgb += evaluateHitLighting(index, hit, position, normal);
                 if (track_hit_distance)
                 {
                     // Distance describes the bounce geometry even when that surface is in shadow.
@@ -161,9 +251,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             const bool front_face = dot(normal, ray.direction) < 0.0;
             front_hits += front_face ? 1 : 0;
             back_hits += front_face ? 0 : 1;
-            if (front_face && (gTraceVisibility == 0 || gOccluded[index] == kSoftwareGiMiss))
+            if (front_face)
             {
-                radiance = evaluateHitLighting(hit, position, normal);
+                radiance = evaluateHitLighting(index, hit, position, normal);
             }
         }
         const float3 weight = abs(ray.direction);

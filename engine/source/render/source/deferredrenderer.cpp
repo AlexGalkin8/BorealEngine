@@ -326,29 +326,29 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 
 	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
+	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	bool use_software_gi = false;
-	const scene::PointLight* software_gi_pixel_light = nullptr;
+	SoftwareGiLights software_gi_lights;
+	bool trace_software_gi_pixels = false;
 	if ((passes.software_gi || show_software_gi_probes) && use_indirect && !show_rsm && !show_ssgi_raw && !rendering_isolated_actor &&
 		render_settings_.lighting_model == ELightingModel::kPBR)
 	{
 		const auto light = std::ranges::find_if(point_lights, isPointLightActive);
-		if (light != point_lights.end())
+		software_gi_lights = SoftwareGiPass::makeLights(light != point_lights.end() ? &*light : nullptr, sun, passes.directional_shadows);
+		if (software_gi_lights.active())
 		{
 			if (!software_gi_initialized_)
 			{
-				software_gi_pass_ = SoftwareGiPass::create(render_device_, pipeline_state_manager_);
+				software_gi_pass_ = SoftwareGiPass::create(render_device_, pipeline_state_manager_, *default_white_texture_);
 				software_gi_initialized_ = true;
 			}
-			const bool trace_pixels = passes.software_gi_trace_pixels && !show_software_gi_probes;
+			trace_software_gi_pixels = passes.software_gi_trace_pixels && !show_software_gi_probes;
 			use_software_gi = software_gi_pass_ && software_gi_pass_->prepare(
-				opaque.first(mesh_instance_count), mesh_instance_version_, *light, passes.software_gi_rays_per_probe, trace_pixels);
-			if (use_software_gi && trace_pixels)
-			{
-				software_gi_pixel_light = &*light;
-			}
+				opaque.first(mesh_instance_count), mesh_instance_version_, software_gi_lights, passes.software_gi_rays_per_probe,
+				trace_software_gi_pixels);
 		}
 	}
-	if (software_gi_pass_ && !software_gi_pixel_light)
+	if (software_gi_pass_ && !(use_software_gi && trace_software_gi_pixels))
 	{
 		software_gi_pass_->invalidatePixelHistory();
 	}
@@ -361,7 +361,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		buildPointLightOrder(point_lights, camera.getPosition(), point_shadow_order_, true);
 	}
 	const uint32_t rsm_budget = capture_point_rsm ? std::clamp(passes.point_rsm_light_count, 1u, kMaxPointRsmLights) : 0u;
-	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	const bool sun_casts_shadows =
 		passes.directional_shadows && sun.enabled && sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
 	const uint32_t point_shadow_budget = scene.getPointShadowMapBudget();
@@ -498,7 +497,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const ITexture* software_gi_output = use_software_gi ? software_gi_pass_->resolve(camera, {
 		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_
-	}, show_indirect ? nullptr : scene_lighting_hdr_, show_software_gi_probes, software_gi_pixel_light, passes) : nullptr;
+	}, show_indirect ? nullptr : scene_lighting_hdr_, show_software_gi_probes, trace_software_gi_pixels ? &software_gi_lights : nullptr, passes)
+		: nullptr;
 
 	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
 	if (passes.sky && !isolate_lighting)
@@ -764,7 +764,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	gi_method = GiMethod::kNone;
 	if (software_gi_output)
 	{
-		gi_method = software_gi_pixel_light ? GiMethod::kSoftwarePixels : GiMethod::kSoftwareProbes;
+		gi_method = trace_software_gi_pixels ? GiMethod::kSoftwarePixels : GiMethod::kSoftwareProbes;
 	}
 	else if (use_ssgi)
 	{
