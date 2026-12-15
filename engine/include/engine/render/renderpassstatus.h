@@ -107,6 +107,7 @@ struct RenderPassFrameStatus
 	std::array<ERenderPassStatus, kRenderPassCount> statuses{};
 	EGlobalIlluminationMethod gi_method = EGlobalIlluminationMethod::kNone;
 	EAmbientOcclusion ao_method{};
+	bool ao_nrd_active = false;
 };
 
 }  // namespace render

@@ -423,10 +423,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const ITexture* ambient_visibility = default_white_texture_;
 	if (passes.ambient_occlusion && (show_ambient_occlusion || use_diffuse_ibl))
 	{
-		ambient_occlusion_pass_->execute(camera, depth_texture, *gbuffer_normal_, passes);
+		ambient_occlusion_pass_->execute(camera, { depth_texture, *gbuffer_normal_, *gbuffer_material_, *gbuffer_motion_ }, passes);
 		const bool filtered = render_settings_.ambient_occlusion == EAmbientOcclusion::kXeGtao
 			? passes.xegtao_denoise != EXeGtaoDenoise::kOff : passes.ambient_occlusion_blur;
 		ambient_visibility = &ambient_occlusion_pass_->getOutput(filtered);
+	}
+	else
+	{
+		ambient_occlusion_pass_->invalidateHistory();
 	}
 
 
@@ -716,6 +720,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const State ao_status = show_ambient_occlusion || use_diffuse_ibl ? State::kScheduled : State::kNoConsumers;
 	pass_frame_status_.set(Pass::kSsao, passes.ambient_occlusion, ao_status);
 	pass_frame_status_.ao_method = render_settings_.ambient_occlusion;
+	pass_frame_status_.ao_nrd_active = ambient_occlusion_pass_->usedNrd();
 	const State light_culling_status = passes.deferred_lighting ? deferred_lighting_pass_->getPointLightCullingStatus()
 		: State::kNeedsDeferredLighting;
 	pass_frame_status_.set(Pass::kPointLightCulling, passes.tiled_point_lights, light_culling_status);
@@ -861,6 +866,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	if (ambient_visibility != default_white_texture_)
 	{
 		graph.read(Pass::kSsao, { Resource::kDepth, Resource::kGBufferNormal });
+		if (ambient_occlusion_pass_->usedNrd())
+		{
+			graph.read(Pass::kSsao, { Resource::kGBufferMotion });
+		}
 		graph.write(Pass::kSsao, { Resource::kSsao });
 	}
 	if (passes.deferred_lighting)
@@ -985,6 +994,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	ambient_occlusion_pass_->recordSubmission(frame_fence);
 	if (software_gi_pass_)
 	{
 		software_gi_pass_->recordSubmission(frame_fence);
@@ -1112,6 +1122,7 @@ void DeferredRenderer::invalidateMotionHistory()
 	rendered_foliage_last_frame_ = false;
 	mesh_history_valid_ = false;
 	postprocess_pass_->invalidateTaaHistory();
+	ambient_occlusion_pass_->invalidateHistory();
 	global_illumination_pass_->invalidateHistory();
 	point_rsm_pass_->invalidateHistory();
 }

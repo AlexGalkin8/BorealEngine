@@ -155,7 +155,7 @@ struct Textures
 
 struct NrdDiffuseDenoiser::Impl
 {
-	explicit Impl(IRenderDevice& device, bool reblur) : device(device), reblur(reblur) {}
+	explicit Impl(IRenderDevice& device, bool reblur, bool xegtao) : device(device), reblur(reblur), xegtao(xegtao) {}
 	~Impl()
 	{
 		if (instance)
@@ -176,6 +176,7 @@ struct NrdDiffuseDenoiser::Impl
 
 	IRenderDevice& device;
 	bool reblur;
+	bool xegtao;
 	HMODULE module = nullptr;
 	nrd::Instance* instance = nullptr;
 	decltype(&nrd::DestroyInstance) destroy = nullptr;
@@ -195,19 +196,26 @@ struct NrdDiffuseDenoiser::Impl
 bool NrdDiffuseDenoiser::Impl::createPipelines()
 {
 	auto& manager = device.getPipelineStateManager();
-	ComputePipelineDesc input{};
-	input.shader_state.shader_name = "gi/nrd_diffuse_input";
-	input.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, 5 }
-	});
-	input.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(InputConstants) / sizeof(uint32_t));
-	prepare_inputs = manager.createPipelineState(input);
-	input.shader_state.addDefine(L"NRD_RSM_INPUT", L"1");
-	input.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, 4 }
-	});
-	prepare_texture_inputs = manager.createPipelineState(input);
-	if (!prepare_inputs || !prepare_texture_inputs)
+	const auto create_input = [&](const wchar_t* define, uint32_t uavs)
+	{
+		ComputePipelineDesc input{};
+		input.shader_state.shader_name = "gi/nrd_diffuse_input";
+		if (define)
+		{
+			input.shader_state.addDefine(define, L"1");
+		}
+		input.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+			DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, uavs }
+		});
+		input.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(InputConstants) / sizeof(uint32_t));
+		return manager.createPipelineState(input);
+	};
+	if (!xegtao)
+	{
+		prepare_inputs = create_input(nullptr, 5);
+	}
+	prepare_texture_inputs = create_input(xegtao ? L"NRD_XEGTAO_INPUT" : L"NRD_RSM_INPUT", 4);
+	if ((!xegtao && !prepare_inputs) || !prepare_texture_inputs)
 	{
 		return false;
 	}
@@ -329,12 +337,24 @@ bool NrdDiffuseDenoiser::Impl::recordDispatches(ICommandList& commands, const nr
 
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser)
 {
+	return create(device, denoiser, false);
+}
+
+
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice& device)
+{
+	return create(device, ESoftwareGiDenoiser::kRelax, true);
+}
+
+
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, bool xegtao)
+{
 	const auto directory = utility::getExecutableDirectory();
 	if (directory.empty())
 	{
 		return nullptr;
 	}
-	auto impl = std::make_unique<Impl>(device, denoiser == ESoftwareGiDenoiser::kReblur);
+	auto impl = std::make_unique<Impl>(device, denoiser == ESoftwareGiDenoiser::kReblur, xegtao);
 	const auto path = std::filesystem::path(directory) / L"NRD.dll";
 	impl->module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 	if (!impl->module)
@@ -368,6 +388,19 @@ std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& de
 	if (create_instance({ {}, &diffuse, 1 }, impl->instance) != nrd::Result::SUCCESS)
 	{
 		return nullptr;
+	}
+	if (xegtao)
+	{
+		decltype(&nrd::SetDenoiserSettings) set_denoiser_settings = nullptr;
+		nrd::RelaxSettings settings{};
+		settings.diffusePrepassBlurRadius = 0.0f;
+		settings.diffuseMaxAccumulatedFrameNum = 12;
+		settings.atrousIterationNum = 3;
+		if (!bind(set_denoiser_settings, "SetDenoiserSettings") ||
+			set_denoiser_settings(*impl->instance, kDiffuse, &settings) != nrd::Result::SUCCESS)
+		{
+			return nullptr;
+		}
 	}
 	impl->description = get_instance(*impl->instance);
 	if (!impl->createPipelines())
@@ -455,7 +488,7 @@ ITexture* NrdDiffuseDenoiser::execute(ICommandList& commands, const scene::Camer
 ITexture* NrdDiffuseDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const NrdDiffuseGuides& guides,
 	const ITexture& radiance, uint32_t gather_divisor, bool use_history)
 {
-	PROFILE_GPU(commands, "NRD REBLUR Diffuse");
+	PROFILE_GPU(commands, impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse");
 	impl_->prepareInputs(commands, camera, guides, DescriptorResource::textureSRV(&radiance), nullptr, 1, gather_divisor);
 	return impl_->denoise(commands, camera, use_history);
 }
@@ -503,6 +536,7 @@ ITexture* NrdDiffuseDenoiser::Impl::denoise(ICommandList& commands, const scene:
 struct NrdDiffuseDenoiser::Impl {};
 
 std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
+std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
 bool NrdDiffuseDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
 ITexture* NrdDiffuseDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
 	IBuffer&, ITexture&, uint32_t, bool) { return nullptr; }

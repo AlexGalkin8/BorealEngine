@@ -19,7 +19,7 @@ mask also shows edges from individual depth samples.
 
 ## Compute implementation
 
-- Select Raster SSAO or Compute SSAO in Render → Passes → Ambient Occlusion. Compute is the default.
+- Select Raster SSAO or Compute SSAO in Render → Passes → Ambient Occlusion.
   The sample settings can select either backend with `"ambient_occlusion": "compute"`
   or `"ambient_occlusion": "raster"` in the renderer section.
 - **Noise pattern** selects **IGN** or **2D Blue Noise** for either backend.
@@ -72,9 +72,10 @@ offers Final, Ambient Occlusion and Diffuse IBL Only views, and separates Settin
 Use `"ambient_occlusion": "xegtao"` in renderer settings to select it at startup.
 The pass uses Intel's MIT-licensed [XeGTAO shaders](https://github.com/GameTechDev/XeGTAO/tree/e7698f874e90f2516fca26c696ec3cd2c70e505a).
 It prefilters depth into five mips, integrates the visible horizons using G-buffer normals, and optionally runs the edge-aware denoiser.
-The four Intel quality levels are available. The default is High with a 0.5 m radius and a fixed Hilbert/R2 sequence.
+The four Intel quality levels are available. The default preset is High with a 0.20 m radius,
+Final Power 1.60 and NVIDIA NRD RELAX. Soft is used when NRD is unavailable.
 The XeGTAO Settings tab offers Off, Sharp, Medium and Soft denoising with zero to three filter passes.
-Sharp is the default and preserves the one-pass filter. SSAO retains its own Blur setting.
+Sharp preserves the one-pass filter. SSAO retains its own Blur setting.
 Both raw and filtered visibility use the existing diffuse IBL and Debug View contract.
 
 Showcase built in Debug, Release and Deploy x64. The `test_pbr_material` Deploy package
@@ -103,7 +104,7 @@ The same check exercised 641 × 359, 15 × 13 and switching back to Compute SSAO
 
 The XeGTAO Advanced section exposes Intel's final power, falloff range, thin-occluder compensation,
 radius multiplier, sample distribution power and depth mip sampling offset. Reset Advanced restores
-the Intel values. The default sampling kernels stay specialized for the original sampling constants.
+the preset values. The default sampling kernels stay specialized for the original sampling constants.
 Changing a sampling heuristic selects the dynamic variants for depth prefilter and horizon integration.
 
 A 42-configuration 1080p sweep per scene compared the Compute SSAO and XeGTAO presets in Cornell Box Spheres
@@ -119,3 +120,19 @@ These are fixed-camera, display-encoded mask measurements. The three finalists w
 from a second camera position in both scenes. Intel Sponza final captures showed a small brightness
 change at the configured diffuse IBL intensity of 0.20.
 The captures and test logs are under `engine/build/checks/xegtao/tuning/`.
+
+### NRD RELAX
+
+The XeGTAO Denoise menu can select NVIDIA NRD RELAX. The raw visibility is decoded into the diffuse RGB
+signal and filtered with G-buffer motion, world normals and linear view depth. The AO instance disables
+the RELAX prepass, keeps its own history, and enables the temporal Hilbert sequence while active.
+The AO window shows whether the last frame used RELAX or the Soft spatial fallback.
+History restarts when XeGTAO settings change, the pass stops running, or the renderer invalidates motion history.
+
+Showcase Release testing selected RELAX through the ImGui menu in Cornell Box at 1080p and captured
+stationary and translating-camera AO. The static mask after a history reset matched the first RELAX
+frame byte-for-byte. A separate executable directory without the NRD DLL reproduced the Soft mask
+byte-for-byte. The full XeGTAO pass took a median 2.29 ms with RELAX and 0.65 ms with the Soft fallback
+in this test on the RTX 3070 Ti Laptop GPU. Showcase Debug built and passed D3D12 GPU-based validation
+through resize and filter changes with zero errors and the existing Depth prepass warning #1044.
+Logs and captures are under `engine/build/checks/xegtao/nrd/`.

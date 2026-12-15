@@ -53,7 +53,7 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
     }
 
     const float3 view_normal = mul((float3x3)gView, normal * rsqrt(normal_length_squared));
-    const uint index = HilbertIndex(pixel.x % XE_HILBERT_WIDTH, pixel.y % XE_HILBERT_WIDTH);
+    const uint index = HilbertIndex(pixel.x % XE_HILBERT_WIDTH, pixel.y % XE_HILBERT_WIDTH) + 288u * gGtao.NoiseIndex;
     const float2 noise = frac(0.5 + float(index) * float2(0.754877666, 0.569840291));
     static const float2 kSamples[] = { float2(1, 2), float2(2, 2), float2(3, 3), float2(9, 3) };
     const float2 samples = kSamples[XE_GTAO_QUALITY];
@@ -76,10 +76,15 @@ void computeShader(uint2 thread : SV_DispatchThreadID)
     XeGTAO_Denoise(pixel, gGtao, gRawTerm, gEdges, gPointClampSampler, gDenoisedTerm, gFinalDenoise != 0);
 }
 
-#elif XE_GTAO_PASS == 3
+#elif XE_GTAO_PASS == 3 || XE_GTAO_PASS == 4
 
 Texture2D<uint> gRawTerm : register(t0);
+#if XE_GTAO_PASS == 4
+Texture2D<float4> gNrdVisibility : register(t1);
+Texture2D<float4> gWorldNormal : register(t3);
+#else
 Texture2D<uint> gDenoisedTerm : register(t1);
+#endif
 Texture2D<float> gSceneDepth : register(t2);
 RWTexture2D<float> gRawVisibility : register(u0);
 RWTexture2D<float> gFilteredVisibility : register(u1);
@@ -92,9 +97,16 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
 
     const int3 coord = int3(pixel, 0);
     const bool sky = gSceneDepth.Load(coord) >= 1.0;
-    gRawVisibility[pixel] = sky ? 1.0 : saturate(gRawTerm.Load(coord) * (XE_GTAO_OCCLUSION_TERM_SCALE / 255.0));
+    const float raw_visibility = sky ? 1.0 : saturate(gRawTerm.Load(coord) * (XE_GTAO_OCCLUSION_TERM_SCALE / 255.0));
+    gRawVisibility[pixel] = raw_visibility;
+#if XE_GTAO_PASS == 4
+    const float3 normal = gWorldNormal.Load(coord).xyz;
+    const bool valid = !sky && dot(normal, normal) > 1e-6;
+    gFilteredVisibility[pixel] = valid ? saturate(gNrdVisibility.Load(coord).r) : raw_visibility;
+#else
     if (gFinalDenoise != 0)
         gFilteredVisibility[pixel] = sky ? 1.0 : (float)gDenoisedTerm.Load(coord) / 255.0;
+#endif
 }
 
 #endif

@@ -3908,12 +3908,12 @@ static bool drawAmbientOcclusionSettings(AoMethod method, RenderPassSettings& se
 		}
 		changed |= ImGui::SliderFloat("Radius (m)", &settings.xegtao_radius, 0.05f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		int denoise = static_cast<int>(settings.xegtao_denoise);
-		if (ImGui::Combo("Denoise", &denoise, "Off\0Sharp\0Medium\0Soft\0"))
+		if (ImGui::Combo("Denoise", &denoise, "Off\0Sharp\0Medium\0Soft\0NVIDIA NRD (RELAX)\0"))
 		{
 			settings.xegtao_denoise = static_cast<render::EXeGtaoDenoise>(denoise);
 			changed = true;
 		}
-		ImGui::SetItemTooltip("Sharp, Medium and Soft run one, two or three depth-aware filter passes.");
+		ImGui::SetItemTooltip("NRD RELAX filters across frames and uses Soft if unavailable.");
 		if (ImGui::CollapsingHeader("Advanced"))
 		{
 			auto& tuning = settings.xegtao_tuning;
@@ -4098,6 +4098,11 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 				const auto state = frame.get(Pass::kSsao);
 				const char* active = wasPassScheduled(state) ? getAoMethodLabel(frame.ao_method) : getPassStatusLabel(state);
 				drawMethodFrameStatus(state, active, frame.ao_method == renderer.getRenderSettings().ambient_occlusion);
+				if (wasPassScheduled(state) && frame.ao_method == AoMethod::kXeGtao &&
+					settings.xegtao_denoise == render::EXeGtaoDenoise::kNrdRelax)
+				{
+					ImGui::TextDisabled("%s", frame.ao_nrd_active ? "NRD RELAX active" : "Soft fallback");
+				}
 				drawAoPreview(renderer);
 			}
 

@@ -1,11 +1,16 @@
 #include "space_transform.hlsli"
 #include "gi/point_rsm_coordinates.hlsli"
+#ifdef NRD_XEGTAO_INPUT
+#include "xegtao/XeGTAOTypes.hlsli"
+#endif
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gNormal : register(t1);
 Texture2D<float2> gMaterial : register(t2);
 Texture2D<float2> gMotion : register(t3);
-#ifdef NRD_RSM_INPUT
+#if defined(NRD_XEGTAO_INPUT)
+Texture2D<uint> gWorkingVisibility : register(t4);
+#elif defined(NRD_RSM_INPUT)
 Texture2D<float4> gRadiance : register(t4);
 #else
 StructuredBuffer<float4> gRadiance : register(t4);
@@ -14,7 +19,7 @@ RWTexture2D<float4> gNrdRadiance : register(u0);
 RWTexture2D<float4> gNrdNormalRoughness : register(u1);
 RWTexture2D<float2> gNrdMotion : register(u2);
 RWTexture2D<float> gNrdViewZ : register(u3);
-#ifndef NRD_RSM_INPUT
+#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT)
 RWTexture2D<float4> gResolveSurface : register(u4);
 #endif
 
@@ -47,7 +52,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 
     uint width, height;
     gDepth.GetDimensions(width, height);
-#ifdef NRD_RSM_INPUT
+#if defined(NRD_XEGTAO_INPUT)
+    const uint2 receiver = id.xy;
+    const float visibility = gWorkingVisibility.Load(int3(receiver, 0)) * (XE_GTAO_OCCLUSION_TERM_SCALE / 255.0);
+    // Diffuse RELAX uses the RGB signal. The AO instance disables distance reconstruction and pre-blur.
+    const float4 signal = float4(visibility.xxx, 1.0);
+    const float roughness = 1.0;
+#elif defined(NRD_RSM_INPUT)
     // Match the receiver used by Point RSM Gather for each low-resolution pixel.
     const uint2 receiver = getRsmReceiverPixel(id.xy, gTraceSize, uint2(width, height), gGatherDivisor);
     const float4 signal = gRadiance.Load(int3(id.xy, 0));
@@ -57,6 +68,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float4 signal = gRadiance[id.y * gTraceSize.x + id.x] / float(gSampleCount);
 #endif
     const int3 pixel = int3(receiver, 0);
+#ifndef NRD_XEGTAO_INPUT
+    const float roughness = gMaterial.Load(pixel).x;
+#endif
     const float depth = gDepth.Load(pixel);
     const float3 n = gNormal.Load(pixel).xyz;
     const bool valid = depth < 1.0 && dot(n, n) > 1e-6;
@@ -71,10 +85,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         packed_radiance = float3(luma, (rgb.r - rgb.b) * 0.5, rgb.g - luma);
     }
     gNrdRadiance[id.xy] = valid ? float4(packed_radiance, min(signal.w, 65504.0)) : 0.0;
-    gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, gMaterial.Load(pixel).x);
+    gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, roughness);
     gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
     gNrdViewZ[id.xy] = view_z;
-#ifndef NRD_RSM_INPUT
+#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT)
     gResolveSurface[id.xy] = valid ? float4(normal, view_z) : 0.0;
 #endif
 }

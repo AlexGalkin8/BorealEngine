@@ -48,8 +48,10 @@ public:
 		output_ = nullptr;
 	}
 
-	void execute(const scene::Camera& camera, ITexture& depth, const ITexture& world_normal, const RenderPassSettings& passes) const override
+	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
 	{
+		ITexture& depth = inputs.depth;
+		const ITexture& world_normal = inputs.world_normal;
 		PROFILE_CPU("Raster SSAO");
 		const AmbientOcclusionConstants constants = {
 			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),

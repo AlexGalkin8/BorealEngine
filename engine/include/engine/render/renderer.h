@@ -135,15 +135,18 @@ enum class EXeGtaoDenoise : uint32_t
 	kSharp = 1,
 	kMedium = 2,
 	kSoft = 3,
+	kNrdRelax,
 };
 
 struct XeGtaoTuning
 {
+	bool operator==(const XeGtaoTuning&) const = default;
+
 	float radius_multiplier = 1.457f;
 	float falloff_range = 0.615f;
 	float sample_distribution_power = 2.0f;
 	float thin_occluder_compensation = 0.0f;
-	float final_power = 2.2f;
+	float final_power = 1.60f;
 	float depth_mip_sampling_offset = 3.30f;
 };
 
@@ -313,9 +316,9 @@ struct RenderPassSettings
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
-	float xegtao_radius = 0.5f;
+	float xegtao_radius = 0.20f;
 	uint32_t xegtao_quality = 2;
-	EXeGtaoDenoise xegtao_denoise = EXeGtaoDenoise::kSharp;
+	EXeGtaoDenoise xegtao_denoise = EXeGtaoDenoise::kNrdRelax;
 	XeGtaoTuning xegtao_tuning;
 	EScreenSpaceNoisePattern ssao_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
@@ -334,7 +337,7 @@ struct RenderSettings
 	uint32_t render_height = 0;
 	EDebugRenderView debug_view = EDebugRenderView::kFinal;
 	ELightingModel lighting_model = ELightingModel::kPBR;
-	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kCompute;
+	EAmbientOcclusion ambient_occlusion = EAmbientOcclusion::kXeGtao;
 	ETaaImplementation taa_implementation = ETaaImplementation::kRaster;
 	RenderPassSettings passes;
 };
