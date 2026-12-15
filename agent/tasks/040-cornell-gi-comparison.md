@@ -691,3 +691,22 @@ are under `engine/build/checks/cornell-rsm-history/`.
 
 Fast Gather defaults to the full render resolution (1920 × 1080 at 1080p) and 16 samples per captured light. The Debug Menu exposes
 the Gather resolution and sample count.
+
+#### Contact-hardening direct shadows
+
+Point-light PCSS estimates the blocker separation in the existing depth cube and filters according to the source radius in meters.
+Narrow footprints use the existing PCF filter. Cornell Box Spheres authors a 0.35 m source radius for its ceiling light. Older point
+lights have a zero source radius and use PCF. The Point shadows pass settings can switch all point lights to PCF for comparison.
+
+Directional lights default to the existing PCSS implementation with a 1° angular radius. The Editor persists the selected filter
+and angle. Both shadow passes offer Unfiltered for comparison. It reads one nearest depth texel per sample with the existing bias.
+
+The Release comparison used the scene camera at 1920 × 1080, 0 EV, 100% point-shadow strength, and Software Pixel GI with REBLUR.
+The initial sparse PCSS filter produced visible bands. Bilinear-weighted blocker samples and 48 weighted visibility taps smooth
+the transition at 0.35 m while retaining the dark floor contact under the matte sphere. At 0.70 m the near-contact area still
+loses contrast. On the RTX 3070 Ti Laptop GPU, median Deferred Lighting time was 0.38 ms for PCF, 1.02 ms for the initial PCSS
+and 1.77 ms for the refined PCSS at 0.35 m. With GI disabled, PCF and PCSS with a zero source radius produced identical final frames.
+
+The Release Editor and Showcase builds, deferred lighting shader variants, and directional resolve and culling shaders passed.
+Directional Unfiltered, PCF and 1° PCSS were captured in `test_pbr_material` at +1 EV. Captures and logs are under
+`engine/build/checks/point-shadow-pcss/`.

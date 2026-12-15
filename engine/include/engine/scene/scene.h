@@ -74,6 +74,7 @@ struct PointLight
 	float radius = 3.0f;
 	bool enabled = true;
 	bool casts_shadows = true;
+	float source_radius = 0.0f;
 };
 
 struct AreaLight

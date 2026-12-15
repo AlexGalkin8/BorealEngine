@@ -287,6 +287,8 @@ struct RenderPassSettings
 	float exposure_brighten_rate = kDefaultExposureBrightenRate;
 	float exposure_darken_rate = kDefaultExposureDarkenRate;
 	uint32_t point_shadow_strength_percent = kMaxPointShadowStrengthPercent;
+	bool point_shadow_filtering = true;
+	bool point_shadow_pcss = true;
 	uint32_t point_rsm_samples_per_light = kDefaultPointRsmSamplesPerLight;
 	uint32_t point_rsm_light_count = kDefaultPointRsmLightCount;
 	float ssao_radius = 0.22f;

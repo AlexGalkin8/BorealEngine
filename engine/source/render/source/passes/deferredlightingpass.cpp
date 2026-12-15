@@ -64,6 +64,7 @@ struct LightingConstants
 	uint32_t specular_mip_count;
 	uint32_t flags;
 	uint32_t point_tile_columns;
+	float point_shadow_source_radii[scene::kMaxPointShadowMaps];
 };
 
 struct PointLightSortConstants
@@ -77,6 +78,7 @@ static_assert(scene::kMaxPointLights == 1024);
 constexpr uint32_t kMinTiledPointLights = 16;
 constexpr uint32_t kSpecularAntiAliasing = 1u;
 constexpr uint32_t kIsolateLighting = 2u;
+constexpr uint32_t kUnfilteredPointShadows = 4u;
 constexpr uint32_t kPointShadowStrengthShift = 8;
 static_assert(kMaxPointShadowStrengthPercent <= 0xff);
 
@@ -85,6 +87,8 @@ constexpr size_t kLightingBufferSize = (sizeof(LightingConstants) + kConstantBuf
 static_assert(sizeof(PointLightConstants) == 32);
 static_assert(offsetof(LightingConstants, point_shadow_near_planes) == 112);
 static_assert(offsetof(LightingConstants, point_shadow_slots) == 112 + scene::kMaxPointShadowMaps * sizeof(float));
+static_assert(offsetof(LightingConstants, point_shadow_source_radii) ==
+	offsetof(LightingConstants, point_shadow_slots) + kPointShadowSlotWords * sizeof(uint32_t) + 16);
 static_assert(kPointShadowSlotWords % 4 == 0 && scene::kMaxPointLights % kPointShadowSlotsPerWord == 0);
 static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < kPointShadowRsmFlag);
 
@@ -236,7 +240,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	const bool diffuse_ibl_only = debug_view == EDebugRenderView::kDiffuseIblOnly;
 	const uint32_t shadow_strength = std::min(passes.point_shadow_strength_percent, kMaxPointShadowStrengthPercent);
 	constants.flags = (passes.specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u) |
-		(shadow_strength << kPointShadowStrengthShift);
+		(passes.point_shadow_filtering ? 0u : kUnfilteredPointShadows) | (shadow_strength << kPointShadowStrengthShift);
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();
@@ -260,7 +264,12 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	constants.camera_position[2] = camera_position.z;
 	for (uint32_t index = 0; index < scene::kMaxPointShadowMaps; ++index)
 	{
-		constants.point_shadow_near_planes[index] = inputs.point_shadow_maps[index].near_plane;
+		const PointShadowMap& shadow = inputs.point_shadow_maps[index];
+		constants.point_shadow_near_planes[index] = shadow.near_plane;
+		if (passes.point_shadow_filtering && passes.point_shadow_pcss && shadow.light && std::isfinite(shadow.light->source_radius))
+		{
+			constants.point_shadow_source_radii[index] = std::clamp(shadow.light->source_radius, 0.0f, shadow.light->radius);
+		}
 	}
 	point_lights_.clear();
 	const std::vector<scene::PointLight>& scene_lights = scene.getPointLights();

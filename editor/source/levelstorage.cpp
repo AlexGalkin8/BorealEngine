@@ -438,7 +438,8 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 			{ "position", writeVector(light.position) },
 			{ "color", writeVector(light.color) },
 			{ "intensity", light.intensity },
-			{ "radius", light.radius }
+			{ "radius", light.radius },
+			{ "source_radius", light.source_radius }
 		});
 	}
 	document["point_lights"] = std::move(point_lights);

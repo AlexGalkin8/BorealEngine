@@ -3523,6 +3523,20 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 			scene.setPointShadowMapBudget(budget);
 		}
 		ImGui::SetItemTooltip("Maximum number of point lights that render six shadow faces each frame.");
+		using scene::EShadowFilter;
+		const EShadowFilter filtered_mode = settings.point_shadow_pcss ? EShadowFilter::kPcss : EShadowFilter::kPcf;
+		int shadow_filter = static_cast<int>(settings.point_shadow_filtering ? filtered_mode : EShadowFilter::kUnfiltered);
+		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
+		{
+			const EShadowFilter selected_filter = static_cast<EShadowFilter>(shadow_filter);
+			settings.point_shadow_filtering = selected_filter != EShadowFilter::kUnfiltered;
+			if (settings.point_shadow_filtering)
+			{
+				settings.point_shadow_pcss = selected_filter == EShadowFilter::kPcss;
+			}
+			changed = true;
+		}
+		ImGui::SetItemTooltip("PCSS uses Source Radius in the Point lights window. Unfiltered uses one point-sampled depth comparison.");
 		constexpr uint32_t kMinimumStrength = 0;
 		changed |= ImGui::SliderScalar("Shadow Strength", ImGuiDataType_U32, &settings.point_shadow_strength_percent,
 			&kMinimumStrength, &render::kMaxPointShadowStrengthPercent, "%u%%", ImGuiSliderFlags_AlwaysClamp);
@@ -4116,6 +4130,11 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bo
 			}
 			ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::DragFloat("Radius", &light.radius, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (light.casts_shadows)
+			{
+				ImGui::DragFloat("Source Radius (m)", &light.source_radius, 0.01f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				ImGui::SetItemTooltip("Emitter radius for PCSS, limited by the light radius. Zero uses PCF.");
+			}
 			const bool remove = ImGui::Button("Remove");
 			ImGui::PopID();
 			if (remove)

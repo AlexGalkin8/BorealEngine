@@ -3932,6 +3932,12 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		scene_modified_ |= drawVectorControl("Position", light.position, 0.05f);
 		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		scene_modified_ |= ImGui::DragFloat("Radius", &light.radius, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (light.casts_shadows)
+		{
+			scene_modified_ |= ImGui::DragFloat("Source Radius (m)", &light.source_radius, 0.01f, 0.0f, 1000.0f, "%.2f",
+				ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SetItemTooltip("Emitter radius for PCSS, limited by the light radius. Zero uses PCF.");
+		}
 		float color[] = { light.color.x, light.color.y, light.color.z };
 		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
 		{

@@ -967,6 +967,11 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractVector3Value(light_object, "color", light.color);
 		extractNumberValue(light_object, "intensity", light.intensity);
 		extractNumberValue(light_object, "radius", light.radius);
+		float source_radius = 0.0f;
+		if (extractNumberValue(light_object, "source_radius", source_radius) && std::isfinite(source_radius))
+		{
+			light.source_radius = std::max(source_radius, 0.0f);
+		}
 	}
 
 	for (const std::string& light_object : extractObjectsArray(json_text, "area_lights"))
