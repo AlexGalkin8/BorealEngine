@@ -79,22 +79,16 @@ CommandLineHandler::CommandLineHandler(std::vector<std::wstring> argv)
 
 
 #ifndef BOREAL_DEPLOY
-static bool parseToolOptions(const std::vector<std::wstring>& arguments, std::wstring& tool_path, render::FrameCaptureSettings* frame_capture)
+static bool parseToolOptions(const std::vector<std::wstring>& parameters, std::wstring& tool_path, render::FrameCaptureSettings* frame_capture)
 {
-	const auto tool = std::find(arguments.begin(), arguments.end(), L"--tool");
-	const auto options_begin = std::next(tool, 2);
-	const auto options_end = std::find_if(options_begin, arguments.end(), [](const std::wstring& argument)
-	{
-		return argument.starts_with(L"--");
-	});
-	for (auto option = options_begin; option != options_end; ++option)
+	for (auto option = parameters.begin(); option != parameters.end(); ++option)
 	{
 		if (*option == L"tool-path")
 		{
-			if (!tool_path.empty() || ++option == options_end || option->empty() ||
+			if (!tool_path.empty() || ++option == parameters.end() || option->empty() ||
 				*option == L"tool-path" || *option == L"open-capture-tool")
 			{
-				LOG_ERROR("Startup", "tool-path expects one path to the selected tool.");
+				LOG_WARNING("Startup", "tool-path expects one path to the selected tool.");
 				return false;
 			}
 			tool_path = *option;
@@ -102,63 +96,27 @@ static bool parseToolOptions(const std::vector<std::wstring>& arguments, std::ws
 		else if (*option == L"open-capture-tool" && frame_capture)
 		{
 			if (frame_capture->open_mode != render::ECaptureToolOpenMode::kNone ||
-				++option == options_end || (*option != L"live" && *option != L"capture"))
+				++option == parameters.end() || (*option != L"live" && *option != L"capture"))
 			{
-				LOG_ERROR("Startup", "open-capture-tool expects one value: live or capture.");
+				LOG_WARNING("Startup", "open-capture-tool expects one value: live or capture.");
 				return false;
 			}
 			frame_capture->open_mode = *option == L"live" ? render::ECaptureToolOpenMode::kLive : render::ECaptureToolOpenMode::kCapture;
 		}
 		else
 		{
-			LOG_ERROR("Startup", "Unknown tool parameter: {}.", utility::translateWStringToString(*option));
+			LOG_WARNING("Startup", "Unknown tool parameter '{}'.", utility::translateWStringToString(*option));
 			return false;
 		}
 	}
 	return true;
 }
-#endif
 
-
-bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
+static bool configureStartupTool(std::wstring_view name, const std::vector<std::wstring>& parameters, CommandLineHandler::StartupOptions& options)
 {
-	CommandLineHandler command_line = *this;
-	const ECommandLineOptionResult settings_option = command_line.consumeOption(L"--settings", options.settings_file_path);
-	if (settings_option == ECommandLineOptionResult::kMissingValue)
+	if (name == L"tracy")
 	{
-		LOG_ERROR("Startup", "--settings requires a file path.");
-		return false;
-	}
-	if (settings_option == ECommandLineOptionResult::kDuplicate)
-	{
-		LOG_ERROR("Startup", "--settings may be passed only once.");
-		return false;
-	}
-
-#ifdef BOREAL_DEPLOY
-	if (!command_line.getRemainingArguments().empty())
-	{
-		LOG_ERROR("Startup", "Unsupported argument in Deploy. Use --settings to select a runtime configuration.");
-		return false;
-	}
-#else
-	std::wstring tool_name;
-	const ECommandLineOptionResult tool_option = command_line.consumeOption(L"--tool", tool_name);
-	if (tool_option != ECommandLineOptionResult::kAbsent &&
-		(tool_option != ECommandLineOptionResult::kFound || (tool_name != L"renderdoc" && tool_name != L"pix" && tool_name != L"tracy")))
-	{
-		LOG_ERROR("Startup", "--tool expects one supported tool: renderdoc, pix, or tracy.");
-		return false;
-	}
-
-	if (tool_option == ECommandLineOptionResult::kAbsent)
-	{
-		return true;
-	}
-
-	if (tool_name == L"tracy")
-	{
-		if (!parseToolOptions(arguments_, options.tracy_executable, nullptr))
+		if (!parseToolOptions(parameters, options.tracy_executable, nullptr))
 		{
 			return false;
 		}
@@ -168,19 +126,80 @@ bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
 		}
 		return true;
 	}
+	if (name != L"pix" && name != L"renderdoc")
+	{
+		LOG_WARNING("Startup", "Unknown tool '{}'. Supported tools are renderdoc, pix, and tracy.", utility::translateWStringToString(name));
+		return false;
+	}
 
-	options.frame_capture.tool = tool_name == L"pix" ? render::ECaptureTool::kPix : render::ECaptureTool::kRenderDoc;
-	if (!parseToolOptions(arguments_, options.frame_capture.tool_path, &options.frame_capture))
+	options.frame_capture.tool = name == L"pix" ? render::ECaptureTool::kPix : render::ECaptureTool::kRenderDoc;
+	if (!parseToolOptions(parameters, options.frame_capture.tool_path, &options.frame_capture))
 	{
 		return false;
 	}
 	if (options.frame_capture.tool == render::ECaptureTool::kPix && options.frame_capture.open_mode == render::ECaptureToolOpenMode::kLive)
 	{
-		LOG_ERROR("Startup", "PIX supports open-capture-tool capture. Attach to a running sample from the PIX UI.");
+		LOG_WARNING("Startup", "PIX supports open-capture-tool capture. Attach to a running sample from the PIX UI.");
+		return false;
+	}
+	return true;
+}
+#endif
+
+
+bool CommandLineHandler::handleCommandLine(StartupOptions& options) const
+{
+	CommandLineHandler command_line = *this;
+#ifndef BOREAL_DEPLOY
+	std::wstring tool_name;
+	std::vector<std::wstring> parameters;
+	const ECommandLineOptionResult tool_option = command_line.consumeOption(L"--tool", tool_name, &parameters);
+	if (tool_option == ECommandLineOptionResult::kMissingValue)
+	{
+		LOG_WARNING("Startup", "--tool requires one of renderdoc, pix, or tracy.");
+		return false;
+	}
+	if (tool_option == ECommandLineOptionResult::kDuplicate)
+	{
+		LOG_WARNING("Startup", "--tool may be passed only once.");
 		return false;
 	}
 #endif
+
+	const ECommandLineOptionResult settings_option = command_line.consumeOption(L"--settings", options.settings_file_path);
+	if (settings_option == ECommandLineOptionResult::kMissingValue)
+	{
+		LOG_WARNING("Startup", "--settings requires a file path.");
+		return false;
+	}
+	if (settings_option == ECommandLineOptionResult::kDuplicate)
+	{
+		LOG_WARNING("Startup", "--settings may be passed only once.");
+		return false;
+	}
+
+#ifndef BOREAL_DEPLOY
+	if (tool_option == ECommandLineOptionResult::kFound && !configureStartupTool(tool_name, parameters, options))
+	{
+		return false;
+	}
+#endif
+
+	const auto& remaining = command_line.getRemainingArguments();
+	const auto end = std::find(remaining.begin(), remaining.end(), L"--");
+	for (auto argument = remaining.begin(); argument != end; ++argument)
+	{
+#ifdef BOREAL_DEPLOY
+		LOG_WARNING("Startup", "Unsupported startup argument '{}' in Deploy. Use --settings <path>.", utility::translateWStringToString(*argument));
+#else
+		LOG_WARNING("Startup", "Ignoring unknown startup argument '{}'.", utility::translateWStringToString(*argument));
+#endif
+	}
+#ifdef BOREAL_DEPLOY
+	return remaining.begin() == end;
+#else
 	return true;
+#endif
 }
 
 
@@ -201,6 +220,12 @@ bool CommandLineHandler::consumeFlag(std::wstring_view flag)
 
 ECommandLineOptionResult CommandLineHandler::consumeOption(std::wstring_view option, std::wstring& value)
 {
+	return consumeOption(option, value, nullptr);
+}
+
+
+ECommandLineOptionResult CommandLineHandler::consumeOption(std::wstring_view option, std::wstring& value, std::vector<std::wstring>* parameters)
+{
 	const auto options_end = std::find(arguments_.begin(), arguments_.end(), L"--");
 	const auto option_it = std::find(arguments_.begin(), options_end, option);
 	if (option_it == options_end)
@@ -218,8 +243,17 @@ ECommandLineOptionResult CommandLineHandler::consumeOption(std::wstring_view opt
 		return ECommandLineOptionResult::kDuplicate;
 	}
 
+	const auto parameters_begin = std::next(value_it);
+	const auto consumed_end = parameters ? std::find_if(parameters_begin, options_end, [](const std::wstring& argument)
+	{
+		return argument.starts_with(L"--");
+	}) : parameters_begin;
+	if (parameters)
+	{
+		parameters->assign(std::make_move_iterator(parameters_begin), std::make_move_iterator(consumed_end));
+	}
 	value = std::move(*value_it);
-	arguments_.erase(option_it, std::next(value_it));
+	arguments_.erase(option_it, consumed_end);
 	return ECommandLineOptionResult::kFound;
 }
 

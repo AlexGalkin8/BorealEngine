@@ -12,6 +12,11 @@ A tool's parameters end at the next startup command or at the end of the
 argument list. Quote paths that contain spaces. A standalone `--` ends startup
 command parsing.
 
+Invalid values and duplicate startup options produce a `Startup` warning and
+stop the launch. Debug and Release warn about and ignore unknown startup
+arguments. Deploy accepts `--settings` and warns before rejecting other
+startup arguments.
+
 Run from `samples/borealshowcase`.
 
 ```powershell

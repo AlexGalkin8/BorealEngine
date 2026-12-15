@@ -48,6 +48,9 @@ public:
 	ECommandLineOptionResult consumeOption(std::wstring_view option, std::wstring& value);
 
 private:
+	ECommandLineOptionResult consumeOption(std::wstring_view option, std::wstring& value, std::vector<std::wstring>* parameters);
+
+private:
 	std::wstring executable_name_;
 	std::vector<std::wstring> arguments_;
 };
