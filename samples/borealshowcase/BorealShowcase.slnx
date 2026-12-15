@@ -64,6 +64,8 @@
   <Folder Name="/shaders/gi/">
     <File Path="../../engine/shaders/gi/point_rsm_capture.hlsl" />
     <File Path="../../engine/shaders/gi/point_rsm_samples.hlsl" />
+    <File Path="../../engine/shaders/gi/diffuse_sky_visibility.hlsl" />
+    <File Path="../../engine/shaders/gi/diffuse_sky_brixelizer.hlsl" />
     <File Path="../../engine/shaders/gi/point_rsm_gather.hlsl" />
     <File Path="../../engine/shaders/gi/point_rsm_resolve.hlsl" />
     <File Path="../../engine/shaders/gi/rsm_bvh.hlsli" />

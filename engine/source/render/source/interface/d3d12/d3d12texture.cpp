@@ -90,6 +90,11 @@ bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 		srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
 		srv_desc.TextureCube.MipLevels = resource_desc.MipLevels;
 	}
+	else if (resource_desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+	{
+		srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+		srv_desc.Texture3D.MipLevels = resource_desc.MipLevels;
+	}
 	else
 	{
 		srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -110,8 +115,17 @@ bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& reso
 
 	D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc = {};
 	view_desc.Format = format;
-	view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-	view_desc.Texture2D.MipSlice = mip_level;
+	if (resource.GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+	{
+		view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+		view_desc.Texture3D.MipSlice = mip_level;
+		view_desc.Texture3D.WSize = UINT32_MAX;
+	}
+	else
+	{
+		view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		view_desc.Texture2D.MipSlice = mip_level;
+	}
 	render_device.getD3D12Device()->CreateUnorderedAccessView(&resource, nullptr, &view_desc, allocation.cpu);
 	descriptor.reset(heap, allocation);
 	return true;
@@ -123,6 +137,9 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 {
 	const bool is_depth_texture = isDepthTextureFormat(desc.format);
 	const bool shader_readable_depth = desc.format == ETextureFormat::D32_Float;
+	const bool volume = !desc.cube && desc.depth > 1;
+	ASSERT_MSG_RETURN_NULL(!volume || (desc.unordered_access && !desc.render_target && !is_depth_texture),
+		"3D textures require a shader-writable color format");
 	ASSERT_MSG_RETURN_NULL(!isBlockCompressedTextureFormat(desc.format) || (!desc.render_target && !desc.unordered_access),
 		"Block-compressed textures require a shader resource");
 	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
@@ -147,7 +164,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	resource_desc.SampleDesc.Count = 1;
 	resource_desc.SampleDesc.Quality = 0;
 	resource_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-	resource_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	resource_desc.Dimension = volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 	resource_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
 
 	const DXGI_FORMAT view_format = resource_desc.Format;
@@ -180,8 +197,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 
 	if (desc.unordered_access)
 	{
-		ASSERT_MSG_RETURN_NULL(!is_depth_texture && !desc.cube && desc.depth == 1 && desc.mipCount > 0,
-			"Texture UAV requires a 2D color texture with explicit mip levels");
+		ASSERT_MSG_RETURN_NULL(!is_depth_texture && !desc.cube && desc.depth > 0 && desc.mipCount > 0,
+			"Texture UAV requires a color texture with explicit mip levels");
 		D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
 		support.Format = view_format;
 		D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));

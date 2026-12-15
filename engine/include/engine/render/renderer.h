@@ -129,6 +129,15 @@ enum class EAmbientOcclusion
 	kXeGtao,
 };
 
+enum class EDiffuseSkyVisibilityMethod
+{
+	kRadeonRays,
+	kBrixelizer,
+};
+
+inline constexpr float kMaxBrixelizerSkyDistance = 200.0f;
+bool isBrixelizerSkyVisibilityAvailable();
+
 enum class EXeGtaoDenoise : uint32_t
 {
 	kOff = 0,
@@ -288,6 +297,10 @@ struct RenderPassSettings
 	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::k1080p;
 	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
+	bool diffuse_ibl_sky_visibility = false;
+	EDiffuseSkyVisibilityMethod diffuse_ibl_sky_method = EDiffuseSkyVisibilityMethod::kRadeonRays;
+	uint32_t diffuse_ibl_sky_rays_per_pixel = 4;
+	float diffuse_ibl_sky_trace_distance = 200.0f;
 	bool tiled_point_lights = true;
 	bool sky = true;
 	bool screen_space_reflections = true;

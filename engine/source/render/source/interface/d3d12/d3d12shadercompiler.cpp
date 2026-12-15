@@ -104,7 +104,19 @@ public:
 	{
 		*ppIncludeSource = nullptr;
 		std::string shader_source;
-		if (!loadShaderSourceFromFile(resolveShaderPath(pFilename), shader_source, dependencies_))
+		const std::filesystem::path filename(pFilename);
+		const std::filesystem::path path = resolveShaderPath(filename);
+		std::error_code error;
+		if (!std::filesystem::is_regular_file(path, error) && filename.is_relative())
+		{
+			const auto include = (std::filesystem::path(utility::getExecutableDirectory()) / L"shader-includes" / filename)
+				.lexically_normal();
+			if (!loadShaderSourceFromFile(include, shader_source, dependencies_))
+			{
+				return E_FAIL;
+			}
+		}
+		else if (!loadShaderSourceFromFile(path, shader_source, dependencies_))
 		{
 			return E_FAIL;
 		}

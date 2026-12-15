@@ -385,6 +385,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, point_shadow_budget, rsm_budget, shadow_batch)
 		: PointShadowOutput{};
 	const std::span<const PointReflectiveShadowMap> reflective_maps(point_shadows.reflective_maps.data(), point_shadows.reflective_map_count);
+	const bool light_diffuse_ibl = passes.deferred_lighting && passes.gbuffer && render_settings_.lighting_model == ELightingModel::kPBR &&
+		environment.diffuse_irradiance && scene.getDiffuseIblIntensity() > 0.0f;
+	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
+		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly;
+	const bool may_use_ssgi = use_indirect && !use_software_gi && !show_software_gi_probes && !show_rsm && passes.screen_space_global_illumination;
 	// The scene BVH includes geometry outside the isolated editor preview.
 	const scene::Scene* visibility_scene = passes.point_rsm_visibility && !rendering_isolated_actor ? &scene : nullptr;
 	bool request_hybrid = passes.ssgi_rsm_hybrid && passes.screen_space_global_illumination && !show_rsm && !reflective_maps.empty();
@@ -402,8 +407,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ITexture* rsm_target = reflective_maps.empty() ? nullptr :
 		point_rsm_pass_->prepare(reflective_maps, visibility_scene, *scene_lighting_hdr_, rsm_view, passes);
 	const bool use_hybrid = request_hybrid && rsm_target;
-	const bool use_ssgi = use_indirect && !use_software_gi && !show_software_gi_probes && !show_rsm &&
-		passes.screen_space_global_illumination && (!rsm_target || use_hybrid);
+	const bool use_ssgi = may_use_ssgi && (!rsm_target || use_hybrid);
 	std::array<uint32_t, kMaxPointRsmLights> rsm_light_indices;
 	if (use_hybrid)
 	{
@@ -416,10 +420,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
-	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
-		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly || use_ssgi;
-	const bool use_diffuse_ibl = show_diffuse_ibl && passes.deferred_lighting && passes.gbuffer &&
-		render_settings_.lighting_model == ELightingModel::kPBR && environment.diffuse_irradiance && scene.getDiffuseIblIntensity() > 0.0f;
+	const bool use_diffuse_ibl = (show_diffuse_ibl || use_ssgi) && light_diffuse_ibl;
 	const ITexture* ambient_visibility = default_white_texture_;
 	if (passes.ambient_occlusion && (show_ambient_occlusion || use_diffuse_ibl))
 	{
@@ -436,6 +437,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	if (passes.deferred_lighting)
 	{
+		const bool trace_sky = passes.diffuse_ibl_sky_visibility && use_diffuse_ibl && environment.radiance && !rendering_isolated_actor;
+		const ITexture* diffuse_sky_visibility = trace_sky
+			? deferred_lighting_pass_->traceDiffuseSkyVisibility(camera, depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_,
+				*environment.radiance, opaque.first(mesh_instance_count), mesh_instance_version_, passes)
+			: nullptr;
 		const DeferredLightingInputs lighting_inputs = {
 			depth_texture, *gbuffer_base_color_,
 			*gbuffer_normal_, *gbuffer_material_, *gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_,
@@ -444,6 +450,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			*default_white_texture_,
 			*default_black_cube_,
 			environment.diffuse_irradiance,
+			diffuse_sky_visibility,
 			environment.specular_radiance,
 			specular_brdf_lut,
 			point_shadows.maps,

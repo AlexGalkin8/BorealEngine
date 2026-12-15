@@ -186,6 +186,12 @@
     <ClInclude Include="source\passes\gi\pointrsmvisibility.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\diffuseskybrixelizer.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\gi\rsmvisibilitygeometry.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
@@ -390,6 +396,12 @@
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\diffuseskybrixelizer.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\rsmvisibilitygeometry.cpp">

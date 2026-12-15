@@ -28,6 +28,7 @@ TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t15);
 StructuredBuffer<PointLight> gPointLights : register(t12);
 Buffer<uint> gPointLightTileMasks : register(t13);
 Buffer<uint> gPointLightIndices : register(t14);
+Texture2D<float4> gDiffuseSkyVisibility : register(SKY_VISIBILITY_REGISTER);
 
 cbuffer Lighting : register(b0)
 {
@@ -58,6 +59,7 @@ static const uint kPointShadowStrengthShift = 8;
 static const uint kPointShadowRsmFlag = 0x80u;
 static const uint kIsolateLighting = 2u;
 static const uint kUnfilteredPointShadows = 4u;
+static const uint kDiffuseSkyVisibility = 8u;
 
 float getCubeFaceDepth(float3 direction)
 {
@@ -378,7 +380,12 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     if (lighting_model == kLightingPBR && gDiffuseIblIntensity > 0.0 && diffuse_weight > 0.0)
     {
         const float3 irradiance_over_pi = sampleEquirectangular(gDiffuseIrradiance, unit_normal);
-        const float ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
+        float3 ambient_visibility = gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0);
+        if ((gLightingFlags & kDiffuseSkyVisibility) != 0)
+        {
+            // Both terms estimate occlusion. Keep the stronger one where they overlap.
+            ambient_visibility = min(ambient_visibility, gDiffuseSkyVisibility.Load(pixel_position).rgb);
+        }
         const float ibl_diffuse_weight = use_specular_glossiness ? diffuse_weight : diffuse_weight * (1.0 - kDielectricF0);
         lighting = gDiffuseIblIntensity * ambient_visibility * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }

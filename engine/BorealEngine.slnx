@@ -116,6 +116,8 @@
   <Folder Name="/shaders/gi/">
     <File Path="shaders/gi/point_rsm_capture.hlsl" />
     <File Path="shaders/gi/point_rsm_samples.hlsl" />
+    <File Path="shaders/gi/diffuse_sky_visibility.hlsl" />
+    <File Path="shaders/gi/diffuse_sky_brixelizer.hlsl" />
     <File Path="shaders/gi/point_rsm_gather.hlsl" />
     <File Path="shaders/gi/point_rsm_coordinates.hlsli" />
     <File Path="shaders/gi/point_rsm_resolve.hlsl" />

@@ -24,16 +24,19 @@ struct PointLight;
 namespace render {
 
 class FrameTargetResize;
+class DiffuseSkyRadeonRays;
 class IBuffer;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 class PointLightCullingPass;
+class DiffuseSkyBrixelizer;
 enum class EDebugRenderView : uint32_t;
 enum class ELightingModel : uint32_t;
 struct RenderPassSettings;
 struct PointLightConstants;
+struct StaticMeshDraw;
 
 
 struct DeferredLightingInputs
@@ -50,6 +53,7 @@ struct DeferredLightingInputs
 	const ITexture& white_fallback;
 	const ITexture& black_cube_fallback;
 	const ITexture* diffuse_irradiance;
+	const ITexture* diffuse_sky_visibility;
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
@@ -75,6 +79,9 @@ public:
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	const ITexture* traceDiffuseSkyVisibility(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
+		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws, uint64_t geometry_version,
+		const RenderPassSettings& passes);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
 		bool output_ssgi_source, EDebugRenderView debug_view);
@@ -117,6 +124,13 @@ private:
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
 	ITexture* rsm_source_lighting_ = nullptr;
+	ITexture* sky_visibility_ = nullptr;
+	std::unique_ptr<DiffuseSkyRadeonRays> sky_radeon_rays_;
+	std::unique_ptr<DiffuseSkyBrixelizer> sky_brixelizer_;
+	bool sky_radeon_rays_initialized_ = false;
+	bool sky_radeon_rays_fallback_reported_ = false;
+	bool sky_brixelizer_initialized_ = false;
+	bool sky_brixelizer_fallback_reported_ = false;
 #ifndef BOREAL_DEPLOY
 	ERenderPassStatus point_light_culling_status_ = ERenderPassStatus::kPending;
 	ERenderPassStatus point_light_sort_status_ = ERenderPassStatus::kPending;

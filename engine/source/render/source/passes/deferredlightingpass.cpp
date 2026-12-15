@@ -2,6 +2,8 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
+#include "gi/diffuseskybrixelizer.hpp"
+#include "gi/diffuseskyradeonrays.hpp"
 #include "pointlightcullingpass.hpp"
 #include "pointlightorder.hpp"
 
@@ -12,6 +14,7 @@
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/debug/gpuprofiler.h>
 #include <engine/render/renderer.h>
@@ -39,6 +42,7 @@ namespace {
 
 constexpr uint32_t kLightingTextureCount = 12;
 constexpr uint32_t kLightingBufferCount = 3;
+constexpr uint32_t kSkyVisibilityRegister = kLightingTextureCount + kLightingBufferCount + scene::kMaxPointShadowMaps;
 constexpr uint32_t kPointShadowSlotsPerWord = 4;
 constexpr uint32_t kPointShadowSlotBits = 8;
 constexpr uint32_t kPointShadowSlotWords = scene::kMaxPointLights / kPointShadowSlotsPerWord;
@@ -79,6 +83,7 @@ constexpr uint32_t kMinTiledPointLights = 16;
 constexpr uint32_t kSpecularAntiAliasing = 1u;
 constexpr uint32_t kIsolateLighting = 2u;
 constexpr uint32_t kUnfilteredPointShadows = 4u;
+constexpr uint32_t kDiffuseSkyVisibility = 8u;
 constexpr uint32_t kPointShadowStrengthShift = 8;
 static_assert(kMaxPointShadowStrengthPercent <= 0xff);
 
@@ -110,8 +115,9 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	lighting_desc.shader_state.shader_name = "deferred_lighting";
 	lighting_desc.shader_state.addDefine(L"POINT_SHADOW_MAP_COUNT", std::to_wstring(scene::kMaxPointShadowMaps));
 	lighting_desc.shader_state.addDefine(L"POINT_SHADOW_SLOT_VECTORS", std::to_wstring(kPointShadowSlotWords / 4));
+	lighting_desc.shader_state.addDefine(L"SKY_VISIBILITY_REGISTER", L"t" + std::to_wstring(kSkyVisibilityRegister));
 	lighting_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, kLightingTextureCount + kLightingBufferCount + scene::kMaxPointShadowMaps },
+		DescriptorRange{ DescriptorType::kSRV, 0, kSkyVisibilityRegister + 1 },
 		DescriptorRange{ DescriptorType::kCBV, 0, 1 } });
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -229,6 +235,69 @@ void DeferredLightingPass::allocateRsmSourceLighting(uint32_t width, uint32_t he
 }
 
 
+const ITexture* DeferredLightingPass::traceDiffuseSkyVisibility(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
+	const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws, uint64_t geometry_version,
+	const RenderPassSettings& passes)
+{
+	const uint32_t width = depth.getWidth();
+	const uint32_t height = depth.getHeight();
+	if (!sky_visibility_ || sky_visibility_->getWidth() != width || sky_visibility_->getHeight() != height)
+	{
+		FrameTargetResize targets(render_device_.getResourceManager());
+		ITexture::Desc desc = {};
+		desc.width = width;
+		desc.height = height;
+		desc.format = kSceneLightingFormat;
+		desc.unordered_access = true;
+		targets.allocate(sky_visibility_, desc, "DiffuseSkyVisibility");
+		const FenceValue last_use = *std::max_element(lighting_fences_.begin(), lighting_fences_.end());
+		if (sky_visibility_ && last_use != 0 && !render_device_.isDirectQueueComplete(last_use))
+		{
+			render_device_.waitForDirectQueue(last_use);
+		}
+		if (!targets.apply())
+		{
+			return nullptr;
+		}
+	}
+
+	const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
+	const uint32_t ray_count = std::clamp(passes.diffuse_ibl_sky_rays_per_pixel, 1u, 8u);
+	if (passes.diffuse_ibl_sky_method == EDiffuseSkyVisibilityMethod::kBrixelizer)
+	{
+		if (!sky_brixelizer_initialized_)
+		{
+			sky_brixelizer_ = DiffuseSkyBrixelizer::create(render_device_);
+			sky_brixelizer_initialized_ = true;
+		}
+		const float distance = std::clamp(passes.diffuse_ibl_sky_trace_distance, 1.0f, kMaxBrixelizerSkyDistance);
+		const bool traced = sky_brixelizer_ && sky_brixelizer_->execute(draws, geometry_version, inverse_view_projection,
+			camera.getPosition(), depth, normal, geometric_normal, radiance, *sky_visibility_, ray_count, distance);
+		if (!traced && !sky_brixelizer_fallback_reported_)
+		{
+			LOG_WARNING("Diffuse IBL", "Brixelizer sky visibility is unavailable for this frame. Using unoccluded sky irradiance.");
+		}
+		sky_brixelizer_fallback_reported_ = !traced;
+		return traced ? sky_visibility_ : nullptr;
+	}
+
+	if (!sky_radeon_rays_initialized_)
+	{
+		sky_radeon_rays_ = DiffuseSkyRadeonRays::create(render_device_);
+		sky_radeon_rays_initialized_ = true;
+	}
+	const float distance = std::clamp(passes.diffuse_ibl_sky_trace_distance, 1.0f, 500.0f);
+	const bool traced = sky_radeon_rays_ && sky_radeon_rays_->execute(draws, geometry_version, inverse_view_projection, depth, normal,
+		geometric_normal, radiance, *sky_visibility_, ray_count, distance);
+	if (!traced && !sky_radeon_rays_fallback_reported_)
+	{
+		LOG_WARNING("Diffuse IBL", "Radeon Rays sky visibility failed, using unoccluded sky irradiance.");
+	}
+	sky_radeon_rays_fallback_reported_ = !traced;
+	return traced ? sky_visibility_ : nullptr;
+}
+
+
 void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 	const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
 	bool output_ssgi_source, EDebugRenderView debug_view)
@@ -240,7 +309,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	const bool diffuse_ibl_only = debug_view == EDebugRenderView::kDiffuseIblOnly;
 	const uint32_t shadow_strength = std::min(passes.point_shadow_strength_percent, kMaxPointShadowStrengthPercent);
 	constants.flags = (passes.specular_anti_aliasing ? kSpecularAntiAliasing : 0u) | ((direct_only || diffuse_ibl_only) ? kIsolateLighting : 0u) |
-		(passes.point_shadow_filtering ? 0u : kUnfilteredPointShadows) | (shadow_strength << kPointShadowStrengthShift);
+		(passes.point_shadow_filtering ? 0u : kUnfilteredPointShadows) | (inputs.diffuse_sky_visibility ? kDiffuseSkyVisibility : 0u) |
+		(shadow_strength << kPointShadowStrengthShift);
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
 		const math::Vector3 direction = light.direction_to_light.normalize();
@@ -423,7 +493,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		command_list.setPipelineState(pipelines_.lighting);
 	}
 	command_list.setFullscreenViewport(lighting_target);
-	std::array<DescriptorResource, kLightingTextureCount + kLightingBufferCount + scene::kMaxPointShadowMaps + 1> descriptors = {
+	std::array<DescriptorResource, kSkyVisibilityRegister + 2> descriptors = {
 		DescriptorResource::textureSRV(&inputs.albedo),
 		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
 		DescriptorResource::textureSRV(&inputs.material),
@@ -443,6 +513,8 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		descriptors[kLightingTextureCount + kLightingBufferCount + slot] =
 			DescriptorResource::textureSRV(texture ? texture : &inputs.black_cube_fallback);
 	}
+	descriptors[kSkyVisibilityRegister] =
+		DescriptorResource::textureSRV(inputs.diffuse_sky_visibility ? inputs.diffuse_sky_visibility : &inputs.white_fallback);
 	descriptors.back() = DescriptorResource::bufferCBV(&lighting_buffer);
 	command_list.setDescriptorSet(0, descriptors);
 	command_list.draw(3, 0);
@@ -467,6 +539,14 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 
 void DeferredLightingPass::recordSubmission(FenceValue fence)
 {
+	if (sky_radeon_rays_)
+	{
+		sky_radeon_rays_->recordSubmission(fence);
+	}
+	if (sky_brixelizer_)
+	{
+		sky_brixelizer_->recordSubmission(fence);
+	}
 #ifndef BOREAL_DEPLOY
 	if (point_light_culling_pass_)
 	{
@@ -491,6 +571,10 @@ DeferredLightingPass::~DeferredLightingPass()
 	if (point_tile_fallback_)
 	{
 		resources.releaseBuffer(*point_tile_fallback_);
+	}
+	if (sky_visibility_)
+	{
+		resources.releaseTexture(*sky_visibility_);
 	}
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{

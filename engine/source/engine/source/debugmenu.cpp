@@ -3601,6 +3601,40 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
+		changed |= ImGui::Checkbox("Diffuse IBL sky visibility", &settings.diffuse_ibl_sky_visibility);
+		if (settings.diffuse_ibl_sky_visibility)
+		{
+			using SkyVisibility = render::EDiffuseSkyVisibilityMethod;
+			const bool brixelizer = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer;
+			if (ImGui::BeginCombo("Sky visibility method", brixelizer ? "Brixelizer" : "Radeon Rays"))
+			{
+				if (ImGui::Selectable("Radeon Rays", !brixelizer))
+				{
+					settings.diffuse_ibl_sky_method = SkyVisibility::kRadeonRays;
+					changed = true;
+				}
+				const bool available = render::isBrixelizerSkyVisibilityAvailable();
+				if (ImGui::Selectable("Brixelizer", brixelizer, available ? 0 : ImGuiSelectableFlags_Disabled))
+				{
+					settings.diffuse_ibl_sky_method = SkyVisibility::kBrixelizer;
+					changed = true;
+				}
+				if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				{
+					ImGui::SetTooltip("Build the Brixelizer runtime with scripts/build_brixelizer.ps1, then rebuild Showcase.");
+				}
+				ImGui::EndCombo();
+			}
+			constexpr uint32_t kSkyRayCounts[] = { 1, 2, 4, 8 };
+			changed |= drawSampleCount("Sky rays per pixel", settings.diffuse_ibl_sky_rays_per_pixel, kSkyRayCounts);
+			const float max_distance = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer ? render::kMaxBrixelizerSkyDistance : 500.0f;
+			float distance = std::min(settings.diffuse_ibl_sky_trace_distance, max_distance);
+			if (ImGui::DragFloat("Sky trace distance", &distance, 1.0f, 1.0f, max_distance, "%.0f m", ImGuiSliderFlags_AlwaysClamp))
+			{
+				settings.diffuse_ibl_sky_trace_distance = distance;
+				changed = true;
+			}
+		}
 	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_global_illumination)
 	{
