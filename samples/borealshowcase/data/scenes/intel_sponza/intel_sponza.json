@@ -1,0 +1,55 @@
+{
+  "name": "intel_sponza",
+  "scene_path": "intel_sponza",
+  "environment": "scenes/intel_sponza/environment/kloppenheim_05_4k.hdr",
+  "exposure_ev": 0.0,
+  "diffuse_ibl_intensity": 0.2,
+  "models": [
+    {
+      "name": "NewSponza_Main_glTF_003.gltf",
+      "node_transforms": "gltf"
+    }
+  ],
+  "directional_light": {
+    "direction_to_light": [
+      -0.550570071,
+      0.828120232,
+      0.105306879
+    ],
+    "color": [
+      1.0,
+      0.95,
+      0.87
+    ],
+    "intensity": 33.3,
+    "shadow_center": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "shadow_width": 45.0,
+    "cascade_shadow_distance": 65.0
+  },
+  "camera": {
+    "type": "fps",
+    "eye": [
+      -8.80743027,
+      1.59221947,
+      0.85825783
+    ],
+    "target": [
+      -7.84351921,
+      1.78653324,
+      0.676274002
+    ],
+    "up": [
+      -0.190940589,
+      0.980939627,
+      0.0360490121
+    ],
+    "fov_degrees": 58.5119767,
+    "aspect": 1.7777778,
+    "near": 0.1,
+    "far": 10000
+  }
+}

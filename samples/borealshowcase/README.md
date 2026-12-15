@@ -90,22 +90,29 @@ lights** to compare the tiled path with a full scan over the same lights.
 
 ## Intel Sponza
 
-Intel Sponza is an optional test level. Download the
-[Intel Sponza Base Scene](https://www.intel.com/content/www/us/en/content-details/830833/sponza-base-scene.html)
-archive, then run from the repository root with PowerShell 7:
+Intel Sponza is a Showcase test level. Git LFS stores the binary geometry, textures and HDR environment.
+To fetch just these assets after a checkout with LFS downloads skipped, run from the repository root:
+
+```powershell
+git lfs pull --include="samples/borealshowcase/data/scenes/intel_sponza/**"
+```
+
+To restore the original files from the published
+[Intel Sponza Base Scene archive](https://www.intel.com/content/www/us/en/content-details/830833/sponza-base-scene.html),
+run the installer with PowerShell 7:
 
 ```powershell
 pwsh -NoProfile -File .\samples\borealshowcase\install_intel_sponza.ps1 -ArchivePath C:\Downloads\main_sponza.zip
 ```
 
 The script installs the original glTF, referenced geometry and textures, the HDR
-environment and the credits from the archive. The extracted data is local and
-occupies about 2.04 GiB. Build Showcase in Debug or Release to stage the level in
+environment and the credits from the archive. The extracted files occupy about
+2.04 GiB. Build Showcase in Debug or Release to stage the level in
 the runtime data directory, then choose `intel_sponza` from **Levels** (F6).
 The editor can open the installed level directly from the Showcase project.
 
-The scene uses the first glTF camera and the HDR environment included in the
-archive. The Showcase preset supplies the directional light used for the lighting
+The Showcase preset specifies the comparison camera and uses the HDR environment
+included in the archive. It supplies the directional light used for the lighting
 comparison because the glTF sun has an intensity of 0 lx. The default Deploy
 package omits this optional dataset.
 
