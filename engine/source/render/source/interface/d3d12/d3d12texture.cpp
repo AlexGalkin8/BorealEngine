@@ -101,7 +101,8 @@ bool createSrvDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2* reso
 	return true;
 }
 
-bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& resource, DXGI_FORMAT format, D3D12OwnedDescriptor& descriptor)
+bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& resource, DXGI_FORMAT format, uint32_t mip_level,
+	D3D12OwnedDescriptor& descriptor)
 {
 	D3D12DescriptorHeap* heap = render_device.getCbvSrvUavCpuDescriptorHeap();
 	const D3D12DescriptorHeap::Allocation allocation = heap->allocate();
@@ -110,6 +111,7 @@ bool createUavDescriptor(D3D12RenderDevice& render_device, ID3D12Resource2& reso
 	D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc = {};
 	view_desc.Format = format;
 	view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	view_desc.Texture2D.MipSlice = mip_level;
 	render_device.getD3D12Device()->CreateUnorderedAccessView(&resource, nullptr, &view_desc, allocation.cpu);
 	descriptor.reset(heap, allocation);
 	return true;
@@ -178,8 +180,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 
 	if (desc.unordered_access)
 	{
-		ASSERT_MSG_RETURN_NULL(!is_depth_texture && !desc.cube && desc.depth == 1 && desc.mipCount == 1,
-			"Texture UAV requires a single-mip 2D color texture");
+		ASSERT_MSG_RETURN_NULL(!is_depth_texture && !desc.cube && desc.depth == 1 && desc.mipCount > 0,
+			"Texture UAV requires a 2D color texture with explicit mip levels");
 		D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
 		support.Format = view_format;
 		D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));
@@ -228,10 +230,15 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 			"Failed to create SRV descriptor for texture");
 	}
 
-	D3D12OwnedDescriptor uav_descriptor;
+	std::vector<D3D12OwnedDescriptor> uav_descriptors;
 	if (desc.unordered_access)
 	{
-		ASSERT_MSG_RETURN_NULL(createUavDescriptor(render_device, *resource.Get(), view_format, uav_descriptor), "Failed to create texture UAV");
+		uav_descriptors.resize(desc.mipCount);
+		for (uint32_t mip_level = 0; mip_level < desc.mipCount; ++mip_level)
+		{
+			ASSERT_MSG_RETURN_NULL(createUavDescriptor(render_device, *resource.Get(), view_format, mip_level, uav_descriptors[mip_level]),
+				"Failed to create texture UAV");
+		}
 	}
 
 	std::unique_ptr<D3D12Texture> texture(new D3D12Texture(
@@ -240,7 +247,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		std::move(srv_descriptor),
 		std::move(rtv_descriptors),
 		std::move(dsv_descriptors),
-		std::move(uav_descriptor)));
+		std::move(uav_descriptors)));
 	texture->render_device_ = &render_device;
 	return texture;
 }
@@ -269,9 +276,10 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getSrvHandle() const
 }
 
 
-D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getUavHandle() const
+D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getUavHandle(uint32_t mip_level) const
 {
-	return uav_descriptor_.getCpuHandle();
+	ASSERT_MSG_RETURN(hasUav(mip_level), D3D12_CPU_DESCRIPTOR_HANDLE{}, "Texture has no UAV for mip %u", mip_level);
+	return uav_descriptors_[mip_level].getCpuHandle();
 }
 
 
@@ -295,13 +303,13 @@ D3D12Texture::D3D12Texture(
 	D3D12OwnedDescriptor&& srv_descriptor,
 	std::vector<D3D12OwnedDescriptor>&& rtv_descriptors,
 	std::vector<D3D12OwnedDescriptor>&& dsv_descriptors,
-	D3D12OwnedDescriptor&& uav_descriptor)
+	std::vector<D3D12OwnedDescriptor>&& uav_descriptors)
 	: ITexture(desc)
 	, resource_(resource)
 	, srv_descriptor_(std::move(srv_descriptor))
 	, rtv_descriptors_(std::move(rtv_descriptors))
 	, dsv_descriptors_(std::move(dsv_descriptors))
-	, uav_descriptor_(std::move(uav_descriptor))
+	, uav_descriptors_(std::move(uav_descriptors))
 {
 }
 

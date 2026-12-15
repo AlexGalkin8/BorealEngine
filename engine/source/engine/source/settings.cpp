@@ -173,6 +173,10 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.ambient_occlusion = render::EAmbientOcclusion::kCompute;
 	}
+	else if (ambient_occlusion == "xegtao")
+	{
+		settings->render_settings.ambient_occlusion = render::EAmbientOcclusion::kXeGtao;
+	}
 	if (extractStringValue(text, "taa_implementation") == "compute")
 	{
 		settings->render_settings.taa_implementation = render::ETaaImplementation::kCompute;

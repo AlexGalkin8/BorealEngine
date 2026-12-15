@@ -88,6 +88,8 @@ enum class EGlobalIlluminationMethod : uint8_t
 	kSoftwarePixels,
 };
 
+enum class EAmbientOcclusion;
+
 struct RenderPassFrameStatus
 {
 	ERenderPassStatus get(ERenderPass pass) const { return statuses[static_cast<size_t>(pass)]; }
@@ -104,6 +106,7 @@ struct RenderPassFrameStatus
 
 	std::array<ERenderPassStatus, kRenderPassCount> statuses{};
 	EGlobalIlluminationMethod gi_method = EGlobalIlluminationMethod::kNone;
+	EAmbientOcclusion ao_method{};
 };
 
 }  // namespace render

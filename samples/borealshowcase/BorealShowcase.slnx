@@ -40,6 +40,9 @@
     <File Path="../../engine/shaders/hemisphere_sampling.hlsli" />
     <File Path="../../engine/shaders/screen_space_filter.hlsli" />
     <File Path="../../engine/shaders/screen_space_trace.hlsli" />
+    <File Path="../../engine/shaders/xegtao.hlsl" />
+    <File Path="../../engine/shaders/xegtao/XeGTAO.hlsli" />
+    <File Path="../../engine/shaders/xegtao/XeGTAOTypes.hlsli" />
     <File Path="../../engine/shaders/gpu_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
     <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />

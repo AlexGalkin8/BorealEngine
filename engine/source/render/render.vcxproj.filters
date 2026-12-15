@@ -404,6 +404,9 @@
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
+    <ClCompile Include="source\passes\xegtaopass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
       <Filter>source</Filter>
     </ClCompile>

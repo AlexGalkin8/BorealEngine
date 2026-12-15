@@ -48,5 +48,7 @@
           DestinationFiles="$(OutDir)licenses\directxtex.txt" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)third_party\meshoptimizer\LICENSE.md"
           DestinationFiles="$(OutDir)licenses\meshoptimizer.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(BorealShaderRoot)xegtao\LICENSE"
+          DestinationFiles="$(OutDir)licenses\xegtao.txt" SkipUnchangedFiles="true" />
   </Target>
 </Project>

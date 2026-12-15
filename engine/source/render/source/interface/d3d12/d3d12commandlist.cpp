@@ -850,8 +850,8 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12CommandList::allocateDescriptorTable(std::span<
 			const D3D12Texture& tex = static_cast<const D3D12Texture&>(*res.texture);
 			if (res.view_type == DescriptorResource::EViewType::kUAV)
 			{
-				ASSERT_MSG_RETURN_EMPTY(tex.hasUav(), "Texture has no UAV descriptor");
-				src_handle = tex.getUavHandle();
+				ASSERT_MSG_RETURN_EMPTY(tex.hasUav(res.mip_level), "Texture has no UAV descriptor for mip %u", res.mip_level);
+				src_handle = tex.getUavHandle(res.mip_level);
 			}
 			else
 			{

@@ -126,6 +126,25 @@ enum class EAmbientOcclusion
 {
 	kRaster,
 	kCompute,
+	kXeGtao,
+};
+
+enum class EXeGtaoDenoise : uint32_t
+{
+	kOff = 0,
+	kSharp = 1,
+	kMedium = 2,
+	kSoft = 3,
+};
+
+struct XeGtaoTuning
+{
+	float radius_multiplier = 1.457f;
+	float falloff_range = 0.615f;
+	float sample_distribution_power = 2.0f;
+	float thin_occluder_compensation = 0.0f;
+	float final_power = 2.2f;
+	float depth_mip_sampling_offset = 3.30f;
 };
 
 enum class EScreenSpaceNoisePattern : uint32_t
@@ -294,6 +313,10 @@ struct RenderPassSettings
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
+	float xegtao_radius = 0.5f;
+	uint32_t xegtao_quality = 2;
+	EXeGtaoDenoise xegtao_denoise = EXeGtaoDenoise::kSharp;
+	XeGtaoTuning xegtao_tuning;
 	EScreenSpaceNoisePattern ssao_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	bool ssgi_temporal = true;

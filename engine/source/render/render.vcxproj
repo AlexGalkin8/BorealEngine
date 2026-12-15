@@ -216,6 +216,7 @@
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
+    <ClCompile Include="source\passes\xegtaopass.cpp" />
     <ClCompile Include="source\environmentlighting.cpp" />
     <ClCompile Include="source\ui\rmluibackend.cpp">
       <AdditionalIncludeDirectories>$(BorealRmlUiBuild)\RmlUi-6.2\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

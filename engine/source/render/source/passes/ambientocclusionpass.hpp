@@ -45,4 +45,8 @@ template<>
 std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcclusion::kCompute>(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
+template<>
+std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcclusion::kXeGtao>(
+	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+
 }  // namespace render

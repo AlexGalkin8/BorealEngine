@@ -34,6 +34,7 @@ struct DescriptorResource
 		const ITexture* texture;
 		const IBuffer* buffer;
 	};
+	uint32_t mip_level = 0;
 
 	static DescriptorResource textureSRV(const ITexture* t)
 	{
@@ -44,12 +45,13 @@ struct DescriptorResource
 		return r;
 	}
 
-	static DescriptorResource textureUAV(const ITexture& texture)
+	static DescriptorResource textureUAV(const ITexture& texture, uint32_t mip_level = 0)
 	{
 		DescriptorResource resource;
 		resource.resource_type = EResourceType::kTexture;
 		resource.view_type = EViewType::kUAV;
 		resource.texture = &texture;
+		resource.mip_level = mip_level;
 		return resource;
 	}
 

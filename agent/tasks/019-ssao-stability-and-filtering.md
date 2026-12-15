@@ -19,7 +19,7 @@ mask also shows edges from individual depth samples.
 
 ## Compute implementation
 
-- Select Raster or Compute in Render → Passes → SSAO. Compute is the default.
+- Select Raster SSAO or Compute SSAO in Render → Passes → Ambient Occlusion. Compute is the default.
   The sample settings can select either backend with `"ambient_occlusion": "compute"`
   or `"ambient_occlusion": "raster"` in the renderer section.
 - **Noise pattern** selects **IGN** or **2D Blue Noise** for either backend.
@@ -63,3 +63,59 @@ was selected. The filtered masks for both backends differed by at most five 8-bi
 In Cornell Box Spheres, the median GPU time of the 32-sample IGN pass including blur was 1.35 ms in Compute
 and 1.56 ms in Raster. The 24-sample Compute pass took 1.30 ms, and its contact-mask error relative to the mean
 of both 32-sample variants was higher in both scenes. The full matrix is under `engine/build/checks/screen-space-defaults/results/`.
+
+## XeGTAO
+
+Render → Passes → Ambient Occlusion and the Ambient Occlusion card in Pass Map both select
+XeGTAO alongside the two SSAO implementations. The window shows the last frame's AO status,
+offers Final, Ambient Occlusion and Diffuse IBL Only views, and separates Settings and Profile.
+Use `"ambient_occlusion": "xegtao"` in renderer settings to select it at startup.
+The pass uses Intel's MIT-licensed [XeGTAO shaders](https://github.com/GameTechDev/XeGTAO/tree/e7698f874e90f2516fca26c696ec3cd2c70e505a).
+It prefilters depth into five mips, integrates the visible horizons using G-buffer normals, and optionally runs the edge-aware denoiser.
+The four Intel quality levels are available. The default is High with a 0.5 m radius and a fixed Hilbert/R2 sequence.
+The XeGTAO Settings tab offers Off, Sharp, Medium and Soft denoising with zero to three filter passes.
+Sharp is the default and preserves the one-pass filter. SSAO retains its own Blur setting.
+Both raw and filtered visibility use the existing diffuse IBL and Debug View contract.
+
+Showcase built in Debug, Release and Deploy x64. The `test_pbr_material` Deploy package
+contains the XeGTAO shader, both includes and the MIT license. Their hashes match the sources.
+All shader variants passed DXC with warnings treated as errors.
+Fixed-camera readbacks in `cornell_box_spheres`, `test_pbr_material` and `intel_sponza` at 1920 × 1080
+verified that the denoiser changes the raw mask and switching back from Compute SSAO restores
+the original XeGTAO mask byte-for-byte. The Debug check exercised all four quality settings,
+including 641 × 359 and a white AO fallback at 15 × 13.
+D3D12 GPU-based validation recorded zero errors and warning #1044 in the Depth prepass ExecuteIndirect path.
+In the Cornell Box AO view, the median GPU time over 16 frames on the RTX 3070 Ti Laptop GPU
+was 0.58 ms for XeGTAO High with denoising and 1.49 ms for Compute SSAO with blur.
+The corresponding GPU times in the Intel Sponza final view were 0.53 ms and 1.26 ms.
+The passes use different sampling and occlusion models. These measurements compare the configured presets.
+The Intel Sponza AO mask shows more occlusion at the column bases and arch joints.
+The final image changes subtly with the scene's 0.20 diffuse IBL intensity.
+These comparisons used a stationary camera. Captures and logs are under `engine/build/checks/xegtao/`.
+
+The denoise level check selected all four modes through the ImGui dropdown and verified the matching
+GPU dispatch counts. At 1920 × 1080 in Cornell Box, Off and Sharp matched the previous raw and filtered
+masks byte-for-byte. Medium and Soft reduced visible grain around the sphere contacts.
+Median XeGTAO times for Off, Sharp, Medium and Soft were 0.51, 0.58, 0.62 and 0.63 ms on the RTX 3070 Ti Laptop GPU.
+The same check exercised 641 × 359, 15 × 13 and switching back to Compute SSAO.
+
+### Advanced tuning
+
+The XeGTAO Advanced section exposes Intel's final power, falloff range, thin-occluder compensation,
+radius multiplier, sample distribution power and depth mip sampling offset. Reset Advanced restores
+the Intel values. The default sampling kernels stay specialized for the original sampling constants.
+Changing a sampling heuristic selects the dynamic variants for depth prefilter and horizon integration.
+
+A 42-configuration 1080p sweep per scene compared the Compute SSAO and XeGTAO presets in Cornell Box Spheres
+and Intel Sponza. The sweep held the camera and exposure fixed and used FXAA. It tested the radius,
+each advanced control individually, quality and filter alternatives, and candidate combinations.
+The selected balance used High, Soft, a 0.20 m radius, and final power 1.60, with the remaining
+heuristics at their Intel defaults. Its median GPU cost was 0.60 ms in Cornell Box and 0.59 ms in Intel
+Sponza, compared with 0.58 ms and 0.54 ms for the original XeGTAO preset (RTX 3070 Ti Laptop GPU).
+On the Cornell floor near the matte sphere, the surrounding mask patch went from 0.51 to 0.91
+in displayed luminance (Compute SSAO was 0.90). The local high-frequency RMS fell from 0.0259
+to 0.0027. The contact patch stayed darker than Compute SSAO in both scenes.
+These are fixed-camera, display-encoded mask measurements. The three finalists were then checked
+from a second camera position in both scenes. Intel Sponza final captures showed a small brightness
+change at the configured diffuse IBL intensity of 0.20.
+The captures and test logs are under `engine/build/checks/xegtao/tuning/`.

@@ -103,6 +103,9 @@
     <File Path="shaders/ssao_compute.hlsl" />
     <File Path="shaders/ssao_constants.hlsli" />
     <File Path="shaders/ssao_filter.hlsli" />
+    <File Path="shaders/xegtao.hlsl" />
+    <File Path="shaders/xegtao/XeGTAO.hlsli" />
+    <File Path="shaders/xegtao/XeGTAOTypes.hlsli" />
     <File Path="shaders/ssao_sampling.hlsli" />
     <File Path="shaders/space_transform.hlsli" />
     <File Path="shaders/normal_encoding.hlsli" />

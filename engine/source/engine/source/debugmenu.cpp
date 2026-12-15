@@ -1648,7 +1648,7 @@ static constexpr PassControls kPasses[] = {
 	{ "G-buffer", &RenderPassSettings::gbuffer, Pass::kGBuffer PASS_TIMING_PATH("G-buffer") },
 	{ "Directional shadows", &RenderPassSettings::directional_shadows, Pass::kDirectionalShadows PASS_TIMING_PATH("DirectionalShadow") },
 	{ "Point shadows", &RenderPassSettings::point_shadows, Pass::kPointShadows PASS_TIMING_PATH("PointShadow") },
-	{ "SSAO", &RenderPassSettings::ambient_occlusion, Pass::kSsao PASS_TIMING_PATH("Raster SSAO") },
+	{ "Ambient Occlusion", &RenderPassSettings::ambient_occlusion, Pass::kSsao PASS_TIMING_PATH("Raster SSAO") },
 	{ "Point light culling", &RenderPassSettings::tiled_point_lights, Pass::kPointLightCulling PASS_TIMING_PATH("Point light culling") },
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, Pass::kDeferredLighting PASS_TIMING_PATH("DeferredLighting") },
 	{ "Global Illumination", &RenderPassSettings::global_illumination, Pass::kGlobalIllumination },
@@ -1838,6 +1838,41 @@ static bool drawGiMethodPicker(const char* label, render::IRenderer& renderer, R
 	}
 	ImGui::EndCombo();
 	return changed;
+}
+
+
+using AoMethod = render::EAmbientOcclusion;
+static constexpr const char* kAoMethodLabels[] = { "Raster SSAO", "Compute SSAO", "XeGTAO" };
+static_assert(std::size(kAoMethodLabels) == static_cast<size_t>(AoMethod::kXeGtao) + 1);
+
+static const char* getAoMethodLabel(AoMethod method)
+{
+	return kAoMethodLabels[static_cast<size_t>(method)];
+}
+
+
+static void drawAoMethodPicker(const char* label, render::IRenderer& renderer)
+{
+	const AoMethod current = renderer.getRenderSettings().ambient_occlusion;
+	if (!ImGui::BeginCombo(label, getAoMethodLabel(current)))
+	{
+		ImGui::SetItemTooltip("Select the ambient occlusion mode for live rendering.");
+		return;
+	}
+	for (size_t index = 0; index < std::size(kAoMethodLabels); ++index)
+	{
+		const auto method = static_cast<AoMethod>(index);
+		const bool selected = method == current;
+		if (ImGui::Selectable(kAoMethodLabels[index], selected) && !selected)
+		{
+			renderer.setAmbientOcclusion(method);
+		}
+		if (selected)
+		{
+			ImGui::SetItemDefaultFocus();
+		}
+	}
+	ImGui::EndCombo();
 }
 
 
@@ -2242,6 +2277,7 @@ static const char* getPassStatusLabel(render::ERenderPassStatus state)
 static std::span<const char* const> getPassTimingPaths(const PassControls& pass, const render::RenderSettings& settings)
 {
 	static constexpr const char* kComputeSsao[] = { "/Deferred renderer/Compute SSAO" };
+	static constexpr const char* kXeGtao[] = { "/Deferred renderer/XeGTAO" };
 	static constexpr const char* kComputeTaa[] = { "/Deferred renderer/Postprocess/Compute TAA" };
 	static constexpr const char* kSorting[] = {
 		"/Deferred renderer/GPU mesh culling/Sort opaque instances by depth",
@@ -2277,6 +2313,10 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	case Pass::kSsr: return kSsr;
 	case Pass::kPostprocess: return kPostprocess;
 	case Pass::kSsao:
+		if (settings.ambient_occlusion == render::EAmbientOcclusion::kXeGtao)
+		{
+			return kXeGtao;
+		}
 		if (settings.ambient_occlusion == render::EAmbientOcclusion::kCompute)
 		{
 			return kComputeSsao;
@@ -2773,12 +2813,16 @@ struct PassMapCanvasLayout
 	float column_stride = width + 36.0f * scale;
 	float row_stride = height + 15.0f * scale;
 	float header_height = ImGui::GetTextLineHeightWithSpacing() + 8.0f * scale;
-	float gi_control_height = 0.0f;
+	float method_control_height = 0.0f;
 
 	ImVec2 getNodePosition(const PassMapNode& node) const
 	{
-		const float gi_offset = node.row > 0 ? gi_control_height : 0.0f;
-		return ImVec2(node.column * column_stride, header_height + node.row * row_stride + gi_offset);
+		float offset = node.row > 0 ? method_control_height : 0.0f;
+		if (node.toggle == &PassSettings::tiled_point_lights)
+		{
+			offset += method_control_height;
+		}
+		return ImVec2(node.column * column_stride, header_height + node.row * row_stride + offset);
 	}
 
 	float getNodeHeight(const PassMapNode& node) const
@@ -2787,7 +2831,8 @@ struct PassMapCanvasLayout
 		{
 			return 34.0f * scale;
 		}
-		return height + (node.toggle == &PassSettings::global_illumination ? gi_control_height : 0.0f);
+		const bool has_method_picker = node.toggle == &PassSettings::global_illumination || node.toggle == &PassSettings::ambient_occlusion;
+		return height + (has_method_picker ? method_control_height : 0.0f);
 	}
 };
 
@@ -2891,7 +2936,7 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 		PassMapCanvasLayout layout;
 		if (tab == EPassMapTab::kFrame)
 		{
-			layout.gi_control_height = ImGui::GetFrameHeight() + 3.0f * layout.scale;
+			layout.method_control_height = ImGui::GetFrameHeight() + 3.0f * layout.scale;
 		}
 		const ImVec2 anchor = ImGui::GetCursorScreenPos();
 		const ImVec2 canvas_size = ImGui::GetContentRegionAvail();
@@ -3070,6 +3115,7 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 				continue;
 			}
 			const bool gi_group = pass->pass == Pass::kGlobalIllumination;
+			const bool ao_pass = pass->pass == Pass::kSsao;
 			const bool gi_child = isGiPass(pass->pass);
 			const bool enabled = settings.*node.toggle && (!gi_child || settings.global_illumination);
 			const bool selected = focused_pass == &*pass;
@@ -3179,11 +3225,15 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 
 			float metrics_y = minimum.y + 2.0f * ImGui::GetFrameHeight() + 3.0f * scale;
 			const float left_x = minimum.x + padding;
-			if (gi_group)
+			if (gi_group || ao_pass)
 			{
 				ImGui::SetCursorScreenPos(ImVec2(left_x, metrics_y));
 				ImGui::SetNextItemWidth(width - 2.0f * padding);
-				if (drawGiMethodPicker("##GIMode", renderer, settings, true))
+				if (ao_pass)
+				{
+					drawAoMethodPicker("##AOMode", renderer);
+				}
+				else if (drawGiMethodPicker("##GIMode", renderer, settings, true))
 				{
 					changed = true;
 					if (renderer.getPassResourcePreview() == Resource::kNone && renderer.getRenderSettings().debug_view == DebugView::kFinal)
@@ -3191,7 +3241,7 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 						navigation.preview_link = 0;
 					}
 				}
-				metrics_y += layout.gi_control_height * view.zoom;
+				metrics_y += layout.method_control_height * view.zoom;
 			}
 			const float timing_x = std::max(left_x, maximum.x - padding - ImGui::CalcTextSize(timing_label).x);
 			const float status_right = std::max(left_x, timing_x - 8.0f * scale);
@@ -3202,17 +3252,23 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 			const ImVec4 status_color = scheduled ? kNormalMetricColor :
 				(has_skip_reason ? kElevatedMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 			const char* status_label = getPassStatusLabel(state);
+			const char* active_method = nullptr;
 			if (gi_group && scheduled)
 			{
+				active_method = getGiMethodLabel(statuses.gi_method);
 				status_label = statuses.gi_method == getConfiguredGiMethod(settings) ? "Running" : getGiMethodLabel(statuses.gi_method, true);
+			}
+			else if (ao_pass && scheduled)
+			{
+				active_method = getAoMethodLabel(statuses.ao_method);
+				status_label = statuses.ao_method == renderer.getRenderSettings().ambient_occlusion ? "Running" : active_method;
 			}
 			ImGui::SetCursorScreenPos(status_start);
 			ImGui::Dummy(ImVec2(status_right - left_x, text_height));
 			ImGui::PushStyleColor(ImGuiCol_Text, status_color);
 			ImGui::RenderTextEllipsis(&draw_list, status_start, status_end, status_right, status_right, status_label, nullptr, nullptr);
 			ImGui::PopStyleColor();
-			const char* tooltip_status = gi_group && scheduled ? getGiMethodLabel(statuses.gi_method) : status_label;
-			ImGui::SetItemTooltip(has_skip_reason ? "Skipped: %s" : "Frame status: %s", tooltip_status);
+			ImGui::SetItemTooltip(has_skip_reason ? "Skipped: %s" : "Frame status: %s", active_method ? active_method : status_label);
 
 			ImGui::SetCursorScreenPos(ImVec2(timing_x, metrics_y));
 			if (has_gpu_time)
@@ -3542,21 +3598,6 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 			&kMinimumStrength, &render::kMaxPointShadowStrengthPercent, "%u%%", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SetItemTooltip("Lower values let more direct point light reach shadowed surfaces.");
 	}
-	else if (pass.enabled == &RenderPassSettings::ambient_occlusion)
-	{
-		using render::EAmbientOcclusion;
-		int implementation = renderer.getRenderSettings().ambient_occlusion == EAmbientOcclusion::kCompute ? 1 : 0;
-		if (ImGui::Combo("Implementation", &implementation, "Raster\0Compute\0"))
-		{
-			renderer.setAmbientOcclusion(implementation == 1 ? EAmbientOcclusion::kCompute : EAmbientOcclusion::kRaster);
-		}
-		changed |= drawScreenSpaceNoisePattern(settings.ssao_noise_pattern);
-		constexpr uint32_t kSampleCounts[] = { render::kMinSsaoSampleCount, 16, 24, render::kMaxSsaoSampleCount };
-		changed |= drawSampleCount("Sample count", settings.ssao_sample_count, kSampleCounts);
-		changed |= ImGui::Checkbox("Blur", &settings.ambient_occlusion_blur);
-		changed |= ImGui::SliderFloat("Radius", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	}
 	else if (pass.enabled == &RenderPassSettings::deferred_lighting)
 	{
 		changed |= ImGui::Checkbox("Specular anti-aliasing", &settings.specular_anti_aliasing);
@@ -3695,16 +3736,24 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 }
 
 
+static void drawMethodFrameStatus(render::ERenderPassStatus state, const char* active, bool matches_configured)
+{
+	using State = render::ERenderPassStatus;
+	ImGui::TextDisabled("Last frame");
+	ImGui::SameLine();
+	const ImVec4 status_color = state == State::kDisabled || state == State::kPending ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) :
+		(wasPassScheduled(state) && matches_configured ? kNormalMetricColor : kElevatedMetricColor);
+	ImGui::TextColored(status_color, "%s", active);
+}
+
+
 static void drawGiFrameStatus(const render::RenderPassFrameStatus& frame, GiMethod configured, bool enabled)
 {
 	using State = render::ERenderPassStatus;
 	const State state = frame.get(Pass::kGlobalIllumination);
 	const char* active = frame.gi_method == GiMethod::kNone ? getPassStatusLabel(state) : getGiMethodLabel(frame.gi_method);
-	ImGui::TextDisabled("Last frame");
-	ImGui::SameLine();
-	const ImVec4 status_color = state == State::kDisabled || state == State::kPending ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) :
-		(wasPassScheduled(state) && frame.gi_method == configured ? kNormalMetricColor : kElevatedMetricColor);
-	ImGui::TextColored(status_color, "%s", active);
+	drawMethodFrameStatus(state, active, frame.gi_method == configured);
+
 	const PassMask missing = enabled ? getGiMethodPasses(configured) & ~getGiMethodPasses(frame.gi_method) : 0;
 	for (Pass pass : { Pass::kSsgi, Pass::kPointRsm, Pass::kSoftwareGi })
 	{
@@ -3846,6 +3895,90 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 }
 
 
+static bool drawAmbientOcclusionSettings(AoMethod method, RenderPassSettings& settings)
+{
+	bool changed = false;
+	if (method == AoMethod::kXeGtao)
+	{
+		int quality = static_cast<int>(settings.xegtao_quality);
+		if (ImGui::Combo("Quality", &quality, "Low\0Medium\0High\0Ultra\0"))
+		{
+			settings.xegtao_quality = static_cast<uint32_t>(quality);
+			changed = true;
+		}
+		changed |= ImGui::SliderFloat("Radius (m)", &settings.xegtao_radius, 0.05f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		int denoise = static_cast<int>(settings.xegtao_denoise);
+		if (ImGui::Combo("Denoise", &denoise, "Off\0Sharp\0Medium\0Soft\0"))
+		{
+			settings.xegtao_denoise = static_cast<render::EXeGtaoDenoise>(denoise);
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Sharp, Medium and Soft run one, two or three depth-aware filter passes.");
+		if (ImGui::CollapsingHeader("Advanced"))
+		{
+			auto& tuning = settings.xegtao_tuning;
+			constexpr auto kClamp = ImGuiSliderFlags_AlwaysClamp;
+			changed |= ImGui::SliderFloat("Final Power", &tuning.final_power, 0.5f, 5.0f, "%.2f", kClamp);
+			ImGui::SetItemTooltip("Higher power darkens partially occluded areas.");
+			changed |= ImGui::SliderFloat("Falloff Range", &tuning.falloff_range, 0.01f, 1.0f, "%.3f", kClamp);
+			ImGui::SetItemTooltip("Fraction of the effective radius over which distant samples lose weight.");
+			changed |= ImGui::SliderFloat("Thin Occluder Compensation", &tuning.thin_occluder_compensation, 0.0f, 0.7f, "%.2f", kClamp);
+			ImGui::SetItemTooltip("Reduces the contribution of samples with a large view-depth separation.");
+			changed |= ImGui::SliderFloat("Radius Multiplier", &tuning.radius_multiplier, 0.3f, 3.0f, "%.3f", kClamp);
+			ImGui::SetItemTooltip("Scales the effective sampling radius used by the horizon and depth prefilter passes.");
+			changed |= ImGui::SliderFloat("Sample Distribution Power", &tuning.sample_distribution_power, 1.0f, 3.0f, "%.2f", kClamp);
+			ImGui::SetItemTooltip("Higher values place more samples near the receiving pixel.");
+			changed |= ImGui::SliderFloat("Depth Mip Sampling Offset", &tuning.depth_mip_sampling_offset, 2.0f, 6.0f, "%.2f", kClamp);
+			ImGui::SetItemTooltip("Higher values favor finer depth mip levels for distant samples.");
+			if (ImGui::Button("Reset Advanced"))
+			{
+				tuning = {};
+				changed = true;
+			}
+		}
+		return changed;
+	}
+
+	constexpr uint32_t kSampleCounts[] = { render::kMinSsaoSampleCount, 16, 24, render::kMaxSsaoSampleCount };
+	changed |= drawScreenSpaceNoisePattern(settings.ssao_noise_pattern);
+	changed |= drawSampleCount("Sample count", settings.ssao_sample_count, kSampleCounts);
+	changed |= ImGui::SliderFloat("Radius (m)", &settings.ssao_radius, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::SliderFloat("Power", &settings.ssao_power, 0.5f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::Checkbox("Blur", &settings.ambient_occlusion_blur);
+	return changed;
+}
+
+
+static void drawAoPreview(render::IRenderer& renderer)
+{
+	static constexpr render::DebugRenderViewEntry kViews[] = {
+		{ "Final", DebugView::kFinal },
+		{ "Ambient Occlusion", DebugView::kAmbientOcclusion },
+		{ "Diffuse IBL Only", DebugView::kDiffuseIblOnly },
+	};
+	const DebugView current = renderer.getRenderSettings().debug_view;
+	const bool resource_preview = renderer.getPassResourcePreview() != Resource::kNone;
+	const auto active = std::ranges::find(kViews, current, &render::DebugRenderViewEntry::mode);
+	const char* preview = resource_preview ? "Pass Map resource" : (active != std::end(kViews) ? active->label : "Other debug view");
+	if (ImGui::BeginCombo("Debug View", preview))
+	{
+		for (const auto& view : kViews)
+		{
+			const bool selected = view.mode == current && !resource_preview;
+			if (ImGui::Selectable(view.label, selected))
+			{
+				renderer.setDebugView(view.mode);
+			}
+			if (selected)
+			{
+				ImGui::SetItemDefaultFocus();
+			}
+		}
+		ImGui::EndCombo();
+	}
+}
+
+
 #ifdef BOREAL_PROFILING
 
 static void drawPassProfile(const char* path, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled)
@@ -3943,35 +4076,66 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 )
 {
 	const bool gi_group = pass.pass == Pass::kGlobalIllumination;
-	ImGui::SetNextWindowSize(gi_group ? ImVec2(440.0f, 510.0f) : ImVec2(400.0f, 340.0f), ImGuiCond_FirstUseEver);
+	const bool ao_pass = pass.pass == Pass::kSsao;
+	const bool has_mode = gi_group || ao_pass;
+	ImGui::SetNextWindowSize(has_mode ? ImVec2(440.0f, 510.0f) : ImVec2(400.0f, 340.0f), ImGuiCond_FirstUseEver);
 	if (beginPinnableWindow(pass.name, is_open, pinned))
 	{
 		RenderPassSettings settings = renderer.getRenderSettings().passes;
 		bool changed = drawPassEnabled("Enabled", pass, settings);
-		if (gi_group)
+		if (has_mode)
 		{
-			changed |= drawGiMethodPicker("Mode", renderer, settings);
-			drawGiFrameStatus(renderer.getPassFrameStatus(), getConfiguredGiMethod(settings), settings.global_illumination);
-			drawGiPreview(renderer, settings);
+			const auto& frame = renderer.getPassFrameStatus();
+			if (gi_group)
+			{
+				changed |= drawGiMethodPicker("Mode", renderer, settings);
+				drawGiFrameStatus(frame, getConfiguredGiMethod(settings), settings.global_illumination);
+				drawGiPreview(renderer, settings);
+			}
+			else
+			{
+				drawAoMethodPicker("Mode", renderer);
+				const auto state = frame.get(Pass::kSsao);
+				const char* active = wasPassScheduled(state) ? getAoMethodLabel(frame.ao_method) : getPassStatusLabel(state);
+				drawMethodFrameStatus(state, active, frame.ao_method == renderer.getRenderSettings().ambient_occlusion);
+				drawAoPreview(renderer);
+			}
 
+			const auto draw_settings = [&]
+			{
+				return gi_group ? drawGlobalIlluminationSettings(scene, renderer, settings) :
+					drawAmbientOcclusionSettings(renderer.getRenderSettings().ambient_occlusion, settings);
+			};
 #ifdef BOREAL_PROFILING
-			if (ImGui::BeginTabBar("GI sections"))
+			if (ImGui::BeginTabBar(gi_group ? "GI sections" : "AO sections"))
 			{
 				if (ImGui::BeginTabItem("Settings"))
 				{
-					changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
+					changed |= draw_settings();
 					ImGui::EndTabItem();
 				}
 				if (ImGui::BeginTabItem("Profile"))
 				{
-					drawGiProfile(renderer, timings, detailed_timings_enabled);
+					if (gi_group)
+					{
+						drawGiProfile(renderer, timings, detailed_timings_enabled);
+					}
+					else if (detailed_timings_enabled &&
+						(!wasPassScheduled(frame.get(Pass::kSsao)) || frame.ao_method != renderer.getRenderSettings().ambient_occlusion))
+					{
+						ImGui::TextDisabled("Waiting for Ambient Occlusion to run.");
+					}
+					else
+					{
+						drawPassProfiles(pass, renderer.getRenderSettings(), timings, detailed_timings_enabled);
+					}
 					ImGui::EndTabItem();
 				}
 				ImGui::EndTabBar();
 			}
 #else
 			ImGui::SeparatorText("Settings");
-			changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
+			changed |= draw_settings();
 #endif
 		}
 		else
@@ -4611,7 +4775,8 @@ DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
 	}
 	for (size_t index = 0; index < pass_windows_.size(); ++index)
 	{
-		if (!isGiPass(kPasses[index].pass) && kPasses[index].name == name)
+		const PassControls& pass = kPasses[index];
+		if (!isGiPass(pass.pass) && (pass.name == name || (pass.pass == Pass::kSsao && name == "SSAO")))
 		{
 			return &pass_windows_[index];
 		}
