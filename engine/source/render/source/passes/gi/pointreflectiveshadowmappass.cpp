@@ -54,12 +54,14 @@ struct PointRsmTemporalConstants
 	uint32_t pool_size;
 	uint32_t gather_width;
 	uint32_t gather_height;
+	uint32_t use_visibility;
 };
 
 struct PointRsmReferenceConstants
 {
 	math::Matrix4x4 inverse_view_projection;
 	uint32_t active_sample_count;
+	uint32_t use_visibility;
 };
 
 struct PointRsmResolveConstants
@@ -71,8 +73,8 @@ struct PointRsmResolveConstants
 };
 
 static_assert(sizeof(PointRsmConstants) == 10 * sizeof(uint32_t));
-static_assert(sizeof(PointRsmTemporalConstants) == 43 * sizeof(uint32_t));
-static_assert(sizeof(PointRsmReferenceConstants) == 17 * sizeof(uint32_t));
+static_assert(sizeof(PointRsmTemporalConstants) == 44 * sizeof(uint32_t));
+static_assert(sizeof(PointRsmReferenceConstants) == 18 * sizeof(uint32_t));
 static_assert(sizeof(PointRsmResolveConstants) == 4 * sizeof(uint32_t));
 
 }  // namespace
@@ -159,7 +161,7 @@ const ITexture& PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	HistorySource source;
 	source.light_count = static_cast<uint32_t>(maps.size());
 	source.capture_geometry_revision = inputs.capture_geometry_revision;
-	source.visibility_revision = visibility_.getRevision();
+	source.visibility_revision = settings.point_rsm_visibility ? visibility_.getRevision() : 0;
 	source.samples_per_light = getPointRsmSamplesPerLight(settings.point_rsm_samples_per_light);
 	const bool request_reblur = settings.point_rsm_use_reblur && !settings.point_rsm_full_resolution && output != EPointRsmOutput::kHistoryLength;
 	if (request_reblur)
@@ -372,7 +374,8 @@ const ITexture& PointReflectiveShadowMapPass::drawIndirect(ICommandList& command
 		commands.setPipelineState(output == EPointRsmOutput::kComposite ? pipelines_.composite_reference : pipelines_.gather_reference);
 		commands.setDescriptorSet(0, {
 			depth, normal, base_color, material, emissive, specular, samples, nodes, triangles, geometric_normal, blas, instances });
-		const PointRsmReferenceConstants constants = { inverse_view_projection, kSampleCount * history_source_.light_count };
+		const PointRsmReferenceConstants constants = { inverse_view_projection, kSampleCount * history_source_.light_count,
+			settings.point_rsm_visibility ? 1u : 0u };
 		commands.setGraphicsRoot32BitConstants(1, sizeof(PointRsmReferenceConstants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
 		commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -387,7 +390,7 @@ const ITexture& PointReflectiveShadowMapPass::drawIndirect(ICommandList& command
 	const PointRsmTemporalConstants constants = { inverse_view_projection, inputs.previous_view_projection, camera.getNearPlane(),
 		camera.getFarPlane(), settings.point_rsm_temporal && history_valid_ ? 1u : 0u, frame_index_, history_source_.samples_per_light,
 		history_source_.light_count, gather_divisor, static_cast<uint32_t>(history_source_.update_pattern), kSampleCount,
-		next_history.getWidth(), next_history.getHeight() };
+		next_history.getWidth(), next_history.getHeight(), settings.point_rsm_visibility ? 1u : 0u };
 	{
 		PROFILE_GPU(commands, "Gather");
 		commands.transitionTexture(next_history, EResourceState::kShaderResource, EResourceState::kRenderTarget);

@@ -58,6 +58,7 @@ cbuffer PointRsmGatherConstants : register(b0)
 #else
     uint gActiveSampleCount;
 #endif
+    uint gUseVisibility;
 }
 
 bool isRsmOccluded(RsmReceiver receiver, float3 to_emitter, float distance_squared, uint node_count)
@@ -329,7 +330,7 @@ FastRsmOutput pixelShader(float4 position : SV_POSITION)
 #else
     const uint sample_frame = gFrameIndex;
 #endif
-    const uint node_count = gVisibilityTlasNodes[0].escape_index;
+    const uint node_count = gUseVisibility != 0 ? gVisibilityTlasNodes[0].escape_index : 0;
     RsmIrradiance irradiance = (RsmIrradiance)0;
     const uint stratum_size = gPoolSize / gSamplesPerLight;
     [loop]
@@ -386,7 +387,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     gDepth.GetDimensions(width, height);
     const float3 world_position = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
     const RsmReceiver receiver = makeRsmReceiver(world_position, normal, coordinates);
-    const uint node_count = gVisibilityTlasNodes[0].escape_index;
+    const uint node_count = gUseVisibility != 0 ? gVisibilityTlasNodes[0].escape_index : 0;
     RsmIrradiance irradiance = (RsmIrradiance)0;
     [loop]
     for (uint index = 0; index < gActiveSampleCount; ++index)
