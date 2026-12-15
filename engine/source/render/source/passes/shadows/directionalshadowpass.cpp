@@ -31,6 +31,7 @@ static constexpr uint32_t kCascadeSize = kShadowMapSize / 2;
 static constexpr float kCascadeBlend = 0.10f;
 static constexpr float kCascadeSplitWeight = 0.65f;
 static constexpr float kCasterPadding = 30.0f;
+static constexpr float kUnfilteredShadowRadius = -1.0f;
 static constexpr uint32_t kCullGroupSize = 64;
 static constexpr uint32_t kMaxDispatchGroups = 65535;
 static constexpr uint32_t kReceiverGroupSize = 16;
@@ -231,8 +232,17 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		constants.camera_far = camera.getFarPlane();
 		constants.depth_biases_and_normal_bias.w = light.shadow_normal_bias;
 		const float angular_radius = std::clamp(light.shadow_light_angular_radius_degrees, 0.0f, scene::kMaxShadowLightAngularRadiusDegrees);
-		constants.light_angular_radius_tangent = light.shadow_filter == scene::EShadowFilter::kPcss
-			? std::tan(math::radians(angular_radius)) : 0.0f;
+		switch (light.shadow_filter)
+		{
+		case scene::EShadowFilter::kUnfiltered:
+			constants.light_angular_radius_tangent = kUnfilteredShadowRadius;
+			break;
+		case scene::EShadowFilter::kPcss:
+			constants.light_angular_radius_tangent = std::tan(math::radians(angular_radius));
+			break;
+		case scene::EShadowFilter::kPcf:
+			break;
+		}
 		const float cascade_far = std::min(light.cascade_shadow_distance, constants.camera_far);
 		if (cascade_far > constants.camera_near)
 		{

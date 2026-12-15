@@ -3892,6 +3892,20 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 			light.color = { color[0], color[1], color[2] };
 			scene_modified_ = true;
 		}
+		ImGui::SeparatorText("Shadows");
+		int shadow_filter = static_cast<int>(light.shadow_filter);
+		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
+		{
+			light.shadow_filter = static_cast<scene::EShadowFilter>(shadow_filter);
+			scene_modified_ = true;
+		}
+		ImGui::SetItemTooltip("Unfiltered uses one point-sampled depth comparison.");
+		if (light.shadow_filter == scene::EShadowFilter::kPcss)
+		{
+			scene_modified_ |= ImGui::DragFloat("Light angular radius (deg)", &light.shadow_light_angular_radius_degrees,
+				0.05f, 0.0f, scene::kMaxShadowLightAngularRadiusDegrees, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SetItemTooltip("Larger angles widen the penumbra. Zero uses PCF.");
+		}
 		break;
 	}
 	case ESceneSelection::kPointLight:

@@ -38,6 +38,7 @@ enum class EShadowFilter
 {
 	kPcf,
 	kPcss,
+	kUnfiltered,
 };
 
 
@@ -56,7 +57,7 @@ struct DirectionalLight
 	float shadow_depth_bias = 0.0256f;
 	float shadow_normal_bias = 0.018f;
 	float cascade_shadow_distance = 0.0f;
-	EShadowFilter shadow_filter = EShadowFilter::kPcf;
+	EShadowFilter shadow_filter = EShadowFilter::kPcss;
 	float shadow_light_angular_radius_degrees = 1.0f;
 };
 

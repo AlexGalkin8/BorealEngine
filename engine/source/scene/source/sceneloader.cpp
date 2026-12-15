@@ -914,9 +914,18 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		{
 			light.cascade_shadow_distance = cascade_distance;
 		}
-		if (extractStringValue(light_object, "shadow_filter") == "pcss")
+		const std::string shadow_filter = extractStringValue(light_object, "shadow_filter");
+		if (shadow_filter == "pcf")
+		{
+			light.shadow_filter = EShadowFilter::kPcf;
+		}
+		else if (shadow_filter == "pcss")
 		{
 			light.shadow_filter = EShadowFilter::kPcss;
+		}
+		else if (shadow_filter == "unfiltered")
+		{
+			light.shadow_filter = EShadowFilter::kUnfiltered;
 		}
 		float angular_radius = light.shadow_light_angular_radius_degrees;
 		if (extractNumberValue(light_object, "shadow_light_angular_radius_degrees", angular_radius) && std::isfinite(angular_radius))

@@ -391,6 +391,19 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		directional["color"] = writeVector(sun.color);
 		directional.erase(sun.use_lux ? "intensity" : "intensity_lux");
 		directional[sun.use_lux ? "intensity_lux" : "intensity"] = sun.intensity;
+		switch (sun.shadow_filter)
+		{
+		case scene::EShadowFilter::kPcf:
+			directional["shadow_filter"] = "pcf";
+			break;
+		case scene::EShadowFilter::kPcss:
+			directional["shadow_filter"] = "pcss";
+			break;
+		case scene::EShadowFilter::kUnfiltered:
+			directional["shadow_filter"] = "unfiltered";
+			break;
+		}
+		directional["shadow_light_angular_radius_degrees"] = sun.shadow_light_angular_radius_degrees;
 	}
 	else
 	{

@@ -11,6 +11,7 @@ struct DirectionalShadowSamplingConstants
     float4 depth_biases_and_normal_bias;
     float camera_near;
     float camera_far;
+    // Negative selects one depth comparison, zero selects PCF, and positive selects PCSS.
     float light_angular_radius_tangent;
 };
 
@@ -36,6 +37,9 @@ static const float2 kPcssDisk[kPcssSampleCount] =
 
 float getDirectionalShadowFilterFootprint(DirectionalShadowSamplingConstants shadow)
 {
+    if (shadow.light_angular_radius_tangent < 0.0)
+        return 0.5;
+
     // Cover the blocker search, comparison taps and bilinear footprint with a texel of margin.
     return shadow.light_angular_radius_tangent > 0.0 ? max(kMaxPcssRadius, kMaxBlockerSearchRadius) + 2.0 : 3.0;
 }
@@ -156,6 +160,12 @@ float sampleShadow(Texture2D<float> shadow_depth, DirectionalShadowSamplingConst
     tile.origin = float2(cascade % 2, cascade / 2) * tile.dimensions;
     tile.position = uv * tile.dimensions;
     const float comparison_depth = ndc.z - shadow.depth_biases_and_normal_bias[cascade];
+
+    if (shadow.light_angular_radius_tangent < 0.0)
+    {
+        const float depth = shadow_depth.Load(int3(int2(tile.origin) + int2(tile.position), 0));
+        return comparison_depth <= depth ? 1.0 : 0.0;
+    }
 
     const float2 edge_distance = min(tile.position, tile.dimensions - tile.position);
     const float distance_to_edge = min(edge_distance.x, edge_distance.y);
