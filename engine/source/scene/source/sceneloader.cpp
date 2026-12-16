@@ -869,7 +869,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene->setEnvironmentPath(data_root + "/" + environment_path);
 	}
 
-	scene->setDirectionalSkySun(extractStringValue(json_text, "sky_sun") == "follow_light");
+	scene->setShowSunDisk(extractStringValue(json_text, "sky_sun") != "off");
 	float exposure_ev = 0.0f;
 	if (extractNumberValue(json_text, "exposure_ev", exposure_ev) && std::isfinite(exposure_ev))
 	{

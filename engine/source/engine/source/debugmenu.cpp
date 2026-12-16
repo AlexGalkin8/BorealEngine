@@ -3743,6 +3743,15 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		}
 		ImGui::EndDisabled();
 	}
+	else if (pass.enabled == &RenderPassSettings::sky)
+	{
+		bool show_sun_disk = scene.showsSunDisk();
+		if (ImGui::Checkbox("Show sun disk", &show_sun_disk))
+		{
+			scene.setShowSunDisk(show_sun_disk);
+		}
+		ImGui::SetItemTooltip("Show the sun in the sky at the directional light angle.");
+	}
 	else if (pass.enabled == &RenderPassSettings::screen_space_reflections)
 	{
 		changed |= ImGui::Checkbox("Software specular reflections", &settings.software_specular_reflections);

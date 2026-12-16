@@ -3870,6 +3870,17 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		ImGui::TextUnformatted("Directional Light");
 		scene::DirectionalLight& light = scene.getDirectionalLight();
 		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
+		const bool previous_sun_disk = scene.showsSunDisk();
+		bool show_sun_disk = previous_sun_disk;
+		if (ImGui::Checkbox("Show sun disk", &show_sun_disk))
+		{
+			scene.setShowSunDisk(show_sun_disk);
+			recordEdit("Toggle Sun Disk",
+				[previous_sun_disk](scene::Scene& target) { target.setShowSunDisk(previous_sun_disk); },
+				[show_sun_disk](scene::Scene& target) { target.setShowSunDisk(show_sun_disk); });
+			scene_modified_ = true;
+		}
+		ImGui::SetItemTooltip("Show the sun in the sky at the light direction.");
 		math::Vector3 direction = light.direction_to_light;
 		if (drawVectorControl("Direction to light", direction, 0.01f) && direction.dot(direction) > 0.000001f)
 		{
@@ -4036,12 +4047,6 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		if (ImGui::Button("Choose HDR..."))
 		{
 			chooseSkyEnvironment(scene);
-		}
-		bool follow_light = scene.usesDirectionalSkySun();
-		if (ImGui::Checkbox("Follow directional light", &follow_light))
-		{
-			scene.setDirectionalSkySun(follow_light);
-			scene_modified_ = true;
 		}
 		break;
 	}

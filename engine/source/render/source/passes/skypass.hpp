@@ -24,7 +24,7 @@ public:
 	virtual ~ISkyPass() = default;
 
 	virtual void execute(const scene::Camera& camera, ITexture& depth, ITexture& lighting_target,
-		const ITexture* environment_radiance, const scene::DirectionalLight* sun) = 0;
+		const ITexture& environment_radiance, const scene::DirectionalLight* sun) = 0;
 };
 
 }  // namespace render

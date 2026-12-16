@@ -1,7 +1,8 @@
 {
   "name": "intel_sponza",
   "scene_path": "intel_sponza",
-  "environment": "scenes/intel_sponza/environment/kloppenheim_05_4k.hdr",
+  "environment": "scenes/intel_sponza/environment/kloppenheim_05_sky_only_4k.hdr",
+  "sky_sun": "follow_light",
   "exposure_ev": 0.0,
   "diffuse_ibl_intensity": 0.2,
   "models": [

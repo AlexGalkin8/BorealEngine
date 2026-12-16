@@ -554,10 +554,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		software_gi_pass_->invalidateSpecularHistory();
 	}
 
-	const scene::DirectionalLight* sky_sun = scene.usesDirectionalSkySun() ? &scene.getDirectionalLight() : nullptr;
-	if (passes.sky && !isolate_lighting)
+	const bool show_sun_disk = scene.showsSunDisk() && scene.hasDirectionalLight() && sun.enabled &&
+		sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
+	const ITexture* sky_radiance = environment.radiance ? environment.radiance : (show_sun_disk ? default_black_texture_ : nullptr);
+	if (passes.sky && !isolate_lighting && sky_radiance)
 	{
-		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, environment.radiance, sky_sun);
+		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, *sky_radiance, show_sun_disk ? &sun : nullptr);
 	}
 
 	const bool show_reflections = show_reflection_color || render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionHits;
@@ -837,7 +839,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	pass_frame_status_.set(Pass::kGlobalIllumination, passes.global_illumination && any_gi_enabled,
 		gi_method != GiMethod::kNone ? State::kScheduled : gi_blocker);
 
-	const State sky_status = isolate_lighting ? State::kDebugView : (environment.radiance ? State::kScheduled : State::kNoEnvironment);
+	const State sky_status = isolate_lighting ? State::kDebugView : (sky_radiance ? State::kScheduled : State::kNoEnvironment);
 	pass_frame_status_.set(Pass::kSky, passes.sky, sky_status);
 	State ssr_status = deferred_blocker;
 	if (show_reflections)
@@ -1011,7 +1013,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			graph.write(Pass::kSoftwareGi, { scene_color });
 		}
 	}
-	if (passes.sky && !isolate_lighting && environment.radiance)
+	if (passes.sky && !isolate_lighting && sky_radiance)
 	{
 		graph.read(Pass::kSky, { scene_color, Resource::kDepth });
 		graph.write(Pass::kSky, { scene_color });
@@ -1314,6 +1316,7 @@ bool DeferredRenderer::initTextures()
 	desc.height = 1;
 	desc.format = ETextureFormat::kRGBA8_Unorm;
 	targets.allocate(default_white_texture_, desc, "DefaultWhiteTexture");
+	targets.allocate(default_black_texture_, desc, "DefaultBlackTexture");
 	desc.cube = true;
 	targets.allocate(default_black_cube_, desc, "DefaultBlackCube");
 	allocateResizableTextures(render_settings_.render_width, render_settings_.render_height, targets);
@@ -1326,6 +1329,7 @@ bool DeferredRenderer::initTextures()
 	static constexpr uint8_t kWhitePixel[4] = { 255, 255, 255, 255 };
 	static constexpr uint8_t kBlackFaces[6 * 4] = {};
 	default_white_texture_->uploadPixels(kWhitePixel, sizeof(kWhitePixel));
+	default_black_texture_->uploadPixels(kBlackFaces, sizeof(kWhitePixel));
 	default_black_cube_->uploadPixels(kBlackFaces, sizeof(kBlackFaces));
 	invalidateMotionHistory();
 	return true;

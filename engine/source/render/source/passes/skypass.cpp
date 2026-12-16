@@ -35,16 +35,12 @@ public:
 	{}
 
 	void execute(const scene::Camera& camera, ITexture& depth_texture, ITexture& lighting_target,
-		const ITexture* environment_radiance, const scene::DirectionalLight* sun) override
+		const ITexture& environment_radiance, const scene::DirectionalLight* sun) override
 	{
-		if (!environment_radiance)
-		{
-			return;
-		}
 
 		SkyConstants constants = {};
 		constants.inverse_view_projection = camera.buildInverseViewProjection(math::Vector3(0.0f, 0.0f, 0.0f));
-		if (sun && sun->enabled && sun->intensity > 0.0f && sun->direction_to_light.lengthSq() > 0.0f)
+		if (sun)
 		{
 			constants.sun_direction = sun->direction_to_light.normalize();
 			constants.sun_intensity = sun->intensity;
@@ -55,7 +51,7 @@ public:
 		command_list.setRenderTarget(lighting_target, &depth_texture);
 		command_list.setPipelineState(pipeline_state_);
 		command_list.setFullscreenViewport(lighting_target);
-		command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(environment_radiance) });
+		command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&environment_radiance) });
 		command_list.setGraphicsRoot32BitConstants(1, sizeof(SkyConstants) / sizeof(uint32_t), &constants);
 		command_list.draw(3, 0);
 		command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);

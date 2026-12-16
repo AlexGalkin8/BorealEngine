@@ -163,13 +163,13 @@ public:
 	float getExposureEv() const { return exposure_ev_; }
 	float getDiffuseIblIntensity() const { return diffuse_ibl_intensity_; }
 	uint32_t getPointShadowMapBudget() const { return point_shadow_map_budget_; }
-	bool usesDirectionalSkySun() const { return use_directional_sky_sun_; }
+	bool showsSunDisk() const { return show_sun_disk_; }
 
 	void setEnvironmentPath(const std::string& path) { environment_path_ = path; }
 	void setExposureEv(float exposure_ev) { exposure_ev_ = exposure_ev; }
 	void setDiffuseIblIntensity(float intensity) { diffuse_ibl_intensity_ = intensity; }
 	void setPointShadowMapBudget(uint32_t budget);
-	void setDirectionalSkySun(bool enabled) { use_directional_sky_sun_ = enabled; }
+	void setShowSunDisk(bool enabled) { show_sun_disk_ = enabled; }
 
 	DirectionalLight& getDirectionalLight() { return directional_light_; }
 	const DirectionalLight& getDirectionalLight() const { return directional_light_; }
@@ -231,7 +231,7 @@ private:
 	float exposure_ev_ = 0.0f;
 	float diffuse_ibl_intensity_ = 1.0f;
 	uint32_t point_shadow_map_budget_ = kDefaultPointShadowMapBudget;
-	bool use_directional_sky_sun_ = false;
+	bool show_sun_disk_ = true;
 	DirectionalLight directional_light_;
 	bool has_directional_light_ = true;
 	std::vector<PointLight> point_lights_;

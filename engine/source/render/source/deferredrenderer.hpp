@@ -125,6 +125,7 @@ private:
 	ITexture* gbuffer_geometric_normal_ = nullptr;
 	ITexture* scene_lighting_hdr_ = nullptr;
 	ITexture* default_white_texture_ = nullptr;
+	ITexture* default_black_texture_ = nullptr;
 	ITexture* default_black_cube_ = nullptr;
 
 	math::Matrix4x4 previous_view_projection_{};

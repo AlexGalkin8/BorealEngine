@@ -43,7 +43,7 @@ std::unique_ptr<Scene> Scene::clone(const platform::IInput& input) const
 	scene->exposure_ev_ = exposure_ev_;
 	scene->diffuse_ibl_intensity_ = diffuse_ibl_intensity_;
 	scene->point_shadow_map_budget_ = point_shadow_map_budget_;
-	scene->use_directional_sky_sun_ = use_directional_sky_sun_;
+	scene->show_sun_disk_ = show_sun_disk_;
 	scene->directional_light_ = directional_light_;
 	scene->setHasDirectionalLight(has_directional_light_);
 	scene->point_lights_ = point_lights_;

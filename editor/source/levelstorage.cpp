@@ -343,14 +343,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	document["exposure_ev"] = scene.getExposureEv();
 	document["diffuse_ibl_intensity"] = scene.getDiffuseIblIntensity();
 	document["point_shadow_map_budget"] = scene.getPointShadowMapBudget();
-	if (scene.usesDirectionalSkySun())
-	{
-		document["sky_sun"] = "follow_light";
-	}
-	else if (document.contains("sky_sun") && document["sky_sun"] == "follow_light")
-	{
-		document.erase("sky_sun");
-	}
+	document["sky_sun"] = scene.showsSunDisk() ? "follow_light" : "off";
 	Json& stored_camera = document["camera"];
 	if (scene.hasCamera())
 	{
