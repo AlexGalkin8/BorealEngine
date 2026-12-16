@@ -1,9 +1,6 @@
 #pragma once
 
-#include "depthoffieldpass.hpp"
 #include "exposurepass.hpp"
-#include "lensflarepass.hpp"
-#include "motionblurpass.hpp"
 
 #include <engine/math/vector.h>
 #ifndef BOREAL_DEPLOY
@@ -19,7 +16,6 @@ namespace render {
 
 class FrameTargetResize;
 class IAntiAliasingPass;
-class IBloomPass;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -102,10 +98,6 @@ private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	std::unique_ptr<ITaaPass> taa_pass_;
-	MotionBlurPass motion_blur_pass_;
-	DepthOfFieldPass depth_of_field_pass_;
-	std::unique_ptr<IBloomPass> bloom_pass_;
-	LensFlarePass lens_flare_pass_;
 	std::unique_ptr<ExposurePass> exposure_pass_;
 	std::unique_ptr<IAntiAliasingPass> fxaa_pass_;
 #ifndef BOREAL_DEPLOY

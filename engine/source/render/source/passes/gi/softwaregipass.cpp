@@ -117,7 +117,7 @@ struct ProbeBuffers
 }  // namespace
 
 
-struct SoftwareGiPass::Geometry : ProbeBuffers
+struct SoftwareGiPass::ProbeState : ProbeBuffers
 {
 	using ProbeBuffers::ProbeBuffers;
 
@@ -202,28 +202,24 @@ SoftwareGiLights SoftwareGiPass::makeLights(const scene::PointLight* point, cons
 }
 
 
-bool SoftwareGiPass::prepare(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights,
-	uint32_t rays_per_probe, bool trace_pixels)
+bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version)
+{
+	return ray_scene_.prepare(draws, geometry_version, &white_texture_);
+}
+
+
+bool SoftwareGiPass::prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_probe, bool trace_pixels)
 {
 	PROFILE_CPU("Software GI");
-	if (!ray_scene_.prepare(draws, geometry_version, &white_texture_))
-	{
-		return false;
-	}
 	const auto& mesh = ray_scene_.geometry();
 	const auto extent = mesh.bounds.size();
 	if (mesh.vertex_count < 6 || extent.x <= 0.01f || extent.y <= 0.01f || extent.z <= 0.01f)
 	{
 		return false;
 	}
-	if (!geometry_ || geometry_->version != geometry_version)
+	if (probe_state_ && probe_state_->version != mesh.version)
 	{
-		if (geometry_)
-		{
-			retired_.push_back(std::move(geometry_));
-		}
-		geometry_ = std::make_unique<Geometry>(device_.getResourceManager());
-		geometry_->version = geometry_version;
+		retired_probes_.push_back(std::move(probe_state_));
 	}
 	if (trace_pixels)
 	{
@@ -238,7 +234,8 @@ bool SoftwareGiPass::prepare(std::span<const StaticMeshDraw> draws, uint64_t geo
 	{
 		rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
 	}
-	return (geometry_->rays_per_probe == rays_per_probe || traceProbes(rays_per_probe)) && updateProbes(lights);
+	const bool probes_ready = probe_state_ && probe_state_->rays_per_probe == rays_per_probe;
+	return (probes_ready || traceProbes(rays_per_probe)) && updateProbes(lights);
 }
 
 
@@ -253,34 +250,27 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 	const uint32_t width = indirect_->getWidth();
 	const uint32_t height = indirect_->getHeight();
 
-	const auto& mesh = ray_scene_.geometry();
 	if (pixel_lights)
 	{
-		geometry_->used = true;
-		used_this_frame_ = true;
-		SoftwareGiLights lights = sky.isolate ? SoftwareGiLights{} : *pixel_lights;
-		lights.sun_trace_distance = mesh.trace_distance;
-		const SoftwareGiTraceGeometry trace_geometry{
-			*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices, mesh.textures, mesh.trace_distance, mesh.version
-		};
-		return pixel_trace_->execute(camera, receivers, *indirect_, trace_geometry, lights, sky, settings, primary, composite_target, last_use_)
-			? indirect_ : nullptr;
+		return resolvePixels(*pixel_trace_, camera, receivers, *indirect_, sky.isolate ? SoftwareGiLights{} : *pixel_lights,
+			sky, settings, primary, composite_target);
 	}
 
+	const auto& mesh = ray_scene_.geometry();
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Software GI resolve");
 	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
 	const math::Vector3 origin = mesh.bounds.min + step * 0.5f;
 	const ResolveConstants constants{ camera.buildInverseViewProjection(camera.getPosition()), origin, show_probes ? 1u : 0u, step };
 	commands.transitionTexture(receivers.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
 	commands.transitionTexture(*indirect_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	transition(commands, { geometry_->probes }, EResourceState::kCommon, EResourceState::kShaderResource);
+	transition(commands, { probe_state_->probes }, EResourceState::kCommon, EResourceState::kShaderResource);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setRenderTarget(*indirect_);
 	commands.setFullscreenViewport(*indirect_);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::textureSRV(&receivers.normal),
 		DescriptorResource::textureSRV(&receivers.base_color), DescriptorResource::textureSRV(&receivers.material),
 		DescriptorResource::textureSRV(&receivers.emissive), DescriptorResource::textureSRV(&receivers.specular),
-		DescriptorResource::bufferSRV(geometry_->probes) });
+		DescriptorResource::bufferSRV(probe_state_->probes) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	{
 		PROFILE_GPU(commands, "Interpolate probes");
@@ -293,12 +283,12 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 		const ProbeViewConstants marker_constants{ camera.getViewProjectionMatrix(), origin, 13.0f, step,
 			1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
 		commands.setPipelineState(probe_view_pipeline_);
-		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::bufferSRV(geometry_->probes) });
+		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::bufferSRV(probe_state_->probes) });
 		commands.setGraphicsRoot32BitConstants(1, sizeof(marker_constants) / sizeof(uint32_t), &marker_constants);
 		commands.drawInstanced(6, kProbeCount, 0, 0);
 	}
 	const bool resolved = !commands.hasDescriptorBindingFailure();
-	transition(commands, { geometry_->probes }, EResourceState::kShaderResource, EResourceState::kCommon);
+	transition(commands, { probe_state_->probes }, EResourceState::kShaderResource, EResourceState::kCommon);
 	commands.transitionTexture(*indirect_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	commands.transitionTexture(receivers.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 	if (resolved && composite_target)
@@ -312,21 +302,16 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 		commands.transitionTexture(*composite_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	}
 	device_.submitCommandList(commands);
-	geometry_->used = true;
+	probe_state_->used = true;
 	used_this_frame_ = true;
 	return resolved ? indirect_ : nullptr;
 }
 
 
 const ITexture* SoftwareGiPass::resolveSpecular(const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-	std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, const SoftwareGiSky& sky,
-	const RenderPassSettings& settings)
+	SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings)
 {
 	PROFILE_CPU("Software specular");
-	if (!ray_scene_.prepare(draws, geometry_version, &white_texture_))
-	{
-		return nullptr;
-	}
 	if (!specular_trace_initialized_)
 	{
 		specular_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_, true);
@@ -336,13 +321,21 @@ const ITexture* SoftwareGiPass::resolveSpecular(const scene::Camera& camera, con
 	{
 		return nullptr;
 	}
+	return resolvePixels(*specular_trace_, camera, receivers, *specular_, lights, sky, settings, {}, nullptr);
+}
+
+
+const ITexture* SoftwareGiPass::resolvePixels(SoftwareGiPixelTrace& trace, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	ITexture& output, SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+	const SharedPrimaryRays& primary, ITexture* composite_target)
+{
 	const auto& mesh = ray_scene_.geometry();
 	const SoftwareGiTraceGeometry geometry{
 		*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices, mesh.textures, mesh.trace_distance, mesh.version
 	};
 	lights.sun_trace_distance = mesh.trace_distance;
 	used_this_frame_ = true;
-	return specular_trace_->execute(camera, receivers, *specular_, geometry, lights, sky, settings, {}, nullptr, last_use_) ? specular_ : nullptr;
+	return trace.execute(camera, receivers, output, geometry, lights, sky, settings, primary, composite_target, last_use_) ? &output : nullptr;
 }
 
 
@@ -389,21 +382,21 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 {
 	if (fence != 0)
 	{
-		const auto mark_use = [fence](Geometry& geometry)
+		const auto mark_use = [fence](ProbeState& probes)
 		{
-			if (geometry.used)
+			if (probes.used)
 			{
-				geometry.fence = fence;
-				geometry.used = false;
+				probes.fence = fence;
+				probes.used = false;
 			}
 		};
-		if (geometry_)
+		if (probe_state_)
 		{
-			mark_use(*geometry_);
+			mark_use(*probe_state_);
 		}
-		for (const auto& geometry : retired_)
+		for (const auto& probes : retired_probes_)
 		{
-			mark_use(*geometry);
+			mark_use(*probes);
 		}
 		if (used_this_frame_)
 		{
@@ -411,9 +404,9 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 			used_this_frame_ = false;
 		}
 	}
-	std::erase_if(retired_, [this](const auto& geometry)
+	std::erase_if(retired_probes_, [this](const auto& probes)
 	{
-		return !geometry->used && (geometry->fence == 0 || device_.isDirectQueueComplete(geometry->fence));
+		return !probes->used && (probes->fence == 0 || device_.isDirectQueueComplete(probes->fence));
 	});
 }
 
@@ -453,10 +446,10 @@ SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_text
 bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 {
 	PROFILE_CPU("Software GI probe rays");
-	auto next = std::make_unique<Geometry>(device_.getResourceManager());
-	next->version = geometry_->version;
-	next->rays_per_probe = rays_per_probe;
 	const auto& mesh = ray_scene_.geometry();
+	auto next = std::make_unique<ProbeState>(device_.getResourceManager());
+	next->version = mesh.version;
+	next->rays_per_probe = rays_per_probe;
 	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
 	const math::Vector3 grid_origin = mesh.bounds.min + step * 0.5f;
 	const uint32_t ray_count = kProbeCount * rays_per_probe;
@@ -505,12 +498,15 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 	used_this_frame_ = true;
 	if (!traced)
 	{
-		retired_.push_back(std::move(next));
+		retired_probes_.push_back(std::move(next));
 		return false;
 	}
 
-	retired_.push_back(std::move(geometry_));
-	geometry_ = std::move(next);
+	if (probe_state_)
+	{
+		retired_probes_.push_back(std::move(probe_state_));
+	}
+	probe_state_ = std::move(next);
 	LOG_INFO("Software GI", "Traced {} probes with {} rays each.", kProbeCount, rays_per_probe);
 	return true;
 }
@@ -518,7 +514,7 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 
 bool SoftwareGiPass::updateProbes(SoftwareGiLights lights)
 {
-	auto& geometry = *geometry_;
+	auto& geometry = *probe_state_;
 	const auto& mesh = ray_scene_.geometry();
 	const uint32_t ray_count = kProbeCount * geometry.rays_per_probe;
 	lights.sun_trace_distance = mesh.trace_distance;

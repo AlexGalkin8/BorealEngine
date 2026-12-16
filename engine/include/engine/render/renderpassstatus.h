@@ -24,15 +24,10 @@ enum class ERenderPass : uint8_t
 	kSoftwareGi,
 	kSky,
 	kSsr,
-	kFog,
 	kForwardTranslucency,
 	kPostprocess,
 	kTaa,
 	kExposure,
-	kMotionBlur,
-	kDepthOfField,
-	kBloom,
-	kLensFlare,
 	kToneMapping,
 	kFxaa,
 	kCount,
@@ -71,9 +66,7 @@ enum class ERenderPassStatus : uint8_t
 	kNothingToSort,
 	kGpuFallback,
 	kNoEnvironment,
-	kFogDisabled,
 	kNoTranslucency,
-	kUnimplemented,
 };
 
 inline constexpr size_t kRenderPassCount = static_cast<size_t>(ERenderPass::kCount);

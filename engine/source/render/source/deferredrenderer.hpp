@@ -19,7 +19,6 @@ class Camera;
 namespace render {
 class IPipelineState;
 class ISkyPass;
-class IFogPass;
 class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PointShadowPass;
@@ -101,7 +100,6 @@ private:
 	bool software_gi_initialized_ = false;
 	std::unique_ptr<ISkyPass> sky_pass_;
 	std::unique_ptr<ScreenSpaceReflectionsPass> screen_space_reflections_pass_;
-	std::unique_ptr<IFogPass> fog_pass_;
 	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 

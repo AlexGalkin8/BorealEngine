@@ -85,13 +85,12 @@ public:
 		RadeonRaysScene& ray_scene);
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
-	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, uint32_t rays_per_probe,
-		bool trace_pixels);
+	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version);
+	bool prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_probe, bool trace_pixels);
 	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target, bool show_probes,
 		const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);
 	const ITexture* resolveSpecular(const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-		std::span<const StaticMeshDraw> draws, uint64_t geometry_version, SoftwareGiLights lights, const SoftwareGiSky& sky,
-		const RenderPassSettings& settings);
+		SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings);
 	void invalidatePixelHistory();
 	void invalidateSpecularHistory();
 	void recordSubmission(uint64_t fence);
@@ -99,11 +98,14 @@ public:
 	~SoftwareGiPass();
 
 private:
-	struct Geometry;
+	struct ProbeState;
 	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& shadow_rays,
 		IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view);
 
 	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
+	const ITexture* resolvePixels(SoftwareGiPixelTrace& trace, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+		ITexture& output, SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+		const SharedPrimaryRays& primary, ITexture* composite_target);
 	bool traceProbes(uint32_t rays_per_probe);
 	bool updateProbes(SoftwareGiLights lights);
 
@@ -120,8 +122,8 @@ private:
 	IPipelineState& resolve_pipeline_;
 	IPipelineState& composite_pipeline_;
 	IPipelineState& probe_view_pipeline_;
-	std::unique_ptr<Geometry> geometry_;
-	std::vector<std::unique_ptr<Geometry>> retired_;
+	std::unique_ptr<ProbeState> probe_state_;
+	std::vector<std::unique_ptr<ProbeState>> retired_probes_;
 	ITexture* indirect_ = nullptr;
 	ITexture* specular_ = nullptr;
 	uint64_t last_use_ = 0;

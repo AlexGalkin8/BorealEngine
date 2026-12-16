@@ -316,7 +316,6 @@ struct RenderPassSettings
 	bool sky = true;
 	bool screen_space_reflections = true;
 	bool software_specular_reflections = false;
-	bool fog = true;
 	bool forward_translucency = true;
 	bool postprocess = true;
 	bool taa = false;
@@ -324,10 +323,6 @@ struct RenderPassSettings
 	ETaaDebugView taa_debug_view = ETaaDebugView::kOff;
 	bool exposure = true;
 	bool auto_exposure = false;
-	bool motion_blur = true;
-	bool depth_of_field = true;
-	bool bloom = true;
-	bool lens_flare = true;
 	bool tone_mapping = true;
 	bool fxaa = true;
 	float exposure_ev = 0.0f;

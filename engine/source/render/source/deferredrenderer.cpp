@@ -15,7 +15,6 @@
 #include "passes/shadows/pointshadowpass.hpp"
 #include "passes/gi/pointreflectiveshadowmappass.hpp"
 #include "passes/skypass.hpp"
-#include "passes/fogpass.hpp"
 #include "passes/postprocesspass.hpp"
 #include "passes/gi/screenspaceglobalilluminationpass.hpp"
 #include "passes/gi/softwaregipass.hpp"
@@ -80,7 +79,6 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	{
 		return nullptr;
 	}
-	deferred_renderer->fog_pass_ = IFogPass::create<EFogImplementation::kExponentialHeight>();
 	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, pipeline_state_manager);
 	if (!deferred_renderer->forward_translucency_pass_)
 	{
@@ -334,6 +332,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
 	const scene::DirectionalLight& sun = scene.getDirectionalLight();
 	bool use_software_gi = false;
+	bool software_gi_scene_ready = false;
 	SoftwareGiLights software_gi_lights;
 	const bool trace_software_gi_pixels = (passes.software_gi_trace_pixels || show_gi_sky) && !show_software_gi_probes;
 	const SoftwareGiSky software_gi_sky{
@@ -357,11 +356,13 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 				}
 				software_gi_initialized_ = true;
 			}
-			use_software_gi = prepare_diffuse_gi && software_gi_pass_ && software_gi_pass_->prepare(
-				opaque.first(mesh_instance_count), mesh_instance_version_, software_gi_lights, passes.software_gi_rays_per_probe,
-				trace_software_gi_pixels);
+			software_gi_scene_ready = software_gi_pass_ &&
+				software_gi_pass_->prepareScene(opaque.first(mesh_instance_count), mesh_instance_version_);
+			use_software_gi = prepare_diffuse_gi && software_gi_scene_ready &&
+				software_gi_pass_->prepareDiffuse(software_gi_lights, passes.software_gi_rays_per_probe, trace_software_gi_pixels);
 		}
 	}
+	const bool trace_software_specular = use_software_specular && software_gi_scene_ready;
 	if (software_gi_pass_ && !(use_software_gi && trace_software_gi_pixels))
 	{
 		software_gi_pass_->invalidatePixelHistory();
@@ -491,7 +492,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 		deferred_lighting_pass_->execute(
 			scene, camera, render_settings_.lighting_model, lighting_inputs,
-			*scene_lighting_hdr_, passes, composite_ssr || (use_software_specular && software_gi_pass_), use_ssgi, debug_view);
+			*scene_lighting_hdr_, passes, composite_ssr || trace_software_specular, use_ssgi, debug_view);
 	}
 	else
 	{
@@ -538,17 +539,17 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		}
 	}
 
-	const ITexture* software_gi_output = use_software_gi ? software_gi_pass_->resolve(camera, {
-		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_
-	}, show_indirect ? nullptr : scene_lighting_hdr_, show_software_gi_probes, trace_software_gi_pixels ? &software_gi_lights : nullptr,
-		software_gi_sky, passes, diffuse_sky.primary)
-		: nullptr;
-
-	const ITexture* software_specular = use_software_specular && software_gi_pass_ ? software_gi_pass_->resolveSpecular(camera, {
+	const SoftwareGiReceivers gi_receivers{
 		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_,
 		gbuffer_geometric_normal_, &deferred_lighting_pass_->getSpecularResponse()
-	}, opaque.first(mesh_instance_count), mesh_instance_version_, software_gi_lights,
-		{ environment.radiance, scene.getDiffuseIblIntensity() }, passes) : nullptr;
+	};
+	const ITexture* software_gi_output = use_software_gi
+		? software_gi_pass_->resolve(camera, gi_receivers, show_indirect ? nullptr : scene_lighting_hdr_, show_software_gi_probes,
+			trace_software_gi_pixels ? &software_gi_lights : nullptr, software_gi_sky, passes, diffuse_sky.primary)
+		: nullptr;
+	const ITexture* software_specular = trace_software_specular
+		? software_gi_pass_->resolveSpecular(camera, gi_receivers, software_gi_lights, { environment.radiance, scene.getDiffuseIblIntensity() }, passes)
+		: nullptr;
 	if (software_gi_pass_ && !software_specular)
 	{
 		software_gi_pass_->invalidateSpecularHistory();
@@ -570,13 +571,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			passes.ssr_max_trace_distance, passes.ssr_noise_pattern, passes.ssr_step_count);
 	}
 	const bool composite_reflections = composite_ssr || software_specular;
-	ITexture& opaque_color_hdr = composite_reflections
+	ITexture& scene_color_hdr = composite_reflections
 		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, deferred_lighting_pass_->getSpecularIbl(),
 			deferred_lighting_pass_->getSpecularResponse(), software_specular, composite_ssr)
 		: *scene_lighting_hdr_;
-	const bool draw_fog = passes.fog && scene.hasFog() && scene.getFog().enabled && !show_reflection_color && !isolate_lighting;
-	ITexture& scene_color_hdr = draw_fog
-		? fog_pass_->execute({ camera, scene.getDirectionalLight(), scene.getFog(), depth_texture, opaque_color_hdr }) : opaque_color_hdr;
 #ifndef BOREAL_DEPLOY
 	if (viewport_grid_spacing_ > 0.0f && !world_grid_pipeline_unavailable_ && !show_indirect)
 	{
@@ -646,8 +644,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	add_texture(Resource::kSsgiRaw, use_ssgi ? &global_illumination_pass_->getOutput(true) : nullptr);
 	add_texture(Resource::kSoftwareGiIndirect, software_gi_output);
 	add_texture(Resource::kReflectionHits, trace_reflections ? &screen_space_reflections_pass_->getHitTexture() : nullptr);
-	add_texture(Resource::kOpaqueColor, composite_reflections ? &opaque_color_hdr : nullptr);
-	add_texture(Resource::kFogColor, &scene_color_hdr != &opaque_color_hdr ? &scene_color_hdr : nullptr);
+	add_texture(Resource::kOpaqueColor, composite_reflections ? &scene_color_hdr : nullptr);
 
 	for (size_t index = 0; index < textures.size(); ++index)
 	{
@@ -857,9 +854,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	pass_frame_status_.set(Pass::kSsr, passes.screen_space_reflections || passes.software_specular_reflections || show_reflections, ssr_status);
 
 	const bool debug_composite_bypass = show_reflection_color || isolate_lighting;
-	const State fog_status = debug_composite_bypass ? State::kDebugView :
-		(draw_fog ? State::kUnimplemented : State::kFogDisabled);
-	pass_frame_status_.set(Pass::kFog, passes.fog, fog_status);
 	const State translucency_status = debug_composite_bypass ? State::kDebugView :
 		(draw_translucency ? State::kScheduled : State::kNoTranslucency);
 	pass_frame_status_.set(Pass::kForwardTranslucency, passes.forward_translucency, translucency_status);
@@ -1028,13 +1022,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		graph.read(Pass::kSsr, { scene_color });
 		scene_color = Resource::kOpaqueColor;
 		graph.write(Pass::kSsr, { scene_color });
-	}
-	// Passthrough effects retain the preceding color producer.
-	if (&scene_color_hdr != &opaque_color_hdr)
-	{
-		graph.read(Pass::kFog, { scene_color, Resource::kDepth });
-		scene_color = Resource::kFogColor;
-		graph.write(Pass::kFog, { scene_color });
 	}
 	if (draw_translucency)
 	{

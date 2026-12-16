@@ -1,7 +1,6 @@
 #include "postprocesspass.hpp"
 
 #include "antialiasingpass.hpp"
-#include "bloompass.hpp"
 #include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
@@ -193,21 +192,12 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 	const float exposure = passes.exposure ? std::exp2(passes.exposure_ev) : 1.0f;
 	const ITexture* auto_exposure = use_auto_exposure
 		? &exposure_pass_->execute(temporal_color_hdr, delta_seconds, passes.exposure_brighten_rate, passes.exposure_darken_rate) : nullptr;
-	const ITexture& motion_blurred_hdr = passes.motion_blur ? motion_blur_pass_.execute(temporal_color_hdr, inputs.depth) : temporal_color_hdr;
-	const ITexture& focused_color_hdr = passes.depth_of_field ? depth_of_field_pass_.execute(motion_blurred_hdr, inputs.depth) : motion_blurred_hdr;
-	const ITexture& bloom_composited_hdr = passes.bloom ? bloom_pass_->execute(focused_color_hdr) : focused_color_hdr;
-	const ITexture& flare_composited_hdr = passes.lens_flare
-		? lens_flare_pass_.execute(focused_color_hdr, bloom_composited_hdr) : bloom_composited_hdr;
 	ITexture& tone_mapped_output = use_fxaa ? fxaa_pass_->getInput() : output;
 #ifndef BOREAL_DEPLOY
 	record_texture(EPassMapResource::kAutoExposure, auto_exposure);
-	record_texture(EPassMapResource::kMotionBlurColor, &motion_blurred_hdr);
-	record_texture(EPassMapResource::kFocusedColor, &focused_color_hdr);
-	record_texture(EPassMapResource::kBloomColor, &bloom_composited_hdr);
-	record_texture(EPassMapResource::kLensFlareColor, &flare_composited_hdr);
 	record_texture(EPassMapResource::kToneMappedColor, passes.tone_mapping ? &tone_mapped_output : nullptr);
 #endif
-	toneMap(inputs, flare_composited_hdr, exposure, tone_mapped_output,
+	toneMap(inputs, temporal_color_hdr, exposure, tone_mapped_output,
 		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff,
 		use_fxaa ? EResourceState::kShaderResource : output_state, true, auto_exposure);
 	if (use_fxaa)
@@ -225,7 +215,6 @@ PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& p
 	: render_device_(render_device)
 	, pipeline_state_(pipeline_state)
 	, taa_pass_(std::move(taa_pass))
-	, bloom_pass_(IBloomPass::create<EBloomImplementation::kRaster>())
 	, exposure_pass_(std::move(exposure_pass))
 	, fxaa_pass_(std::move(fxaa_pass))
 {}
@@ -407,11 +396,6 @@ void PostprocessPass::recordFrameStatus(const RenderPassSettings& passes, EDebug
 	}
 	frame_status_.set(Pass::kExposure, passes.exposure, exposure_status);
 
-	const State stub_status = blocker == State::kScheduled ? State::kUnimplemented : blocker;
-	frame_status_.set(Pass::kMotionBlur, passes.motion_blur, stub_status);
-	frame_status_.set(Pass::kDepthOfField, passes.depth_of_field, stub_status);
-	frame_status_.set(Pass::kBloom, passes.bloom, stub_status);
-	frame_status_.set(Pass::kLensFlare, passes.lens_flare, stub_status);
 	frame_status_.set(Pass::kToneMapping, passes.tone_mapping, blocker);
 	const State fxaa_status = blocker == State::kScheduled && !use_fxaa ? State::kNeedsToneMapping : blocker;
 	frame_status_.set(Pass::kFxaa, passes.fxaa, fxaa_status);

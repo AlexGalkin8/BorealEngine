@@ -1657,16 +1657,11 @@ static constexpr PassControls kPasses[] = {
 	{ "Software GI", &RenderPassSettings::software_gi, Pass::kSoftwareGi },
 	{ "Sky", &RenderPassSettings::sky, Pass::kSky PASS_TIMING_PATH("Sky") },
 	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections, Pass::kSsr PASS_TIMING_PATH("Screen-space reflections") },
-	{ "Fog", &RenderPassSettings::fog, Pass::kFog },
 	{ "Forward translucency", &RenderPassSettings::forward_translucency, Pass::kForwardTranslucency
 		PASS_TIMING_PATH("Forward translucency/Raster translucency") },
 	{ "Postprocess", &RenderPassSettings::postprocess, Pass::kPostprocess PASS_TIMING_PATH("Postprocess") },
 	{ "TAA", &RenderPassSettings::taa, Pass::kTaa PASS_TIMING_PATH("Postprocess/Raster TAA") },
 	{ "Exposure", &RenderPassSettings::exposure, Pass::kExposure PASS_TIMING_PATH("Postprocess/Exposure") },
-	{ "Motion blur", &RenderPassSettings::motion_blur, Pass::kMotionBlur },
-	{ "Depth of field", &RenderPassSettings::depth_of_field, Pass::kDepthOfField },
-	{ "Bloom", &RenderPassSettings::bloom, Pass::kBloom },
-	{ "Lens flare", &RenderPassSettings::lens_flare, Pass::kLensFlare },
 	{ "Tone mapping", &RenderPassSettings::tone_mapping, Pass::kToneMapping PASS_TIMING_PATH("Postprocess/Tone mapping") },
 	{ "FXAA", &RenderPassSettings::fxaa, Pass::kFxaa PASS_TIMING_PATH("Postprocess/FXAA") },
 };
@@ -1908,13 +1903,8 @@ static constexpr PassMapResourceEntry kPassMapResources[] = {
 	{ "Software GI indirect lighting", std::nullopt },
 	{ "SSR hits", DebugView::kScreenSpaceReflectionHits },
 	{ "Opaque HDR (SSR composite)", std::nullopt },
-	{ "HDR after fog", std::nullopt },
 	{ "Postprocess HDR input", std::nullopt },
 	{ "TAA resolve", std::nullopt },
-	{ "HDR after motion blur", std::nullopt },
-	{ "HDR after depth of field", std::nullopt },
-	{ "HDR after bloom", std::nullopt },
-	{ "HDR after lens flare", std::nullopt },
 	{ "Auto exposure (EV)", std::nullopt },
 	{ "Tone-mapped color", std::nullopt },
 	{ "Diffuse Sky HDR", std::nullopt },
@@ -1966,26 +1956,21 @@ static constexpr PassMapNode kFrameMapNodes[] = {
 	{ &PassSettings::software_gi, 3, 3 },
 	{ &PassSettings::sky, 4, 4 },
 	{ &PassSettings::screen_space_reflections, 4, 5, "SSR" },
-	{ &PassSettings::fog, 4, 6 },
-	{ &PassSettings::forward_translucency, 4, 7, "Translucency" },
-	{ &PassSettings::postprocess, 4, 8, "Postprocess  >", EPassMapTab::kPostprocess },
+	{ &PassSettings::forward_translucency, 4, 6, "Translucency" },
+	{ &PassSettings::postprocess, 4, 7, "Postprocess  >", EPassMapTab::kPostprocess },
 };
 static constexpr unsigned kDeferredLightingInputCount = 6;
 static constexpr float kPassMapBypassMargin = 12.0f;
 
 static constexpr const char* kPostprocessMapColumns[] = {
-	"Input", "Anti-aliasing (HDR)", "HDR effects", "Composite", "Output", "Anti-aliasing (LDR)",
+	"Input", "Anti-aliasing (HDR)", "Exposure", "Tone Mapping", "Anti-aliasing (LDR)",
 };
 static constexpr PassMapNode kPostprocessMapNodes[] = {
 	{ &PassSettings::postprocess, 0, 1, "<  Frame HDR", EPassMapTab::kFrame },
 	{ &PassSettings::taa, 1, 0 },
 	{ &PassSettings::exposure, 2, 2 },
-	{ &PassSettings::motion_blur, 2, 3 },
-	{ &PassSettings::depth_of_field, 2, 4 },
-	{ &PassSettings::bloom, 2, 5 },
-	{ &PassSettings::lens_flare, 3, 3 },
-	{ &PassSettings::tone_mapping, 4, 1 },
-	{ &PassSettings::fxaa, 5, 1 },
+	{ &PassSettings::tone_mapping, 3, 1 },
+	{ &PassSettings::fxaa, 4, 1 },
 };
 
 
@@ -2266,9 +2251,7 @@ static const char* getPassStatusLabel(render::ERenderPassStatus state)
 	case kNothingToSort: return "Nothing to sort";
 	case kGpuFallback: return "GPU work unavailable";
 	case kNoEnvironment: return "No sky environment";
-	case kFogDisabled: return "No active scene fog";
 	case kNoTranslucency: return "No translucent draws";
-	case kUnimplemented: return "Awaiting implementation";
 	}
 	return "";
 }
