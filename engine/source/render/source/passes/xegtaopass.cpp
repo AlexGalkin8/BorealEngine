@@ -2,7 +2,7 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
-#include "gi/nrddiffusedenoiser.hpp"
+#include "gi/nrddenoiser.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
@@ -137,7 +137,7 @@ public:
 		const uint32_t spatial_passes = static_cast<uint32_t>(std::min(passes.xegtao_denoise, EXeGtaoDenoise::kSoft));
 		if (wants_nrd && !tried_nrd_)
 		{
-			nrd_ = NrdDiffuseDenoiser::createForXeGtao(render_device_);
+			nrd_ = NrdDenoiser::createForXeGtao(render_device_);
 			tried_nrd_ = true;
 		}
 		const bool use_nrd = wants_nrd && nrd_ && passes.gbuffer && std::min(width, height) >= kMinimumDepthSize &&
@@ -289,7 +289,7 @@ private:
 	ITexture* edges_ = nullptr;
 	ITexture* raw_output_ = nullptr;
 	ITexture* output_ = nullptr;
-	std::unique_ptr<NrdDiffuseDenoiser> nrd_;
+	std::unique_ptr<NrdDenoiser> nrd_;
 	std::optional<XeGtaoHistorySettings> history_settings_;
 	FenceValue last_nrd_use_ = 0;
 	uint32_t nrd_frame_index_ = 0;

@@ -1,4 +1,4 @@
-#include "nrddiffusedenoiser.hpp"
+#include "nrddenoiser.hpp"
 
 #if defined(BOREAL_NRD)
 #include "softwaregipass.hpp"
@@ -31,7 +31,7 @@ namespace render {
 namespace {
 
 using State = EResourceState;
-constexpr nrd::Identifier kDiffuse = 0;
+constexpr nrd::Identifier kDenoiser = 0;
 
 struct InputConstants
 {
@@ -42,6 +42,7 @@ struct InputConstants
 	float far_plane;
 	uint32_t reblur;
 	uint32_t gather_divisor;
+	uint32_t specular_anti_aliasing;
 };
 
 ETextureFormat translateFormat(nrd::Format format)
@@ -54,6 +55,7 @@ ETextureFormat translateFormat(nrd::Format format)
 		case nrd::Format::R10_G10_B10_A2_UNORM: return ETextureFormat::kRGB10A2_Unorm;
 		case nrd::Format::R16_UINT: return ETextureFormat::kR16_Uint;
 		case nrd::Format::R16_SFLOAT: return ETextureFormat::kR16_Float;
+		case nrd::Format::R32_UINT: return ETextureFormat::kR32_Uint;
 		case nrd::Format::R32_SFLOAT: return ETextureFormat::kR32_Float;
 		case nrd::Format::RGBA16_SFLOAT: return ETextureFormat::kRGBA16_Float;
 		default: return ETextureFormat::kUnknown;
@@ -119,8 +121,10 @@ struct Textures
 			case nrd::ResourceType::IN_MV: return motion;
 			case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return normal;
 			case nrd::ResourceType::IN_VIEWZ: return depth;
-			case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return noisy;
-			case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return filtered;
+			case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST:
+			case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return noisy;
+			case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST:
+			case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return filtered;
 			case nrd::ResourceType::PERMANENT_POOL:
 				return description.indexInPool < permanent.size() ? permanent[description.indexInPool] : nullptr;
 			case nrd::ResourceType::TRANSIENT_POOL:
@@ -153,7 +157,7 @@ struct Textures
 }  // namespace
 
 
-struct NrdDiffuseDenoiser::Impl
+struct NrdDenoiser::Impl
 {
 	explicit Impl(IRenderDevice& device, bool reblur, EInput input) : device(device), reblur(reblur), input(input) {}
 	~Impl()
@@ -171,8 +175,9 @@ struct NrdDiffuseDenoiser::Impl
 	bool createPipelines();
 	bool recordDispatches(ICommandList& commands, const nrd::CommonSettings& settings);
 	ITexture* denoise(ICommandList& commands, const scene::Camera& camera, bool use_history);
-	void prepareInputs(ICommandList& commands, const scene::Camera& camera, const NrdDiffuseGuides& guides,
-		DescriptorResource radiance, ITexture* resolve_surface, uint32_t sample_count, uint32_t gather_divisor);
+	void prepareInputs(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
+		DescriptorResource radiance, ITexture* resolve_surface, uint32_t sample_count, uint32_t gather_divisor,
+		const ITexture* specular_response = nullptr, bool specular_anti_aliasing = false);
 
 	IRenderDevice& device;
 	bool reblur;
@@ -193,33 +198,37 @@ struct NrdDiffuseDenoiser::Impl
 };
 
 
-bool NrdDiffuseDenoiser::Impl::createPipelines()
+bool NrdDenoiser::Impl::createPipelines()
 {
 	auto& manager = device.getPipelineStateManager();
-	const auto create_input = [&](const wchar_t* define, uint32_t uavs)
+	const auto create_input = [&](const wchar_t* define, uint32_t uavs, uint32_t srvs = 5)
 	{
 		ComputePipelineDesc input{};
-		input.shader_state.shader_name = "gi/nrd_diffuse_input";
+		input.shader_state.shader_name = "gi/nrd_denoiser_input";
 		if (define)
 		{
 			input.shader_state.addDefine(define, L"1");
 		}
 		input.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-			DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, uavs }
+			DescriptorRange{ DescriptorType::kSRV, 0, srvs }, DescriptorRange{ DescriptorType::kUAV, 0, uavs }
 		});
 		input.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(InputConstants) / sizeof(uint32_t));
 		return manager.createPipelineState(input);
 	};
-	const bool lighting = input == EInput::kDiffuseLighting;
+	const bool uses_buffer = input == EInput::kDiffuseLighting || input == EInput::kSoftwareSpecular;
 	const wchar_t* texture_define = L"NRD_RSM_INPUT";
 	switch (input)
 	{
 	case EInput::kDiffuseLighting: prepare_inputs = create_input(nullptr, 5); break;
+	case EInput::kSoftwareSpecular: prepare_inputs = create_input(L"NRD_SPECULAR_INPUT", 5, 6); break;
 	case EInput::kXeGtao: texture_define = L"NRD_XEGTAO_INPUT"; break;
 	case EInput::kSky: texture_define = L"NRD_SKY_INPUT"; break;
 	}
-	prepare_texture_inputs = create_input(texture_define, 4);
-	if ((lighting && !prepare_inputs) || !prepare_texture_inputs)
+	if (input != EInput::kSoftwareSpecular)
+	{
+		prepare_texture_inputs = create_input(texture_define, 4);
+	}
+	if ((uses_buffer && !prepare_inputs) || (input != EInput::kSoftwareSpecular && !prepare_texture_inputs))
 	{
 		return false;
 	}
@@ -264,12 +273,12 @@ bool NrdDiffuseDenoiser::Impl::createPipelines()
 }
 
 
-bool NrdDiffuseDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::CommonSettings& settings)
+bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::CommonSettings& settings)
 {
 	const nrd::DispatchDesc* dispatches = nullptr;
 	uint32_t count = 0;
 	if (set_common_settings(*instance, settings) != nrd::Result::SUCCESS ||
-		get_dispatches(*instance, &kDiffuse, 1, dispatches, count) != nrd::Result::SUCCESS || count == 0)
+		get_dispatches(*instance, &kDenoiser, 1, dispatches, count) != nrd::Result::SUCCESS || count == 0)
 	{
 		return false;
 	}
@@ -339,25 +348,31 @@ bool NrdDiffuseDenoiser::Impl::recordDispatches(ICommandList& commands, const nr
 }
 
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser)
+std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser)
 {
 	return create(device, denoiser, EInput::kDiffuseLighting);
 }
 
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice& device)
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice& device)
+{
+	return create(device, ESoftwareGiDenoiser::kReblur, EInput::kSoftwareSpecular);
+}
+
+
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForXeGtao(IRenderDevice& device)
 {
 	return create(device, ESoftwareGiDenoiser::kRelax, EInput::kXeGtao);
 }
 
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForSky(IRenderDevice& device)
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice& device)
 {
 	return create(device, ESoftwareGiDenoiser::kRelax, EInput::kSky);
 }
 
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, EInput input)
+std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, EInput input)
 {
 	const auto directory = utility::getExecutableDirectory();
 	if (directory.empty())
@@ -394,20 +409,36 @@ std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& de
 	{
 		return nullptr;
 	}
-	const nrd::DenoiserDesc diffuse{ kDiffuse, impl->reblur ? nrd::Denoiser::REBLUR_DIFFUSE : nrd::Denoiser::RELAX_DIFFUSE };
-	if (create_instance({ {}, &diffuse, 1 }, impl->instance) != nrd::Result::SUCCESS)
+	const auto algorithm = input == EInput::kSoftwareSpecular ? nrd::Denoiser::REBLUR_SPECULAR
+		: (impl->reblur ? nrd::Denoiser::REBLUR_DIFFUSE : nrd::Denoiser::RELAX_DIFFUSE);
+	const nrd::DenoiserDesc request{ kDenoiser, algorithm };
+	if (create_instance({ {}, &request, 1 }, impl->instance) != nrd::Result::SUCCESS)
 	{
 		return nullptr;
 	}
-	if (input != EInput::kDiffuseLighting)
+	const auto configure = [&](const auto& settings)
 	{
 		decltype(&nrd::SetDenoiserSettings) set_denoiser_settings = nullptr;
+		return bind(set_denoiser_settings, "SetDenoiserSettings") &&
+			set_denoiser_settings(*impl->instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
+	};
+	if (input == EInput::kSoftwareSpecular)
+	{
+		nrd::ReblurSettings settings{};
+		// A GGX sample below the geometric surface has no hit distance.
+		settings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
+		if (!configure(settings))
+		{
+			return nullptr;
+		}
+	}
+	else if (input == EInput::kXeGtao || input == EInput::kSky)
+	{
 		nrd::RelaxSettings settings{};
 		settings.diffusePrepassBlurRadius = 0.0f;
 		settings.diffuseMaxAccumulatedFrameNum = 12;
 		settings.atrousIterationNum = 3;
-		if (!bind(set_denoiser_settings, "SetDenoiserSettings") ||
-			set_denoiser_settings(*impl->instance, kDiffuse, &settings) != nrd::Result::SUCCESS)
+		if (!configure(settings))
 		{
 			return nullptr;
 		}
@@ -417,22 +448,23 @@ std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice& de
 	{
 		return nullptr;
 	}
-	return std::unique_ptr<NrdDiffuseDenoiser>(new NrdDiffuseDenoiser(std::move(impl)));
+	return std::unique_ptr<NrdDenoiser>(new NrdDenoiser(std::move(impl)));
 }
 
 
-bool NrdDiffuseDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fence)
+bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fence)
 {
 	if (impl_->textures && impl_->textures->width == width && impl_->textures->height == height)
 	{
 		return true;
 	}
 	auto next = std::make_unique<Textures>(impl_->device.getResourceManager(), width, height);
-	next->noisy = next->allocate(ETextureFormat::kRGBA16_Float, 1, "NrdDiffuseRadiance");
+	const bool specular = impl_->input == EInput::kSoftwareSpecular;
+	next->noisy = next->allocate(ETextureFormat::kRGBA16_Float, 1, specular ? "NrdSpecularRadiance" : "NrdDiffuseRadiance");
 	next->normal = next->allocate(ETextureFormat::kRGB10A2_Unorm, 1, "NrdNormalRoughness");
 	next->motion = next->allocate(ETextureFormat::kRG16_Float, 1, "NrdMotion");
 	next->depth = next->allocate(ETextureFormat::kR32_Float, 1, "NrdViewZ");
-	next->filtered = next->allocate(ETextureFormat::kRGBA16_Float, 1, "NrdDiffuseOutput");
+	next->filtered = next->allocate(ETextureFormat::kRGBA16_Float, 1, specular ? "NrdSpecularOutput" : "NrdDiffuseOutput");
 	const auto& desc = *impl_->description;
 	if (!next->noisy || !next->normal || !next->motion || !next->depth || !next->filtered ||
 		!next->allocatePool(desc.permanentPool, desc.permanentPoolSize, next->permanent, "NrdPermanent") ||
@@ -450,8 +482,9 @@ bool NrdDiffuseDenoiser::resize(uint32_t width, uint32_t height, uint64_t previo
 }
 
 
-void NrdDiffuseDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camera& camera, const NrdDiffuseGuides& guides,
-	DescriptorResource radiance, ITexture* resolve_surface, uint32_t sample_count, uint32_t gather_divisor)
+void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
+	DescriptorResource radiance, ITexture* resolve_surface, uint32_t sample_count, uint32_t gather_divisor,
+	const ITexture* specular_response, bool specular_anti_aliasing)
 {
 	const auto& buffers = *textures;
 	const std::array all_outputs{ buffers.noisy, buffers.normal, buffers.motion, buffers.depth, resolve_surface };
@@ -461,17 +494,20 @@ void NrdDiffuseDenoiser::Impl::prepareInputs(ICommandList& commands, const scene
 		commands.transitionTexture(*output, State::kShaderResource, State::kUnorderedAccess);
 	}
 	commands.setPipelineState(resolve_surface ? *prepare_inputs : *prepare_texture_inputs);
-	std::array bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
-		DescriptorResource::textureSRV(&guides.material), DescriptorResource::textureSRV(&guides.motion), radiance,
-		DescriptorResource::textureUAV(*buffers.noisy), DescriptorResource::textureUAV(*buffers.normal),
-		DescriptorResource::textureUAV(*buffers.motion), DescriptorResource::textureUAV(*buffers.depth), DescriptorResource{} };
-	if (resolve_surface)
+	std::array<DescriptorResource, 11> bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
+		DescriptorResource::textureSRV(&guides.material), DescriptorResource::textureSRV(&guides.motion), radiance };
+	size_t binding_count = 5;
+	if (specular_response)
 	{
-		bindings.back() = DescriptorResource::textureUAV(*resolve_surface);
+		bindings[binding_count++] = DescriptorResource::textureSRV(specular_response);
 	}
-	commands.setDescriptorSet(0, std::span(bindings).first(5 + outputs.size()));
+	for (ITexture* output : outputs)
+	{
+		bindings[binding_count++] = DescriptorResource::textureUAV(*output);
+	}
+	commands.setDescriptorSet(0, std::span(bindings).first(binding_count));
 	const InputConstants input{ buffers.width, buffers.height, sample_count, camera.getNearPlane(), camera.getFarPlane(),
-		reblur ? 1u : 0u, gather_divisor };
+		reblur ? 1u : 0u, gather_divisor, specular_anti_aliasing ? 1u : 0u };
 	commands.setComputeRoot32BitConstants(1, sizeof(input) / sizeof(uint32_t), &input);
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
 	for (ITexture* output : outputs)
@@ -481,21 +517,23 @@ void NrdDiffuseDenoiser::Impl::prepareInputs(ICommandList& commands, const scene
 }
 
 
-ITexture* NrdDiffuseDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-	IBuffer& radiance, ITexture& surface, uint32_t sample_count, bool use_history)
+ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	IBuffer& radiance, ITexture& surface, uint32_t sample_count, bool use_history, bool specular_anti_aliasing)
 {
-	PROFILE_GPU(commands, impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse");
+	const bool specular = impl_->input == EInput::kSoftwareSpecular;
+	PROFILE_GPU(commands, specular ? "NRD REBLUR Specular" : (impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse"));
 	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
 	commands.transitionBuffer(radiance, State::kCommon, State::kShaderResource);
 	impl_->prepareInputs(commands, camera, { receivers.depth, receivers.normal, receivers.material, receivers.motion },
-		DescriptorResource::bufferSRV(&radiance), &surface, sample_count, 0);
+		DescriptorResource::bufferSRV(&radiance), &surface, sample_count, 0, specular ? receivers.specular_response : nullptr,
+		specular && specular_anti_aliasing);
 	commands.transitionBuffer(radiance, State::kShaderResource, State::kCommon);
 	commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
 	return impl_->denoise(commands, camera, use_history);
 }
 
 
-ITexture* NrdDiffuseDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const NrdDiffuseGuides& guides,
+ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
 	const ITexture& radiance, uint32_t gather_divisor, bool use_history)
 {
 	PROFILE_GPU(commands, impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse");
@@ -504,7 +542,7 @@ ITexture* NrdDiffuseDenoiser::execute(ICommandList& commands, const scene::Camer
 }
 
 
-ITexture* NrdDiffuseDenoiser::Impl::denoise(ICommandList& commands, const scene::Camera& camera, bool use_history)
+ITexture* NrdDenoiser::Impl::denoise(ICommandList& commands, const scene::Camera& camera, bool use_history)
 {
 	const bool continue_history = use_history && history_valid;
 	auto projection = camera.getProjectionMatrix();
@@ -543,21 +581,22 @@ ITexture* NrdDiffuseDenoiser::Impl::denoise(ICommandList& commands, const scene:
 
 #else
 
-struct NrdDiffuseDenoiser::Impl {};
+struct NrdDenoiser::Impl {};
 
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::create(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
-std::unique_ptr<NrdDiffuseDenoiser> NrdDiffuseDenoiser::createForSky(IRenderDevice&) { return nullptr; }
-bool NrdDiffuseDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
-ITexture* NrdDiffuseDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
-	IBuffer&, ITexture&, uint32_t, bool) { return nullptr; }
-ITexture* NrdDiffuseDenoiser::execute(ICommandList&, const scene::Camera&, const NrdDiffuseGuides&,
+std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice&) { return nullptr; }
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice&) { return nullptr; }
+bool NrdDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
+ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
+	IBuffer&, ITexture&, uint32_t, bool, bool) { return nullptr; }
+ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const NrdGuides&,
 	const ITexture&, uint32_t, bool) { return nullptr; }
 
 #endif
 
 
-NrdDiffuseDenoiser::NrdDiffuseDenoiser(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
-NrdDiffuseDenoiser::~NrdDiffuseDenoiser() = default;
+NrdDenoiser::NrdDenoiser(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+NrdDenoiser::~NrdDenoiser() = default;
 
 }  // namespace render

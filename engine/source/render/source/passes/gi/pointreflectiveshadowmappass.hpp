@@ -25,7 +25,7 @@ class IRenderDevice;
 class IPipelineState;
 class IPipelineStateManager;
 class ITexture;
-class NrdDiffuseDenoiser;
+class NrdDenoiser;
 struct PointReflectiveShadowMap;
 struct RenderPassSettings;
 enum class EPointRsmUpdatePattern : uint32_t;
@@ -118,7 +118,7 @@ private:
 	IRenderDevice& render_device_;
 	const Pipelines pipelines_;
 	PointRsmVisibility visibility_;
-	std::unique_ptr<NrdDiffuseDenoiser> nrd_;
+	std::unique_ptr<NrdDenoiser> nrd_;
 	ITexture* samples_ = nullptr;
 	ITexture* indirect_lighting_ = nullptr;
 	std::array<ITexture*, 2> history_{};

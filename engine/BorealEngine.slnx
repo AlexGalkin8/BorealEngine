@@ -132,7 +132,8 @@
     <File Path="shaders/gi/diffuse_sky_sampling.hlsli" />
     <File Path="shaders/gi/software_gi_probe_view.hlsl" />
     <File Path="shaders/gi/software_gi_pixel_history.hlsl" />
-    <File Path="shaders/gi/nrd_diffuse_input.hlsl" />
+    <File Path="shaders/gi/nrd_denoiser_input.hlsl" />
+    <File Path="shaders/gi/specular_denoising.hlsli" />
     <File Path="shaders/gi/software_gi_pixel_resolve.hlsl" />
     <File Path="shaders/gi/software_gi_resolve.hlsl" />
     <File Path="shaders/gi/software_gi_update.hlsl" />

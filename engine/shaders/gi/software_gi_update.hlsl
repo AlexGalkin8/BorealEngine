@@ -297,18 +297,26 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const bool track_hit_distance = gPixelDenoiser != 0;
     const bool reblur = gPixelDenoiser == 1;
     const float view_z = abs(dot(gRays[pixel_index].origin, gViewDepthDirection) + gViewDepthOffset);
-    // REBLUR's default diffuse hit-distance normalization. A miss has normalized distance 1.
+    // Diffuse REBLUR packs hit distance here. Specular REBLUR needs the receiver roughness, so it packs distance at its input.
     const float inverse_hit_distance_range = rcp(3.0 + 0.1 * view_z);
     float4 signal = 0.0;
     for (uint index = pixel_index; index < gRayCount; index += gPixelCount)
     {
         const SoftwareGiRay ray = gRays[index];
         const SoftwareGiHit hit = gHits[index];
+#ifdef SOFTWARE_GI_SPECULAR
+        // A rejected GGX direction has no sample, while an environment hit is effectively at infinity.
+        float hit_distance = ray.max_t > 0.0 ? 65504.0 : 0.0;
+#else
         float hit_distance = reblur ? 1.0 : ray.max_t;
+#endif
         if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
         {
             float3 position, normal;
             getSoftwareGiHitSurface(gVertices, hit, position, normal);
+#ifdef SOFTWARE_GI_SPECULAR
+            hit_distance = max(dot(position - ray.origin, ray.direction), 1e-4);
+#endif
             if (dot(normal, ray.direction) < 0.0)
             {
                 float3 incoming = evaluateHitIrradiance(index, position, normal) / kPi;
@@ -328,12 +336,14 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                     signal.rgb += reflected;
 #endif
                 }
+#ifndef SOFTWARE_GI_SPECULAR
                 if (track_hit_distance)
                 {
                     // Distance describes the bounce geometry even when that surface is in shadow.
                     const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
                     hit_distance = reblur ? saturate(distance * inverse_hit_distance_range) : distance;
                 }
+#endif
             }
         }
 #ifdef SOFTWARE_GI_SPECULAR

@@ -14,7 +14,7 @@ namespace render {
 class D3D12RadeonRays;
 class IBuffer;
 class IPipelineState;
-class NrdDiffuseDenoiser;
+class NrdDenoiser;
 class IRenderDevice;
 class ITexture;
 struct MeshMotionFrame;
@@ -66,7 +66,7 @@ private:
 	IPipelineState& resolve_shared_;
 	IPipelineState& clip_shared_;
 	IPipelineState& upsample_;
-	std::unique_ptr<NrdDiffuseDenoiser> nrd_;
+	std::unique_ptr<NrdDenoiser> nrd_;
 	IPipelineState* resolve_nrd_ = nullptr;
 	bool nrd_initialized_ = false;
 	std::optional<SkyHistoryFrame> last_sky_frame_;

@@ -2421,6 +2421,7 @@ static const char* getPassMapTextureFormat(render::ETextureFormat format)
 	case D24_Unorm_S8_Uint: return "D24_UNORM_S8_UINT";
 	case D32_Float: return "D32_FLOAT";
 	case kR32_Float: return "R32_FLOAT";
+	case kR32_Uint: return "R32_UINT";
 	default: return "Unknown format";
 	}
 }

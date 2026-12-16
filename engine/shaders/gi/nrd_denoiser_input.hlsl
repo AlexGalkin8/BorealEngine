@@ -22,6 +22,10 @@ Texture2D<float4> gRadiance : register(t4);
 #else
 StructuredBuffer<float4> gRadiance : register(t4);
 #endif
+#ifdef NRD_SPECULAR_INPUT
+#include "gi/specular_denoising.hlsli"
+Texture2D<float4> gSpecularResponse : register(t5);
+#endif
 RWTexture2D<float4> gNrdRadiance : register(u0);
 RWTexture2D<float4> gNrdNormalRoughness : register(u1);
 RWTexture2D<float2> gNrdMotion : register(u2);
@@ -30,7 +34,7 @@ RWTexture2D<float> gNrdViewZ : register(u3);
 RWTexture2D<float4> gResolveSurface : register(u4);
 #endif
 
-cbuffer NrdDiffuseInput : register(b0)
+cbuffer NrdDenoiserInput : register(b0)
 {
     uint2 gTraceSize;
     uint gSampleCount;
@@ -38,6 +42,7 @@ cbuffer NrdDiffuseInput : register(b0)
     float gFar;
     uint gReblur;
     uint gGatherDivisor;
+    uint gSpecularAntiAliasing;
 }
 
 float4 packNrdNormalRoughness(float3 normal, float roughness)
@@ -82,10 +87,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
     const int3 pixel = int3(receiver, 0);
 #if !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
-    const float roughness = gMaterial.Load(pixel).x;
+    float roughness = gMaterial.Load(pixel).x;
 #endif
     const float depth = gDepth.Load(pixel);
-    const float3 n = gNormal.Load(pixel).xyz;
+    const float4 normal_data = gNormal.Load(pixel);
+    const float3 n = normal_data.xyz;
     const bool valid = depth < 1.0 && dot(n, n) > 1e-6;
     const float view_z = valid ? linearizeDepth(depth, gNear, gFar) : 2.0 * gFar;
 #ifdef NRD_SKY_INPUT
@@ -93,7 +99,14 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #else
     const float3 normal = valid ? normalize(n) : float3(0.0, 0.0, 1.0);
 #endif
-    const float3 rgb = clamp(signal.rgb, 0.0, 65504.0);
+    float3 radiance = signal.rgb;
+    float hit_distance = min(signal.w, 65504.0);
+#ifdef NRD_SPECULAR_INPUT
+    roughness = max(kMinPbrRoughness, max(roughness, gSpecularAntiAliasing != 0 ? normal_data.w : 0.0));
+    hit_distance = normalizeReblurSpecularHitDistance(hit_distance, view_z, roughness);
+    radiance /= getSpecularDenoiserModulation(gSpecularResponse.Load(pixel).rgb);
+#endif
+    const float3 rgb = clamp(radiance, 0.0, 65504.0);
     // RELAX consumes linear RGB and distance in scene units. REBLUR expects YCoCg and normalized distance.
     float3 packed_radiance = rgb;
     if (gReblur != 0)
@@ -101,7 +114,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         const float luma = dot(rgb, float3(0.25, 0.5, 0.25));
         packed_radiance = float3(luma, (rgb.r - rgb.b) * 0.5, rgb.g - luma);
     }
-    gNrdRadiance[id.xy] = valid ? float4(packed_radiance, min(signal.w, 65504.0)) : 0.0;
+    gNrdRadiance[id.xy] = valid ? float4(packed_radiance, hit_distance) : 0.0;
     gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, roughness);
     gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
     gNrdViewZ[id.xy] = view_z;

@@ -38,6 +38,7 @@ struct SoftwareGiReceivers
 	const ITexture& specular;
 	const ITexture& motion;
 	const ITexture* geometric_normal = nullptr;
+	const ITexture* specular_response = nullptr;
 };
 
 struct SoftwareGiLights

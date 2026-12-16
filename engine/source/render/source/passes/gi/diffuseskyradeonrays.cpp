@@ -6,7 +6,7 @@
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
-#include "nrddiffusedenoiser.hpp"
+#include "nrddenoiser.hpp"
 #include "radeonraysscene.hpp"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
@@ -486,7 +486,7 @@ bool DiffuseSkyRadeonRays::prepareNrd(uint32_t width, uint32_t height)
 	if (!nrd_initialized_)
 	{
 		nrd_initialized_ = true;
-		nrd_ = NrdDiffuseDenoiser::createForSky(device_);
+		nrd_ = NrdDenoiser::createForSky(device_);
 		if (nrd_)
 		{
 			ComputePipelineDesc desc{};

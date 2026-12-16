@@ -10,7 +10,7 @@ namespace render {
 class D3D12RadeonRays;
 class IBuffer;
 class ICommandList;
-class NrdDiffuseDenoiser;
+class NrdDenoiser;
 struct DescriptorResource;
 enum class ESoftwareGiDenoiser : uint32_t;
 
@@ -68,7 +68,7 @@ private:
 	std::unique_ptr<Buffers> buffers_;
 	struct Denoiser
 	{
-		std::unique_ptr<NrdDiffuseDenoiser> nrd;
+		std::unique_ptr<NrdDenoiser> nrd;
 		bool creation_attempted = false;
 		bool fallback_reported = false;
 	};

@@ -4,7 +4,7 @@
 #include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
-#include "nrddiffusedenoiser.hpp"
+#include "nrddenoiser.hpp"
 #include "pipelinestatemanager.hpp"
 #include "passes/shadows/pointshadowpass.hpp"
 
@@ -168,7 +168,7 @@ const ITexture& PointReflectiveShadowMapPass::execute(const scene::Camera& camer
 	{
 		if (!nrd_initialized_)
 		{
-			nrd_ = NrdDiffuseDenoiser::create(render_device_, ESoftwareGiDenoiser::kReblur);
+			nrd_ = NrdDenoiser::create(render_device_, ESoftwareGiDenoiser::kReblur);
 			nrd_initialized_ = true;
 		}
 		const ITexture& gather = *history_.front();

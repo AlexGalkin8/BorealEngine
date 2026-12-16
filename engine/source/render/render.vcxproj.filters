@@ -168,7 +168,7 @@
     <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\nrddiffusedenoiser.hpp">
+    <ClInclude Include="source\passes\gi\nrddenoiser.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
@@ -383,7 +383,7 @@
     <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\nrddiffusedenoiser.cpp">
+    <ClCompile Include="source\passes\gi\nrddenoiser.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp">

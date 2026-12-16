@@ -1,7 +1,7 @@
 #include "softwaregipixeltrace.hpp"
 
 #include "deferredrenderformats.hpp"
-#include "nrddiffusedenoiser.hpp"
+#include "nrddenoiser.hpp"
 #include "radeonraysscene.hpp"
 #include "interface/commandlist.h"
 #include "interface/d3d12/d3d12radeonrays.hpp"
@@ -246,7 +246,7 @@ std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice
 	{
 		desc.shader_state.addDefine(L"SOFTWARE_GI_SPECULAR", L"1");
 	}
-	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, specular ? 9u : 8u } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ResolveConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -290,22 +290,23 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		invalidateHistory();
 	}
 	auto& buffers = *buffers_;
-	// Diffuse reprojection cannot follow view-dependent reflections when the camera moves.
-	const bool use_history = history_valid_ && previous_lights_ == lights && previous_sky_ == sky && geometry_version_ == geometry.version &&
-		(!specular_ || previous_view_ == camera.getViewMatrix());
+	const bool use_history = history_valid_ && previous_lights_ == lights && previous_sky_ == sky && geometry_version_ == geometry.version;
+	// The bilateral fallback has only receiver motion and cannot reproject mirror reflections.
+	const bool use_bilateral_history = use_history && (!specular_ || previous_view_ == camera.getViewMatrix());
 	using Method = ESoftwareGiDenoiser;
-	const auto denoiser = specular_ ? Method::kTemporalBilateral : settings.software_gi_pixel_denoiser;
+	const auto denoiser = specular_ ? Method::kReblur : settings.software_gi_pixel_denoiser;
 	const bool nrd_requested = denoiser == Method::kReblur || denoiser == Method::kRelax;
 	auto& selected = nrd_[denoiser == Method::kRelax ? 1 : 0];
 	if (nrd_requested && !selected.creation_attempted)
 	{
 		selected.creation_attempted = true;
-		selected.nrd = NrdDiffuseDenoiser::create(device_, denoiser);
+		selected.nrd = specular_ ? NrdDenoiser::createForSoftwareSpecular(device_) : NrdDenoiser::create(device_, denoiser);
 	}
-	const bool try_nrd = nrd_requested && selected.nrd && selected.nrd->resize(trace_width, trace_height, previous_fence);
+	const bool try_nrd = nrd_requested && (!specular_ || receivers.specular_response) && selected.nrd &&
+		selected.nrd->resize(trace_width, trace_height, previous_fence);
 	FrameConstants frame{
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), previous_view_projection_,
-		buffers.width, buffers.height, sample_offset_, use_history && previous_denoiser_ == Method::kTemporalBilateral ? 1u : 0u,
+		buffers.width, buffers.height, sample_offset_, use_bilateral_history && previous_denoiser_ == Method::kTemporalBilateral ? 1u : 0u,
 		geometry.distance, rays_per_pixel, camera.getPosition(), settings.specular_anti_aliasing ? 1u : 0u
 	};
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, specular_ ? "Software specular" : "GI");
@@ -530,11 +531,11 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	const uint32_t next = 1 - history_index_;
 	const ITexture* filtered = try_nrd
 		? selected.nrd->execute(commands, camera, receivers, *buffers.radiance, *buffers.surface[next], rays_per_pixel,
-			use_history && previous_denoiser_ == denoiser)
+			use_history && previous_denoiser_ == denoiser, settings.specular_anti_aliasing)
 		: nullptr;
 	if (nrd_requested && !filtered && !selected.fallback_reported)
 	{
-		LOG_WARNING("Software GI", "NRD {} is unavailable, using temporal accumulation and bilateral filtering",
+		LOG_WARNING(specular_ ? "Software Specular" : "Software GI", "NRD {} is unavailable, using temporal accumulation and bilateral filtering",
 			denoiser == Method::kReblur ? "REBLUR" : "RELAX");
 		selected.fallback_reported = true;
 	}
@@ -555,10 +556,12 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		commands.setPipelineState(resolve_);
 		commands.setRenderTarget(result);
 		commands.setFullscreenViewport(result);
-		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::textureSRV(&receivers.normal),
+		const std::array bindings{ DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::textureSRV(&receivers.normal),
 			DescriptorResource::textureSRV(&receivers.base_color), DescriptorResource::textureSRV(&receivers.material),
 			DescriptorResource::textureSRV(&receivers.emissive), DescriptorResource::textureSRV(&receivers.specular),
-			DescriptorResource::textureSRV(filtered ? filtered : buffers.light[next]), DescriptorResource::textureSRV(buffers.surface[next]) });
+			DescriptorResource::textureSRV(filtered ? filtered : buffers.light[next]), DescriptorResource::textureSRV(buffers.surface[next]),
+			DescriptorResource::textureSRV(receivers.specular_response ? receivers.specular_response : &receivers.specular) };
+		commands.setDescriptorSet(0, std::span(bindings).first(specular_ ? 9 : 8));
 		const ResolveConstants constants{ camera.getNearPlane(), camera.getFarPlane(), filtered && denoiser == Method::kReblur ? 1u : 0u };
 		commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);

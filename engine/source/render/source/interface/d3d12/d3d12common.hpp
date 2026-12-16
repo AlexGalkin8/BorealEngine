@@ -126,7 +126,7 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 
 		// 32-bit single channel
 		case ETextureFormat::kR32_Float:            return DXGI_FORMAT_R32_FLOAT;
-		//case ETextureFormat::R32_UINT:            return DXGI_FORMAT_R32_UINT;
+		case ETextureFormat::kR32_Uint:             return DXGI_FORMAT_R32_UINT;
 		//case ETextureFormat::R32_SINT:            return DXGI_FORMAT_R32_SINT;
 
 		// 32-bit two channels

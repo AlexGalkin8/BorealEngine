@@ -10,6 +10,10 @@ Texture2D<float4> gEmissive : register(t4);
 Texture2D<float4> gSpecular : register(t5);
 Texture2D<float4> gLight : register(t6);
 Texture2D<float4> gSurface : register(t7);
+#ifdef SOFTWARE_GI_SPECULAR
+#include "gi/specular_denoising.hlsli"
+Texture2D<float4> gSpecularResponse : register(t8);
+#endif
 
 cbuffer SoftwareGiPixelResolve : register(b0)
 {
@@ -78,6 +82,9 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     {
         const float luma_minus_cg = irradiance.x - irradiance.z;
         irradiance = max(float3(luma_minus_cg + irradiance.y, irradiance.x + irradiance.z, luma_minus_cg - irradiance.y), 0.0);
+#ifdef SOFTWARE_GI_SPECULAR
+        irradiance *= getSpecularDenoiserModulation(gSpecularResponse.Load(pixel).rgb);
+#endif
     }
 #ifdef SOFTWARE_GI_SPECULAR
     return weight_sum > 1e-5 ? float4(irradiance / weight_sum, 1.0) : 0.0;

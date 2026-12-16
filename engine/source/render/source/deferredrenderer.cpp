@@ -546,7 +546,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const ITexture* software_specular = use_software_specular && software_gi_pass_ ? software_gi_pass_->resolveSpecular(camera, {
 		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_,
-		gbuffer_geometric_normal_
+		gbuffer_geometric_normal_, &deferred_lighting_pass_->getSpecularResponse()
 	}, opaque.first(mesh_instance_count), mesh_instance_version_, software_gi_lights,
 		{ environment.radiance, scene.getDiffuseIblIntensity() }, passes) : nullptr;
 	if (software_gi_pass_ && !software_specular)
