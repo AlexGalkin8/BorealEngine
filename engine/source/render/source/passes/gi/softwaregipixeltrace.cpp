@@ -300,7 +300,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	if (nrd_requested && !selected.creation_attempted)
 	{
 		selected.creation_attempted = true;
-		selected.nrd = specular_ ? NrdDenoiser::createForSoftwareSpecular(device_) : NrdDenoiser::create(device_, denoiser);
+		selected.nrd = specular_ ? NrdDenoiser::createForSoftwareSpecular(device_) : NrdDenoiser::createForPixelGi(device_, denoiser);
 	}
 	const bool try_nrd = nrd_requested && (!specular_ || receivers.specular_response) && selected.nrd &&
 		selected.nrd->resize(trace_width, trace_height, previous_fence);

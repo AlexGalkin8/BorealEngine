@@ -27,6 +27,7 @@ class NrdDenoiser final
 {
 public:
 	static std::unique_ptr<NrdDenoiser> create(IRenderDevice& device, ESoftwareGiDenoiser denoiser);
+	static std::unique_ptr<NrdDenoiser> createForPixelGi(IRenderDevice& device, ESoftwareGiDenoiser denoiser);
 	static std::unique_ptr<NrdDenoiser> createForSoftwareSpecular(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForXeGtao(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForSky(IRenderDevice& device);
@@ -39,7 +40,7 @@ public:
 
 private:
 	struct Impl;
-	enum class EInput { kDiffuseLighting, kSoftwareSpecular, kXeGtao, kSky };
+	enum class EInput { kDiffuseLighting, kPixelGi, kSoftwareSpecular, kXeGtao, kSky };
 	static std::unique_ptr<NrdDenoiser> create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, EInput input);
 	explicit NrdDenoiser(std::unique_ptr<Impl> impl);
 

@@ -215,11 +215,12 @@ bool NrdDenoiser::Impl::createPipelines()
 		input.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(InputConstants) / sizeof(uint32_t));
 		return manager.createPipelineState(input);
 	};
-	const bool uses_buffer = input == EInput::kDiffuseLighting || input == EInput::kSoftwareSpecular;
+	const bool uses_buffer = input == EInput::kDiffuseLighting || input == EInput::kPixelGi || input == EInput::kSoftwareSpecular;
 	const wchar_t* texture_define = L"NRD_RSM_INPUT";
 	switch (input)
 	{
-	case EInput::kDiffuseLighting: prepare_inputs = create_input(nullptr, 5); break;
+	case EInput::kDiffuseLighting:
+	case EInput::kPixelGi: prepare_inputs = create_input(nullptr, 5); break;
 	case EInput::kSoftwareSpecular: prepare_inputs = create_input(L"NRD_SPECULAR_INPUT", 5, 6); break;
 	case EInput::kXeGtao: texture_define = L"NRD_XEGTAO_INPUT"; break;
 	case EInput::kSky: texture_define = L"NRD_SKY_INPUT"; break;
@@ -354,6 +355,12 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 }
 
 
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForPixelGi(IRenderDevice& device, ESoftwareGiDenoiser denoiser)
+{
+	return create(device, denoiser, EInput::kPixelGi);
+}
+
+
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice& device)
 {
 	return create(device, ESoftwareGiDenoiser::kReblur, EInput::kSoftwareSpecular);
@@ -422,7 +429,18 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 		return bind(set_denoiser_settings, "SetDenoiserSettings") &&
 			set_denoiser_settings(*impl->instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
 	};
-	if (input == EInput::kSoftwareSpecular)
+	if (input == EInput::kPixelGi && impl->reblur)
+	{
+		nrd::ReblurSettings settings{};
+		// Diffuse paths sampled once per pixel can change sharply when a ray finds a bright surface.
+		settings.maxFastAccumulatedFrameNum = 12;
+		settings.antilagSettings.luminanceSigmaScale = 4.0f;
+		if (!configure(settings))
+		{
+			return nullptr;
+		}
+	}
+	else if (input == EInput::kSoftwareSpecular)
 	{
 		nrd::ReblurSettings settings{};
 		// A GGX sample below the geometric surface has no hit distance.
@@ -438,6 +456,8 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 		settings.diffusePrepassBlurRadius = 0.0f;
 		settings.diffuseMaxAccumulatedFrameNum = 12;
 		settings.atrousIterationNum = 3;
+		// An unoccluded ray can occasionally sample a much brighter HDR sky texel.
+		settings.enableAntiFirefly = input == EInput::kSky;
 		if (!configure(settings))
 		{
 			return nullptr;
@@ -584,6 +604,7 @@ ITexture* NrdDenoiser::Impl::denoise(ICommandList& commands, const scene::Camera
 struct NrdDenoiser::Impl {};
 
 std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
+std::unique_ptr<NrdDenoiser> NrdDenoiser::createForPixelGi(IRenderDevice&, ESoftwareGiDenoiser) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice&) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice&) { return nullptr; }
