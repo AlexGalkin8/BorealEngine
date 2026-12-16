@@ -75,6 +75,9 @@
     <ClInclude Include="..\..\include\engine\render\passmapresources.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\raytracestats.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h">
       <Filter>include\interface</Filter>
     </ClInclude>

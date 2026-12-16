@@ -110,6 +110,7 @@
     <ClInclude Include="..\..\include\engine\render\renderer.h" />
     <ClInclude Include="..\..\include\engine\render\renderpassstatus.h" />
     <ClInclude Include="..\..\include\engine\render\passmapresources.h" />
+    <ClInclude Include="..\..\include\engine\render\raytracestats.h" />
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />

@@ -490,7 +490,8 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 	{
 		transition(trace, { next->rays }, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
 		transition(trace, { mesh.bvh, next->hits, next->trace_scratch }, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *next->rays, *next->hits, *next->trace_scratch, ray_count, true);
+		traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *next->rays, *next->hits, *next->trace_scratch, ray_count, true,
+			ERayTraceStage::kProbePrimary);
 		transition(trace, { mesh.bvh, next->rays, next->hits, next->trace_scratch }, EResourceState::kUnorderedAccess, EResourceState::kCommon);
 	}
 	device_.submitCommandList(trace);
@@ -571,7 +572,9 @@ bool SoftwareGiPass::updateProbes(SoftwareGiLights lights)
 		ICommandList& trace = device_.acquireCommandList(ECommandListType::kDirect, "Software GI shadow hits");
 		const auto trace_buffers = { mesh.bvh, geometry.shadow_rays, &hits, geometry.trace_scratch };
 		transition(trace, trace_buffers, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		const bool traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *geometry.shadow_rays, hits, *geometry.trace_scratch, ray_count, false);
+		const auto stage = trace_sun ? ERayTraceStage::kProbeSun : ERayTraceStage::kProbePoint;
+		const bool traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *geometry.shadow_rays, hits,
+			*geometry.trace_scratch, ray_count, false, stage);
 		transition(trace, trace_buffers, EResourceState::kUnorderedAccess, EResourceState::kCommon);
 		device_.submitCommandList(trace);
 		return traced;

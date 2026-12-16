@@ -3,6 +3,7 @@
 #include "softwaregipass.hpp"
 
 #include <engine/math/matrix.h>
+#include <engine/render/raytracestats.h>
 
 
 namespace render {
@@ -48,7 +49,7 @@ private:
 		IPipelineState& reduce_sky, IPipelineState& history, IPipelineState& resolve, IPipelineState& composite, bool specular);
 
 	bool resize(uint32_t width, uint32_t height, uint32_t ray_capacity, bool trace_bounces, bool trace_sky, uint64_t previous_fence);
-	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest);
+	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest, ERayTraceStage stage);
 
 private:
 	IRenderDevice& device_;

@@ -4,10 +4,13 @@
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
+#include "interface/gpuresourcemanager.h"
+#include "pipelinestatemanager.hpp"
 
 #include <radeonrays_dx.h>
 
 #include <engine/core/utility/log.h>
+#include <engine/render/debug/gpuprofiler.h>
 
 #include <array>
 #include <cstring>
@@ -16,6 +19,15 @@
 
 
 namespace render {
+
+#ifndef BOREAL_DEPLOY
+namespace {
+
+constexpr uint32_t kRayStageCount = static_cast<uint32_t>(ERayTraceStage::kCount);
+using TraceGpuCounts = std::array<std::array<uint32_t, 2>, kRayStageCount>;
+
+}  // namespace
+#endif
 
 struct D3D12RadeonRays::Impl
 {
@@ -68,6 +80,20 @@ struct D3D12RadeonRays::Impl
 		{
 			device.waitForDirectQueue(last_fence);
 		}
+#ifndef BOREAL_DEPLOY
+		auto& resources = device.getResourceManager();
+		for (const auto& readback : stats_readbacks)
+		{
+			if (readback.buffer)
+			{
+				resources.releaseBuffer(*readback.buffer);
+			}
+		}
+		if (stats_buffer)
+		{
+			resources.releaseBuffer(*stats_buffer);
+		}
+#endif
 		for (const auto& stream : streams)
 		{
 			release_list(context, stream.handle);
@@ -97,8 +123,185 @@ struct D3D12RadeonRays::Impl
 	decltype(&rrGetGeometryBuildMemoryRequirements) build_sizes = nullptr;
 	decltype(&rrCmdBuildGeometry) build = nullptr;
 	decltype(&rrCmdIntersect) trace = nullptr;
+
+#ifndef BOREAL_DEPLOY
+	struct StatsReadback
+	{
+		IBuffer* buffer = nullptr;
+		FenceValue fence = 0;
+		RayTraceStats stats;
+	};
+
+	void countRays(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, bool closest_hit, ERayTraceStage stage);
+	void collectStats();
+
+	std::array<StatsReadback, kBackBufferCount> stats_readbacks;
+	std::optional<RayTraceStats> latest_stats;
+	StatsReadback* active_stats = nullptr;
+	IBuffer* stats_buffer = nullptr;
+	IPipelineState* stats_pipeline = nullptr;
+	bool stats_pipeline_attempted = false;
+	bool stats_written = false;
+#endif
 };
 
+#ifndef BOREAL_DEPLOY
+void D3D12RadeonRays::Impl::collectStats()
+{
+	for (auto& readback : stats_readbacks)
+	{
+		if (readback.fence == 0 || !device.isDirectQueueComplete(readback.fence))
+		{
+			continue;
+		}
+		if (readback.stats.frame != 0 && (!latest_stats || latest_stats->frame < readback.stats.frame))
+		{
+			TraceGpuCounts counts{};
+			if (readback.buffer->read(counts.data(), sizeof(counts)))
+			{
+				for (uint32_t index = 0; index < kRayStageCount; ++index)
+				{
+					readback.stats.stages[index].valid = counts[index][0];
+					readback.stats.stages[index].hits = counts[index][1];
+				}
+				latest_stats = readback.stats;
+			}
+		}
+		readback.fence = 0;
+	}
+}
+
+
+void D3D12RadeonRays::beginStats(bool enabled, uint64_t frame)
+{
+	auto& stats = *impl_;
+	if (!enabled)
+	{
+		stats.latest_stats.reset();
+		for (auto& readback : stats.stats_readbacks)
+		{
+			readback.stats.frame = 0;
+		}
+		return;
+	}
+
+	stats.collectStats();
+	if (!stats.stats_pipeline_attempted)
+	{
+		stats.stats_pipeline_attempted = true;
+		ComputePipelineDesc desc{};
+		desc.shader_state.shader_name = "gi/ray_trace_stats";
+		desc.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
+		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(1);
+		desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(0);
+		desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(0, 3);
+		stats.stats_pipeline = stats.device.getPipelineStateManager().createPipelineState(desc);
+	}
+	if (!stats.stats_pipeline)
+	{
+		return;
+	}
+	auto& resources = stats.device.getResourceManager();
+	if (!stats.stats_buffer)
+	{
+		stats.stats_buffer = resources.createBuffer({ sizeof(TraceGpuCounts), 0, 8,
+			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+	}
+	if (!stats.stats_buffer)
+	{
+		return;
+	}
+	for (auto& readback : stats.stats_readbacks)
+	{
+		if (readback.fence != 0)
+		{
+			continue;
+		}
+		if (!readback.buffer)
+		{
+			readback.buffer = resources.createBuffer({ sizeof(TraceGpuCounts), 0, 0, EBufferUsage::kCpuRead });
+		}
+		if (readback.buffer)
+		{
+			readback.stats = { frame };
+			stats.active_stats = &readback;
+			break;
+		}
+	}
+}
+
+
+void D3D12RadeonRays::Impl::countRays(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, bool closest_hit,
+	ERayTraceStage stage)
+{
+	if (!active_stats || count == 0)
+	{
+		return;
+	}
+
+	PROFILE_GPU(commands, "Ray trace counters");
+	using State = EResourceState;
+	commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
+	commands.transitionBuffer(hits, State::kUnorderedAccess, State::kShaderResource);
+	commands.setPipelineState(*stats_pipeline);
+	auto* native = commands.getD3D12CommandList();
+	const auto address = [](IBuffer& buffer) { return static_cast<D3D12Buffer&>(buffer).getResource()->GetGPUVirtualAddress(); };
+	native->SetComputeRootShaderResourceView(0, address(rays));
+	native->SetComputeRootShaderResourceView(1, address(hits));
+	native->SetComputeRootUnorderedAccessView(2, address(*stats_buffer));
+
+	if (!stats_written)
+	{
+		commands.transitionBuffer(*stats_buffer, State::kCommon, State::kUnorderedAccess);
+		const uint32_t reset[] = { 0, kRayStageCount, 0 };
+		commands.setComputeRoot32BitConstants(3, 3, reset);
+		commands.dispatch(1, 1, 1);
+		stats_written = true;
+	}
+	commands.bufferUavBarrier(*stats_buffer);
+	const auto row = static_cast<uint32_t>(stage);
+	const uint32_t constants[] = { count, row, closest_hit ? 1u : 0u };
+	commands.setComputeRoot32BitConstants(3, 3, constants);
+	commands.dispatch((count + 1023) / 1024, 1, 1);
+	active_stats->stats.stages[row].submitted += count;
+
+	commands.transitionBuffer(rays, State::kShaderResource, State::kUnorderedAccess);
+	commands.transitionBuffer(hits, State::kShaderResource, State::kUnorderedAccess);
+}
+
+
+void D3D12RadeonRays::finishStats()
+{
+	auto& stats = *impl_;
+	if (!stats.stats_written)
+	{
+		if (stats.active_stats)
+		{
+			stats.active_stats = nullptr;
+			stats.latest_stats.reset();
+			for (auto& readback : stats.stats_readbacks)
+			{
+				readback.stats.frame = 0;
+			}
+		}
+		return;
+	}
+
+	using State = EResourceState;
+	auto& commands = stats.device.acquireCommandList(ECommandListType::kDirect, "Read back ray trace counters");
+	commands.transitionBuffer(*stats.stats_buffer, State::kUnorderedAccess, State::kCopySrc);
+	commands.copyBufferToReadback(*stats.stats_buffer, *stats.active_stats->buffer, sizeof(TraceGpuCounts));
+	commands.transitionBuffer(*stats.stats_buffer, State::kCopySrc, State::kCommon);
+	stats.device.submitCommandList(commands);
+	stats.stats_written = false;
+}
+
+
+const std::optional<RayTraceStats>& D3D12RadeonRays::getStats() const
+{
+	return impl_->latest_stats;
+}
+#endif
 
 std::unique_ptr<D3D12RadeonRays> D3D12RadeonRays::create(IRenderDevice& render_device)
 {
@@ -189,7 +392,7 @@ bool D3D12RadeonRays::build(ICommandList& commands, IBuffer& vertices, IBuffer& 
 
 
 bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, IBuffer& scratch, uint32_t ray_count,
-	bool closest_hit)
+	bool closest_hit, [[maybe_unused]] ERayTraceStage stage)
 {
 	Impl::Buffers buffers{ *impl_ };
 	const RRDevicePtr geometry_pointer = buffers.wrap(geometry);
@@ -206,13 +409,27 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	const RRError result = impl_->trace(impl_->context, geometry_pointer, query, ray_pointer, ray_count, nullptr, output, hit_pointer,
 		scratch_pointer, stream);
 	// The SDK binds a native compute root signature, bypassing the RHI cache.
-	static_cast<D3D12CommandList&>(commands).invalidateComputeBindings();
+	auto& native = static_cast<D3D12CommandList&>(commands);
+	native.invalidateComputeBindings();
+#ifndef BOREAL_DEPLOY
+	if (result == RR_SUCCESS)
+	{
+		impl_->countRays(native, rays, hits, ray_count, closest_hit, stage);
+	}
+#endif
 	return result == RR_SUCCESS;
 }
 
 
 void D3D12RadeonRays::recordSubmission(uint64_t fence)
 {
+#ifndef BOREAL_DEPLOY
+	if (impl_->active_stats)
+	{
+		impl_->active_stats->fence = fence;
+		impl_->active_stats = nullptr;
+	}
+#endif
 	if (fence != 0)
 	{
 		impl_->last_fence = fence;

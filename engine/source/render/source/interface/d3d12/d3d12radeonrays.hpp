@@ -1,8 +1,11 @@
 #pragma once
 
+#include <engine/render/raytracestats.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 
 namespace render {
@@ -21,7 +24,13 @@ public:
 	bool getBuildSizes(IBuffer& vertices, IBuffer& indices, uint32_t vertex_count, size_t& result, size_t& scratch) const;
 
 	bool build(ICommandList& commands, IBuffer& vertices, IBuffer& indices, uint32_t vertex_count, IBuffer& result, IBuffer& scratch);
-	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, IBuffer& scratch, uint32_t ray_count, bool closest_hit);
+	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, IBuffer& scratch, uint32_t ray_count,
+		bool closest_hit, ERayTraceStage stage);
+#ifndef BOREAL_DEPLOY
+	void beginStats(bool enabled, uint64_t frame);
+	void finishStats();
+	const std::optional<RayTraceStats>& getStats() const;
+#endif
 	void recordSubmission(uint64_t fence);
 
 	~D3D12RadeonRays();

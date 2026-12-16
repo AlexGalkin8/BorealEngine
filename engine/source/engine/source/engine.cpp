@@ -786,6 +786,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		PROFILE_CPU("Build debug UI");
 		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
+		renderer_->setRayTraceStatsEnabled(false);
 		if (!viewport_host_ && debug_menu_)
 		{
 			if (debug_menu_->hasVisibleInterface())

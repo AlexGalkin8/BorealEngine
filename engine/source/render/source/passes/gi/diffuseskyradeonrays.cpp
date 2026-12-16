@@ -232,7 +232,8 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 		{
 			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
-		const bool traced = tracer_.trace(commands, bvh, rays, hits, *trace_scratch_, count, closest);
+		const auto stage = closest ? ERayTraceStage::kSharedPrimary : ERayTraceStage::kDiffuseSky;
+		const bool traced = tracer_.trace(commands, bvh, rays, hits, *trace_scratch_, count, closest, stage);
 		commands.transitionBuffer(bvh, State::kUnorderedAccess, State::kCommon);
 		commands.transitionBuffer(*trace_scratch_, State::kUnorderedAccess, State::kCommon);
 		commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);

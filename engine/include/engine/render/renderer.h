@@ -7,6 +7,7 @@
 #include <engine/math/matrix.h>
 #include <engine/render/renderpassstatus.h>
 #include <engine/render/passmapresources.h>
+#include <engine/render/raytracestats.h>
 #include <optional>
 #include <span>
 #endif
@@ -429,6 +430,8 @@ public:
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
 	virtual std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const = 0;
 	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
+	virtual std::optional<RayTraceStats> getRayTraceStats() const = 0;
+	void setRayTraceStatsEnabled(bool enabled) { ray_trace_stats_enabled_ = enabled; }
 	virtual const RenderPassFrameStatus& getPassFrameStatus() const = 0;
 	virtual const PassMapResourceInfos& getPassMapResourceInfos() const = 0;
 	virtual const PassMapFrameGraph& getPassMapFrameGraph() const = 0;
@@ -457,6 +460,8 @@ protected:
 	IPipelineStateManager& pipeline_state_manager_;
 
 #ifndef BOREAL_DEPLOY
+	bool ray_trace_stats_enabled_ = false;
+
 private:
 	EPassMapResource pass_resource_preview_ = EPassMapResource::kNone;
 #endif

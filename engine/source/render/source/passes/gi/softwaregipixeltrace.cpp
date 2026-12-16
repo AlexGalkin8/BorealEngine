@@ -425,6 +425,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	const auto trace_sky_at_hit = [&](uint32_t ray_count, IBuffer& rays, IBuffer& hits, uint32_t bounce_index)
 	{
 		PROFILE_GPU(commands, "Sky bounce");
+		const auto stage = specular_ ? ERayTraceStage::kSpecularSky : ERayTraceStage::kGiSky;
 		for (uint32_t sample = 0; sample < kSkySamplesPerHit; ++sample)
 		{
 			const SkyRayConstants constants{
@@ -432,7 +433,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 			};
 			// Sky integration finishes before the direct sun trace reuses these buffers.
 			if (!record_shading(generate_sky_, "Generate sky rays", *buffers.shadow_rays, ray_count, constants, rays, hits) ||
-				!trace(commands, geometry.bvh, *buffers.shadow_rays, *buffers.sun_shadow_hits, ray_count, false))
+				!trace(commands, geometry.bvh, *buffers.shadow_rays, *buffers.sun_shadow_hits, ray_count, false, stage))
 			{
 				return false;
 			}
@@ -466,8 +467,10 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		const auto trace_shadows = [&](IBuffer& rays, IBuffer& hits, IBuffer& shadow_hits, bool trace_sun)
 		{
 			const SoftwareGiLightingConstants constants{ lights, 0u, ray_count, trace_sun ? 1u : 0u };
+			const auto sun_stage = specular_ ? ERayTraceStage::kSpecularSun : ERayTraceStage::kGiSun;
+			const auto point_stage = specular_ ? ERayTraceStage::kSpecularPoint : ERayTraceStage::kGiPoint;
 			return record_shading(shadow_, "Generate shadow rays", *buffers.shadow_rays, ray_count, constants, rays, hits) &&
-				trace(commands, geometry.bvh, *buffers.shadow_rays, shadow_hits, ray_count, false);
+				trace(commands, geometry.bvh, *buffers.shadow_rays, shadow_hits, ray_count, false, trace_sun ? sun_stage : point_stage);
 		};
 		const auto trace_secondary_bounces = [&]
 		{
@@ -482,7 +485,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 				const BounceRayConstants ray_constants{ pixel_count, ray_count, frame.sample_offset, bounce };
 				const BounceLightingConstants light_constants{ { lights, 0u, ray_count, 0u, bounce }, sky_intensity };
 				if (!record_shading(generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
-						*incoming_hits) || !trace(commands, geometry.bvh, next_rays, next_hits, ray_count, true) ||
+						*incoming_hits) || !trace(commands, geometry.bvh, next_rays, next_hits, ray_count, true, ERayTraceStage::kGiBounce) ||
 					(trace_sky && !trace_sky_at_hit(ray_count, next_rays, next_hits, bounce)) ||
 					(lights.sun_shadows && !trace_shadows(next_rays, next_hits, *buffers.sun_shadow_hits, true)) ||
 					!record_shading(shade_bounce_, "Shade bounce hits", *buffers.bounce_paths, ray_count, light_constants, next_rays,
@@ -508,7 +511,8 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 			return record_frame(generate_, "Generate rays", { DescriptorResource::textureSRV(&receivers.depth),
 				DescriptorResource::textureSRV(&receivers.normal), DescriptorResource::bufferUAV(buffers.rays) }, true, 0);
 		};
-		const bool traced = shared_batch || (generate_rays() && trace(commands, geometry.bvh, rays, hits, ray_count, true));
+		const auto primary_stage = specular_ ? ERayTraceStage::kSpecularPrimary : ERayTraceStage::kGiPrimary;
+		const bool traced = shared_batch || (generate_rays() && trace(commands, geometry.bvh, rays, hits, ray_count, true, primary_stage));
 		// Finish the secondary paths before reusing the sun visibility buffer for the first hit.
 		const bool visibility_ready = traced && (!trace_bounces || trace_secondary_bounces()) &&
 			(!trace_sky || trace_sky_at_hit(ray_count, rays, hits, 0)) &&
@@ -711,12 +715,13 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 }
 
 
-bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest)
+bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest,
+	ERayTraceStage stage)
 {
 	auto& buffers = *buffers_;
 	PROFILE_GPU(commands, closest ? "Trace closest hits" : "Trace shadow hits");
 	transition(commands, { &geometry, &rays, &hits, buffers.scratch }, State::kCommon, State::kUnorderedAccess);
-	const bool success = tracer_.trace(commands, geometry, rays, hits, *buffers.scratch, ray_count, closest);
+	const bool success = tracer_.trace(commands, geometry, rays, hits, *buffers.scratch, ray_count, closest, stage);
 	transition(commands, { &geometry, &rays, &hits, buffers.scratch }, State::kUnorderedAccess, State::kCommon);
 	return success;
 }

@@ -21,6 +21,7 @@
 #include "passes/gi/radeonraysscene.hpp"
 #include "passes/screenspacereflectionspass.hpp"
 
+#include "interface/d3d12/d3d12radeonrays.hpp"
 #include "interface/gpuresourcemanager.h"
 
 #include <engine/scene/scene.h>
@@ -127,6 +128,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	ITexture& depth_texture = *depth_texture_;
 	const RenderPassSettings& passes = render_settings_.passes;
 #ifndef BOREAL_DEPLOY
+	++ray_trace_frame_;
+	if (radeon_rays_scene_)
+	{
+		radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_);
+	}
 	ModelUploadTimings upload_timings;
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
@@ -1043,6 +1049,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	postprocess_pass_->recordPassMapConnections(graph, scene_color, debug_view);
 #endif
 
+#ifndef BOREAL_DEPLOY
+	if (radeon_rays_scene_)
+	{
+		radeon_rays_scene_->tracer().finishStats();
+	}
+#endif
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	ambient_occlusion_pass_->recordSubmission(frame_fence);
 	if (radeon_rays_scene_)
@@ -1233,6 +1245,11 @@ std::optional<PointLightCullingStats> DeferredRenderer::getPointLightCullingStat
 		? deferred_lighting_pass_->getPointLightCullingStats() : std::nullopt;
 }
 
+std::optional<RayTraceStats> DeferredRenderer::getRayTraceStats() const
+{
+	return radeon_rays_scene_ ? radeon_rays_scene_->tracer().getStats() : std::nullopt;
+}
+
 
 ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 	const ViewportRenderSettings& settings, float delta_seconds)
@@ -1280,6 +1297,12 @@ RadeonRaysScene* DeferredRenderer::getRadeonRaysScene()
 	{
 		radeon_rays_scene_ = RadeonRaysScene::create(render_device_);
 		radeon_rays_scene_initialized_ = true;
+#ifndef BOREAL_DEPLOY
+		if (radeon_rays_scene_)
+		{
+			radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_);
+		}
+#endif
 	}
 	return radeon_rays_scene_.get();
 }

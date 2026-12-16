@@ -57,6 +57,7 @@ public:
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
 	std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const override;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
+	std::optional<RayTraceStats> getRayTraceStats() const override;
 	const RenderPassFrameStatus& getPassFrameStatus() const override { return pass_frame_status_; }
 	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_resources_; }
 	const PassMapFrameGraph& getPassMapFrameGraph() const override { return pass_map_graph_; }
@@ -94,6 +95,9 @@ private:
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<RadeonRaysScene> radeon_rays_scene_;
 	bool radeon_rays_scene_initialized_ = false;
+#ifndef BOREAL_DEPLOY
+	uint64_t ray_trace_frame_ = 0;
+#endif
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<IGlobalIlluminationPass> global_illumination_pass_;
 	std::unique_ptr<SoftwareGiPass> software_gi_pass_;

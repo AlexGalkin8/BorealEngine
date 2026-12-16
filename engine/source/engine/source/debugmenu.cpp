@@ -4135,6 +4135,59 @@ static void drawGiProfile(const render::IRenderer& renderer, const core::Profile
 #endif
 
 
+static void drawGiRayStats(render::IRenderer& renderer)
+{
+	renderer.setRayTraceStatsEnabled(true);
+	const auto stats = renderer.getRayTraceStats();
+	if (!stats)
+	{
+		ImGui::TextDisabled("Waiting for Radeon Rays traces.");
+		return;
+	}
+
+	static constexpr std::array labels{
+		"Shared closest hit", "Diffuse Sky", "GI / Primary", "GI / Later bounces", "GI / Sky bounce",
+		"GI / Sun", "GI / Point light", "Specular / Primary", "Specular / Sky bounce", "Specular / Sun",
+		"Specular / Point light", "Probes / Primary", "Probes / Sun", "Probes / Point light"
+	};
+	static_assert(labels.size() == static_cast<size_t>(render::ERayTraceStage::kCount));
+
+	ImGui::TextDisabled("Radeon Rays | Frame %llu", static_cast<unsigned long long>(stats->frame));
+	if (!ImGui::BeginTable("Radeon Rays counters", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+	{
+		return;
+	}
+	ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableSetupColumn("Sent", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
+	ImGui::TableSetupColumn("Valid", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
+	ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
+	ImGui::TableSetupColumn("Valid %", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("100.0%").x);
+	ImGui::TableHeadersRow();
+	for (size_t index = 0; index < labels.size(); ++index)
+	{
+		const auto& stage = stats->stages[index];
+		if (stage.submitted == 0)
+		{
+			continue;
+		}
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(labels[index]);
+		ImGui::TableNextColumn();
+		ImGui::Text("%u", stage.submitted);
+		ImGui::TableNextColumn();
+		ImGui::Text("%u", stage.valid);
+		ImGui::TableNextColumn();
+		ImGui::Text("%u", stage.valid - stage.hits);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.1f%%", 100.0f * stage.valid / stage.submitted);
+	}
+	ImGui::EndTable();
+	ImGui::TextWrapped("Clear counts valid rays that found no geometry within their trace distance.");
+	ImGui::TextWrapped("Shared closest hits are traced once, before the sky and GI distance checks.");
+}
+
+
 static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, bool& is_open, bool& pinned
 #ifdef BOREAL_PROFILING
 	, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled
@@ -4177,7 +4230,6 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 				return gi_group ? drawGlobalIlluminationSettings(scene, renderer, settings) :
 					drawAmbientOcclusionSettings(renderer.getRenderSettings().ambient_occlusion, settings);
 			};
-#ifdef BOREAL_PROFILING
 			if (ImGui::BeginTabBar(gi_group ? "GI sections" : "AO sections"))
 			{
 				if (ImGui::BeginTabItem("Settings"))
@@ -4185,6 +4237,7 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 					changed |= draw_settings();
 					ImGui::EndTabItem();
 				}
+#ifdef BOREAL_PROFILING
 				if (ImGui::BeginTabItem("Profile"))
 				{
 					if (gi_group)
@@ -4202,12 +4255,14 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 					}
 					ImGui::EndTabItem();
 				}
+#endif
+				if (gi_group && ImGui::BeginTabItem("Rays"))
+				{
+					drawGiRayStats(renderer);
+					ImGui::EndTabItem();
+				}
 				ImGui::EndTabBar();
 			}
-#else
-			ImGui::SeparatorText("Settings");
-			changed |= draw_settings();
-#endif
 		}
 		else
 		{
