@@ -36,6 +36,7 @@ private:
 		ELightingModel lighting_model;
 		uint32_t ray_count;
 		float trace_distance;
+		bool hierarchical_trace;
 		std::array<uint32_t, kMaxPointRsmLights> rsm_light_keys{};
 
 		bool operator==(const HistorySettings&) const = default;

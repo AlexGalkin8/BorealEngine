@@ -114,10 +114,7 @@ void D3D12CommandList::beginRecording()
 #endif
 	if (type_ != ECommandListType::kCopy)
 	{
-		ID3D12DescriptorHeap* descriptor_heaps[] = {
-			getRenderDevice().getCbvSrvUavDescriptorHeap()->getHeap()
-		};
-		command_list_->SetDescriptorHeaps(_countof(descriptor_heaps), descriptor_heaps);
+		restoreDescriptorHeap();
 	}
 
 	is_recording_ = true;
@@ -128,6 +125,15 @@ void D3D12CommandList::beginRecording()
 	collect_gpu_work_ = getRenderDevice().isGpuWorkCollectionEnabled() && !getName().empty();
 	GpuCommandListProfiler::beginRecording(*this, profiler_, kRecordDebugGroups, collect_gpu_work_);
 #endif
+}
+
+
+void D3D12CommandList::restoreDescriptorHeap()
+{
+	ID3D12DescriptorHeap* descriptor_heaps[] = { getRenderDevice().getCbvSrvUavDescriptorHeap()->getHeap() };
+	command_list_->SetDescriptorHeaps(_countof(descriptor_heaps), descriptor_heaps);
+	graphics_root_signature_ = nullptr;
+	invalidateComputeBindings();
 }
 
 
@@ -263,6 +269,17 @@ void D3D12CommandList::bufferUavBarrier(const IBuffer& buffer)
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 	barrier.UAV.pResource = d3d12_buffer.getResource();
+	command_list_->ResourceBarrier(1, &barrier);
+}
+
+
+void D3D12CommandList::textureUavBarrier(const ITexture& texture)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && getType() != ECommandListType::kCopy, "Texture UAV barriers require a direct or compute list");
+	ASSERT_MSG_RETURN_VOID(texture.getDesc().unordered_access, "Texture UAV barriers require a UAV texture");
+	D3D12_RESOURCE_BARRIER barrier = {};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+	barrier.UAV.pResource = static_cast<const D3D12Texture&>(texture).getResource();
 	command_list_->ResourceBarrier(1, &barrier);
 }
 
@@ -863,6 +880,40 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12CommandList::allocateDescriptorTable(std::span<
 		{
 			ASSERT_MSG_RETURN_EMPTY(res.buffer != nullptr, "Descriptor set contains null buffer");
 			const D3D12Buffer& buf = static_cast<const D3D12Buffer&>(*res.buffer);
+
+			if (res.buffer_element_count != 0)
+			{
+				const auto& desc = buf.getDesc();
+				const bool structured = (desc.usage & EBufferUsage::kStructured) != EBufferUsage(0);
+				ASSERT_MSG_RETURN_EMPTY(structured && desc.stride != 0 &&
+					uint64_t{res.first_buffer_element} + res.buffer_element_count <= desc.size / desc.stride,
+					"Descriptor set contains an invalid structured buffer range");
+				auto* device = render_device.getD3D12Device();
+				if (res.view_type == DescriptorResource::EViewType::kUAV)
+				{
+					ASSERT_MSG_RETURN_EMPTY(buf.hasUav(), "Descriptor set contains buffer with no UAV descriptor");
+					D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
+					view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+					view.Buffer.FirstElement = res.first_buffer_element;
+					view.Buffer.NumElements = res.buffer_element_count;
+					view.Buffer.StructureByteStride = desc.stride;
+					device->CreateUnorderedAccessView(buf.getResource(), nullptr, &view, dst_handle);
+				}
+				else
+				{
+					ASSERT_MSG_RETURN_EMPTY(res.view_type == DescriptorResource::EViewType::kSRV && buf.hasSrv(),
+						"Descriptor set contains buffer with no SRV descriptor");
+					D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+					view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+					view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+					view.Buffer.FirstElement = res.first_buffer_element;
+					view.Buffer.NumElements = res.buffer_element_count;
+					view.Buffer.StructureByteStride = desc.stride;
+					device->CreateShaderResourceView(buf.getResource(), &view, dst_handle);
+				}
+				dst_handle.ptr += descriptor_size;
+				continue;
+			}
 
 			switch (res.view_type)
 			{

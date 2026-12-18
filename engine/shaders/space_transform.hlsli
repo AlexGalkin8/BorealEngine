@@ -24,6 +24,12 @@ float2 getPixelCenter(int2 pixel)
     return float2(pixel) + 0.5;
 }
 
+uint2 getTraceReceiverPixel(uint2 trace_pixel, uint2 trace_size, uint2 full_size)
+{
+    const float2 scale = float2(full_size) / float2(trace_size);
+    return min(uint2((float2(trace_pixel) + 0.5) * scale), full_size - 1);
+}
+
 
 // Recover view-space Z from standard D3D perspective depth (near = 0, far = 1).
 float linearizeDepth(float depth, float near_plane, float far_plane)

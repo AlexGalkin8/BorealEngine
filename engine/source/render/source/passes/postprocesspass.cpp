@@ -150,6 +150,7 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		invalidateTaaHistory();
 	}
 	const bool expose_debug_lighting = debug_view == EDebugRenderView::kScreenSpaceReflectionColor ||
+		debug_view == EDebugRenderView::kSoftwareSpecularContribution ||
 		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
 		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
 		debug_view == EDebugRenderView::kSsgiRaw ||

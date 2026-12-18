@@ -135,12 +135,16 @@
     <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp" />
     <ClInclude Include="source\passes\gi\nrddenoiser.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
+    <ClInclude Include="source\passes\screenspacedepthpyramid.hpp" />
     <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\shadows\pointshadowpass.hpp" />
     <ClInclude Include="source\passes\gi\pointreflectiveshadowmappass.hpp" />
     <ClInclude Include="source\passes\gi\pointrsmvisibility.hpp" />
     <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp" />
+    <ClInclude Include="source\passes\gi\diffusescreentrace.hpp" />
+    <ClInclude Include="source\passes\gi\adaptiveraysampling.hpp" />
+    <ClInclude Include="source\passes\gi\hitlightingcache.hpp" />
     <ClInclude Include="source\passes\gi\diffuseskybrixelizer.hpp" />
     <ClInclude Include="source\passes\gi\rsmvisibilitygeometry.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
@@ -163,6 +167,7 @@
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestatemanager.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12widebvh.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shader.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shadercompiler.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12swapchain.hpp" />
@@ -201,12 +206,16 @@
       <PreprocessorDefinitions Condition="'$(BorealUseNrd)' == 'true'">BOREAL_NRD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp" />
+    <ClCompile Include="source\passes\screenspacedepthpyramid.cpp" />
     <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\shadows\pointshadowpass.cpp" />
     <ClCompile Include="source\passes\gi\pointreflectiveshadowmappass.cpp" />
     <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp" />
     <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp" />
+    <ClCompile Include="source\passes\gi\diffusescreentrace.cpp" />
+    <ClCompile Include="source\passes\gi\adaptiveraysampling.cpp" />
+    <ClCompile Include="source\passes\gi\hitlightingcache.cpp" />
     <ClCompile Include="source\passes\gi\diffuseskybrixelizer.cpp">
       <AdditionalIncludeDirectories Condition="'$(BorealBrixelizerEnabled)' == 'true'">$(BorealBrixelizerRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(BorealBrixelizerEnabled)' == 'true'">BOREAL_BRIXELIZER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -254,6 +263,7 @@
     <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
       <AdditionalIncludeDirectories>..\..\third_party\radeonrays\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shader.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shadercompiler.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12swapchain.cpp" />

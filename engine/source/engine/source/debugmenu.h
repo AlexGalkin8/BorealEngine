@@ -179,6 +179,7 @@ private:
 	{
 		bool open = false;
 		bool pinned = false;
+		bool advanced_settings = false;
 
 		bool isVisible(bool menu_visible) const { return open && (menu_visible || pinned); }
 		void drawMenuItem(const char* label);

@@ -1,10 +1,14 @@
 #include "fullscreen_triangle.hlsli"
 #include "screen_space_noise.hlsli"
 #include "screen_space_trace.hlsli"
+#include "fidelityfx_sssr_trace.hlsli"
+#include "normal_encoding.hlsli"
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
 Texture2D<float2> gMaterial : register(t2);
+Texture2D<float> gDepthPyramid : register(t3);
+Texture2D<float2> gGeometricNormal : register(t4);
 
 cbuffer ReflectionConstants : register(b0)
 {
@@ -16,6 +20,7 @@ cbuffer ReflectionConstants : register(b0)
     float gMaxTraceDistance;
     uint gNoisePattern;
     uint gStepCount;
+    uint gPyramidMips;
 }
 
 struct ReflectionHit
@@ -41,6 +46,27 @@ ReflectionHit traceReflection(float3 world_position, float3 world_normal, float 
     const float3 ray_direction = reflect(-to_camera, normal);
     const float3 ray_origin = world_position + normal * kOriginBias;
     const ScreenSpaceTraceView trace_view = { gViewProjection, dimensions, gNearPlane, gFarPlane };
+    if (gPyramidMips != 0)
+    {
+        ScreenSpaceHit hit;
+        if (traceFidelityFxSssr(gDepthPyramid, trace_view, gPyramidMips, ray_origin, ray_direction, gMaxTraceDistance, hit) &&
+            hit.depth_delta <= kHitThickness)
+        {
+            const int2 hit_pixel = int2(hit.uv * dimensions);
+            const float3 hit_normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(hit_pixel, 0)));
+            if (any(hit_pixel != receiver_pixel) && dot(hit_normal, ray_direction) < 0.0)
+            {
+                const float2 edge = min(hit.uv, 1.0 - hit.uv);
+                const float edge_weight = smoothstep(0.0, 0.05, min(edge.x, edge.y));
+                const float depth_weight = 1.0 - smoothstep(kDepthFadeStart, kHitThickness, hit.depth_delta);
+                const float distance_weight = 1.0 - smoothstep(gMaxTraceDistance * kDistanceFadeStartFraction, gMaxTraceDistance, hit.distance);
+                const ReflectionHit reflection = { hit.uv, hit.distance, roughness_weight * edge_weight * depth_weight * distance_weight,
+                    hit.depth_delta };
+                return reflection;
+            }
+        }
+        return (ReflectionHit)0;
+    }
     const bool automatic_steps = gStepCount == 0;
     const uint max_steps = automatic_steps ? uint(ceil(gMaxTraceDistance / kAutoStepLength)) : gStepCount;
     // Keep a nearby probe to bracket hits when the manual spacing is coarse.

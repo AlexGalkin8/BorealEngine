@@ -1,5 +1,6 @@
 #include <engine/settings.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -182,6 +183,129 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 		settings->render_settings.taa_implementation = render::ETaaImplementation::kCompute;
 	}
 	extractBoolValue(text, "gpu_sorting", settings->render_settings.passes.gpu_sorting);
+	extractBoolValue(text, "gpu_occlusion_culling", settings->render_settings.passes.gpu_occlusion_culling);
+	extractBoolValue(text, "screen_space_reflections", settings->render_settings.passes.screen_space_reflections);
+	extractBoolValue(text, "software_specular_reflections", settings->render_settings.passes.software_specular_reflections);
+	extractBoolValue(text, "software_specular_ssr_fallback", settings->render_settings.passes.software_specular_ssr_fallback);
+	bool instanced_bvh = false;
+	extractBoolValue(text, "ray_tracing_instanced_bvh", instanced_bvh);
+	const auto bvh_mode = extractStringValue(text, "ray_tracing_bvh_mode");
+	if (bvh_mode == "spatial_clusters")
+	{
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialClusters;
+	}
+	else if (bvh_mode == "mesh_instances" || (bvh_mode.empty() && instanced_bvh))
+	{
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kMeshInstances;
+	}
+	else if (bvh_mode == "bvh4")
+	{
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kWide4;
+	}
+	else if (bvh_mode == "bvh8")
+	{
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kWide8;
+	}
+	else if (bvh_mode == "compressed_bvh4")
+	{
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kCompressedWide4;
+	}
+	uint32_t cluster_triangles = render::kDefaultRayTracingClusterTriangles;
+	if (extractUIntValue(text, "ray_tracing_cluster_triangles", cluster_triangles) &&
+		std::ranges::find(render::kRayTracingClusterTriangleCounts, cluster_triangles) != std::end(render::kRayTracingClusterTriangleCounts))
+	{
+		settings->render_settings.passes.ray_tracing_cluster_triangles = cluster_triangles;
+	}
+	extractBoolValue(text, "ray_tracing_static_fast_path", settings->render_settings.passes.ray_tracing_static_fast_path);
+	extractBoolValue(text, "ray_tracing_packed_bvh", settings->render_settings.passes.ray_tracing_packed_bvh);
+	extractBoolValue(text, "ray_tracing_prune_pending", settings->render_settings.passes.ray_tracing_prune_pending);
+	const auto ray_geometry_lod = extractStringValue(text, "ray_tracing_geometry_lod");
+	if (ray_geometry_lod == "medium")
+	{
+		settings->render_settings.passes.ray_tracing_geometry_lod = render::ERayTracingGeometryLod::kMedium;
+	}
+	else if (ray_geometry_lod == "low")
+	{
+		settings->render_settings.passes.ray_tracing_geometry_lod = render::ERayTracingGeometryLod::kLow;
+	}
+	const auto specular_resolution = extractStringValue(text, "software_specular_resolution");
+	if (specular_resolution == "half")
+	{
+		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kHalf;
+	}
+	else if (specular_resolution == "quarter")
+	{
+		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kQuarter;
+	}
+	else if (specular_resolution == "adaptive")
+	{
+		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kAdaptive;
+	}
+	else if (specular_resolution == "adaptive_4x4")
+	{
+		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
+	}
+	const auto diffuse_resolution = extractStringValue(text, "software_gi_pixel_resolution");
+	if (diffuse_resolution == "adaptive")
+	{
+		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kAdaptive;
+	}
+	else if (diffuse_resolution == "adaptive_4x4")
+	{
+		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
+	}
+	else if (diffuse_resolution == "half")
+	{
+		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kHalf;
+	}
+	else if (diffuse_resolution == "quarter")
+	{
+		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kQuarter;
+	}
+	else if (diffuse_resolution == "1080p")
+	{
+		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::k1080p;
+	}
+	extractBoolValue(text, "software_gi_sky_bounce_cache", settings->render_settings.passes.software_gi_sky_bounce_cache);
+	extractBoolValue(text, "software_gi_ssgi_fallback", settings->render_settings.passes.software_gi_ssgi_fallback);
+	extractBoolValue(text, "software_gi_reproject_hits", settings->render_settings.passes.software_gi_reproject_hits);
+	extractBoolValue(text, "software_gi_hit_lighting_cache", settings->render_settings.passes.software_gi_hit_lighting_cache);
+	if (extractStringValue(text, "ssgi_trace_method") == "fidelityfx_sssr")
+	{
+		settings->render_settings.passes.ssgi_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
+	}
+	if (extractStringValue(text, "ssr_trace_method") == "fidelityfx_sssr")
+	{
+		settings->render_settings.passes.ssr_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
+	}
+	extractBoolValue(text, "software_gi_merge_sky_bounces", settings->render_settings.passes.software_gi_merge_sky_bounces);
+	extractBoolValue(text, "software_gi_sun_csm", settings->render_settings.passes.software_gi_sun_csm);
+	extractBoolValue(text, "pair_gi_specular_primary_rays", settings->render_settings.passes.pair_gi_specular_primary_rays);
+	extractBoolValue(text, "pair_gi_specular_bounces", settings->render_settings.passes.pair_gi_specular_bounces);
+	extractBoolValue(text, "pair_gi_specular_shadows", settings->render_settings.passes.pair_gi_specular_shadows);
+	extractBoolValue(text, "reuse_shadow_visibility", settings->render_settings.passes.reuse_shadow_visibility);
+	const auto ray_compaction = extractStringValue(text, "ray_compaction");
+	if (ray_compaction == "any_hit")
+	{
+		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAnyHit;
+	}
+	else if (ray_compaction == "all")
+	{
+		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAll;
+	}
+	else if (ray_compaction == "primary")
+	{
+		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kPrimary;
+	}
+	const auto ray_sorting = extractStringValue(text, "ray_sorting");
+	if (ray_sorting == "direction")
+	{
+		settings->render_settings.passes.ray_sorting = render::ERaySortingMode::kDirection;
+	}
+	else if (ray_sorting == "origin_direction")
+	{
+		settings->render_settings.passes.ray_sorting = render::ERaySortingMode::kOriginDirection;
+	}
 
 	uint32_t render_width = 0;
 	if (extractUIntValue(text, "render_width", render_width) && render_width > 0)

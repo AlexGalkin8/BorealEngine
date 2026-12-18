@@ -95,6 +95,8 @@
     <File Path="shaders/bvh.hlsli" />
     <File Path="shaders/screen_space_reflections.hlsl" />
     <File Path="shaders/screen_space_trace.hlsli" />
+    <File Path="shaders/fidelityfx_sssr_trace.hlsli" />
+    <File Path="shaders/screen_space_depth_pyramid.hlsl" />
     <File Path="shaders/ssr_composite.hlsl" />
     <File Path="shaders/screen_space_filter.hlsli" />
     <File Path="shaders/ssao_raster.hlsl" />
@@ -124,6 +126,20 @@
     <File Path="shaders/gi/rsm_bvh.hlsli" />
     <File Path="shaders/gi/rsm_bvh_refit.hlsl" />
     <File Path="shaders/gi/screen_space_global_illumination.hlsl" />
+    <File Path="shaders/gi/diffuse_screen_trace.hlsl" />
+    <File Path="shaders/gi/diffuse_hit_reprojection.hlsl" />
+    <File Path="shaders/gi/hit_lighting_cache.hlsl" />
+    <File Path="shaders/gi/adaptive_ray_sampling.hlsl" />
+    <File Path="shaders/gi/ray_sorting.hlsl" />
+    <File Path="shaders/gi/ray_scene_hits.hlsl" />
+    <File Path="shaders/gi/radeon_scene_trace.hlsl" />
+    <File Path="shaders/gi/radeon_bvh_layout.hlsli" />
+    <File Path="shaders/gi/radeon_intersections.hlsli" />
+    <File Path="shaders/gi/radeon_wide_bvh.hlsli" />
+    <File Path="shaders/gi/radeon_wide_build.hlsl" />
+    <File Path="shaders/gi/radeon_wide_trace.hlsl" />
+    <File Path="shaders/gi/radeon_pack_nodes.hlsl" />
+    <File Path="shaders/gi/hit_lighting_cache.hlsli" />
     <File Path="shaders/gi/ssgi_filter.hlsl" />
     <File Path="shaders/gi/ssgi_material.hlsli" />
     <File Path="shaders/gi/ssgi_composite.hlsl" />
@@ -138,6 +154,7 @@
     <File Path="shaders/gi/software_gi_pixel_resolve.hlsl" />
     <File Path="shaders/gi/software_gi_resolve.hlsl" />
     <File Path="shaders/gi/software_gi_update.hlsl" />
+    <File Path="shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

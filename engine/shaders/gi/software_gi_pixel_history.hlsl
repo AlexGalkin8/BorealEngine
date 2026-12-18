@@ -7,15 +7,16 @@ Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gNormal : register(t1);
 
 #ifdef SOFTWARE_GI_GENERATE_RAYS
+#include "normal_encoding.hlsli"
+Texture2D<float2> gGeometricNormal : register(t2);
 RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
 #ifdef SOFTWARE_GI_SPECULAR
-#include "normal_encoding.hlsli"
 #include "pbr_lighting.hlsli"
-Texture2D<float2> gGeometricNormal : register(t2);
 Texture2D<float4> gBaseColor : register(t3);
 Texture2D<float2> gMaterial : register(t4);
 Texture2D<float4> gEmissive : register(t5);
 Texture2D<float4> gSpecular : register(t6);
+Texture2D<float4> gSsrHits : register(t7);
 RWStructuredBuffer<float4> gSpecularWeights : register(u1);
 #endif
 #else
@@ -40,6 +41,7 @@ cbuffer SoftwareGiPixelConstants : register(b0)
     float gCameraY;
     float gCameraZ;
     uint gSpecularAntiAliasing;
+    uint gUseSsrFallback;
 }
 
 float2 sampleSequence(uint2 pixel, uint sample_index)
@@ -80,8 +82,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 
     uint width, height;
     gDepth.GetDimensions(width, height);
-    const float2 source_scale = float2(width, height) / float2(gTraceSize);
-    const uint2 pixel = min(uint2((float2(id.xy) + 0.5) * source_scale), uint2(width, height) - 1);
+    const uint2 pixel = getTraceReceiverPixel(id.xy, gTraceSize, uint2(width, height));
     const float depth = gDepth.Load(int3(pixel, 0));
     const float4 normal_data = gNormal.Load(int3(pixel, 0));
     const float3 surface_normal = normal_data.xyz;
@@ -92,6 +93,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float occlusion = gEmissive.Load(texel).a;
     const float4 base_color = gBaseColor.Load(texel);
     valid = valid && occlusion >= 0.0 && base_color.a > 0.0;
+    // Confident SSR hits already have a reflection. Disabled rays skip BVH traversal and secondary ray generation.
+    if (gUseSsrFallback != 0 && gSsrHits.Load(texel).a >= kSoftwareSpecularSsrMinConfidence)
+    {
+        valid = false;
+    }
 #endif
     const uint index = id.x + id.y * gTraceSize.x;
 #ifdef SOFTWARE_GI_GENERATE_RAYS
@@ -102,8 +108,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gInverseViewProjection);
         const float3 surface_unit = surface_normal * rsqrt(length_squared);
+        const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(pixel, 0)));
 #ifdef SOFTWARE_GI_SPECULAR
-        const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(texel));
         const float3 view = normalize(float3(gCameraX, gCameraY, gCameraZ) - p);
         const float3 normal = correctSpecularNormal(surface_unit, face_normal, view);
         const float2 material = gMaterial.Load(texel);
@@ -111,12 +117,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         const float3 f0 = specular.a > 0.0 ? specular.rgb : lerp(kDielectricF0, base_color.rgb, material.g);
         const float roughness = max(kMinPbrRoughness, max(material.r, gSpecularAntiAliasing != 0 ? normal_data.w : 0.0));
         const float alpha = roughness * roughness;
-#else
-        const float3 face_normal = surface_unit;
-        const float3 normal = surface_unit;
-#endif
         float3 tangent, bitangent;
         buildOrthonormalBasis(normal, tangent, bitangent);
+#else
+        const float3 normal = correctSoftwareGiShadingNormal(surface_unit, face_normal);
+#endif
         ray.origin = p + face_normal * kSoftwareGiRayBias;
         ray.min_t = kSoftwareGiRayBias;
         ray.max_t = gTraceDistance;
@@ -134,11 +139,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             ray.max_t = visible ? gTraceDistance : 0.0;
             // Visible-normal PDF cancels GGX D, view masking, and the hemisphere cosine.
             const float3 weight = visible ? fresnelSchlick(f0, dot(view, half_dir)) * maskingSmithGGX(n_dot_l, alpha) * occlusion : 0.0;
-            gSpecularWeights[sample_address] = float4(weight, 0.0);
+            // Preserve material roughness for cache eligibility, independent of specular anti-aliasing.
+            gSpecularWeights[sample_address] = float4(weight, saturate(material.r));
 #else
-            const float phi = 2.0 * kPi * xi.y;
-            const float radius = sqrt(xi.x);
-            ray.direction = normal * sqrt(1.0 - xi.x) + radius * (tangent * cos(phi) + bitangent * sin(phi));
+            ray = generateSoftwareGiDiffuseRay(ray.origin, normal, face_normal, xi, kSoftwareGiRayBias, gTraceDistance);
 #endif
             gRays[sample_address] = ray;
         }

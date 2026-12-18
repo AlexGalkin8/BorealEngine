@@ -5,16 +5,10 @@ StructuredBuffer<SoftwareGiRay> gRays : register(t0);
 StructuredBuffer<SoftwareGiHit> gHits : register(t1);
 StructuredBuffer<float3> gVertices : register(t2);
 
-#if defined(SOFTWARE_GI_BOUNCE_RADIANCE) || defined(SOFTWARE_GI_ACCUMULATED_BOUNCES)
-struct SoftwareGiBouncePath
-{
-    float3 throughput;
-    float3 radiance;
-};
-#endif
-
 #if defined(SOFTWARE_GI_BOUNCE_RAYS)
-#include "hemisphere_sampling.hlsli"
+StructuredBuffer<SoftwareGiSurfaceTriangle> gTriangles : register(t3);
+StructuredBuffer<SoftwareGiSurfaceMaterial> gMaterials : register(t4);
+StructuredBuffer<SoftwareGiSurfaceVertex> gSurfaceVertices : register(t5);
 RWStructuredBuffer<SoftwareGiRay> gBounceRays : register(u0);
 #elif defined(SOFTWARE_GI_SHADOW_RAYS)
 RWStructuredBuffer<SoftwareGiRay> gShadowRays : register(u0);
@@ -22,33 +16,11 @@ RWStructuredBuffer<SoftwareGiRay> gShadowRays : register(u0);
 #define BOREAL_MESH_MATERIAL_NO_BINDINGS
 #include "mesh_material.hlsli"
 
-struct SurfaceTriangle
-{
-    uint3 vertices;
-    uint material;
-};
-
-struct SurfaceMaterial
-{
-    float3 base_color_factor;
-    float metallic_factor;
-    uint base_color_texture;
-    uint metallic_texture;
-    uint flags;
-};
-
-struct SurfaceVertex
-{
-    float2 base_uv;
-    float2 metallic_uv;
-    float3 color;
-};
-
-StructuredBuffer<SurfaceTriangle> gTriangles : register(t3);
+StructuredBuffer<SoftwareGiSurfaceTriangle> gTriangles : register(t3);
 StructuredBuffer<uint> gPointOccluded : register(t4);
 StructuredBuffer<uint> gSunOccluded : register(t5);
-StructuredBuffer<SurfaceMaterial> gMaterials : register(t6);
-StructuredBuffer<SurfaceVertex> gSurfaceVertices : register(t7);
+StructuredBuffer<SoftwareGiSurfaceMaterial> gMaterials : register(t6);
+StructuredBuffer<SoftwareGiSurfaceVertex> gSurfaceVertices : register(t7);
 Texture2D<float4> gMaterialTextures[] : register(t8);
 
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
@@ -60,13 +32,31 @@ StructuredBuffer<float4> gSkyIrradiance : register(t0, space2);
 #endif
 
 #ifdef SOFTWARE_GI_PIXEL_RADIANCE
+#ifdef SOFTWARE_GI_HIT_LIGHTING_CACHE
+#include "gi/hit_lighting_cache.hlsli"
+#ifdef SOFTWARE_GI_SPECULAR
+StructuredBuffer<float4> gCachedHitLighting : register(t0, space3);
+#else
+RWBuffer<uint> gHitCacheOwners : register(u0, space3);
+RWStructuredBuffer<HitLightingCacheEntry> gHitCacheEntries : register(u1, space3);
+#endif
+#endif
 #ifdef SOFTWARE_GI_SPECULAR
 #include "environment_sampling.hlsli"
+#include "space_transform.hlsli"
 Texture2D<float4> gSpecularEnvironment : register(t1, space2);
 StructuredBuffer<float4> gSpecularWeights : register(t2, space2);
+Texture2D<float4> gSsrHits : register(t3, space2);
+Texture2D<float4> gSsrSourceLighting : register(t4, space2);
+Texture2D<float4> gSpecularResponse : register(t5, space2);
+#else
+StructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(t1, space2);
+Texture2D<float4> gScreenSourceLighting : register(t2, space2);
 #endif
 RWStructuredBuffer<float4> gRadiance : register(u0);
 #elif defined(SOFTWARE_GI_BOUNCE_RADIANCE)
+#include "environment_sampling.hlsli"
+Texture2D<float4> gPathEnvironment : register(t1, space2);
 RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
 #else
 RWStructuredBuffer<SoftwareGiProbe> gProbes : register(u0);
@@ -103,8 +93,15 @@ cbuffer SoftwareGiLight : register(b0)
     float gViewDepthOffset;
     float3 gViewDepthDirection;
     float gSkyIntensity;
+    uint2 gTraceSize;
+    uint gUseSsrFallback;
+    uint gUseScreenHits;
+    uint gHitCacheMask;
 #elif defined(SOFTWARE_GI_BOUNCE_RADIANCE)
     float gSkyIntensity;
+    uint gMergeSky;
+    uint gTerminalBounce;
+    uint gTerminalAnyHit;
 #endif
 }
 #endif
@@ -123,9 +120,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     SoftwareGiRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
     if (incoming.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
     {
-        float3 position, normal;
-        getSoftwareGiHitSurface(gVertices, hit, position, normal);
-        if (dot(normal, incoming.direction) < 0.0)
+        float3 position, geometric_normal;
+        getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal);
+        if (dot(geometric_normal, incoming.direction) < 0.0)
         {
             // Use a separate sequence at each depth, indexed by the absolute sample number.
             const uint pixel_index = index % gPixelCount;
@@ -134,14 +131,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             hash = (hash ^ (hash >> 16)) * 2246822519u;
             hash ^= hash >> 13;
             const float2 xi = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
-            float3 tangent, bitangent;
-            buildOrthonormalBasis(normal, tangent, bitangent);
-            float sine, cosine;
-            sincos(2.0 * kPi * xi.y, sine, cosine);
-            ray.origin = position + normal * kSoftwareGiRayBias;
-            ray.min_t = kSoftwareGiRayBias;
-            ray.direction = normal * sqrt(1.0 - xi.x) + sqrt(xi.x) * (tangent * cosine + bitangent * sine);
-            ray.max_t = incoming.max_t;
+            const float3 normal = getSoftwareGiHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
+            ray = generateSoftwareGiDiffuseRay(position + geometric_normal * kSoftwareGiRayBias, normal, geometric_normal,
+                xi, kSoftwareGiRayBias, incoming.max_t);
         }
     }
     gBounceRays[index] = ray;
@@ -193,11 +185,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 
 float3 getHitDiffuseReflectance(SoftwareGiHit hit)
 {
-    const SurfaceTriangle hit_triangle = gTriangles[hit.primitive_index];
-    const SurfaceMaterial material = gMaterials[hit_triangle.material];
-    const SurfaceVertex a = gSurfaceVertices[hit_triangle.vertices.x];
-    const SurfaceVertex b = gSurfaceVertices[hit_triangle.vertices.y];
-    const SurfaceVertex c = gSurfaceVertices[hit_triangle.vertices.z];
+    const SoftwareGiSurfaceTriangle hit_triangle = gTriangles[hit.primitive_index];
+    const SoftwareGiSurfaceMaterial material = gMaterials[hit_triangle.material];
+    const SoftwareGiSurfaceVertex a = gSurfaceVertices[hit_triangle.vertices.x];
+    const SoftwareGiSurfaceVertex b = gSurfaceVertices[hit_triangle.vertices.y];
+    const SoftwareGiSurfaceVertex c = gSurfaceVertices[hit_triangle.vertices.z];
     const float3 weights = float3(1.0 - hit.uv.x - hit.uv.y, hit.uv);
 
     float3 base_color = material.base_color_factor * (a.color * weights.x + b.color * weights.y + c.color * weights.z);
@@ -226,19 +218,20 @@ float3 getHitDiffuseReflectance(SoftwareGiHit hit)
     return base_color * ((1.0 - saturate(metallic)) * 0.96);
 }
 
-float3 evaluateHitIrradiance(uint index, float3 position, float3 normal)
+float3 evaluateHitIrradiance(uint index, float3 position, float3 normal, float3 geometric_normal)
 {
     float3 irradiance = 0.0;
     if (gPointRadius > 0.0 && (gPointShadows == 0 || gPointOccluded[index] == kSoftwareGiMiss))
     {
         const float3 to_light = gPointPosition - position;
         const float distance_squared = dot(to_light, to_light);
-        const float cosine = saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6)));
+        const float cosine = dot(to_light, geometric_normal) > 0.0
+            ? saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6))) : 0.0;
         const float cutoff = saturate(1.0 - distance_squared / max(gPointRadius * gPointRadius, 1e-6));
         const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
         irradiance += gPointGain * (cosine * attenuation);
     }
-    if (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss)
+    if (dot(geometric_normal, gSunDirection) > 0.0 && (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss))
     {
         irradiance += gSunGain * saturate(dot(normal, gSunDirection));
     }
@@ -260,22 +253,38 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         path = gBouncePaths[index];
     }
     const SoftwareGiRay ray = gRays[index];
-    const SoftwareGiHit hit = gHits[index];
-    if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    if (gTerminalAnyHit != 0)
     {
-        float3 position, normal;
-        getSoftwareGiHitSurface(gVertices, hit, position, normal);
-        if (dot(normal, ray.direction) < 0.0)
+        // The final segment uses an any-hit query, stored in the sun visibility buffer before it is reused for lighting.
+        if (ray.max_t > 0.0 && gSunOccluded[index] == kSoftwareGiMiss)
         {
+            path.radiance += path.throughput * gSkyIntensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
+        }
+        gBouncePaths[index] = path;
+        return;
+    }
+    const SoftwareGiHit hit = gHits[index];
+    if (gMergeSky != 0 && ray.max_t > 0.0 && hit.instance == kSoftwareGiMiss)
+    {
+        // A cosine-weighted continuation samples the environment with the throughput of the preceding surfaces.
+        path.radiance += path.throughput * gSkyIntensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
+    }
+    else if (gTerminalBounce == 0 && ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    {
+        float3 position, geometric_normal;
+        getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal);
+        if (dot(geometric_normal, ray.direction) < 0.0)
+        {
+            const float3 normal = getSoftwareGiHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
             // Cosine-weighted sampling cancels the Lambert cosine and 1/pi in the sampling weight.
             path.throughput *= getHitDiffuseReflectance(hit);
             float3 incoming = 0.0;
-            if (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss)
+            if (dot(geometric_normal, gSunDirection) > 0.0 && (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss))
             {
                 const float cosine = saturate(dot(normal, gSunDirection));
                 incoming = gSunGain * (cosine / kPi);
             }
-            if (gSkyIntensity > 0.0)
+            if (gMergeSky == 0 && gSkyIntensity > 0.0)
             {
                 // Sky rays already integrate irradiance divided by pi at this hit.
                 incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
@@ -294,6 +303,30 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+#ifdef SOFTWARE_GI_SPECULAR
+    float4 ssr_signal = 0.0;
+    float ssr_confidence = 0.0;
+    if (gUseSsrFallback != 0)
+    {
+        uint width, height;
+        gSsrHits.GetDimensions(width, height);
+        const uint2 trace_pixel = uint2(pixel_index % gTraceSize.x, pixel_index / gTraceSize.x);
+        const int3 receiver = int3(getTraceReceiverPixel(trace_pixel, gTraceSize, uint2(width, height)), 0);
+        const float4 ssr_hit = gSsrHits.Load(receiver);
+        ssr_confidence = saturate(ssr_hit.a);
+        if (ssr_confidence > 0.0)
+        {
+            const float3 reflected = gSsrSourceLighting.SampleLevel(gLinearClampSampler, ssr_hit.xy, 0.0).rgb;
+            ssr_signal = float4(max(reflected * gSpecularResponse.Load(receiver).rgb, 0.0), max(ssr_hit.z, 1e-4));
+            if (ssr_confidence >= kSoftwareSpecularSsrMinConfidence)
+            {
+                // Confident screen hits have already skipped all software rays.
+                gRadiance[pixel_index] = ssr_signal;
+                return;
+            }
+        }
+    }
+#endif
     const bool track_hit_distance = gPixelDenoiser != 0;
     const bool reblur = gPixelDenoiser == 1;
     const float view_z = abs(dot(gRays[pixel_index].origin, gViewDepthDirection) + gViewDepthOffset);
@@ -302,6 +335,35 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     float4 signal = 0.0;
     for (uint index = pixel_index; index < gRayCount; index += gPixelCount)
     {
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && defined(SOFTWARE_GI_SPECULAR)
+        const float4 cached = gCachedHitLighting[index];
+        if (cached.w > 0.0)
+        {
+            signal.rgb += gSpecularWeights[index].rgb * cached.rgb;
+            signal.w += track_hit_distance ? cached.w : 0.0;
+            continue;
+        }
+#endif
+#ifndef SOFTWARE_GI_SPECULAR
+        if (gUseScreenHits != 0)
+        {
+            const SoftwareGiScreenHit screen_hit = gScreenHits[index];
+            if (screen_hit.pixel != kSoftwareGiMiss)
+            {
+                uint width, height;
+                gScreenSourceLighting.GetDimensions(width, height);
+                const int3 hit_pixel = int3(screen_hit.pixel % width, screen_hit.pixel / width, 0);
+                // Screen lighting stores diffuse direct light, reflected sky lighting and emission.
+                // It already includes the hit material, so only the receiver material is applied during resolve.
+                signal.rgb += max(gScreenSourceLighting.Load(hit_pixel).rgb, 0.0);
+                if (track_hit_distance)
+                {
+                    signal.w += reblur ? saturate(screen_hit.distance * inverse_hit_distance_range) : screen_hit.distance;
+                }
+                continue;
+            }
+        }
+#endif
         const SoftwareGiRay ray = gRays[index];
         const SoftwareGiHit hit = gHits[index];
 #ifdef SOFTWARE_GI_SPECULAR
@@ -312,14 +374,15 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
         if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
         {
-            float3 position, normal;
-            getSoftwareGiHitSurface(gVertices, hit, position, normal);
+            float3 position, geometric_normal;
+            getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal);
 #ifdef SOFTWARE_GI_SPECULAR
             hit_distance = max(dot(position - ray.origin, ray.direction), 1e-4);
 #endif
-            if (dot(normal, ray.direction) < 0.0)
+            if (dot(geometric_normal, ray.direction) < 0.0)
             {
-                float3 incoming = evaluateHitIrradiance(index, position, normal) / kPi;
+                const float3 normal = getSoftwareGiHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
+                float3 incoming = evaluateHitIrradiance(index, position, normal, geometric_normal) / kPi;
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
                 incoming += gBouncePaths[index].radiance;
 #endif
@@ -327,9 +390,20 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 {
                     incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
                 }
+                const float3 reflected = any(incoming > 0.0) ? getHitDiffuseReflectance(hit) * incoming : 0.0;
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+                const uint4 key = getHitLightingCacheKey(hit, position);
+                const uint slot = getHitLightingCacheIndex(key, gHitCacheMask);
+                uint previous_owner;
+                InterlockedCompareExchange(gHitCacheOwners[slot], 0u, 1u, previous_owner);
+                if (previous_owner == 0)
+                {
+                    const HitLightingCacheEntry entry = { key, float4(reflected, 0.0) };
+                    gHitCacheEntries[slot] = entry;
+                }
+#endif
                 if (any(incoming > 0.0))
                 {
-                    const float3 reflected = getHitDiffuseReflectance(hit) * incoming;
 #ifdef SOFTWARE_GI_SPECULAR
                     signal.rgb += gSpecularWeights[index].rgb * reflected;
 #else
@@ -354,6 +428,18 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
         signal.w += track_hit_distance ? hit_distance : 0.0;
     }
+#ifdef SOFTWARE_GI_SPECULAR
+    if (ssr_confidence > 0.0)
+    {
+        // Both inputs contain receiver-weighted HDR radiance. Blend before temporal and spatial filtering.
+        signal.rgb = lerp(signal.rgb, ssr_signal.rgb, ssr_confidence);
+        // REBLUR needs a representative hit distance. Use the dominant sample, including its sky-miss sentinel.
+        if (ssr_confidence >= 0.5 || signal.w <= 0.0)
+        {
+            signal.w = ssr_signal.w;
+        }
+    }
+#endif
     if (gAccumulateSamples != 0)
     {
         signal += gRadiance[pixel_index];
@@ -391,7 +477,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             back_hits += front_face ? 0 : 1;
             if (front_face)
             {
-                const float3 irradiance = evaluateHitIrradiance(index, position, normal);
+                const float3 irradiance = evaluateHitIrradiance(index, position, normal, normal);
                 radiance = any(irradiance > 0.0) ? getHitDiffuseReflectance(hit) * (irradiance / kPi) : 0.0;
             }
         }

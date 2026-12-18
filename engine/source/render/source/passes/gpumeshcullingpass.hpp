@@ -88,7 +88,7 @@ public:
 	std::optional<GpuMeshCullingOutput> execute(std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
 		const math::Matrix4x4& view_projection, const MeshLodView& lod_view, const MeshMotionFrame& motion_frame,
 		uint64_t snapshot_version, uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates,
-		const GpuMeshDrawSettings& draw_settings);
+		const GpuMeshDrawSettings& draw_settings, const ITexture& fallback_depth, const ITexture* occlusion_depth = nullptr);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	std::optional<GpuMeshCullingStats> getStats() const { return stats_; }
@@ -147,6 +147,7 @@ private:
 		IBuffer* readback = nullptr;
 		uint32_t readback_batch_count = 0;
 		uint32_t readback_instance_count = 0;
+		bool occlusion_filtered = false;
 #endif
 	};
 
@@ -179,8 +180,10 @@ private:
 	std::vector<std::pair<IBuffer*, FenceValue>> retired_instances_;
 	uint64_t uploaded_snapshot_version_ = 0;
 	uint64_t uploaded_instance_version_ = 0;
-	std::array<Frame, 3> frames_;
+	// Each in-flight frame may use separate depth and G-buffer culling buffers.
+	std::array<Frame, 6> frames_;
 	Frame* active_frame_ = nullptr;
+	Frame* prepass_frame_ = nullptr;
 	std::vector<GpuMeshCullingBatch> batches_;
 	std::vector<std::pair<const RenderMesh*, bool>> mesh_keys_;
 	std::vector<uint32_t> opaque_draw_indices_;

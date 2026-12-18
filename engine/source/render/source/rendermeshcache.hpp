@@ -86,6 +86,7 @@ struct RenderMesh
 	uint32_t index_count = 0;
 	std::array<MeshLodRange, asset::kMeshLodCount> lods{};
 	const asset::LoadedMeshData* source_geometry = nullptr;
+	const asset::MeshLods* source_lods = nullptr;
 };
 
 struct TerrainMeshes

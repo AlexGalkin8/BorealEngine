@@ -1,5 +1,7 @@
 #include "diffuseskyradeonrays.hpp"
 
+#include "adaptiveraysampling.hpp"
+#include "diffusescreentrace.hpp"
 #include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/d3d12/d3d12radeonrays.hpp"
@@ -33,28 +35,18 @@ using State = EResourceState;
 
 struct SkyBatch
 {
-	uint32_t first_row;
-	uint32_t row_count;
+	uint32_t width;
+	uint32_t height;
 	uint32_t rays_per_pixel;
-	float trace_distance;
 };
 
 struct SkyRayConstants
 {
 	math::Matrix4x4 inverse_view_projection;
 	SkyBatch batch;
-	uint32_t trace_width;
-	uint32_t receiver_stride;
+	float trace_distance;
 	uint32_t jitter_rays;
 	uint32_t sample_index;
-	uint32_t partition_mode;
-	uint32_t partition_frame;
-};
-
-struct ClipSharedPrimary
-{
-	uint32_t ray_count;
-	float gi_distance;
 };
 
 struct SkyFilterConstants
@@ -63,8 +55,8 @@ struct SkyFilterConstants
 	float far_plane;
 };
 
-static_assert(sizeof(SkyBatch) == 4 * sizeof(uint32_t));
-static_assert(sizeof(SkyRayConstants) == 26 * sizeof(uint32_t));
+static_assert(sizeof(SkyBatch) == 3 * sizeof(uint32_t));
+static_assert(sizeof(SkyRayConstants) == 22 * sizeof(uint32_t));
 static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));
 }  // namespace
 
@@ -77,9 +69,8 @@ struct DiffuseSkyRadeonRays::Buffers
 
 	IBuffer* allocate(size_t size, uint32_t stride, [[maybe_unused]] const char* name)
 	{
-		const EBufferUsage usage = EBufferUsage::kUnorderedAccess | (stride ? EBufferUsage::kStructured : EBufferUsage{});
-		constexpr uint32_t kNativeBufferStride = sizeof(uint32_t);
-		IBuffer* buffer = resources.createBuffer({ size, 0, stride ? stride : kNativeBufferStride, usage });
+		const EBufferUsage usage = EBufferUsage::kUnorderedAccess | EBufferUsage::kStructured;
+		IBuffer* buffer = resources.createBuffer({ size, 0, stride, usage });
 		if (buffer)
 		{
 			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "{}", name);
@@ -105,7 +96,7 @@ std::unique_ptr<DiffuseSkyRadeonRays> DiffuseSkyRadeonRays::create(IRenderDevice
 {
 
 	ComputePipelineDesc generate_desc{};
-	generate_desc.shader_state.shader_name = "gi/diffuse_sky_visibility";
+	generate_desc.shader_state.shader_name = "gi/diffuse_primary";
 	generate_desc.shader_state.addDefine(L"SKY_GENERATE_RAYS", L"1");
 	generate_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
@@ -121,217 +112,170 @@ std::unique_ptr<DiffuseSkyRadeonRays> DiffuseSkyRadeonRays::create(IRenderDevice
 	});
 	resolve_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SkyBatch) / sizeof(uint32_t));
 	IPipelineState* resolve = pipelines.createPipelineState(resolve_desc);
-	ComputePipelineDesc resolve_shared_desc = resolve_desc;
-	resolve_shared_desc.shader_state.addDefine(L"SKY_RESOLVE_SHARED_PRIMARY", L"1");
-	resolve_shared_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 6 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
-	});
-	IPipelineState* resolve_shared = pipelines.createPipelineState(resolve_shared_desc);
+	ComputePipelineDesc adaptive_resolve_desc = resolve_desc;
+	adaptive_resolve_desc.shader_state.addDefine(L"SKY_ADAPTIVE_RESOLVE", L"1");
+	adaptive_resolve_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
+	IPipelineState* adaptive_resolve = pipelines.createPipelineState(adaptive_resolve_desc);
 
-	ComputePipelineDesc clip_shared_desc{};
-	clip_shared_desc.shader_state.shader_name = generate_desc.shader_state.shader_name;
-	clip_shared_desc.shader_state.addDefine(L"SKY_CLIP_SHARED_PRIMARY", L"1");
-	clip_shared_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 }
-	});
-	clip_shared_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ClipSharedPrimary) / sizeof(uint32_t));
-	IPipelineState* clip_shared = pipelines.createPipelineState(clip_shared_desc);
-
-	ComputePipelineDesc upsample_desc{};
-	upsample_desc.shader_state.shader_name = generate_desc.shader_state.shader_name;
-	upsample_desc.shader_state.addDefine(L"SKY_UPSAMPLE", L"1");
-	upsample_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+	ComputePipelineDesc resample_desc{};
+	resample_desc.shader_state.shader_name = generate_desc.shader_state.shader_name;
+	resample_desc.shader_state.addDefine(L"SKY_RESAMPLE", L"1");
+	resample_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});
-	upsample_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SkyFilterConstants) / sizeof(uint32_t));
-	IPipelineState* upsample = pipelines.createPipelineState(upsample_desc);
-	if (!generate || !resolve || !resolve_shared || !clip_shared || !upsample)
+	resample_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SkyFilterConstants) / sizeof(uint32_t));
+	IPipelineState* resample = pipelines.createPipelineState(resample_desc);
+	if (!generate || !resolve || !resample)
 	{
 		return nullptr;
 	}
 	return std::unique_ptr<DiffuseSkyRadeonRays>(
-		new DiffuseSkyRadeonRays(device, tracer, *generate, *resolve, *resolve_shared, *clip_shared, *upsample));
+		new DiffuseSkyRadeonRays(device, tracer, *generate, *resolve, *resample, adaptive_resolve));
 }
 
 
 const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geometry,
 	const scene::Camera& camera, ITexture& depth, const ITexture& normal, const ITexture& geometric_normal,
-	const ITexture& radiance, ITexture& output, uint32_t rays_per_pixel, float trace_distance,
-	const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes, bool share_primary,
-	SharedPrimaryRays& primary)
+	const ITexture& radiance, ITexture& output, const ITexture& motion, const MeshMotionFrame& motion_frame,
+	const RenderPassSettings& passes, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
+	const PairedPrimaryRays& paired, SharedPrimaryRays& primary)
 {
 	primary = {};
 	IBuffer& bvh = *geometry.bvh;
-	const bool half_resolution = passes.diffuse_ibl_sky_half_resolution;
-	const uint32_t receiver_stride = half_resolution ? 2u : 1u;
-	const uint32_t width = (output.getWidth() + receiver_stride - 1) / receiver_stride;
-	const uint32_t height = (output.getHeight() + receiver_stride - 1) / receiver_stride;
-	const uint32_t pixel_count = width * height;
-	share_primary = share_primary && geometry.vertices && pixel_count <= kMaxBatchRays;
-	const auto rays_per_batch = [&](uint32_t count)
+	const auto [width, height] = getSoftwareGiPixelTraceSize(output.getWidth(), output.getHeight(), passes.software_gi_pixel_resolution);
+	const uint32_t rays_per_pixel = std::clamp(passes.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
+	const uint32_t ray_count = width * height * rays_per_pixel;
+	const bool pair_primary = share_primary && paired && paired.diffuse.from_sky && paired.diffuse.ray_count == ray_count;
+	const bool resample = width != output.getWidth() || height != output.getHeight();
+	if ((!pair_primary && !prepareRayBuffers(ray_count)) || (resample && !prepareFilterTarget(width, height, output)))
 	{
-		const uint32_t rays_per_row = width * count;
-		const uint32_t rows = rays_per_row > 0 ? std::min(height, kMaxBatchRays / rays_per_row) : height;
-		return std::pair{ rows, std::max(1u, rows * rays_per_row) };
-	};
-	if (share_primary && !prepareRayBuffers(rays_per_batch(rays_per_pixel - 1).second, pixel_count))
-	{
-		share_primary = false;
+		return nullptr;
 	}
-	const uint32_t remaining_samples = rays_per_pixel - (share_primary ? 1u : 0u);
-	const auto [batch_rows, batch_capacity] = rays_per_batch(remaining_samples);
+	IBuffer& rays = pair_primary ? *paired.diffuse.rays : *rays_;
+	IBuffer& hits = pair_primary ? *paired.diffuse.hits : *hits_;
+	if (share_primary && screen_trace && !screen_trace_initialized_)
+	{
+		screen_trace_ = DiffuseScreenTrace::create(device_);
+		screen_trace_initialized_ = true;
+	}
+	const bool use_screen_trace = share_primary && screen_trace && screen_trace_ && screen_trace_->prepare(ray_count, last_use_);
+	const float screen_distance = use_screen_trace ? DiffuseScreenTrace::clampDistance(passes.ssgi_max_trace_distance, depth_pyramid) : 0.0f;
+	const float trace_distance = std::max(geometry.trace_distance, std::clamp(passes.diffuse_ibl_sky_trace_distance, 1.0f, 500.0f));
 	const bool use_nrd = passes.diffuse_ibl_sky_nrd_relax && prepareNrd(width, height);
-	const uint32_t jitter_rays = use_nrd || share_primary ? 1u : 0u;
+	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(passes.software_gi_pixel_resolution);
+	const bool wants_adaptive = adaptive_block_size > 1 && adaptive_resolve_;
+	if (wants_adaptive && !adaptive_)
+	{
+		adaptive_ = AdaptiveRaySampling::create(device_, false);
+	}
+	const bool use_adaptive = wants_adaptive && adaptive_ && adaptive_->prepare(width, height, last_use_);
+	const uint32_t jitter_rays = use_nrd || (passes.software_gi && passes.software_gi_trace_pixels) ? 1u : 0u;
 	const SkyHistoryFrame current_frame{
-		geometry.version, radiance.getID(), motion_frame.frame_index, rays_per_pixel, trace_distance, jitter_rays,
-		receiver_stride, share_primary
+		geometry.version, radiance.getID(), motion_frame.frame_index, rays_per_pixel, trace_distance, jitter_rays, width, height,
+		screen_distance, use_screen_trace && depth_pyramid != nullptr, use_adaptive ? adaptive_block_size : 1u
 	};
 	SkyHistoryFrame expected_history = current_frame;
 	--expected_history.frame_index;
 	const bool reuse_history = use_nrd && motion_frame.history_valid != 0 && last_sky_frame_ == expected_history;
-	const uint32_t sample_index = reuse_history ? history_sample_index_ + 1u : (share_primary && !use_nrd ? motion_frame.frame_index : 0u);
-	if (batch_rows == 0 || (half_resolution && !prepareFilterTarget(width, height, output)) ||
-		!prepareRayBuffers(batch_capacity, share_primary ? pixel_count : 0))
-	{
-		return nullptr;
-	}
+	const uint32_t sample_index = reuse_history ? history_sample_index_ + 1u : (jitter_rays && !use_nrd ? motion_frame.frame_index : 0u);
 
-	ITexture& trace_target = half_resolution ? *filter_target_ : output;
-	const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Diffuse IBL sky Radeon Rays");
+	ITexture& trace_target = resample ? *filter_target_ : output;
+	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse/Primary Rays");
 	commands.transitionTexture(depth, State::kDepthWrite, State::kShaderResource);
 	commands.transitionTexture(trace_target, State::kShaderResource, State::kUnorderedAccess);
 	used_this_frame_ = true;
-	bool resolved = true;
 	const uint32_t groups_x = (width + kSkyGroupSize - 1) / kSkyGroupSize;
-	const auto generate_rays = [&](IBuffer& rays, const SkyBatch& batch, uint32_t partition_mode)
+	const uint32_t groups_y = (height + kSkyGroupSize - 1) / kSkyGroupSize;
+	const SkyBatch batch{ width, height, rays_per_pixel };
+	bool resolved = true;
 	{
+		PROFILE_GPU(commands, "Generate diffuse rays");
 		commands.setPipelineState(generate_);
 		commands.setDescriptorSet(0, {
 			DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&normal),
-			DescriptorResource::textureSRV(&geometric_normal), DescriptorResource::bufferUAV(&rays)
+			DescriptorResource::textureSRV(&geometric_normal), DescriptorResource::bufferUAV(&rays, 0, ray_count)
 		});
-		if (commands.hasDescriptorBindingFailure())
-		{
-			return false;
-		}
-		PROFILE_GPU(commands, "Generate sky rays");
-		commands.transitionBuffer(rays, State::kCommon, State::kUnorderedAccess);
-		const SkyRayConstants constants{
-			inverse_view_projection, batch, width, receiver_stride, jitter_rays, sample_index, partition_mode, motion_frame.frame_index
-		};
-		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-		commands.dispatch(groups_x, (batch.row_count + kSkyGroupSize - 1) / kSkyGroupSize, 1);
-		commands.bufferUavBarrier(rays);
-		return true;
-	};
-	const auto trace_rays = [&](IBuffer& rays, IBuffer& hits, uint32_t count, bool closest)
-	{
-		PROFILE_GPU(commands, closest ? "Trace shared closest hits" : "Trace any sky hits");
-		for (IBuffer* buffer : { &bvh, &hits, trace_scratch_ })
-		{
-			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
-		}
-		const auto stage = closest ? ERayTraceStage::kSharedPrimary : ERayTraceStage::kDiffuseSky;
-		const bool traced = tracer_.trace(commands, bvh, rays, hits, *trace_scratch_, count, closest, stage);
-		commands.transitionBuffer(bvh, State::kUnorderedAccess, State::kCommon);
-		commands.transitionBuffer(*trace_scratch_, State::kUnorderedAccess, State::kCommon);
-		commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
-		commands.transitionBuffer(hits, State::kUnorderedAccess, State::kShaderResource);
-		return traced;
-	};
-	bool shared_readable = false;
-	if (share_primary)
-	{
-		const SkyBatch batch{ 0, height, rays_per_pixel, std::max(trace_distance, geometry.trace_distance) };
-		if (generate_rays(*shared_rays_, batch, 2))
-		{
-			resolved = trace_rays(*shared_rays_, *shared_hits_, pixel_count, true);
-			shared_readable = true;
-			commands.transitionBuffer(*geometry.vertices, State::kCommon, State::kShaderResource);
-		}
-		else
-		{
-			resolved = false;
-		}
-	}
-
-	for (uint32_t row = 0; row < height && resolved; row += batch_rows)
-	{
-		const SkyBatch batch{ row, std::min(batch_rows, height - row), rays_per_pixel, trace_distance };
-		const uint32_t groups_y = (batch.row_count + kSkyGroupSize - 1) / kSkyGroupSize;
-		if (remaining_samples != 0)
-		{
-			if (!generate_rays(*rays_, batch, share_primary ? 1u : 0u))
-			{
-				resolved = false;
-				break;
-			}
-			resolved = trace_rays(*rays_, *hits_, width * remaining_samples * batch.row_count, false);
-		}
-		else
-		{
-			commands.transitionBuffer(*rays_, State::kCommon, State::kShaderResource);
-			commands.transitionBuffer(*hits_, State::kCommon, State::kShaderResource);
-		}
-
+		resolved = !commands.hasDescriptorBindingFailure();
 		if (resolved)
 		{
-			if (share_primary)
+			commands.transitionBuffer(rays, State::kCommon, State::kUnorderedAccess);
+			const SkyRayConstants constants{
+				camera.buildInverseViewProjection(camera.getPosition()), batch, trace_distance, jitter_rays, sample_index
+			};
+			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
+			commands.dispatch(groups_x, groups_y, 1);
+			commands.bufferUavBarrier(rays);
+		}
+	}
+	if (resolved && use_adaptive)
+	{
+		resolved = adaptive_->classify(commands, camera, depth, normal, geometric_normal, sample_index, adaptive_block_size) &&
+			adaptive_->mask(commands, rays, 0, ray_count);
+		if (!resolved)
+		{
+			commands.transitionBuffer(rays, State::kUnorderedAccess, State::kCommon);
+		}
+	}
+	if (resolved && use_screen_trace)
+	{
+		resolved = screen_trace_->execute(commands, camera, depth, geometric_normal, depth_pyramid, rays, width, height, ray_count, screen_distance);
+		if (!resolved)
+		{
+			commands.transitionBuffer(rays, State::kUnorderedAccess, State::kCommon);
+		}
+	}
+	if (resolved)
+	{
+		{
+			PROFILE_GPU(commands, "Trace unified diffuse closest hits");
+			commands.transitionBuffer(bvh, State::kCommon, State::kUnorderedAccess);
+			commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
+			// Retain sample-major hits for GI while bounding scratch to one traversal window.
+			for (uint32_t first_ray = 0; first_ray < ray_count && resolved; first_ray += kMaxBatchRays)
 			{
-				commands.setPipelineState(resolve_shared_);
-				commands.setDescriptorSet(0, {
-					DescriptorResource::bufferSRV(rays_), DescriptorResource::bufferSRV(hits_), DescriptorResource::textureSRV(&radiance),
-					DescriptorResource::bufferSRV(shared_rays_), DescriptorResource::bufferSRV(shared_hits_),
-					DescriptorResource::bufferSRV(geometry.vertices), DescriptorResource::textureUAV(trace_target)
-				});
+				const uint32_t count = std::min(kMaxBatchRays, ray_count - first_ray);
+				const uint32_t specular_count = pair_primary && first_ray + count == ray_count ? paired.specular.ray_count : 0u;
+				resolved = tracer_.trace(commands, bvh, rays, hits, count + specular_count,
+					true, ERayTraceStage::kDiffusePrimary, specular_count, first_ray);
+			}
+			commands.transitionBuffer(bvh, State::kUnorderedAccess, State::kCommon);
+			commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
+			commands.transitionBuffer(hits, State::kUnorderedAccess, State::kShaderResource);
+		}
+		if (resolved)
+		{
+			PROFILE_GPU(commands, "Resolve unified sky misses");
+			commands.setPipelineState(use_adaptive ? *adaptive_resolve_ : resolve_);
+			const auto rays_srv = DescriptorResource::bufferSRV(&rays, 0, ray_count);
+			const auto hits_srv = DescriptorResource::bufferSRV(&hits, 0, ray_count);
+			const auto sky_srv = DescriptorResource::textureSRV(&radiance);
+			const auto output_uav = DescriptorResource::textureUAV(trace_target);
+			if (use_adaptive)
+			{
+				commands.transitionBuffer(adaptive_->representatives(), State::kCommon, State::kShaderResource);
+				commands.setDescriptorSet(0, { rays_srv, hits_srv, sky_srv, DescriptorResource::bufferSRV(&adaptive_->representatives()), output_uav });
 			}
 			else
 			{
-				commands.setPipelineState(resolve_);
-				commands.setDescriptorSet(0, {
-					DescriptorResource::bufferSRV(rays_), DescriptorResource::bufferSRV(hits_), DescriptorResource::textureSRV(&radiance),
-					DescriptorResource::textureUAV(trace_target)
-				});
+				commands.setDescriptorSet(0, { rays_srv, hits_srv, sky_srv, output_uav });
 			}
-			resolved = !commands.hasDescriptorBindingFailure();
-			if (resolved)
+			commands.setComputeRoot32BitConstants(1, sizeof(batch) / sizeof(uint32_t), &batch);
+			commands.dispatch(groups_x, groups_y, 1);
+			if (use_adaptive)
 			{
-				PROFILE_GPU(commands, "Resolve sky irradiance");
-				commands.setComputeRoot32BitConstants(1, sizeof(batch) / sizeof(uint32_t), &batch);
-				commands.dispatch(groups_x, groups_y, 1);
+				commands.transitionBuffer(adaptive_->representatives(), State::kShaderResource, State::kCommon);
 			}
-		}
-		commands.transitionBuffer(*rays_, State::kShaderResource, State::kCommon);
-		commands.transitionBuffer(*hits_, State::kShaderResource, State::kCommon);
-	}
-	if (shared_readable)
-	{
-		if (resolved && trace_distance > geometry.trace_distance)
-		{
-			PROFILE_GPU(commands, "Clip shared rays to GI distance");
-			commands.transitionBuffer(*shared_rays_, State::kShaderResource, State::kUnorderedAccess);
-			commands.transitionBuffer(*shared_hits_, State::kShaderResource, State::kUnorderedAccess);
-			commands.setPipelineState(clip_shared_);
-			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(geometry.vertices), DescriptorResource::bufferUAV(shared_rays_),
-				DescriptorResource::bufferUAV(shared_hits_) });
-			const ClipSharedPrimary clip{ pixel_count, geometry.trace_distance };
-			commands.setComputeRoot32BitConstants(1, sizeof(clip) / sizeof(uint32_t), &clip);
-			commands.dispatch((pixel_count + 63) / 64, 1, 1);
-			commands.transitionBuffer(*shared_rays_, State::kUnorderedAccess, State::kCommon);
-			commands.transitionBuffer(*shared_hits_, State::kUnorderedAccess, State::kCommon);
 			resolved = !commands.hasDescriptorBindingFailure();
 		}
-		else
-		{
-			commands.transitionBuffer(*shared_rays_, State::kShaderResource, State::kCommon);
-			commands.transitionBuffer(*shared_hits_, State::kShaderResource, State::kCommon);
-		}
-		commands.transitionBuffer(*geometry.vertices, State::kShaderResource, State::kCommon);
-		if (resolved)
-		{
-			primary = { shared_rays_, shared_hits_ };
-		}
+		commands.transitionBuffer(rays, State::kShaderResource, State::kCommon);
+		commands.transitionBuffer(hits, State::kShaderResource, State::kCommon);
+	}
+	if (resolved && share_primary)
+	{
+		primary = { &rays, &hits, 0, ray_count, true };
+		primary.screen_hits = use_screen_trace ? screen_trace_->getHits() : nullptr;
+		primary.adaptive_samples = use_adaptive ? adaptive_.get() : nullptr;
 	}
 	commands.transitionTexture(trace_target, State::kUnorderedAccess, State::kShaderResource);
 	const ITexture* denoised = nullptr;
@@ -339,8 +283,8 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 	{
 		PROFILE_GPU(commands, "Filter sky irradiance with NRD RELAX");
 		denoised = nrd_->execute(commands, camera, { depth, normal, geometric_normal, motion },
-			trace_target, receiver_stride, reuse_history);
-		if (denoised && !half_resolution)
+			trace_target, 1u, reuse_history);
+		if (denoised && !resample)
 		{
 			commands.setPipelineState(*resolve_nrd_);
 			commands.setDescriptorSet(0, {
@@ -359,10 +303,10 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 			}
 		}
 	}
-	if (resolved && half_resolution)
+	if (resolved && resample)
 	{
-		PROFILE_GPU(commands, "Upsample sky irradiance");
-		commands.setPipelineState(upsample_);
+		PROFILE_GPU(commands, "Resample sky irradiance");
+		commands.setPipelineState(resample_);
 		commands.setDescriptorSet(0, {
 			DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&normal), DescriptorResource::textureSRV(&geometric_normal),
 			DescriptorResource::textureSRV(denoised ? denoised : &trace_target), DescriptorResource::textureUAV(output)
@@ -411,44 +355,26 @@ DiffuseSkyRadeonRays::~DiffuseSkyRadeonRays()
 
 
 DiffuseSkyRadeonRays::DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRays& tracer,
-	IPipelineState& generate, IPipelineState& resolve, IPipelineState& resolve_shared, IPipelineState& clip_shared,
-	IPipelineState& upsample)
+	IPipelineState& generate, IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve)
 	: device_(device)
 	, tracer_(tracer)
 	, generate_(generate)
 	, resolve_(resolve)
-	, resolve_shared_(resolve_shared)
-	, clip_shared_(clip_shared)
-	, upsample_(upsample)
+	, resample_(resample)
+	, adaptive_resolve_(adaptive_resolve)
 {}
 
 
-bool DiffuseSkyRadeonRays::prepareRayBuffers(uint32_t ray_count, uint32_t shared_count)
+bool DiffuseSkyRadeonRays::prepareRayBuffers(uint32_t ray_count)
 {
-	if (ray_count <= ray_capacity_ && shared_count <= shared_capacity_)
+	if (ray_count <= ray_capacity_)
 	{
 		return true;
 	}
-
-	ray_count = std::max(ray_capacity_, ray_count);
-	shared_count = std::max(shared_capacity_, shared_count);
-	const size_t scratch_size = tracer_.getTraceScratchSize(std::max(ray_count, shared_count));
-	if (scratch_size == 0)
-	{
-		return false;
-	}
 	auto next = std::make_unique<Buffers>(device_.getResourceManager());
-	IBuffer* rays = next->allocate(static_cast<size_t>(ray_count) * kRadeonRayStride, kRadeonRayStride, "SkyRadeonRays");
-	IBuffer* hits = next->allocate(static_cast<size_t>(ray_count) * sizeof(uint32_t), sizeof(uint32_t), "SkyRadeonHits");
-	IBuffer* scratch = next->allocate(scratch_size, 0, "SkyRadeonTraceScratch");
-	IBuffer* shared_rays = nullptr;
-	IBuffer* shared_hits = nullptr;
-	if (shared_count != 0)
-	{
-		shared_rays = next->allocate(size_t{shared_count} * kRadeonRayStride, kRadeonRayStride, "SharedPrimaryRays");
-		shared_hits = next->allocate(size_t{shared_count} * kRadeonFullHitStride, kRadeonFullHitStride, "SharedPrimaryHits");
-	}
-	if (!rays || !hits || !scratch || (shared_count != 0 && (!shared_rays || !shared_hits)))
+	IBuffer* rays = next->allocate(size_t{ray_count} * kRadeonRayStride, kRadeonRayStride, "DiffusePrimaryRays");
+	IBuffer* hits = next->allocate(size_t{ray_count} * kRadeonFullHitStride, kRadeonFullHitStride, "DiffusePrimaryHits");
+	if (!rays || !hits)
 	{
 		return false;
 	}
@@ -456,11 +382,7 @@ bool DiffuseSkyRadeonRays::prepareRayBuffers(uint32_t ray_count, uint32_t shared
 	trace_buffers_ = std::move(next);
 	rays_ = rays;
 	hits_ = hits;
-	trace_scratch_ = scratch;
 	ray_capacity_ = ray_count;
-	shared_capacity_ = shared_count;
-	shared_rays_ = shared_rays;
-	shared_hits_ = shared_hits;
 	return true;
 }
 
@@ -491,7 +413,7 @@ bool DiffuseSkyRadeonRays::prepareNrd(uint32_t width, uint32_t height)
 		if (nrd_)
 		{
 			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/diffuse_sky_visibility";
+			desc.shader_state.shader_name = "gi/diffuse_primary";
 			desc.shader_state.addDefine(L"SKY_UNPACK_NRD", L"1");
 			desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 				DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
@@ -500,7 +422,7 @@ bool DiffuseSkyRadeonRays::prepareNrd(uint32_t width, uint32_t height)
 		}
 		if (!resolve_nrd_)
 		{
-			LOG_WARNING("Sky Visibility", "NRD RELAX is unavailable for sky lighting.");
+			LOG_WARNING("Diffuse Sky", "NRD RELAX is unavailable for sky lighting.");
 		}
 	}
 	return resolve_nrd_ && nrd_->resize(width, height, last_use_);

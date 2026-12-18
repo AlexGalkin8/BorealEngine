@@ -80,6 +80,7 @@
     <File Path="../../engine/shaders/gi/software_gi_pixel_resolve.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_resolve.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_update.hlsl" />
+    <File Path="../../engine/shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="../../engine/third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

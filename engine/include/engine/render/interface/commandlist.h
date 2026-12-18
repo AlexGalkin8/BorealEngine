@@ -35,6 +35,8 @@ struct DescriptorResource
 		const IBuffer* buffer;
 	};
 	uint32_t mip_level = 0;
+	uint32_t first_buffer_element = 0;
+	uint32_t buffer_element_count = 0;
 
 	static DescriptorResource textureSRV(const ITexture* t)
 	{
@@ -55,12 +57,14 @@ struct DescriptorResource
 		return resource;
 	}
 
-	static DescriptorResource bufferSRV(const IBuffer* b)
+	static DescriptorResource bufferSRV(const IBuffer* b, uint32_t first_element = 0, uint32_t element_count = 0)
 	{
 		DescriptorResource r;
 		r.resource_type = EResourceType::kBuffer;
 		r.view_type = EViewType::kSRV;
 		r.buffer = b;
+		r.first_buffer_element = first_element;
+		r.buffer_element_count = element_count;
 		return r;
 	}
 
@@ -73,12 +77,14 @@ struct DescriptorResource
 		return r;
 	}
 
-	static DescriptorResource bufferUAV(const IBuffer* b)
+	static DescriptorResource bufferUAV(const IBuffer* b, uint32_t first_element = 0, uint32_t element_count = 0)
 	{
 		DescriptorResource r;
 		r.resource_type = EResourceType::kBuffer;
 		r.view_type = EViewType::kUAV;
 		r.buffer = b;
+		r.first_buffer_element = first_element;
+		r.buffer_element_count = element_count;
 		return r;
 	}
 };
@@ -159,6 +165,7 @@ public:
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
 	virtual void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) = 0;
 	virtual void bufferUavBarrier(const IBuffer& buffer) = 0;
+	virtual void textureUavBarrier(const ITexture& texture) = 0;
 
 	// The byte offset is aligned to a power of two. Write the returned range before submitting this list.
 	// The buffer stays alive for this recording and its GPU execution. Bind its raw SRV with the returned byte offset.

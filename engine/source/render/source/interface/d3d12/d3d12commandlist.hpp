@@ -54,6 +54,7 @@ public:
 		compute_root_signature_ = nullptr;
 		compute_pipeline_bound_ = false;
 	}
+	void restoreDescriptorHeap();
 
 #ifdef BOREAL_PROFILING
 	void setProfiler(core::IProfiler* profiler) { profiler_ = profiler; }
@@ -69,6 +70,7 @@ public:
 	void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) override;
 	void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) override;
 	void bufferUavBarrier(const IBuffer& buffer) override;
+	void textureUavBarrier(const ITexture& texture) override;
 
 	UploadAllocation allocateUpload(size_t size, size_t alignment) override;
 	UploadAllocation allocateTextureUpload(size_t size, bool batch_upload);

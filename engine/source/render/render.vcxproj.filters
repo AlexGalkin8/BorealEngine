@@ -162,6 +162,9 @@
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\screenspacedepthpyramid.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp">
       <Filter>source\passes\shadows</Filter>
     </ClInclude>
@@ -178,6 +181,15 @@
       <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\diffusescreentrace.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\adaptiveraysampling.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\hitlightingcache.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\gi\diffuseskybrixelizer.hpp">
@@ -279,6 +291,9 @@
     <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12widebvh.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
@@ -356,6 +371,9 @@
     <ClCompile Include="source\passes\screenspacereflectionspass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
+    <ClCompile Include="source\passes\screenspacedepthpyramid.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
     <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp">
       <Filter>source\passes\shadows</Filter>
     </ClCompile>
@@ -372,6 +390,15 @@
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\diffusescreentrace.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\adaptiveraysampling.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\hitlightingcache.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\diffuseskybrixelizer.cpp">
@@ -486,6 +513,9 @@
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp">
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\renderdevice.cpp">

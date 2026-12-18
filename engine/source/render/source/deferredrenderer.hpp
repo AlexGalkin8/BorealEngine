@@ -30,6 +30,7 @@ class IGlobalIlluminationPass;
 class SoftwareGiPass;
 class RadeonRaysScene;
 class ScreenSpaceReflectionsPass;
+class ScreenSpaceDepthPyramid;
 class ITexture;
 class FrameTargetResize;
 class RenderMeshCache;
@@ -100,6 +101,10 @@ private:
 #endif
 	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
 	std::unique_ptr<IGlobalIlluminationPass> global_illumination_pass_;
+	std::unique_ptr<ScreenSpaceDepthPyramid> screen_space_depth_pyramid_;
+	bool screen_space_depth_pyramid_initialized_ = false;
+	std::unique_ptr<ScreenSpaceDepthPyramid> occlusion_depth_pyramid_;
+	bool occlusion_depth_pyramid_initialized_ = false;
 	std::unique_ptr<SoftwareGiPass> software_gi_pass_;
 	bool software_gi_initialized_ = false;
 	std::unique_ptr<ISkyPass> sky_pass_;

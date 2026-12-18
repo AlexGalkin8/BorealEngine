@@ -13,12 +13,14 @@ struct BatchLod
 StructuredBuffer<MeshInstance> gMeshInstances : register(t0);
 StructuredBuffer<BatchWork> gBatchWork : register(t1);
 StructuredBuffer<BatchLod> gBatchLods : register(t2);
+Texture2D<float> gOcclusionDepth : register(t3);
 RWStructuredBuffer<uint> gVisibleInstances : register(u0);
 RWBuffer<uint> gIndirectArguments : register(u1);
 
 cbuffer CullingConstants : register(b0)
 {
     float4 gFrustumPlanes[6];
+    float4x4 gViewProjection;
     uint gOpaqueGroupCount;
     uint gOpaqueCount;
     uint gBatchCount;
@@ -26,9 +28,61 @@ cbuffer CullingConstants : register(b0)
     float4 gViewDepthRow;
     float gLodProjectionScale;
     float gLodNearPlane;
+    uint gOcclusionWidth;
+    uint gOcclusionHeight;
+    uint gOcclusionMips;
 }
 
 groupshared uint gVisibilityPrefix[kGroupSize];
+
+bool isOccluded(CullingAABB bounds)
+{
+    if (gOcclusionMips == 0)
+    {
+        return false;
+    }
+    float2 minimum_uv = 1.0;
+    float2 maximum_uv = 0.0;
+    float nearest_depth = 1.0;
+    // Project the entire world AABB. Near plane cuts and partial viewport coverage remain visible.
+    [unroll]
+    for (uint corner = 0; corner < 8; ++corner)
+    {
+        const float3 signs = float3((corner & 1u) ? 1.0 : -1.0, (corner & 2u) ? 1.0 : -1.0, (corner & 4u) ? 1.0 : -1.0);
+        const float4 clip = mul(gViewProjection, float4(bounds.center + bounds.half_extents * signs, 1.0));
+        if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w)
+        {
+            return false;
+        }
+        const float3 ndc = clip.xyz / clip.w;
+        const float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
+        if (any(uv < 0.0) || any(uv > 1.0))
+        {
+            return false;
+        }
+        minimum_uv = min(minimum_uv, uv);
+        maximum_uv = max(maximum_uv, uv);
+        nearest_depth = min(nearest_depth, ndc.z);
+    }
+    const uint2 full_size = uint2(gOcclusionWidth, gOcclusionHeight);
+    // Include raster coverage uncertainty at the rectangle edges.
+    minimum_uv = max(0.0, minimum_uv - rcp(float2(full_size)));
+    maximum_uv = min(1.0, maximum_uv + rcp(float2(full_size)));
+    const float2 extent = (maximum_uv - minimum_uv) * full_size;
+    const uint mip = min(gOcclusionMips - 1, uint(max(0.0, ceil(log2(max(1.0, max(extent.x, extent.y)))))));
+    const uint2 size = max(full_size >> mip, 1u);
+    const uint2 first = min(uint2(minimum_uv * size), size - 1);
+    const uint2 last = min(uint2(maximum_uv * size), size - 1);
+    float farthest_depth = 0.0;
+    for (uint y = first.y; y <= last.y; ++y)
+    {
+        for (uint x = first.x; x <= last.x; ++x)
+        {
+            farthest_depth = max(farthest_depth, gOcclusionDepth.Load(int3(uint2(x, y), mip)));
+        }
+    }
+    return nearest_depth > farthest_depth + 1e-5;
+}
 
 bool isInstanceVisible(uint instance_index)
 {
@@ -124,7 +178,7 @@ void computeShader(uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex
     {
         const MeshInstance instance = gMeshInstances[instance_index];
         const CullingAABB bounds = { instance.bounds_center, instance.bounds_half_extents };
-        visible = isVisible(bounds, gFrustumPlanes);
+        visible = isVisible(bounds, gFrustumPlanes) && !isOccluded(bounds);
         if (visible && work.lod_count > 1)
         {
             selected_lod = chooseCameraLod(instance, work);

@@ -611,11 +611,13 @@ const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, FileEntry&
 {
 	const asset::LoadedMeshData& mesh = primitive.mesh_data;
 	const size_t primitive_index = static_cast<size_t>(&primitive - file.model->primitives.data());
-	asset::MeshLods empty_lods;
-	asset::MeshLods& lods = file.mesh_lods.empty() ? empty_lods : file.mesh_lods[primitive_index];
+	const asset::MeshLods empty_lods;
+	const asset::MeshLods& lods = file.mesh_lods.empty() ? empty_lods : file.mesh_lods[primitive_index];
 
 	RenderMesh gpu_data{};
 	gpu_data.source_geometry = &mesh;
+	// Retain the simplified index streams for rebuilding the shared ray tracing hierarchy.
+	gpu_data.source_lods = file.mesh_lods.empty() ? nullptr : &lods;
 	gpu_data.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
 	gpu_data.index_count = static_cast<uint32_t>(mesh.indices.size());
 	std::span<const uint32_t> indices = mesh.indices;
@@ -670,7 +672,6 @@ const RenderMesh* RenderMeshCache::uploadMesh(const std::string& key, FileEntry&
 	}
 	upload_timer.finish();
 
-	lods = {};
 	applyMaterial(gpu_data, &file, primitive.material_index);
 	const float* first_position = mesh.vertices.front().position;
 	math::Vector3 min_position = { first_position[0], first_position[1], first_position[2] };

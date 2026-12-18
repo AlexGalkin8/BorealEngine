@@ -31,6 +31,7 @@ struct GlobalIlluminationInputs
 	const ITexture& motion_vectors;
 	const ITexture* rsm_source_lighting;
 	std::span<const uint32_t> rsm_light_indices;
+	const ITexture* depth_pyramid = nullptr;
 };
 
 

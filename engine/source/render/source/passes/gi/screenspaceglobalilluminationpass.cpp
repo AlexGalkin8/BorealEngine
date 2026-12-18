@@ -29,9 +29,10 @@ struct GlobalIlluminationConstants
 	uint32_t ray_count;
 	float max_trace_distance;
 	uint32_t sequence_frame;
+	uint32_t pyramid_mips;
 };
 
-static_assert(sizeof(GlobalIlluminationConstants) == 38 * sizeof(uint32_t));
+static_assert(sizeof(GlobalIlluminationConstants) == 39 * sizeof(uint32_t));
 
 struct TemporalFilterConstants
 {
@@ -56,7 +57,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 {
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "gi/screen_space_global_illumination";
-	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 8 } });
+	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
@@ -66,7 +67,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 
 	GraphicsPipelineDesc hybrid_trace_desc = desc;
 	hybrid_trace_desc.shader_state.addDefine(L"SSGI_RSM_SOURCE", L"1");
-	hybrid_trace_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
+	hybrid_trace_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 10 } });
 	hybrid_trace_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	IPipelineState* hybrid_trace_pipeline_state = pipeline_state_manager.createPipelineState(hybrid_trace_desc);
 	ASSERT_MSG_RETURN_NULL(hybrid_trace_pipeline_state, "Failed to create the hybrid global illumination trace pipeline");
@@ -151,10 +152,11 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 {
 	PROFILE_CPU("Screen-space global illumination");
 	const float trace_distance = std::isfinite(passes.ssgi_max_trace_distance)
-		? std::clamp(passes.ssgi_max_trace_distance, kMinSsgiTraceDistance, kMaxSsgiTraceDistance) : kDefaultSsgiTraceDistance;
+		? std::clamp(passes.ssgi_max_trace_distance, kMinSsgiTraceDistance,
+			inputs.depth_pyramid ? kMaxSsgiHierarchicalTraceDistance : kMaxSsgiTraceDistance) : kDefaultSsgiTraceDistance;
 	const uint32_t ray_count = std::clamp(passes.ssgi_ray_count, kMinSsgiRayCount, kMaxSsgiRayCount);
 	const bool use_rsm_source = inputs.rsm_source_lighting != nullptr;
-	HistorySettings settings = { passes.ssgi_noise_pattern, lighting_model, ray_count, trace_distance };
+	HistorySettings settings = { passes.ssgi_noise_pattern, lighting_model, ray_count, trace_distance, inputs.depth_pyramid != nullptr };
 	for (size_t index = 0; index < inputs.rsm_light_indices.size(); ++index)
 	{
 		// A change in the captured light set moves terms between the two histories.
@@ -167,7 +169,7 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 	history_settings_ = settings;
 	const GlobalIlluminationConstants constants = {
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getNearPlane(), camera.getFarPlane(),
-		passes.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_
+		passes.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_, inputs.depth_pyramid ? inputs.depth_pyramid->getDesc().mipCount : 0u
 	};
 
 	ITexture& raw_output = *raw_indirect_lighting_;
@@ -191,9 +193,10 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 		DescriptorResource::textureSRV(&inputs.source_lighting), DescriptorResource::textureSRV(&inputs.base_color),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.geometric_normal),
 		DescriptorResource::textureSRV(&inputs.emissive), DescriptorResource::textureSRV(&inputs.specular),
+		DescriptorResource::textureSRV(inputs.depth_pyramid ? inputs.depth_pyramid : &inputs.depth),
 		DescriptorResource::textureSRV(inputs.rsm_source_lighting)
 	};
-	commands.setDescriptorSet(0, std::span(trace_inputs).first(use_rsm_source ? 9 : 8));
+	commands.setDescriptorSet(0, std::span(trace_inputs).first(use_rsm_source ? 10 : 9));
 	commands.setGraphicsRoot32BitConstants(1, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.transitionTexture(raw_output, EResourceState::kRenderTarget, EResourceState::kShaderResource);

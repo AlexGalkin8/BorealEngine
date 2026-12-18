@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 
@@ -16,14 +17,44 @@ class D3D12RadeonRays;
 class IBuffer;
 class IRenderDevice;
 class ITexture;
+class AdaptiveRaySampling;
 struct StaticMeshDraw;
+enum class ERayTracingGeometryLod : uint32_t;
+enum class ERayTracingBvhMode : uint32_t;
+
+struct SharedRayRange
+{
+	IBuffer* rays = nullptr;
+	IBuffer* hits = nullptr;
+	uint32_t first_ray = 0;
+	uint32_t ray_count = 0;
+
+	explicit operator bool() const { return rays && hits && ray_count != 0; }
+};
 
 struct SharedPrimaryRays
 {
 	IBuffer* rays = nullptr;
 	IBuffer* hits = nullptr;
+	uint32_t first_ray = 0;
+	uint32_t ray_count = 0;
+	bool from_sky = false;
+	SharedRayRange bounce;
+	SharedRayRange sun;
+	SharedRayRange point;
+	IBuffer* screen_hits = nullptr;
+	AdaptiveRaySampling* adaptive_samples = nullptr;
 
 	explicit operator bool() const { return rays && hits; }
+};
+
+struct PairedPrimaryRays
+{
+	SharedPrimaryRays diffuse;
+	SharedPrimaryRays specular;
+
+	explicit operator bool() const { return bool(diffuse) && bool(specular); }
+	uint32_t rayCount() const { return diffuse.ray_count + specular.ray_count; }
 };
 
 struct RadeonRaysSceneGeometry
@@ -48,8 +79,10 @@ public:
 	~RadeonRaysScene();
 
 	// The white texture opts into the surface data required to shade closest hits.
-	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t version, const ITexture* white_texture = nullptr);
+	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
+		const ITexture* white_texture = nullptr);
 	void recordSubmission(FenceValue fence);
+	void setBvhMode(ERayTracingBvhMode mode, uint32_t cluster_triangles);
 
 	D3D12RadeonRays& tracer() const { return *tracer_; }
 	const RadeonRaysSceneGeometry& geometry() const { return geometry_; }
@@ -63,11 +96,19 @@ private:
 	};
 
 	RadeonRaysScene(IRenderDevice& device, std::unique_ptr<D3D12RadeonRays> tracer);
-	bool build(std::span<const StaticMeshDraw> draws, uint64_t version, const ITexture* white_texture, bool build_bvh);
+	bool build(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
+		const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode);
 
 	IRenderDevice& device_;
 	std::unique_ptr<D3D12RadeonRays> tracer_;
 	RadeonRaysSceneGeometry geometry_;
+	uint64_t source_version_ = 0;
+	ERayTracingGeometryLod geometry_lod_{};
+	ERayTracingBvhMode requested_mode_{};
+	ERayTracingBvhMode previous_requested_mode_{};
+	uint32_t requested_cluster_triangles_ = 0;
+	uint32_t previous_cluster_triangles_ = 0;
+	std::unordered_set<uint64_t> moving_meshes_;
 	std::unique_ptr<Buffers> bvh_buffers_;
 	std::unique_ptr<Buffers> surface_buffers_;
 	std::vector<RetiredBuffers> retired_;

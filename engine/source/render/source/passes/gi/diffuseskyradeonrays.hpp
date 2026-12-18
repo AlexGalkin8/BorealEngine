@@ -12,6 +12,8 @@ namespace scene { class Camera; }
 namespace render {
 
 class D3D12RadeonRays;
+class AdaptiveRaySampling;
+class DiffuseScreenTrace;
 class IBuffer;
 class IPipelineState;
 class NrdDenoiser;
@@ -21,6 +23,7 @@ struct MeshMotionFrame;
 struct RenderPassSettings;
 struct RadeonRaysSceneGeometry;
 struct SharedPrimaryRays;
+struct PairedPrimaryRays;
 
 
 class DiffuseSkyRadeonRays final
@@ -30,8 +33,8 @@ public:
 
 	const ITexture* execute(const RadeonRaysSceneGeometry& geometry, const scene::Camera& camera,
 		ITexture& depth, const ITexture& normal, const ITexture& geometric_normal, const ITexture& radiance, ITexture& output,
-		uint32_t rays_per_pixel, float trace_distance, const ITexture& motion, const MeshMotionFrame& motion_frame,
-		const RenderPassSettings& passes, bool share_primary, SharedPrimaryRays& primary);
+		const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes,
+		bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired, SharedPrimaryRays& primary);
 	void recordSubmission(FenceValue fence);
 	~DiffuseSkyRadeonRays();
 
@@ -46,14 +49,17 @@ private:
 		uint32_t rays_per_pixel;
 		float trace_distance;
 		uint32_t jitter;
-		uint32_t receiver_stride;
-		bool shared_primary;
+		uint32_t width;
+		uint32_t height;
+		float screen_distance;
+		bool hierarchical_screen_trace;
+		uint32_t adaptive_block_size;
 		bool operator==(const SkyHistoryFrame&) const = default;
 	};
 
 	DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& generate,
-		IPipelineState& resolve, IPipelineState& resolve_shared, IPipelineState& clip_shared, IPipelineState& upsample);
-	bool prepareRayBuffers(uint32_t ray_count, uint32_t shared_count);
+		IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve);
+	bool prepareRayBuffers(uint32_t ray_count);
 	bool prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output);
 	bool prepareNrd(uint32_t width, uint32_t height);
 	void waitForLastUse();
@@ -63,10 +69,12 @@ private:
 	D3D12RadeonRays& tracer_;
 	IPipelineState& generate_;
 	IPipelineState& resolve_;
-	IPipelineState& resolve_shared_;
-	IPipelineState& clip_shared_;
-	IPipelineState& upsample_;
+	IPipelineState& resample_;
+	IPipelineState* adaptive_resolve_;
+	std::unique_ptr<AdaptiveRaySampling> adaptive_;
 	std::unique_ptr<NrdDenoiser> nrd_;
+	std::unique_ptr<DiffuseScreenTrace> screen_trace_;
+	bool screen_trace_initialized_ = false;
 	IPipelineState* resolve_nrd_ = nullptr;
 	bool nrd_initialized_ = false;
 	std::optional<SkyHistoryFrame> last_sky_frame_;
@@ -75,11 +83,7 @@ private:
 	std::unique_ptr<Buffers> trace_buffers_;
 	IBuffer* rays_ = nullptr;
 	IBuffer* hits_ = nullptr;
-	IBuffer* trace_scratch_ = nullptr;
-	IBuffer* shared_rays_ = nullptr;
-	IBuffer* shared_hits_ = nullptr;
 	uint32_t ray_capacity_ = 0;
-	uint32_t shared_capacity_ = 0;
 	FenceValue last_use_ = 0;
 	bool used_this_frame_ = false;
 };

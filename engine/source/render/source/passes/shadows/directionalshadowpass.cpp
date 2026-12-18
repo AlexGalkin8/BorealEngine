@@ -209,6 +209,7 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 	ITexture& depth_texture, const ITexture& world_normal, bool show_shadow_map, bool allow_receiver_culling,
 	const StaticMeshDrawList& draws, const ShadowDrawBatchView& batch, const TranslucentShadowReceivers& translucent)
 {
+	receiver_coverage_ = nullptr;
 #ifndef BOREAL_DEPLOY
 	volume_count_ = 0;
 #endif
@@ -394,7 +395,12 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	}
 	active_culling_frame_ = &frame;
 	const bool use_receiver_mask = receivers && receiver_mask_pipeline_ && buildReceiverMask(commands, *receivers, *frame.receiver_rows);
-	return cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask, far_lod_error);
+	const IBuffer* arguments = cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask, far_lod_error);
+	if (arguments && use_receiver_mask)
+	{
+		receiver_coverage_ = frame.receiver_rows;
+	}
+	return arguments;
 }
 
 

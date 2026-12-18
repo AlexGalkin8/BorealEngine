@@ -71,8 +71,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float4 signal = float4(visibility.xxx, 1.0);
     const float roughness = 1.0;
 #elif defined(NRD_SKY_INPUT)
-    const uint stride = max(gGatherDivisor, 1u);
-    const uint2 receiver = min(id.xy * stride + stride / 2, uint2(width, height) - 1);
+    const uint2 receiver = getTraceReceiverPixel(id.xy, gTraceSize, uint2(width, height));
     // The sky signal has no representative surface hit distance.
     const float4 signal = float4(gRadiance.Load(int3(id.xy, 0)).rgb, 1.0);
     const float roughness = 1.0;
@@ -81,8 +80,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const uint2 receiver = getRsmReceiverPixel(id.xy, gTraceSize, uint2(width, height), gGatherDivisor);
     const float4 signal = gRadiance.Load(int3(id.xy, 0));
 #else
-    const float2 scale = float2(width, height) / float2(gTraceSize);
-    const uint2 receiver = min(uint2((float2(id.xy) + 0.5) * scale), uint2(width, height) - 1);
+    const uint2 receiver = getTraceReceiverPixel(id.xy, gTraceSize, uint2(width, height));
     const float4 signal = gRadiance[id.y * gTraceSize.x + id.x] / float(gSampleCount);
 #endif
     const int3 pixel = int3(receiver, 0);

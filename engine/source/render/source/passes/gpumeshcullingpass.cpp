@@ -42,14 +42,18 @@ static_assert(sizeof(ScatterTransform) == 23 * sizeof(uint32_t));
 struct CullingConstants
 {
 	GpuCullingFrustum frustum;
+	math::Matrix4x4 view_projection;
 	uint32_t opaque_group_count;
 	uint32_t opaque_count;
 	uint32_t batch_count;
 	uint32_t translucent_count;
 	MeshLodView lod_view;
+	uint32_t occlusion_width;
+	uint32_t occlusion_height;
+	uint32_t occlusion_mips;
 };
 
-static_assert(sizeof(CullingConstants) == 34 * sizeof(uint32_t));
+static_assert(sizeof(CullingConstants) == 53 * sizeof(uint32_t));
 
 struct DepthSortConstants
 {
@@ -93,7 +97,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	ComputePipelineDesc culling_desc = {};
 	culling_desc.shader_state.shader_name = "gpu_mesh_instance_culling";
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CullingConstants) / sizeof(uint32_t));
 	IPipelineState* culling_pipeline = pipeline_state_manager.createPipelineState(culling_desc);
 	if (!culling_pipeline)
@@ -136,13 +140,18 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view_projection, const MeshLodView& lod_view,
 	const MeshMotionFrame& motion_frame, uint64_t snapshot_version, uint64_t instance_version,
-	std::span<const StaticMeshTransformUpdate> transform_updates, const GpuMeshDrawSettings& draw_settings)
+	std::span<const StaticMeshTransformUpdate> transform_updates, const GpuMeshDrawSettings& draw_settings,
+	const ITexture& fallback_depth, const ITexture* occlusion_depth)
 {
 	PROFILE_CPU("GPU mesh culling");
 	static_assert(sizeof(Instance) == 40 * sizeof(uint32_t));
 	static_assert(sizeof(BatchWork) == 5 * sizeof(uint32_t));
 	static_assert(sizeof(BatchLod) == 4 * sizeof(uint32_t));
-	active_frame_ = nullptr;
+	if (!occlusion_depth)
+	{
+		active_frame_ = nullptr;
+		prepass_frame_ = nullptr;
+	}
 	const size_t instance_count = opaque.size() + translucent.size();
 #ifndef BOREAL_DEPLOY
 	if (instance_count == 0)
@@ -150,7 +159,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		resetStats();
 		stats_ = GpuMeshCullingStats{};
 	}
-	else
+	else if (!occlusion_depth)
 	{
 		collectStats();
 	}
@@ -160,7 +169,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		return std::nullopt;
 	}
 	const auto frame_it = std::find_if(frames_.begin(), frames_.end(), [this](const Frame& frame) {
-		return frame.fence == 0 || render_device_.isDirectQueueComplete(frame.fence);
+		return &frame != active_frame_ && (frame.fence == 0 || render_device_.isDirectQueueComplete(frame.fence));
 	});
 	if (frame_it == frames_.end())
 	{
@@ -179,6 +188,9 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	}
 
 	Frame& frame = *frame_it;
+#ifndef BOREAL_DEPLOY
+	frame.readback_batch_count = 0;
+#endif
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	constexpr EBufferUsage kUpload = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
 	constexpr EBufferUsage kIndices = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
@@ -216,7 +228,12 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	const math::Vector3 sort_axis{ lod_view.depth_row.x, lod_view.depth_row.y, lod_view.depth_row.z };
 	snapshot_version_ = snapshot_version;
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "GPU mesh culling");
+	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect,
+		occlusion_depth ? "GPU occlusion culling" : "GPU mesh culling");
+	if (occlusion_depth)
+	{
+		prepass_frame_ = active_frame_;
+	}
 	active_frame_ = &frame;
 	if (uploaded_snapshot_version_ != snapshot_version || uploaded_instance_version_ != instance_version)
 	{
@@ -236,7 +253,8 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 
 	commands.setPipelineState(culling_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_), DescriptorResource::bufferSRV(frame.work),
-		DescriptorResource::bufferSRV(frame.batch_lods), DescriptorResource::bufferUAV(frame.indices),
+		DescriptorResource::bufferSRV(frame.batch_lods), DescriptorResource::textureSRV(occlusion_depth ? occlusion_depth : &fallback_depth),
+		DescriptorResource::bufferUAV(frame.indices),
 		DescriptorResource::bufferUAV(frame.arguments) });
 	if (commands.hasDescriptorBindingFailure())
 	{
@@ -254,11 +272,13 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.bufferUavBarrier(*frame.arguments);
 	commands.transitionBuffer(*frame.indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
 
-	const CullingConstants constants{ extractCullingFrustum(view_projection), static_cast<uint32_t>(work_.size()),
-		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()), lod_view };
+	const CullingConstants constants{ extractCullingFrustum(view_projection), view_projection, static_cast<uint32_t>(work_.size()),
+		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()), lod_view,
+		occlusion_depth ? occlusion_depth->getWidth() : 0u, occlusion_depth ? occlusion_depth->getHeight() : 0u,
+		occlusion_depth ? occlusion_depth->getDesc().mipCount : 0u };
 	commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
 	{
-		PROFILE_GPU(commands, "Frustum culling");
+		PROFILE_GPU(commands, occlusion_depth ? "Hi-Z test and frustum culling" : "Frustum culling");
 		commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
 	}
 	commands.transitionBuffer(*frame.indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
@@ -303,6 +323,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		commands.copyBufferToReadback(*frame.arguments, *frame.readback, readback_size);
 		frame.readback_batch_count = static_cast<uint32_t>(draw_count);
 		frame.readback_instance_count = static_cast<uint32_t>(instance_count);
+		frame.occlusion_filtered = occlusion_depth != nullptr;
 	}
 #endif
 	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
@@ -326,7 +347,12 @@ void GpuMeshCullingPass::recordSubmission(FenceValue fence)
 		active_frame_->fence = fence;
 		instances_fence_ = fence;
 	}
+	if (prepass_frame_ && fence != 0)
+	{
+		prepass_frame_->fence = fence;
+	}
 	active_frame_ = nullptr;
+	prepass_frame_ = nullptr;
 }
 
 
@@ -784,7 +810,7 @@ void GpuMeshCullingPass::collectStats()
 		{
 			continue;
 		}
-		if (!latest || frame.fence > latest->fence)
+		if (!latest || frame.fence > latest->fence || (frame.fence == latest->fence && frame.occlusion_filtered))
 		{
 			latest = &frame;
 		}
@@ -803,7 +829,25 @@ void GpuMeshCullingPass::collectStats()
 		{
 			visible_instances += readback_words_[i];
 		}
-		stats_ = GpuMeshCullingStats{ latest->readback_instance_count, visible_instances };
+		uint32_t occluded_instances = 0;
+		if (latest->occlusion_filtered)
+		{
+			for (Frame& frame : frames_)
+			{
+				if (frame.fence == latest->fence && !frame.occlusion_filtered && frame.readback_batch_count == latest->readback_batch_count &&
+					frame.readback->read(readback_words_.data(), readback_words_.size() * sizeof(uint32_t)))
+				{
+					uint32_t before_occlusion = 0;
+					for (size_t i = kInstanceCountWord; i < readback_words_.size(); i += GpuMeshCullingOutput::kArgumentWords)
+					{
+						before_occlusion += readback_words_[i];
+					}
+					occluded_instances = before_occlusion > visible_instances ? before_occlusion - visible_instances : 0;
+					break;
+				}
+			}
+		}
+		stats_ = GpuMeshCullingStats{ latest->readback_instance_count, visible_instances, occluded_instances };
 	}
 
 	for (Frame& frame : frames_)

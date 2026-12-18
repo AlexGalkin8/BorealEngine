@@ -61,6 +61,7 @@ public:
 	ITexture& getOutput() const { return *output_; }
 	ITexture& getShadowMap() const { return shadow_map_; }
 	const DirectionalShadowSamplingConstants& getSamplingConstants() const { return sampling_constants_; }
+	const IBuffer* getReceiverCoverage() const { return receiver_coverage_; }
 	bool supportsCascadeCulling() const { return culling_pipeline_ != nullptr; }
 
 #ifndef BOREAL_DEPLOY
@@ -104,6 +105,7 @@ private:
 	IPipelineState* translucent_receiver_pipeline_;
 	std::array<CullingFrame, 3> culling_frames_{};
 	CullingFrame* active_culling_frame_ = nullptr;
+	IBuffer* receiver_coverage_ = nullptr;
 	DirectionalShadowSamplingConstants sampling_constants_{};
 	ITexture* output_ = nullptr;
 #ifndef BOREAL_DEPLOY

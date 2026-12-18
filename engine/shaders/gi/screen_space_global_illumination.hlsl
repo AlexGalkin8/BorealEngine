@@ -3,6 +3,7 @@
 #include "normal_encoding.hlsli"
 #include "screen_space_noise.hlsli"
 #include "screen_space_trace.hlsli"
+#include "fidelityfx_sssr_trace.hlsli"
 #include "gi/ssgi_material.hlsli"
 
 Texture2D<float> gDepth : register(t0);
@@ -13,8 +14,9 @@ Texture2D<float2> gMaterial : register(t4);
 Texture2D<float2> gGeometricNormal : register(t5);
 Texture2D<float4> gEmissive : register(t6);
 Texture2D<float4> gSpecular : register(t7);
+Texture2D<float> gDepthPyramid : register(t8);
 #ifdef SSGI_RSM_SOURCE
-Texture2D<float4> gRsmSourceLighting : register(t8);
+Texture2D<float4> gRsmSourceLighting : register(t9);
 #endif
 
 cbuffer GlobalIlluminationConstants : register(b0)
@@ -27,6 +29,7 @@ cbuffer GlobalIlluminationConstants : register(b0)
     uint gRayCount;
     float gMaxTraceDistance;
     uint gSequenceFrame;
+    uint gPyramidMips;
 }
 
 static const float kStepLength = 0.10;
@@ -42,6 +45,27 @@ bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, 
 {
     hit_coordinates = 0;
     confidence = 0.0;
+    if (gPyramidMips != 0)
+    {
+        ScreenSpaceHit hit;
+        if (origin_in_front && traceFidelityFxSssr(gDepthPyramid, trace_view, gPyramidMips,
+            ray_origin, ray_direction, gMaxTraceDistance, hit) && hit.depth_delta <= kHitThickness)
+        {
+            const int2 hit_pixel = int2(hit.uv * trace_view.dimensions);
+            const int3 coordinates = int3(hit_pixel, 0);
+            if (any(hit_pixel != receiver_pixel) &&
+                dot(decodeOctahedralNormal(gGeometricNormal.Load(coordinates)), ray_direction) < 0.0)
+            {
+#ifdef SSGI_RSM_SOURCE
+                const float2 edge_distance = min(hit.uv, 1.0 - hit.uv);
+                confidence = smoothstep(0.0, kConfidenceEdgeFade, min(edge_distance.x, edge_distance.y));
+#endif
+                hit_coordinates = coordinates;
+                return true;
+            }
+        }
+        return false;
+    }
     float previous_distance = 0.0;
     bool previous_in_front = origin_in_front;
     // Ищем переход от свободного пространства за видимую поверхность.

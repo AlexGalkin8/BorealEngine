@@ -24,6 +24,8 @@ enum class ERenderPass : uint8_t
 	kSoftwareGi,
 	kSky,
 	kSsr,
+	kSoftwareSpecular,
+	kReflectionComposite,
 	kForwardTranslucency,
 	kPostprocess,
 	kTaa,
@@ -66,6 +68,7 @@ enum class ERenderPassStatus : uint8_t
 	kNothingToSort,
 	kGpuFallback,
 	kNoEnvironment,
+	kNoReflectionInputs,
 	kNoTranslucency,
 };
 
@@ -79,6 +82,7 @@ enum class EGlobalIlluminationMethod : uint8_t
 	kSsgiWithRsm,
 	kSoftwareProbes,
 	kSoftwarePixels,
+	kSsgiWithSoftwareGi,
 };
 
 enum class EAmbientOcclusion;
