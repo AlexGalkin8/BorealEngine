@@ -29,7 +29,11 @@ Keep the minimal ImGui editor on its parallel track.
 | When pass composition needs it | Incremental render graph | Show a concrete recurring problem in toggles, resource lifetime, transitions or pass ordering. Compare the same reference frame throughout migration. |
 | Next for indirect lighting | [Stable software GI](tasks/040-cornell-gi-comparison.md#software-gi-milestone) | Measure Hybrid SSGI/RSM at 1080p in motion. Follow the recorded quality and frame-time gaps when selecting a fix or a software BVH experiment. |
 | Next GI implementation | [Brixelizer GI diffuse prototype](tasks/045-brixelizer-gi.md) | Use the software GI milestone as the comparison baseline. Verify adapter support, then measure SDF updates, GI cost, memory and quality against Hybrid SSGI/RSM and Radeon Rays Software GI. |
+| Parallel GI research | [Experimental Capsaicin renderer](tasks/048-capsaicin-renderer.md) | Establish an upstream GI-1.2 and path-traced reference, then evaluate an optional renderer implementation for repeatable comparisons. |
 | After the software GI milestone | DXR prototype and [ReSTIR GI](tasks/040-cornell-gi-comparison.md#restir-gi-plan) | Validate hardware visibility, establish a one-bounce DXR baseline, and measure the gain from temporal and spatial resampling. |
+| After ReSTIR GI | [SHaRC in DeferredRenderer](tasks/049-sharc-radiance-cache.md) | Compare cached and uncached multi-bounce lighting, then evaluate the combined ReSTIR GI and SHaRC path. |
+| After ReSTIR GI | [ReSTIR PT Enhanced](tasks/050-restir-pt-enhanced.md) | Establish a multi-bounce DXR baseline and compare path resampling with ReSTIR GI, including glossy paths and temporal stability. |
+| After SHaRC | [Neural Radiance Cache](tasks/051-neural-radiance-cache.md) | Compare NRC and SHaRC using the same tracing and shading path, including update cost, convergence and memory. |
 | Separate game UI track | [RmlUi HUD prototype](tasks/035-rmlui-hud.md) rendered through the RHI | Verify layout, text, assets, scaling, clipping and data binding. Evaluate Figma automation after the prototype. |
 | Research only | Vendor upscalers and frame generation, neural textures and radiance caching, RTX Mega Geometry and emerging DirectX features | Verify SDK availability, primary specs, feature queries, licensing, driver/GPU support and the fallback before proposing integration. |
 

@@ -38,8 +38,12 @@ See the [prioritized backlog](Backlog.md) for candidate work by stage and the
 | [043 — Shader profile export](043-shader-profile-export.md) | Planned. Export DXC artifacts first, then attach GPU-specific metrics. |
 | [044 — FidelityFX SPD for reflection depth hierarchy](044-spd-hiz-sssr.md) | Planned. Compare reference and SPD pyramids with the same traversal. |
 | [045 — FidelityFX Brixelizer GI](045-brixelizer-gi.md) | Planned as the next GI implementation. |
-| [046 — Hi-Z occlusion culling](046-hiz-occlusion-culling.md) | Planned after the depth-pyramid work in 044. |
-| [047 — Hybrid reflections with Radeon Rays](047-hybrid-reflections.md) | Planned. Current SSR plus software fallback, SSSR comparison, then denoising. |
+| [046 — Hi-Z occlusion culling](046-hiz-occlusion-culling.md) | Current-frame prototype enabled by default. Measured in Sponza and Village. Larger occlusion-heavy workloads remain open. |
+| [047 — Hybrid reflections with Radeon Rays](047-hybrid-reflections.md) | Linear SSR and hierarchical SSSR fallback implemented and benchmarked on Sponza. Further motion and reflection quality validation remains open. |
+| [048 — Experimental Capsaicin renderer](048-capsaicin-renderer.md) | Planned. Standalone GI-1.2 comparison, then optional IRenderer implementation. |
+| [049 — SHaRC radiance cache](049-sharc-radiance-cache.md) | Planned after ReSTIR GI in DeferredRenderer. |
+| [050 — ReSTIR PT Enhanced](050-restir-pt-enhanced.md) | Planned after ReSTIR GI. |
+| [051 — Neural Radiance Cache comparison](051-neural-radiance-cache.md) | Planned after SHaRC. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.
