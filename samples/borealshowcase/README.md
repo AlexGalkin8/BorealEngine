@@ -34,8 +34,10 @@ pwsh -NoProfile -File .\engine\third_party\radeonrays\build.ps1
 
 The script stages Showcase Release by default. Subsequent Debug and Release
 builds copy the built runtime and its kernels to the application output.
-Showcase starts in `cornell_box_spheres` with **Software GI** enabled. Under
-**Render > Passes > Global Illumination**, select **Probes** under **Tracing**
+Showcase Debug and Release start in `intel_sponza` with **Indirect Diffuse**
+(Software GI) and **Indirect Specular** enabled. To compare with screen-space
+reflections, toggle **SSR** on its own card in **Pass Map**. Under
+**Render > Passes > Indirect Diffuse**, select **Probes** under **Mode**
 to try 96, 192, or 384 **Rays per probe**. Choose **Indirect Only** to isolate
 the lighting or **Software GI Probes** to inspect the grid. Circles show probe
 irradiance and red crosses show rejected probes through geometry. Select
@@ -107,8 +109,8 @@ pwsh -NoProfile -File .\samples\borealshowcase\install_intel_sponza.ps1 -Archive
 
 The script installs the original glTF, referenced geometry and textures, the HDR
 environment and the credits from the archive. The extracted files occupy about
-2.04 GiB. Build Showcase in Debug or Release to stage the level in
-the runtime data directory, then choose `intel_sponza` from **Levels** (F6).
+2.04 GiB. Build Showcase in Debug or Release to stage the default level in
+the runtime data directory.
 The editor can open the installed level directly from the Showcase project.
 
 The Showcase preset specifies the comparison camera and uses the HDR environment

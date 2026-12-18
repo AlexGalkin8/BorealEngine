@@ -143,6 +143,10 @@
   <Import Project="..\..\engine\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\..\engine\applicationruntime.targets" />
+  <Target Name="StageShowcaseSettings" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
+    <Copy SourceFiles="$(ProjectDir)data\settings.json;$(ProjectDir)data\input.json" DestinationFolder="$(OutDir)data"
+          SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="StageShowcaseUi" AfterTargets="Build">
     <ItemGroup>
       <ShowcaseUi Include="$(ProjectDir)data\ui\**\*" />
@@ -181,14 +185,14 @@
   </Target>
   <Target Name="StageDeploySample" AfterTargets="StageDeployApplication">
     <ItemGroup>
-      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="settings.json;input.json;environments\ue_test_pbr_atmosphere.hdr" />
+      <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="input.json;environments\ue_test_pbr_atmosphere.hdr" />
       <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\motion_vectors\motion_vectors.json;scenes\motion_vectors\models\box.gltf" />
       <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\test_pbr_material\test_pbr_material.json" />
       <DeployData Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" Include="scenes\test_pbr_material\models\gltf-test-pbr-material\source\gltfTest_PBRMaterial.glb" />
     </ItemGroup>
     <Copy SourceFiles="@(DeployData->'$(ProjectDir)data\%(Identity)')"
           DestinationFiles="@(DeployData->'$(OutDir)data\%(Identity)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(ProjectDir)deploy\motion_vectors_settings.json" DestinationFolder="$(OutDir)data"
+    <Copy SourceFiles="$(ProjectDir)deploy\motion_vectors_settings.json" DestinationFiles="$(OutDir)data\settings.json"
           Condition="'$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''" SkipUnchangedFiles="true" />
     <Exec Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64' And '$(BorealDeployScene)' == '' And '$(BorealDeployLevels)' == ''"
           Command="&quot;$(BorealTextureCookerPath)&quot; &quot;$(OutDir)data&quot; test_pbr_material motion_vectors" />
