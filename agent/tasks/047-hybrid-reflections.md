@@ -1,6 +1,63 @@
 # 047 — Hybrid reflections with Radeon Rays
 
-Status: planned. Related milestone: M3–M4 rendering follow-up.
+Status: first SSR fallback and FidelityFX SSSR traversal implemented and benchmarked. Further reflection quality validation remains open.
+Related milestone: M3–M4 rendering follow-up.
+
+## First implementation and evidence
+
+The hybrid path runs the existing SSR hit pass before software specular ray
+generation. Hits with at least 0.95 confidence disable their software ray
+slots, including subsequent visibility and bounce rays. Their shaded SSR
+radiance and hit distance are supplied to the existing REBLUR input. Partial
+hits keep the software fallback. The debug menu exposes Software Specular
+and SSR + Software Specular modes, with the latter selected by default.
+
+A fixed 1920×1080 Intel Sponza camera on the RTX 3070 Ti Laptop GPU in
+Release used High geometry LOD, Full trace resolutions, one diffuse ray and
+one diffuse bounce. The median of 30 measured frames gave:
+
+| Mode | Specular | SSR | Reflections including composite | Diffuse + reflections |
+| --- | ---: | ---: | ---: | ---: |
+| Software only | 32.08 ms | — | 32.16 ms | 74.13 ms |
+| SSR + full software | 32.09 ms | 1.29 ms | 33.48 ms | 75.27 ms |
+| Hybrid fallback | 32.37 ms | 1.30 ms | 33.76 ms | 75.93 ms |
+
+The reflection source preview showed high-confidence SSR coverage of about
+0.07% of the screen on this camera. Increasing SSR distance from 3.2 to 12 m
+and globally enabling ray compaction did not improve this workload. The
+hybrid and full-software blend differed by a mean absolute RGB error of
+0.267/255 after tone mapping (independently warmed histories). The GPU benefit
+on more reflective scenes and in motion still needs validation.
+
+GPU-based validation in Cornell Box at 129×75 exercised the Full, Half and
+Quarter trace resolutions, including paired rays and returning to Full. The
+ray counts matched the requested resolutions. D3D12 emitted no errors and
+the two previously recorded warnings (#1347 and #1044).
+
+## Shared reflection denoising
+
+The hybrid now blends receiver-weighted screen-space and software radiance
+before REBLUR. Partial hits use SSR confidence for the blend and the dominant
+sample's hit distance for filtering. The final reflection composite consumes
+the filtered hybrid radiance directly. Pixels without a compatible resolved
+sample retain the SSR and environment fallback.
+
+Fixed 1080p camera comparisons used identical settings and 30 timed frames.
+
+| Scene | Previous hybrid reflection time | Shared REBLUR reflection time |
+| --- | ---: | ---: |
+| Cornell Box Spheres | 6.97 ms | 6.90 ms |
+| Village Street | 22.83 ms | 23.01 ms |
+| Test PBR Material | 5.30 ms | 5.29 ms |
+
+The Cornell mirror's SSR coverage boundary is visibly softer. The mean
+adjacent-pixel luma difference across 2,900 high-confidence SSR mask boundary
+pairs decreased from 6.33 to 5.67 on an 8-bit scale. The timing differences are
+small relative to the measured workload. Static and sampled motion captures
+are stored locally under `engine/build/checks/hybrid-filtered`.
+The D3D12 debug layer also verified switching Full, odd-size Half and
+Quarter, and paired tracing in Cornell Box. It reported no errors and the
+existing root-signature warning #1347.
 
 ## Scope
 
@@ -43,3 +100,18 @@ rays and unavailable tracing. Start with opaque receivers and hit geometry.
   fallback ray counts and peak scratch footprint alongside image comparisons.
 
 [AMD hybrid reflections reference](https://gpuopen.com/manuals/fidelityfx_sdk/samples/hybrid-reflections/)
+
+## Hierarchical screen traversal comparison
+
+The SSR settings expose Linear and AMD FidelityFX SSSR traversal. GI and
+reflections share the nearest-depth hierarchy when both request it. The
+existing confidence and Radeon Rays fallback remain active.
+
+In Intel Sponza at 1080p, 0 EV, one full-resolution diffuse ray per pixel,
+one diffuse bounce and a 10 m screen trace range, the median aggregate
+specular cost (screen trace, software trace and reflection composite) fell
+from 33.66 to 32.89 ms with SSSR. The final display-space mean absolute
+channel difference was 0.020/255. The number of valid software specular
+primary rays was 1,688,339 for Linear and 1,689,427 for SSSR. The default
+linear reflection method remains available and unchanged. This prototype
+reuses the adapted SSSR traversal with the existing REBLUR path.

@@ -64,6 +64,488 @@ light before compaction, excluding acceleration structures. Keep RSM on the exis
 first on bounded closest-hit batches for the Cornell Box GI probe prototype and measure build cost, query cost, and memory.
 The smoke runner and stock/patched logs are under `engine/build/checks/software-bvh-probe/`.
 
+### Instanced Radeon Rays hierarchy
+
+The optional `ray_tracing_instanced_bvh` setting uses local-space indexed mesh
+BLASes and a shared scene TLAS for the existing diffuse, sky, specular and shadow
+queries. The SDK build applies a retained per-scene descriptor heap patch and
+advertises the patched ABI. Each live scene retains its heap until the direct
+queue fence completes. The existing flat BVH is the default and fallback.
+Closest hits are remapped to the existing world-space surface triangle order
+including mirrored winding. Temporary BLAS position/index buffers and scratch
+are reused across builds. An unchanged mesh BLAS is retained across scene
+revisions when the source GPU buffers, LOD and filtered triangle indices match.
+World-space shading data is still rebuilt on geometry changes.
+
+Release validation on RTX 3070 Ti Laptop GPU used 1920 × 1080, one diffuse ray
+per pixel, one diffuse bounce, high geometry LOD, full specular resolution,
+hybrid SSR and 0 EV. Ten warmed frames per mode, same scene camera, median GPU
+time in milliseconds:
+
+| Scene | BLAS / instances | Flat traversal | TLAS traversal | TLAS hit remap | Flat GI and reflections | TLAS GI and reflections |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cornell spheres | 8 / 8 | 4.555 | 6.329 | 0.311 | 15.305 | 17.334 |
+| Intel Sponza | 401 / 401 | 40.830 | 84.358 | 0.367 | 60.318 | 106.213 |
+| Village Street | 124 / 124 | 24.309 | 37.807 | 0.310 | 40.040 | 54.886 |
+
+Final display RGB mean absolute errors were 0.009, 0.013 and 0.054 out of 255
+respectively. Switching back to the flat layout produced the expected images.
+Moving and restoring an actor in Cornell spheres reused all eight BLASes in
+both new TLAS builds. A synthetic test with GPU-based validation confirmed
+closest hits, any hits, a mirrored and scaled instance, a single-instance
+TLAS, two simultaneously live TLASes, nonzero ray offsets, compaction and
+sorting with zero D3D12 errors. The trial remains opt-in because traversal of
+the two-level SDK layout costs more GPU time in all three measured scenes.
+The next comparison should measure build time and allocation footprint on a
+scene with many repeated mesh instances, and profile TLAS traversal before
+choosing it for static scene rendering. Evidence is under
+`engine/build/checks/radeonrays-tlas/`.
+
+### Sponza two-level traversal diagnosis
+
+The Sponza baseline has 401 opaque source primitives, 401 instances and 401
+unique BLASes. Source glTF accessor bounds transformed by the node hierarchy
+have 2,040 positive-volume overlapping AABB pairs, including 1,281 pairs where
+the intersection exceeds half of the smaller box volume. The exterior brick
+wall primitive alone overlaps 348 other primitive boxes. The material-based
+partition includes large wall, ceiling and exterior bounds covering otherwise
+independent spatial regions.
+
+A temporary diagnostic copy of the Radeon Rays traversal kernels counted one
+deterministically selected ray per 64 slots, 32,400 slots per 1080p dispatch.
+Counts below are medians per active sampled ray, over 24 TLAS and 48 flat
+dispatches per stage. Production shader and runtime files were preserved.
+
+| Stage | Flat node iterations | TLAS node iterations | Top-level internal nodes | BLAS entries | Entries without a closer hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Diffuse primary | 57.64 | 118.07 | 40.61 | 10.01 | 7.69 |
+| Diffuse terminal sky | 38.47 | 32.81 | 13.28 | 2.28 | 1.30 |
+| Diffuse sun visibility | 38.14 | 83.47 | 31.05 | 8.36 | 7.45 |
+| Specular primary | 57.85 | 116.72 | 39.72 | 9.52 | 7.19 |
+| Specular terminal sky | 37.27 | 33.10 | 13.31 | 2.29 | 1.31 |
+| Specular sun visibility | 40.62 | 88.93 | 32.17 | 8.17 | 7.28 |
+
+The estimated total traversal iterations per sampled frame increased from
+312.34 million to 587.80 million. About 84% of sampled diffuse primary BLAS
+node accesses occurred in a shader wave branch with different instance IDs
+among participating lanes. The global stack spill writes occurred fewer than
+three times per thousand active sampled rays. These are software work counts,
+not hardware occupancy or memory-stall counters.
+
+The SDK traverses a Morton-built top-level hierarchy and starts local
+traversal for each selected instance. It loads the inverse instance transform,
+transforms the ray, recomputes its inverse direction, pushes a sentinel
+and uses a nonuniform SRV index for BLAS nodes. The flat build also applies
+the SDK restructuring pass, which does not run on the top-level tree.
+
+Uninstrumented Release controls used the same 1080p Sponza camera and settings
+as the original comparison, ten warmed frames per configuration. The timings
+are medians of the sum of the six leaf BVH-traversal markers per frame.
+
+| Control | Flat BVH in same run (ms) | Instanced traversal (ms) |
+| --- | ---: | ---: |
+| 401 original BLASes | 40.830 | 84.358 |
+| One identical world-space BLAS with one identity TLAS instance | 40.619 | 44.125 |
+| 109 BLASes merging adjacent primitives with equal node transform | 40.556 | 64.483 |
+| 401 BLASes with leaf AABB interval recheck before instance entry | 41.417 | 84.566 |
+
+Final display RGB MAE for each control stayed at or below 0.013/255 against
+its in-run flat baseline. The single-BLAS control isolates the overhead of
+the scene traversal kernel with uniform instance selection. Grouping reduces
+the cost from the original two-level partition but leaves substantial
+overlap. The leaf AABB recheck provides no measurable improvement. The
+dominant regression is the increased traversal work from overlapping,
+spatially coarse instance bounds, with nonuniform BLAS accesses adding cost.
+The next candidate is a spatially partitioned static BLAS layout plus
+separate BLASes for genuinely reused or moving objects. Keep the existing
+flat default until static partitioning and update/memory benefits are measured.
+Diagnostic scripts, captures of final textures, counts and timings are under
+`engine/build/checks/tlas-traversal/`.
+
+### Spatial BLAS/TLAS alternative
+
+The shared ray tracing settings expose three modes through the `Ray Tracing BVH`
+combo: Flat BVH, Mesh BLAS/TLAS, and Spatial BLAS/TLAS. Flat remains the default.
+The legacy `ray_tracing_instanced_bvh` JSON boolean is accepted when the new
+`ray_tracing_bvh_mode` setting is absent. The spatial mode takes a configurable
+maximum triangle count per cluster (64K through 1024K, default 512K).
+
+Unique opaque static triangles are assigned exactly once to a world-space
+cluster using centroid partitioning with a 16-bin surface area heuristic on
+the three axes. The heuristic accounts for triangle AABBs and limits split
+imbalance. Repeated meshes and meshes observed changing transforms retain their
+local-space BLASes. Each cluster has an identity TLAS instance and a primitive
+index lookup into the existing world-space shading buffers. A shared static
+cluster cache is retained across revisions when its source buffers, transforms,
+triangle ranges, LOD and cluster limit match. Changes to static geometry rebuild
+the static partition. The per-mesh cache and retained scene descriptors
+continue to follow direct-queue fence retirement.
+
+Release tests on RTX 3070 Ti Laptop GPU used the previous 1080p Sponza and
+Village cameras and lighting settings, one diffuse ray and one bounce,
+full specular resolution and high geometry LOD. Ten warmed frames per mode,
+median sum of the BVH traversal leaf timings (milliseconds):
+
+| Hierarchy | Sponza | Village Street |
+| --- | ---: | ---: |
+| Flat BVH | 40.78 | 23.62 |
+| Mesh BLAS/TLAS | 84.35 | 37.78 |
+| Spatial SAH 64K | 60.08 | 30.69 |
+| Spatial SAH 128K | 55.78 | 31.22 |
+| Spatial SAH 256K | 54.82 | 30.52 |
+| Spatial SAH 512K | 50.12 | 28.70 |
+| Spatial SAH 1024K | 49.07 | 30.81 |
+
+The initial median centroid partition at 512K took 59.01 ms and 29.01 ms.
+The SAH variant was selected for its lower traversal times and 512K as a
+compromise across scenes. It produced 11 and 3 static clusters respectively.
+The first rendered frame after a warmed switch to the 512K SAH mode took
+1284 ms in Sponza and 310 ms in Village (including hierarchy construction,
+uploads and the frame). This construction cost is higher than the median
+partition; cached static clusters avoid rebuilding on subsequent transform
+updates of the now-instanced meshes.
+
+Final display RGB MAE at 512K was 0.013/255 in Sponza and 0.046/255 in Village
+against each run's flat baseline. The experimental mode is still slower than
+the flat hierarchy for the measured static scenes. The synthetic D3D12
+GPU-based validation runner tests mixed mapped and direct primitive IDs,
+mirrored instances, two live TLASes, closest hits, any hits, compaction and
+sorting. Evidence, test runners and comparison results are under
+`engine/build/checks/spatial-blas/`.
+
+The final production Release rebuild and rerun at the selected 512K limit
+produced these median traversal timings:
+
+| Scene | Flat BVH (ms) | Mesh BLAS/TLAS (ms) | Spatial BLAS/TLAS (ms) | Spatial clusters |
+| --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | 40.74 | 84.28 | 49.37 | 11 |
+| Village Street | 22.76 | 36.68 | 28.12 | 3 |
+| Cornell spheres | 4.29 | 5.90 | 6.64 | 1 |
+
+The final frame comparisons stayed within 0.047/255 display RGB MAE.
+Cornell node edits promoted the moving mesh into its own BLAS on the first
+edit. Both the remaining static cluster and moving mesh BLAS were reused on
+the subsequent edits. Adding, moving and removing another instance of that
+mesh maintained correct geometry and reused both BLASes. The final synthetic
+GPU-based validation run reported zero D3D12 errors. Logs are in the
+`final/` subdirectory of the evidence directory.
+
+### Spatial traversal overhead follow-up
+
+The 512K hierarchy on Sponza was sampled with the earlier diagnostic
+instrumentation. Estimated node iterations increased from 312.36 million for
+the flat BVH to 339.65 million for the spatial layout (+8.7%). Approximate
+component counts in millions were:
+
+| Component | Flat | Spatial |
+| --- | ---: | ---: |
+| Internal BLAS nodes | 290.30 | 267.17 |
+| Triangle leaves | 21.92 | 22.34 |
+| Internal TLAS nodes | 0 | 34.89 |
+| Instance entry leaves | 0 | 15.30 |
+
+The original uninstrumented spatial traversal cost 49.37 ms versus 40.74 ms
+for flat. About 6 ms of the difference occurred across the four sun and
+terminal sky any-hit dispatches, and about 2.7 ms across the two primary
+closest-hit dispatches (per-marker medians). In the spatial follow-up,
+73.6% of sampled diffuse primary and 90.0% of diffuse sun BLAS accesses
+occurred in wave branches with differing instance IDs. Stack spill writes
+remained below four per thousand sampled active rays.
+
+An isolated shader control removed ray transformation and restoration in the
+scene traversal kernel for Sponza and Village, whose spatial instances were
+all identity world-space clusters. No production shaders or runtime files
+were changed. At 1080p, ten warmed frames per mode:
+
+| Scene | Flat in control run | Spatial identity control | Original spatial |
+| --- | ---: | ---: | ---: |
+| Sponza | 41.29 ms | 43.77 ms | 49.37 ms |
+| Village Street | 23.73 ms | 24.75 ms | 28.12 ms |
+
+Final display RGB MAE remained at most 0.045/255 for the identity control.
+The next production candidate is a world-space static cluster fast path
+that retains the transform path for local-space instances. A subsequent
+engine-owned traversal experiment can pack nodes into one address space and
+link static TLAS children directly to the corresponding BLAS roots, removing
+the per-instance descriptor selection and sentinel entry on static rays.
+The tiny top-level tree can then be evaluated with SAH or wider nodes.
+Evidence is under `engine/build/checks/spatial-blas/traversal-diagnosis/`
+and `engine/build/checks/spatial-blas/static-fast-path/`.
+
+### Static Fast Path integration
+
+Spatial BLAS/TLAS now exposes `Static Fast Path` in Shared ray tracing
+settings (`ray_tracing_static_fast_path`, enabled by default for the spatial
+mode). The flat default and mesh-instance mode continue to use the SDK
+traversal. The engine-owned `gi/radeon_scene_trace` shader consumes the
+Radeon Rays 4.1 DX12 node layout and uses a retained descriptor heap for the
+scene's BLAS resources. The scene records the first world-space instance
+index and validates that the suffix contains identity transforms.
+World-only closest-hit/any-hit variants omit transforms entirely; mixed
+variants transform local-space instances and restore world rays only after
+those instances. Direct and compacted ray dispatches share the existing
+result remap and statistics. The SDK path remains available for A/B
+comparison without rebuilding the hierarchy or resetting history.
+
+The production Release build passed. Identical 1080p cameras and quality
+settings (full diffuse/specular resolution, one diffuse ray and bounce,
+REBLUR, hybrid reflections) were measured over ten warmed frames. The
+quality comparison used separate processes with fresh denoiser histories:
+
+| Scene | SDK traversal (ms) | Fast traversal (ms) | SDK direct GPU work/frame (ms) | Fast direct GPU work/frame (ms) | Final RGB MAE / 255 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Intel Sponza | 49.10 | 43.61 | 71.99 | 66.51 | 0.012 |
+| Village Street | 28.04 | 24.62 | 45.75 | 42.38 | 0.045 |
+
+Primary hit/valid counts in Sponza matched in the clean-history comparison.
+The live toggle run additionally measured flat Sponza traversal at 40.67 ms
+and direct GPU work at 63.19 ms. Cornell tested mixed spatial and local-space
+instances and reused both BLASes across subsequent node transforms. The
+synthetic GPU-based validation test covered mixed and world-only TLASes,
+offset rays, mirrored/scaled instances, a local-space miss followed by a
+world-space hit, closest and any hit, compaction and sorting; zero D3D12
+errors were recorded. No SDK source or runtime changes were needed.
+
+The quality-preserving target remains 60 FPS at 1080p (16.67 ms frame
+budget). Direct-queue work measurements exclude application UI and
+presentation, so they are a rendering cost baseline. The next work should
+target total frame cost and retain fixed quality settings for comparisons.
+Evidence is under `engine/build/checks/static-fast-path/`.
+
+### Packed BLAS traversal
+
+The spatial BVH advanced settings expose `Packed BLAS Nodes`
+(`ray_tracing_packed_bvh`, disabled by default). On first use, an
+engine compute shader copies the existing Radeon Rays TLAS and BLAS nodes
+into a single GPU buffer and translates child indices into its address space.
+TLAS children referencing world-space clusters link directly to their BLAS
+roots. Leaf nodes in these clusters store their instance identity for the
+existing hit remap. Local-space instances still use inverse transforms and
+share packed copies of repeated BLASes. The original hierarchy remains
+available for SDK and Static Fast Path traversal. The packed buffer is retained
+for A/B switches until the hierarchy is retired behind its GPU fence; a new
+TLAS revision requires packing again.
+
+Release Showcase built successfully (Brixelizer disabled). D3D12 GPU-based
+validation covered packed mixed and world-only TLASes, closest and any hit,
+direct and compacted rays, primary ray sorting, shared local BLAS and a
+single world-space root. All synthetic hit checks passed with zero D3D12
+errors. Radeon Rays SDK sources and runtime were unchanged.
+The Cornell Box runtime test also switched from static to mixed traversal,
+moved a model node twice, added, moved and removed a repeated mesh instance,
+and returned to Flat BVH. The packed scenes rebuilt successfully across all
+seven geometry revisions with no runtime error reported.
+
+The 1080p comparisons use separate processes and fresh denoiser histories,
+the same cameras, LOD0, full diffuse/specular resolution, one diffuse ray
+and bounce, REBLUR and hybrid reflections. Timings are medians of ten
+warmed frames. Final RGB error uses the full output image.
+
+| Scene | Static Fast Path traversal (ms) | Packed traversal (ms) | Static Fast Path direct work (ms) | Packed direct work (ms) | Final RGB MAE / 255 | Additional packed nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Intel Sponza | 43.43 | 42.35 | 66.32 | 65.15 | 0.013 | 456 MiB |
+| Village Street | 24.42 | 20.58 | 42.14 | 38.46 | 0.045 | 114 MiB |
+| Cornell Box Spheres | 5.77 | 4.12 | 18.55 | 17.03 | 0.007 | 138 KiB |
+
+The current flat traversal control measured 40.79 / 63.34 ms in Sponza,
+23.32 / 40.84 ms in Village Street, and 4.29 / 16.91 ms in Cornell Box
+Spheres (traversal / direct work). Packed traversal reduced direct work
+relative to Flat by 5.8% in Village Street; Flat remained faster in Sponza.
+The packed-versus-flat Final RGB MAE was 0.013, 0.045 and 0.006/255,
+respectively. All three packed-versus-fast comparisons had a 99th percentile
+maximum RGB error of 1/255. Sponza primary hit counts matched. The additional
+memory and repacking cost make this an experimental alternative; the existing
+default is retained.
+Evidence is under `engine/build/checks/packed-bvh/`.
+
+### Flat BVH4 and BVH8 traversal
+
+The Ray Tracing BVH selector exposes BVH4 and BVH8, with `bvh4` and `bvh8`
+accepted by `ray_tracing_bvh_mode`. Both start with the existing Radeon Rays
+world-space flat hierarchy at the selected geometry LOD. An engine compute
+conversion collapses two or three binary levels per wide node. Each reachable
+wide node owns a contiguous range of up to four or eight child records with
+full-precision AABBs. A wave-aggregated GPU allocation pass assigns compact
+ranges and a second pass resolves addresses. Leaves retain the original
+binary triangle nodes and primitive IDs. The child buffer capacity is the
+number of original binary edges, a conservative upper bound on wide edges.
+
+The traversal tests the child bounds, immediately follows the nearest child
+and pushes the remaining intersections. Any-hit queries stop on the first
+triangle intersection. Closest hits retain barycentric coordinates and the
+flat primitive ID. A stack overflow restarts traversal from the binary root
+using parent links, retaining the closest intersection found so far. Geometry
+revisions rebuild the wide representation, and GPU fence retirement releases
+its buffers together with the original hierarchy. All shared Software GI and
+Software Specular trace calls use the selected hierarchy, including compacted
+and sorted rays. Conversion failures fall back to the Radeon Rays flat path.
+The SDK implementation is unchanged.
+
+The focused test is `engine/tests/render/radeonwidebvhcheck.cpp`. It covers
+1, 2, 7, 257 and 513 shuffled triangles and a 65,537-triangle depth stack, closest-hit
+IDs and barycentrics, any-hit visibility, inactive rays, nonzero ray offsets,
+direct and compacted/sorted queries, and returning to the binary hierarchy.
+The Release test passed every case with D3D12 GPU-based validation enabled
+and zero D3D12 errors. The Release Showcase build also passed with Brixelizer
+disabled (the same configuration as the earlier traversal comparisons).
+
+Release measurements on the RTX 3070 Ti Laptop GPU used the same 1080p cameras,
+0 EV, LOD0, full-resolution diffuse and specular tracing, one diffuse ray and
+bounce, REBLUR and hybrid reflections. Each configuration ran in a separate
+process with a fresh history. The table reports the median of ten warmed
+frames and sums the six traversal markers once. Direct work is the sum of
+direct-queue GPU execution time and excludes the application UI and Present.
+
+| Scene | Mode | Traversal (ms) | Direct work (ms) | Final RGB MAE / 255 vs Flat | Extra node storage |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | Flat BVH | 42.59 | 65.47 | — | — |
+| Intel Sponza | BVH4 | 32.78 | 55.38 | 0.017 | 242 MiB |
+| Intel Sponza | BVH8 | 41.73 | 64.43 | 0.013 | 242 MiB |
+| Village Street | Flat BVH | 23.10 | 40.62 | — | — |
+| Village Street | BVH4 | 21.88 | 39.36 | 0.050 | 60 MiB |
+| Village Street | BVH8 | 27.04 | 44.56 | 0.044 | 60 MiB |
+
+The 99th percentile maximum RGB error is 1/255 in every wide comparison.
+BVH4 reduced direct work by 15.4% in Sponza and 3.1% in Village Street. BVH8
+provided little improvement in Sponza and was slower in Village Street.
+The original Flat BVH default remains available and is retained as the default.
+
+Two additional stack experiments used the same scene configurations. A 32-entry
+LDS stack with transposed LDS and scratch indexing increased Sponza traversal
+to 39.12 ms (BVH4) and 54.81 ms (BVH8), and Village traversal to 30.37 ms
+and 34.25 ms. Transposing only the original 16-entry LDS stack measured
+33.07/42.02 ms in Sponza and 22.18/27.73 ms in Village. Neither improved the
+original measurements, so the original 16-entry per-ray LDS stack and
+64-entry scratch addressing were retained. The repeat Flat controls measured
+40.39/62.90 ms in Sponza and 23.44/41.05 ms in Village (traversal/direct work).
+The result demonstrates a stable BVH4 improvement in Sponza, with a smaller
+improvement in Village. The 16.67 ms frame budget still requires substantial
+work. Raw final images, ray counts and timings for all configurations are
+under `engine/build/checks/wide-bvh/`.
+
+### Compressed Wide BVH4
+
+`Compressed BVH4` (`compressed_bvh4` in settings) reuses the wide-BVH conversion
+and traversal schedule. Each 64-byte node contains a shared grid origin and
+scale, four child addresses, and six packed vectors of 8-bit bound coordinates.
+The builder rounds the minimum coordinates down and the maximum coordinates
+up, corrects possible one-cell rounding errors, and verifies that every
+decoded bound encloses its source AABB with the same floating-point operations
+used for traversal. If a grid cannot conservatively represent its bounds,
+queries visiting that node use the original binary hierarchy. Triangle data,
+primitive IDs, barycentrics, and ray generation are unchanged.
+
+The GPU allocation pass assigns one fixed-size record to each even-depth
+internal node. For a binary tree with I internal nodes and E even-depth
+internal nodes, E - 1 <= 2 * (I - E), so floor((2I + 1) / 3) records are
+sufficient without a CPU readback. The full-precision and compressed modes
+share the existing scene lifetime and fence-retirement mechanism. The original
+Radeon Rays binary BVH remains available for triangle access and fallback.
+
+DXC confirmed the 64-byte compressed node size. Release Showcase built
+successfully with Brixelizer disabled, and the extended GPU test passed all
+previous cases plus geometry translated 1,048,576 units from the origin.
+Closest-hit primitive IDs and barycentrics and any-hit visibility matched the
+original binary traversal with zero D3D12 validation errors.
+
+The same fixed 1080p cameras, 0 EV, LOD0, full-resolution diffuse and specular
+tracing, one diffuse ray and bounce, REBLUR and hybrid reflections were used on
+the RTX 3070 Ti Laptop GPU. Direct-queue work and traversal are the median of
+ten warmed frames. The final compressed shader was rechecked after adding
+finite decoded-bound validation. Results use the ordinary BVH4 baseline from
+the same test batch and the repeated final compressed run.
+
+| Scene | Mode | Traversal (ms) | Direct work (ms) | Extra node/address bytes | Final RGB MAE / 255 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | BVH4 | 32.91 | 55.51 | 254,241,460 | — |
+| Intel Sponza | Compressed BVH4 | 30.13 | 52.67 | 174,479,412 | 0.016 |
+| Village Street | BVH4 | 21.97 | 39.47 | 63,884,708 | — |
+| Village Street | Compressed BVH4 | 22.45 | 39.82 | 43,842,468 | 0.045 |
+
+The 99th percentile maximum RGB difference was 1/255 in both scenes. The
+additional reserved node and address storage decreased by approximately 31%.
+Total VRAM includes the original binary hierarchy and other render resources.
+Sponza traversal improved by 8.4%, while Village traversal was slightly slower.
+The default Flat BVH mode was retained. Evidence is in
+`engine/build/checks/compressed-bvh4/` and its `final/` subdirectory.
+
+PIX 2612.15 captured one warmed frame per scene and mode. The following
+hardware counters use the six individual traversal dispatches to avoid
+double-counting nested markers. Percentages and active lanes are dispatch
+medians, bytes are summed. Warp activity is
+`sm__warps_active.avg.pct_of_peak_sustained_elapsed`, and Long Scoreboard is
+`smsp__warp_issue_stalled_long_scoreboard_pipe_l1tex_per_warp_active.pct`.
+
+| Scene | Mode | Active warps (%) | Long Scoreboard (%) | LG Throttle (%) | Active lanes | DRAM (GB) | L2 (GB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Intel Sponza | BVH4 | 56.5 | 51 | 1 | 4 | 2.732 | 9.926 |
+| Intel Sponza | Compressed BVH4 | 57.5 | 21 | 0.5 | 5 | 1.840 | 5.702 |
+| Village Street | BVH4 | 49 | 39 | 1 | 3 | 1.243 | 5.026 |
+| Village Street | Compressed BVH4 | 50.5 | 16.5 | 0 | 3.5 | 0.950 | 3.148 |
+
+Compression reduced Sponza DRAM traffic by 32.7% and L2 traffic by 42.6%.
+Village traffic fell by 23.6% and 37.4%. The Long Scoreboard fraction also
+decreased substantially in both scenes. This counter measures the fraction of
+warp issue stalls associated with dependent memory operations. The live Village traversal time
+increased slightly despite reduced traffic, so the added decode cost and
+other stalls require profiling. The PIX replay counters are kept separate
+from the live timing measurements. Four captures, individual counter CSVs and
+the traversal summary are under `engine/build/checks/compressed-bvh4/pix/`.
+
+### Vectorized node loads and deferred-node pruning
+
+The compressed node is now represented by four `uint4` blocks with offsets
+0, 16, 32 and 48. The original 64-byte storage layout is preserved, including
+all six packed coordinate words and four child addresses. DXC emitted four
+full-mask 16-byte DXIL loads for the compressed node, compared with the five
+loads emitted for the previous field layout. The build and traversal still
+use the same conservative AABB decoding operations.
+
+`Prune Deferred Nodes` (`ray_tracing_prune_pending` in settings) enables an
+additional closest-hit permutation for Compressed BVH4. Pending entries carry
+both their address and the original box entry distance. When popped, an entry
+beyond the closest triangle intersection is skipped, with an origin-dependent
+floating-point margin to keep the test conservative. Any-hit traversal and
+the other BVH modes keep their existing address-only stacks. The retained
+pruned variant uses eight `uint2` entries per lane in a transposed 4 KiB LDS
+stack and 32 paired spill entries in the existing 64-word per-ray scratch
+allocation. If more than 40 pending entries are needed, the binary fallback
+retains the closest hit so far. No additional GPU buffer is allocated.
+
+The Release Showcase build passed with Brixelizer disabled. The extended
+GPU-based validation test passed with pruning on and off, including 65,537
+overlapping triangles, far-origin geometry, compacted/sorted queries and
+nonzero ray offsets. No D3D12 errors were reported.
+
+All configurations use the same 1080p scenes, LOD0, full-resolution diffuse
+and specular rays, one diffuse ray and bounce, REBLUR and hybrid reflections.
+The medians use ten warmed live frames. Direct work excludes UI and Present.
+
+| Scene | Variant | Traversal (ms) | Direct work (ms) | Diffuse closest (ms) | Specular closest (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Sponza | Original five loads | 29.72 | 52.17 | 8.29 | 7.66 |
+| Sponza | Four vector loads | 30.07 | 52.58 | 8.44 | 7.72 |
+| Sponza | Prune, 16 paired LDS entries | 31.69 | 54.12 | 9.29 | 8.62 |
+| Sponza | Prune, 8 paired LDS entries | 30.16 | 52.67 | 8.41 | 7.74 |
+| Village | Original five loads | 22.26 | 39.55 | 6.45 | 6.09 |
+| Village | Four vector loads | 22.48 | 39.85 | 6.53 | 6.21 |
+| Village | Prune, 16 paired LDS entries | 23.99 | 41.25 | 7.37 | 6.95 |
+| Village | Prune, 8 paired LDS entries | 23.90 | 41.64 | 7.01 | 6.57 |
+
+The vector-only repeat using a different four-block arrangement measured
+30.02/52.50 ms in Sponza and 22.43/39.79 ms in Village. The two vector
+measurements did not demonstrate a live GPU speedup. Reducing the paired LDS
+stack recovered the original closest-hit time in Sponza, but Village remained
+slower. Pruning is available for further A/B tests and defaults to disabled.
+The four-load format remains byte-compatible with the previous layout.
+
+All compared final images had a 99th percentile maximum RGB error of 1/255,
+and mean absolute RGB error no greater than 0.048/255 versus the original
+compressed traversal. Primary hit counts matched in both scenes. These
+experiments measured live GPU timing and DXIL load instructions. A new
+hardware counter replay is still needed to attribute the time differences.
+Evidence is under `engine/build/checks/wide-traversal-opt/`.
+
 ### Cornell Box software GI prototype
 
 Software GI is opt-in through the Showcase SSGI settings. It uses a Radeon Rays world-space BLAS and 216 probes with 96 rays per
@@ -725,3 +1207,550 @@ and tracing took 35.25 ms, including 22.69 ms for closest hits and 11.43 ms for 
 engine's D3D12 timestamp queries. Single-frame PIX playback measured 47.71 and 110.55 ms for the entire GI scope, with 62.31 ms
 in the second-bounce scope. The Release Showcase build and all five DXC shader variants passed. Measurements and PIX captures
 are under `engine/build/checks/sponza-second-bounce/`.
+
+### Hybrid SSGI and Software Pixel GI
+
+The Indirect Diffuse settings expose an optional SSGI + Software GI mode. It classifies the existing cosine-weighted primary rays
+against screen depth and geometric normals before Radeon Rays traversal. An accepted crossing reads diffuse, sky and emissive
+radiance from the SSGI source target, and invalidates that ray for BVH traversal and sky miss shading. Unresolved rays follow the
+existing software tracing path. The combined signal goes through the existing GI denoiser. Screen trace distance is configurable
+from 0.2 to 3 m. The initial mode supports a single diffuse bounce with Sky Bounce enabled. Other configurations use the full
+software tracing path so that multi-bounce lighting is preserved. Software GI remains the default.
+
+The Release comparison used each scene camera at 1920 x 1080, High ray geometry LOD, one diffuse ray, one bounce and REBLUR, with
+hybrid reflections enabled in all cases. The median GPU times for Indirect Diffuse (primary and surface lighting) from 30 measured
+frames after 24 warmup frames were:
+
+| Scene | Software GI | Hybrid, 1 m | Hybrid, 3 m | Active BVH primary rays saved, 3 m |
+| --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | 41.74 ms | 41.66 ms | 41.79 ms | 5.6% |
+| Village Street | 22.40 ms | 22.03 ms | 21.29 ms | 16.8% |
+| Cornell Box Spheres | 8.14 ms | 8.63 ms | 9.42 ms | 36.0% |
+
+The screen trace overhead offsets much of the saved traversal time. The additional SSGI source render target adds a small
+Deferred Lighting cost, included in the raw timing logs. Final and Indirect Only captures are visually close for these viewpoints.
+At 3 m, mean absolute RGB differences in Final were 0.04, 0.10 and 0.16 on the 8-bit scale, respectively. Matched camera passes
+also collected timings and frame readbacks. The Release Showcase build and the compute and lighting shader variants passed.
+Captures, ray counts and timing logs are under `engine/build/checks/hybrid-diffuse/`.
+
+The D3D12 debug layer validation also passed Full, Half and Quarter resolutions with odd render dimensions, paired and independent
+primary rays, three samples per pixel, and the two-bounce fallback. It reported zero errors and one existing empty descriptor
+table warning (1347). GPU-based validation was disabled for this run.
+
+### FidelityFX SSSR traversal for diffuse GI
+
+SSGI and SSGI + Software GI expose Linear and AMD FidelityFX SSSR under Screen trace method. The hierarchical variant uses
+the MIT-licensed FidelityFX SSSR traversal adapted to Boreal's finite diffuse ray segments, exact mip sizes and existing
+depth and normal hit validation. Radeon Rays remains the fallback for unresolved hybrid rays. The shared screen-space depth
+hierarchy is built only when requested. It conservatively reduces nearest device depth, including odd mip footprints.
+The denoiser histories reset when the effective tracing method changes. Linear remains the default; its range is 0.2–3 m.
+The hierarchical range is 0.2–20 m. The hierarchy is profiled separately under Indirect Diffuse or standalone SSGI.
+
+Upstream: https://github.com/GPUOpen-Effects/FidelityFX-SSSR/blob/master/ffx-sssr/ffx_sssr.h
+
+The Intel Sponza Release comparison at 1920 × 1080, 0 EV, one diffuse ray, one diffuse bounce and REBLUR used the same
+camera for 30 measured frames after 24 warmup frames. Hybrid reflections were enabled in every case. GI times include
+the hierarchy generation, primary rays and surface lighting.
+
+| Method | GI GPU median | Screen trace | Depth hierarchy | Active BVH primary rays saved |
+| --- | ---: | ---: | ---: | ---: |
+| Software GI | 41.67 ms | — | — | — |
+| Linear 3 m | 41.68 ms | 1.47 ms | — | 5.6% |
+| FidelityFX 3 m | 41.74 ms | 1.57 ms | 0.13 ms | 6.3% |
+| FidelityFX 10 m | 39.54 ms | 2.06 ms | 0.13 ms | 12.5% |
+| FidelityFX 20 m | 39.00 ms | 2.14 ms | 0.13 ms | 13.7% |
+
+At 10 m, the mean absolute channel difference from Software GI was 0.126/255 in Final and 0.232/255 in Indirect Only.
+At 20 m, these differences increased to 0.258/255 and 0.467/255. At 10 m and 20 m, matched motion-pass GI medians were
+39.63 and 38.98 ms, compared with 43.55 ms for Software GI. The captures and sampled motion frames show similar visual
+results, with slightly darker indirect illumination at longer ranges. These are 8-bit display-space comparisons.
+
+The Release Showcase build and DXC variants for the depth pyramid, hybrid compute trace, standalone SSGI and SSGI + RSM
+passed. The D3D12 debug layer passed Full, Half and Quarter tracing, odd viewport dimensions, shared and independent
+primary rays, paired GI/specular rays, the multi-bounce fallback, Linear restoration, standalone SSGI, standalone SSGI + RSM
+and viewport resize. Zero errors and the existing descriptor table warning 1347 were reported. Measurements and captures
+are under `engine/build/checks/fidelityfx-ssgi/`.
+
+GPU-based validation also passed the focused odd-resolution hybrid, paired/independent primary and standalone resize cases.
+It reported zero errors, warning 1347 and warning 1044 from PointShadow ExecuteIndirect (imprecise COMMON-state tracking).
+
+The standalone SSGI Release Cornell Box comparison used 1080p, eight rays, 0 EV and disabled specular reflections. Median
+time for the SSGI trace, filter and hierarchy was 15.06 ms (Linear 3 m), 15.17 ms (FidelityFX 3 m) and 16.28 ms (FidelityFX
+10 m). The hierarchical variant changes the colored bounce under the matte sphere appreciably. No speed gain was measured
+for standalone SSGI on this scene. Its Final and Indirect Only captures are in the same verification directory.
+
+### Confirmed screen hits and shared hit lighting
+
+Two optional experiments are available in the GI settings. The first
+reprojects confirmed BVH hits onto the current G-buffer using depth and
+geometric normal validation. Screen lighting replaces secondary lighting
+traces for the accepted hits. The second writes diffuse outgoing radiance
+into a same-frame hash table keyed by triangle and a 10 cm world-space cell.
+Specular hits may reuse matching entries and bypass their secondary rays.
+The 36 MiB table is cleared logically each frame. The experiment supports
+compatible one-bounce diffuse and specular lighting configurations.
+
+Intel Sponza, Release, 1080p, 0 EV, one ray per pixel, one diffuse bounce,
+full-resolution diffuse and specular, SSSR screen traces at 10 m. Times
+are median / P95 over 20 frames following 16 warm-up frames.
+
+| Variant | Indirect diffuse | Specular aggregate | Geometry and affected lighting aggregate |
+| --- | ---: | ---: | ---: |
+| Linear SSR baseline | 39.26 / 39.83 ms | 33.66 / 34.18 ms | 73.71 / 74.64 ms |
+| SSSR for SSR | 39.32 / 39.66 ms | 32.89 / 33.35 ms | 73.01 / 73.75 ms |
+| Confirmed screen hits | 36.92 / 37.36 ms | 33.09 / 33.51 ms | 70.84 / 71.66 ms |
+| Shared hit lighting cache | 40.12 / 40.91 ms | 24.86 / 25.20 ms | 65.74 / 66.97 ms |
+| All four experiments | 37.44 / 37.88 ms | 26.40 / 26.77 ms | 64.82 / 65.45 ms |
+
+Confirmed screen reuse reduced valid diffuse bounce rays from 1,752,042
+to 1,502,845 and sun rays from 806,899 to 625,148. Its primary ray count
+was unchanged. The cache reduced valid specular bounce rays from 1,632,729
+to 545,755 and sun rays from 851,014 to 258,115. Relative to the SSSR
+case, the cache's Final mean absolute channel difference was 0.058/255.
+Confirmed screen reuse slightly darkened Indirect Only by 0.460/255 mean
+absolute channel difference. Combined motion captures in Cornell Box and
+Village Street preserved visible geometry. The initial cache produced a jagged
+reflection boundary on the Cornell Box mirror sphere. Captures and timing logs are in
+`engine/build/checks/hybrid-followup/`.
+
+Release Showcase built with the optional Brixelizer backend disabled. The
+D3D12 debug layer passed odd Full, Half and Quarter dimensions, shared and
+independent primary rays, paired secondary settings, one and two bounces,
+runtime method changes and resize. GPU-based validation passed the same
+initial resolution and method matrix with zero errors and warnings 1347
+(empty descriptor table) and 1044 (indirect bindings and imprecise state
+tracking). The final Release build also passed the default-enabled Hi-Z
+assertion and explicit off/on switches.
+
+### Reflection footprint validation for shared hit lighting
+
+Isolated camera passes confirmed that the jagged reflected shadow boundary
+appeared when the shared hit lighting cache was enabled. The confirmed
+screen hit reuse path preserved that boundary. The cache can reuse radiance
+from a different position within the same 10 cm cell, so shadow visibility
+may change between the cached and requested hit points.
+
+Specular ray generation now stores the material roughness in the existing
+weight buffer. The cache query estimates the GGX lobe footprint as
+`hit_distance * roughness * roughness` and only reuses radiance when that
+footprint covers the cell diagonal. Other hits retain their own secondary
+visibility and lighting rays. This adds no cache storage. The shared cache
+is enabled by default for compatible one-bounce lighting configurations.
+
+At 1080p and 0 EV, the Cornell Box 24-frame camera pass preserved the
+reflected shadow boundary with the corrected cache. On the final sampled
+frame, the fraction of Final pixels differing by more than 8/255 from the
+cache-disabled path fell from 0.172% to 0.007%. In Indirect Specular
+Contribution it fell from 0.190% to 0.028%. Within the 350 by 170 pixel region
+around the reflected shadow boundary, Final pixels exceeding 8/255 fell
+from 3,423 to 17 (5.75% to 0.03%). Captures are in
+`engine/build/checks/hit-cache-quality/`.
+
+Release at 1080p, 0 EV and one ray per pixel, with Hi-Z culling enabled in
+both cases. GPU medians and P95 over 20 frames after 16 warm-up frames:
+
+| Configuration | Indirect Specular pass, off / on | Diffuse + specular aggregate, off / on |
+| --- | ---: | ---: |
+| Hybrid SSGI and hierarchical SSR | 32.17 / 24.39 ms (P95 32.74 / 24.91) | 72.16 / 64.88 ms (P95 73.57 / 66.52) |
+| Software GI and linear SSR | 32.18 / 24.23 ms (P95 32.48 / 24.88) | 75.64 / 68.55 ms (P95 76.51 / 71.14) |
+
+On the default GI and reflection methods, valid specular bounce rays fell
+from 1,631,655 to 572,899 and sun visibility rays from 850,125 to 271,383.
+The Final mean absolute channel difference was 0.061/255 in Sponza.
+
+Release Showcase built successfully with Brixelizer disabled. DXC, the
+D3D12 debug layer and focused GPU-based validation passed the revised
+cache binding, the default-enabled assertion, odd trace resolutions,
+shared/independent rays, runtime cache toggles and resize. Validation
+reported zero errors and the existing warnings 1347 and 1044.
+
+### Sky bounce cache for merged paths
+
+The frame-local Sky Bounce Cache can service the terminal environment ray
+in the merged diffuse path. It claims representatives by triangle and a
+12.5 cm world-space cell, traces one sky sample for each representative,
+and reuses the resulting HDR radiance. Hash collisions use individual rays.
+Terminal reduction writes directly into the existing bounce path buffer,
+preserving throughput and radiance from earlier surface hits. The separate
+four-sample sky path retains its own cache batch. Changes to the environment
+or sample mode clear the representative table. Specular cache queries use
+the reflection footprint guard to preserve narrow glossy lobes.
+
+The initial implementation reused the sky cache for both diffuse and
+specular terminal bounces. At 1080p on Intel Sponza, the diffuse terminal
+trace fell from 13.69 to 5.63 ms, while the entire diffuse bounce stage fell
+from 14.89 to 8.76 ms. The specular bounce stage rose from 4.26 to 4.82 ms
+because the existing full hit lighting cache already suppressed most of the
+secondary rays. The follow-up skips the extra specular sky cache passes when
+the full hit lighting cache is available. The table capacity increased from
+262,144 to 1,048,576 slots (10 to 40 MiB) to reduce hash collisions.
+
+The optimized implementation was measured on the RTX 3070 Ti Laptop GPU
+in Release at 1080p, 0 EV, one diffuse ray per pixel, one diffuse bounce,
+full-resolution specular, linear SSR, REBLUR and the shared hit lighting
+cache active. Medians / P95 over 20 frames after 16 warm-up frames:
+
+| Stage | Sky cache off | Sky cache on |
+| --- | ---: | ---: |
+| Diffuse terminal trace | 14.320 / 14.707 ms | 4.243 / 4.325 ms |
+| Diffuse bounce stage including cache overhead | 15.511 / 15.902 ms | 8.508 / 8.598 ms |
+| Specular bounce stage | 4.407 / 4.480 ms | 4.431 / 4.554 ms |
+| Diffuse and specular aggregate | 70.309 / 71.658 ms | 63.649 / 64.189 ms |
+
+Valid diffuse terminal rays fell from 2,007,720 to 669,156. The Final
+mean absolute channel difference was 0.024/255, and Indirect Only was
+0.012/255. For four matched camera positions over a 24-frame pass, the
+Final difference stayed within 0.264–0.294/255. The displayed mean
+brightness remained within approximately 0.04/255 of the uncached path.
+A 260 by 350 pixel region beneath the right arch had Final mean luma
+10.342/255 with the cache off and 10.340/255 with it on. Captures and
+GPU timing logs are in `engine/build/checks/merged-sky-cache/optimized/`.
+Sky Bounce Cache is enabled by default. The existing Debug Menu switch
+allows runtime comparisons.
+
+A separate Cornell Box run with the Sponza HDR environment and full hit
+lighting cache disabled exercised the independent specular sky cache path.
+The reflected shadow boundary remained smooth in the fixed and sampled
+moving frames. Final mean absolute channel difference was 0.011/255 at
+the fixed camera and 0.175–0.265/255 during motion.
+
+Release Showcase and all affected DXC variants passed (Brixelizer disabled
+for the build). D3D12 debug layer and focused GPU-based validation covered
+merged/separate paths, cache off/on, full and odd partial resolutions,
+paired and independent rays, multiple samples/bounces and resize. Both
+reported zero errors. Warnings 1347 and 1044 remain in the validation logs.
+
+### Adaptive ray tracing resolution
+
+The diffuse and specular trace resolution selectors expose Adaptive as a
+separate mode. Each 2 by 2 block of the full trace grid selects one rotating
+representative when all four G-buffer receivers agree in view-space depth,
+shading normal and geometric normal. Specular classification additionally
+checks roughness, material, base color, occlusion, specular parameters and
+SSR confidence. Sharp reflections (material roughness below 0.45), mixed
+SSR contributions and geometry edges retain individual rays. Partial blocks
+at odd resolution edges also retain individual rays.
+
+The GPU representative map masks unused Radeon Rays slots before traversal.
+The unified diffuse sky and GI paths share the map. Reconstruction reads
+the corresponding representative sky or surface radiance before NRD or
+temporal-bilateral accumulation on the full trace grid. Logical ray slot
+counts remain full-size; valid ray counts measure the reduction in work.
+The map costs four bytes per trace pixel, approximately 7.9 MiB per channel
+at 1080p. The fixed resolution selectors remain available, and the new
+mode is selectable independently for diffuse and specular.
+
+Release, Intel Sponza, RTX 3070 Ti Laptop GPU, 1080p, 0 EV, one primary ray
+and one diffuse bounce, REBLUR, both lighting caches and Hi-Z enabled.
+Median / P95 GPU duration for 20 measured frames after 16 warm-up frames:
+
+| Mode | Diffuse aggregate | Specular aggregate | Affected aggregate |
+| --- | ---: | ---: | ---: |
+| Full / Full | 37.03 / 38.52 ms | 26.45 / 27.64 ms | 63.45 / 66.14 ms |
+| Adaptive / Full | 21.75 / 22.26 ms | 28.28 / 28.72 ms | 50.05 / 50.88 ms |
+| Full / Adaptive | 35.20 / 37.22 ms | 21.00 / 21.38 ms | 56.19 / 58.61 ms |
+| Adaptive / Adaptive | 20.72 / 21.32 ms | 21.35 / 22.07 ms | 41.59 / 43.39 ms |
+| Half / Half | 11.02 / 11.35 ms | 8.57 / 8.90 ms | 19.65 / 20.21 ms |
+
+Valid diffuse primary rays fell from 2,064,054 to 855,345 and specular
+primary rays from 1,688,339 to 1,136,425. The Adaptive/Adaptive reduction
+in affected GPU time was 34.4%. The Final mean absolute channel difference
+from Full was 0.493/255 for Adaptive and 0.714/255 for Half. Pixels with any
+channel difference above 8/255 represented 0.027% and 0.458%, respectively.
+Across four matched motion frames the Adaptive Final difference was
+0.467–0.471/255, compared with 0.802–0.824/255 for Half. Cornell Box
+retained the sharp mirror reflection, with additional diffuse noise visible
+in Indirect Only. The new mode is opt-in pending further quality evaluation.
+Captures and timing logs are in `engine/build/checks/adaptive-ray-resolution/`.
+
+Release Showcase built successfully with Brixelizer disabled. DXC compiled
+the two classification variants, masking, reconstruction and adaptive sky
+resolve. D3D12 debug layer and GPU-based validation exercised shared and
+independent rays, paired primary rays, hybrid screen tracing, multiple
+samples/bounces, odd viewports and runtime mode changes. A separate debug
+layer run verified Adaptive after resize from 129 by 75 to 143 by 81.
+Validation reported zero errors and the existing warnings 1347 and 1044.
+
+### Primary ray sorting
+
+The shared Radeon Rays tracer can bucket active primary diffuse and
+specular rays before closest-hit traversal. Direction mode uses 64
+quantized octahedral directions. Origin + Direction mode uses an 8 by 8
+by 8 grid relative to the BVH bounds, ordered by Morton code, and 16
+quantized directions per cell. GPU histogram, exclusive prefix and pack
+stages reuse the compaction buffers and indirect ray count. The existing
+hit scatter restores each hit to its original ray slot, including misses.
+Sorting is limited to primary rays. Primary-only compaction is also
+available for isolating the cost of packing and scattering.
+
+Release, Intel Sponza, RTX 3070 Ti Laptop GPU, 1080p, 0 EV, one primary
+sample and one diffuse bounce, REBLUR, hybrid SSR and both lighting caches
+enabled. Pairing, CSM reuse and SSGI fallback were disabled.
+Median GPU durations over 20 measured frames after 16 warm-up frames:
+
+| Resolution | Mode | Native primary traversal | Primary with overhead | Affected aggregate |
+| --- | --- | ---: | ---: | ---: |
+| Adaptive | Off | 14.333 ms | 14.333 ms | 41.857 ms |
+| Adaptive | Primary compaction | 17.461 ms | 18.249 ms | 45.124 ms |
+| Adaptive | Direction | 17.139 ms | 19.225 ms | 46.129 ms |
+| Adaptive | Origin + Direction | 12.469 ms | 13.665 ms | 40.852 ms |
+| Full | Off | 27.398 ms | 27.399 ms | 61.642 ms |
+| Full | Primary compaction | 30.915 ms | 31.913 ms | 66.057 ms |
+| Full | Direction | 30.035 ms | 32.886 ms | 67.019 ms |
+| Full | Origin + Direction | 22.677 ms | 24.487 ms | 59.062 ms |
+
+Origin + Direction reduced the primary duration by 10.6% at Full and
+4.7% at Adaptive. The affected aggregate fell by 4.2% and 2.4%,
+respectively. The other modes increased the measured cost. Sorting
+remains opt-in pending additional scenes and GPU measurements.
+
+Static Final mean absolute channel difference for Origin + Direction was
+0.018/255 at Full and 0.025/255 at Adaptive. A synthetic GPU test with
+varying rays verified exact closest-hit results, split ranges, nonzero
+buffer offsets, inactive rays and zero active rays, with zero D3D12
+validation errors. Motion comparisons used different accumulation
+histories, so their small image differences cannot be attributed to
+sorting. Captures, GPU timings and validation logs are in
+`engine/build/checks/primary-ray-sorting/`.
+
+Release Showcase built successfully (Brixelizer disabled). Runtime
+validation exercised sorting mode changes, paired and independent paths,
+multiple samples and bounces, hybrid rendering, and odd resolution resize.
+D3D12 reported zero errors and the existing warning 1347.
+
+#### Cross-scene sorting evaluation
+
+A second run compared Off with Origin + Direction at the scene's saved
+camera in five Showcase scenes, using Release, the RTX 3070 Ti Laptop
+GPU, 0 EV, Full diffuse and specular tracing, one primary sample and
+one diffuse bounce, REBLUR, hybrid SSR, the shared hit-lighting cache
+and Sky Bounce Cache. The primary-only sorting path was tested with
+pairing and other compaction modes disabled.
+
+The initial continuous run was discarded for the default-setting
+decision because an independent Showcase process was saturating the GPU
+and triggering thermal slowdown. Once it was closed, all five scenes
+completed a paired test at 1920 by 1080 and 1280 by 720. Both paths were
+warmed with buffers already allocated. Each resolution used 16 adjacent
+Off/On frame pairs, alternating their order, with one settling frame
+per mode and 115 ms between frames to reduce thermal drift. The GPU
+reported no thermal slowdown at the sampled checkpoints. Timing uses
+GPU timestamps; the affected aggregate includes Indirect Diffuse,
+Indirect Specular, SSR and reflection composite.
+
+| Scene | Resolution | BVH triangles | Primary Off / On | Aggregate Off / On | Paired aggregate change | Primary wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cornell Box Spheres | 1080p | 1,102 | 13.086 / 14.987 ms | 50.460 / 51.714 ms | +4.4% | 0/16 |
+| PBR Test | 1080p | 7,210 | 7.588 / 10.718 ms | 46.747 / 48.603 ms | +6.9% | 0/16 |
+| Village Street | 1080p | 939,482 | 19.600 / 21.911 ms | 51.056 / 52.805 ms | +5.4% | 0/16 |
+| Many Lights | 1080p | 480 | 6.194 / 8.164 ms | 31.325 / 32.099 ms | +7.8% | 1/16 |
+| Intel Sponza | 1080p | 3,738,846 | 35.056 / 30.717 ms | 75.827 / 71.556 ms | -5.6% | 16/16 |
+| Cornell Box Spheres | 720p | 1,102 | 7.344 / 12.177 ms | 46.469 / 51.080 ms | +10.7% | 0/16 |
+| PBR Test | 720p | 7,210 | 3.522 / 7.574 ms | 43.451 / 47.193 ms | +9.6% | 0/16 |
+| Village Street | 720p | 939,482 | 18.710 / 21.074 ms | 47.199 / 49.326 ms | +6.5% | 0/16 |
+| Many Lights | 720p | 480 | 3.865 / 8.476 ms | 34.238 / 38.845 ms | +13.5% | 0/16 |
+| Intel Sponza | 720p | 3,738,846 | 34.196 / 29.772 ms | 72.082 / 67.677 ms | -5.9% | 16/16 |
+
+Absolute durations are medians per mode. The percentage is the median
+relative change within paired frames. It can differ from the ratio of
+the two independent medians. The paused test controls thermal drift
+and is not an FPS benchmark.
+
+In Sponza, native 1080p traversal fell from 35.055 to 28.627 ms. In
+Cornell Box it fell from 13.085 to 9.197 ms, but sorting and scatter
+cost 4.701 and 0.739 ms respectively. Village Street's native traversal
+increased from 19.600 to 20.114 ms. Packing contributed 4.024 ms in
+Cornell Box, 2.692 ms in PBR Test and 2.589 ms in Many Lights. At 1080p
+the compaction workspace requires approximately 102.8 MiB for a
+single full-resolution primary ray batch. It is reused across traces.
+
+Decision: keep Primary Ray Sorting set to Off by default. The optional
+Origin + Direction mode is beneficial in Sponza at both tested
+resolutions, but the other four scenes regress. Further global enablement
+requires a cheaper packing path or a validated scene/workload heuristic.
+The measurements are limited to the saved cameras and one GPU.
+Raw timestamps, GPU activity checkpoints and the paired comparison log
+are in `engine/build/checks/primary-ray-sorting/paired-scene/`.
+
+### Hierarchical adaptive ray budget
+
+Adaptive 2x2 keeps the existing two-by-two classifier. Adaptive 4x4
+first compares all 16 receivers to one rotating representative.
+Discontinuous or incomplete blocks fall back to four 2x2 blocks,
+each of which can fall back to individual rays. The 4x4 test tightens
+depth, shading-normal and geometric-normal tolerances. Specular also
+requires roughness of at least 0.7 (0.45 at 2x2), close material and
+color parameters, valid receivers, and no SSR contribution. Both
+classifiers compile as separate compute pipeline variants. A 4x4
+representative visits each pixel of a coherent block over 16 frames.
+
+The existing full-resolution representative map, inactive ray masking,
+shared diffuse sky/GI tracing and radiance reconstruction are reused.
+Logical dispatch slots remain full-size. The receiver map still costs
+four bytes per trace pixel. Diffuse and specular select the maximum
+block size independently, and a mode change invalidates their
+temporal histories and the diffuse sky history. Full remains the
+default. The existing settings value `adaptive` selects 2x2 and
+`adaptive_4x4` selects the new mode.
+
+Intel Sponza, RTX 3070 Ti Laptop GPU, Release, 1920x1080, 0 EV,
+one primary sample and one diffuse bounce, REBLUR, hybrid SSR, Hi-Z
+mesh culling and both lighting caches enabled, sorting disabled.
+Each case reset the histories, warmed for 32 frames and measured 24
+frames. The GPU was idle before the capture with no other Showcase
+running; sampled temperatures stayed below the thermal limit.
+
+| Diffuse / specular | Valid diffuse primary | Valid specular primary | Diffuse aggregate | Specular aggregate | Affected aggregate median / P95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full / Full | 2,065,618 | 1,688,702 | 35.760 ms | 25.463 ms | 61.187 / 61.598 ms |
+| Adaptive 2x2 / 2x2 | 856,175 | 1,136,813 | 20.603 ms | 20.881 ms | 41.532 / 41.802 ms |
+| Adaptive 4x4 / 2x2 | 697,428 | 1,136,813 | 19.069 ms | 21.050 ms | 40.151 / 40.429 ms |
+| Adaptive 4x4 / 4x4 | 697,428 | 1,133,964 | 19.147 ms | 21.576 ms | 40.760 / 40.965 ms |
+| Adaptive 2x2 / 2x2 repeat | 856,175 | 1,136,813 | 20.809 ms | 21.156 ms | 41.992 / 42.286 ms |
+
+The mixed 4x4 diffuse / 2x2 specular case reduced the diffuse active
+primary count by 18.5% relative to 2x2, and the affected aggregate by
+3.3% (34.4% relative to Full). Specular 4x4 removed only another
+2,849 active rays on this camera. Its extra classification time
+offset the savings, making the mixed mode faster.
+
+Final display-space mean absolute channel differences from Full were
+0.455/255 for 2x2, 0.608/255 for mixed, and 0.609/255 for both 4x4.
+For Indirect Only the corresponding differences were 0.432, 0.626 and
+0.626. Pixels with any Final RGB difference above 8/255 accounted for
+0.022%, 0.044% and 0.044%, respectively. The repeat 2x2 Final difference
+from its first run was 0.019/255. In the matched 24-frame moving test,
+the affected aggregate was 62.452 ms (Full), 42.285 ms (2x2) and
+41.347 ms (4x4). Final differences across the four saved motion frames
+were 0.452–0.485/255 for 2x2 and 0.610–0.631/255 for 4x4. Static
+captures and cropped comparisons show slightly softer indirect
+variation on the floor in 4x4 without an obvious block boundary.
+
+All six affected DXC shader variants and Release Showcase built
+successfully (Brixelizer disabled). A focused D3D12 GPU-based validation
+test read back exactly the expected 9x9 representative maps for both
+diffuse and specular, all 16 phases, both adaptive block sizes,
+discontinuities, sharp reflections, SSR hits and partial edges.
+It verified that each representative maps to itself and reported zero
+warnings and errors.
+
+The evidence, including the Final, Indirect Only and specular
+contribution montage, full-resolution Final captures, crop comparison,
+matched motion frames and GPU timestamp logs, is in
+`engine/build/checks/adaptive-ray-budget/`. The mixed mode is the
+fastest observed configuration on this Sponza camera.
+
+The renderer-level D3D12 GPU-based validation also passed shared and
+independent primary paths, paired rays, hybrid screen tracing, multiple
+samples and bounces, switching Full/2x2/4x4, and resize from 129x75 to
+143x81. It reported zero errors and the existing warnings 1347 and 1044.
+
+#### Full adaptive budget matrix in Sponza and Village Street
+
+All nine combinations of Full, Adaptive 2x2 and Adaptive 4x4 were
+measured at the saved scene cameras, in Release on the RTX 3070 Ti
+Laptop GPU, 1920x1080, 0 EV. The same one-sample, one-bounce setup,
+REBLUR, linear SSR hybrid, Hi-Z culling and two lighting caches were
+used throughout. Sorting, compaction and batching variants were
+disabled. For each case both histories were reset, 32 frames were
+warmed, 24 fixed-camera frames were timed and captured, and a matched
+24-frame moving pass was timed. The captured motion camera moved
+sideways by 0.03 m and yawed by 0.25 degrees per frame. Final,
+Indirect Only and specular contribution captures and primary-ray
+counters were collected separately from the fixed-camera timings.
+The before/after GPU checks and periodic samples reported no thermal
+slowdown. Both scenes and all 18 combinations completed successfully.
+
+The table gives the median affected GPU aggregate (Indirect Diffuse,
+Indirect Specular, SSR and reflection composite) for fixed and moving
+cameras. MAE is mean absolute RGB channel error in 8-bit Final display
+space relative to the matching Full frame(s).
+
+| Scene | Diffuse / specular | Static ms | Motion ms | Final MAE /255 | Motion mean MAE /255 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Sponza | Full / Full | 61.109 | 61.415 | 0.000 | 0.000 |
+| Sponza | Full / Adaptive 2x2 | 57.797 | 57.288 | 0.131 | 0.135 |
+| Sponza | Full / Adaptive 4x4 | 58.344 | 58.197 | 0.132 | 0.136 |
+| Sponza | Adaptive 2x2 / Full | 48.024 | 48.202 | 0.428 | 0.462 |
+| Sponza | Adaptive 2x2 / Adaptive 2x2 | 41.462 | 41.816 | 0.456 | 0.482 |
+| Sponza | Adaptive 2x2 / Adaptive 4x4 | 42.654 | 42.634 | 0.456 | 0.482 |
+| Sponza | Adaptive 4x4 / Full | 46.011 | 46.359 | 0.583 | 0.593 |
+| Sponza | Adaptive 4x4 / Adaptive 2x2 | 40.734 | 41.087 | 0.609 | 0.612 |
+| Sponza | Adaptive 4x4 / Adaptive 4x4 | 40.513 | 40.949 | 0.609 | 0.611 |
+| Village Street | Full / Full | 40.149 | 39.004 | 0.000 | 0.000 |
+| Village Street | Full / Adaptive 2x2 | 39.516 | 38.603 | 0.069 | 0.118 |
+| Village Street | Full / Adaptive 4x4 | 40.148 | 39.715 | 0.069 | 0.116 |
+| Village Street | Adaptive 2x2 / Full | 35.850 | 34.901 | 0.948 | 0.945 |
+| Village Street | Adaptive 2x2 / Adaptive 2x2 | 34.618 | 34.204 | 0.955 | 0.957 |
+| Village Street | Adaptive 2x2 / Adaptive 4x4 | 35.458 | 34.458 | 0.958 | 0.959 |
+| Village Street | Adaptive 4x4 / Full | 35.199 | 35.796 | 0.983 | 0.996 |
+| Village Street | Adaptive 4x4 / Adaptive 2x2 | 35.069 | 33.926 | 0.990 | 1.016 |
+| Village Street | Adaptive 4x4 / Adaptive 4x4 | 35.042 | 33.826 | 0.990 | 1.014 |
+
+Repeating the matrix's Full baseline yielded 62.853 ms in Sponza
+against 61.109 ms initially and 40.643 ms in Village against 40.149 ms.
+Repeating Adaptive 2x2 / 2x2 yielded 43.781 ms against 41.462 ms and
+35.146 ms against 34.618 ms, respectively. Repeat Final MAE relative
+to the first matching captures was at most 0.035/255. Timing drift
+makes the closest cases in the sequential matrix inconclusive.
+
+Additional balanced eight-block A/B tests used 32 warm-up and 16
+timed frames per block. The median of the block medians and median
+relative change within four adjacent block pairs were:
+
+| Scene | A / B | A ms | B ms | Median paired result |
+| --- | --- | ---: | ---: | --- |
+| Sponza | 4x4/2x2 vs 4x4/4x4 | 40.468 | 40.838 | A faster 1.30%, four of four pairs |
+| Village | 2x2/2x2 vs 4x4/2x2 | 34.664 | 34.019 | B faster 1.81%, four of four pairs |
+| Village | 4x4/2x2 vs 4x4/4x4 | 34.395 | 33.955 | B faster 0.40%; timing variation includes one 37.04 ms A block |
+
+The latter Village specular comparison is within the observed
+variability. Specular 4x4 removed only 2,849 more active primary rays
+in Sponza and 1,637 in Village relative to specular 2x2, while adding
+approximately 0.53 and 0.27 ms of classification respectively.
+Diffuse 4x4 reduced the diffuse primary count by 158,747 (18.5%) and
+115,291 (14.8%) relative to 2x2.
+
+The shared hit lighting cache accounts for part of the coupling across
+the two trace channels. With Full specular and Sponza diffuse Full,
+571,248 valid specular bounce rays and 269,452 sun rays were recorded.
+With diffuse 4x4 the corresponding counts rose to 708,765 and
+332,970 as fewer diffuse hits could populate the cache. Independent
+pass savings therefore cannot be added directly.
+
+The 4x4 diffuse / 2x2 specular combination stayed close to the Full
+Final in both scenes. Its Village road and window region MAE was
+0.69 and 1.17/255, with isolated specular errors of 1.05/255 and
+0.49/255. The Final and specular contribution crops retained the
+visible puddle shapes and window reflections. Across the sampled
+motion frames the mean Final MAE was 0.612/255 in Sponza and
+1.016/255 in Village. The analysis recommends 4x4 diffuse / 2x2
+specular as a common performance configuration for the two scenes.
+The alternative 2x2 / 2x2 is a conservative quality configuration.
+The engine's Full default was retained.
+
+Timing TSV files, the 18-row CSV including P95, individual pass
+timings and ray counts, static and motion captures, the 3x3 comparison
+images and finalist measurements are in
+`engine/build/checks/adaptive-ray-budget/matrix/`.
+
+#### Trace quality presets in Debug Menu
+
+The existing Simple settings in the Software GI (pixel tracing) and
+Software Specular pass windows expose a shared Trace Quality preset.
+Full selects Full/Full, Quality selects Full/Adaptive 2x2, Balanced
+selects Adaptive 2x2/2x2, and Performance selects Adaptive 4x4/2x2.
+The tooltip shows the effective resolutions and measured Sponza and
+Village Street aggregate GPU-time changes. Advanced retains the
+individual trace resolution controls, including fixed resolutions.
+Any other pair is displayed as Custom, derived from the current
+settings without a separate preset state. Choosing a preset changes
+only the diffuse and specular resolution selectors.
+
+Release Showcase built successfully (Brixelizer disabled). An
+autonomous ImGui-context test selected all four presets, verified
+Custom preservation, shared state across both settings windows and
+unmodified geometry LOD, ray count, bounces and ray sorting.
+The Windows Computer Use runtime could not initialize, so a live
+window visual check was unavailable. Test logs are under
+`engine/build/checks/ray-budget-presets/`.
