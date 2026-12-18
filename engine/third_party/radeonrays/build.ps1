@@ -25,6 +25,8 @@ Expand-Dependency 'spdlog-1.15.3' 'https://codeload.github.com/gabime/spdlog/zip
 $sdk = Join-Path $build 'RadeonRays_SDK-4.1'
 $core = Join-Path $sdk 'src/core'
 $source = Join-Path $core 'src'
+& "$PSScriptRoot/patch_kernels.ps1" -KernelDirectory (Join-Path $source 'dx/kernels')
+& "$PSScriptRoot/patch_scenes.ps1" -SourceDirectory $source
 $api = Join-Path $source 'radeonrays.cpp'
 $cpp = [IO.File]::ReadAllText($api).Replace('Info("rrSetLogLevel({})", log_level)', 'Info("rrSetLogLevel({})", static_cast<int>(log_level))')
 [IO.File]::WriteAllText($api, $cpp)
