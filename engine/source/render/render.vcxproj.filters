@@ -309,6 +309,24 @@
     <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonraysblas.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonrayscompaction.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonrayscontext.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonraysresources.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonrayssorting.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\radeonraysstats.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12widebvh.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
@@ -546,6 +564,24 @@
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonraysblas.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonrayscompaction.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonrayscontext.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonraysresources.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonrayssorting.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\radeonraysstats.cpp">
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp">

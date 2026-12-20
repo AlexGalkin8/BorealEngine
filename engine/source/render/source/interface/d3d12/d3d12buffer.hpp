@@ -53,4 +53,10 @@ private:
 	D3D12OwnedDescriptor uav_descriptor_;
 };
 
+
+inline D3D12_GPU_VIRTUAL_ADDRESS getBufferGpuAddress(const IBuffer& buffer)
+{
+	return static_cast<const D3D12Buffer&>(buffer).getResource()->GetGPUVirtualAddress();
+}
+
 }  // namespace render
