@@ -31,7 +31,7 @@ public:
 	IBuffer& getNodes() const { return *children_; }
 	const char* getName() const { return "Compressed BVH4"; }
 	void trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, IBuffer& scratch, IBuffer* active_count,
-		uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit, bool prune_pending);
+		uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit);
 
 #ifndef BOREAL_DEPLOY
 	void recordSubmission(D3D12RenderDevice& device, uint64_t fence);
@@ -47,7 +47,6 @@ private:
 	IBuffer* counter_ = nullptr;
 	IBuffer* triangles_ = nullptr;
 	std::array<IPipelineState*, 4> trace_pipelines_{};
-	std::array<IPipelineState*, 2> prune_pipelines_{};
 #ifndef BOREAL_DEPLOY
 	IBuffer* stats_readback_ = nullptr;
 	uint64_t stats_fence_ = 0;

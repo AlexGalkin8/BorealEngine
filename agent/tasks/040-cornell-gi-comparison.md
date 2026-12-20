@@ -3658,3 +3658,24 @@ scene construction shifts their creation cost to loading. The measurement
 does not include loading or changing mobility at runtime. Against the original
 compressed wide output, mean absolute 8-bit luma differences on edits 29 and
 35 were below 0.017 on Sponza and 0.104 on Village.
+
+### Experimental settings cleanup after Mobility
+
+Reviewed the 75 original RenderPassSettings fields against renderer references,
+the settings loader and Debug Menu. The decisions below use earlier measurements
+in this document. They are not new timing results.
+
+| Control or variant | Decision | Evidence or constraint |
+| --- | --- | --- |
+| Prune Deferred Nodes | Remove from BVH4, settings, UI and tests | The eight-entry variant increased Direct work from 52.17 to 52.67 ms on Sponza and 39.55 to 41.64 ms on Village. Two extra PSOs were requested even when disabled. |
+| Octant traversal | Remove disabled shader branch | Packed axes reduced register use but slowed live traversal by 1.4% on Sponza. Keep nearest-child ordering. |
+| Adaptive SAH leaves | Remove disabled shader branch | Fixed leaves used 903,644 internal records versus 1,040,937 with adaptive leaves. Reserved memory was identical. No repeatable speedup. |
+| Shared build flags | Consolidate | All shared builds use one treelet pass, SAH planning, contiguous children and depth-first layout. Preserve runtime capacity and incomplete-plan fallbacks. |
+| Primary and shadow pairing | Keep optional, off by default | Primary improved Village in both runs. Shadow improved some sun tests and was neutral on repeat in Village. Only bounce pairing was retired. |
+| Origin + Direction sorting | Keep optional | Sponza benefited, Village regressed. |
+| Confirmed screen hits | Keep optional | Reduced secondary ray count in the single-bounce hybrid path. |
+| Sky merge, sky cache and hit lighting cache | Keep | Separate sky sampling has a different sample budget. Caches saved GPU time in the settings audit. |
+| Fixed 1080p, adaptive blocks, denoisers and screen trace methods | Keep | They expose different resolution, reconstruction and quality policies. Fixed 1080p differs from Full on smaller viewports. |
+
+The removed JSON key ray_tracing_prune_pending is ignored. Existing default
+traversal and lighting choices are unchanged. No third-party changes.

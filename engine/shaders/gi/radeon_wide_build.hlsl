@@ -21,8 +21,7 @@ RWStructuredBuffer<RadeonCompactWideNode> gCompressedNodes : register(u1);
 RWStructuredBuffer<RadeonCompressedWideNode> gCompressedNodes : register(u1);
 #endif
 RWStructuredBuffer<uint> gNextChild : register(u2);
-#ifdef WIDE_SAH_BUILD
-static const bool kSahAdaptiveLeaves = false;
+#ifdef WIDE_SHARED_BUILD
 static const uint kSahPlanReady = 1;
 static const uint kSahPlanCapacityFallback = 2;
 static const uint kSahPlanIncomplete = 3;
@@ -40,8 +39,6 @@ struct SahWidePlan
 };
 
 globallycoherent RWStructuredBuffer<SahWidePlan> gSahPlans : register(u5);
-#endif
-#ifdef WIDE_SHARED_BUILD
 RWStructuredBuffer<RadeonSharedWideGeometry> gGeometries : register(u4);
 
 void writeRootAddress(uint address)
@@ -165,7 +162,7 @@ bool isWideRoot(uint index)
     return depth % kWideLevels == 0;
 }
 
-#ifdef WIDE_SAH_BUILD
+#ifdef WIDE_SHARED_BUILD
 struct SahChoice
 {
     float cost;
@@ -230,8 +227,7 @@ SahWidePlan computeSahPlan(RadeonBvhNode node, float inverse_extent)
         max(node.left_max_or_v1, node.right_max_or_v3), inverse_extent);
     const bool left_leaf = node.left_child >= gInternalCount;
     const bool right_leaf = node.right_child >= gInternalCount;
-    const bool can_make_leaf = left_leaf && right_leaf;
-    if (can_make_leaf && !kSahAdaptiveLeaves)
+    if (left_leaf && right_leaf)
     {
         // Preserve the existing maximal two-triangle leaf clusters.
         return sahLeaf(2.0 * area, 2);
@@ -246,23 +242,10 @@ SahWidePlan computeSahPlan(RadeonBvhNode node, float inverse_extent)
     keep.cost = area + expanded.cost;
     keep.nodes = 1 + expanded.nodes;
     keep.split = 0;
-    uint root_split = expanded.split;
-    if (can_make_leaf)
-    {
-        SahChoice leaf;
-        leaf.cost = 2.0 * area;
-        leaf.nodes = 0;
-        leaf.split = 0;
-        if (sahBetter(leaf, keep))
-        {
-            keep = leaf;
-            root_split = 0;
-        }
-    }
     SahWidePlan result = (SahWidePlan)0;
     result.costs_or_layout.x = asuint(keep.cost);
     result.node_counts.x = keep.nodes;
-    result.splits = root_split;
+    result.splits = expanded.split;
     result.arrivals_or_triangles = left.arrivals_or_triangles + right.arrivals_or_triangles;
     for (uint budget = 2; budget <= 4; ++budget)
     {
@@ -410,7 +393,7 @@ bool isSahWideRoot(uint index)
 
 uint getFrontier(uint index, out RadeonWideChild children[kWideWidth])
 {
-#ifdef WIDE_SAH_BUILD
+#ifdef WIDE_SHARED_BUILD
     if (usesSahPlan())
     {
         return getSahFrontier(index, children);
@@ -426,62 +409,6 @@ uint3 compactWideGridExponents(float3 extent)
     uint3 exponents = (bits >> 23) & 255u;
     exponents += uint3((bits & 0x007fffffu) != 0);
     return max(exponents, uint3(extent > 0.0));
-}
-
-bool compactChildLess(RadeonWideChild a, RadeonWideChild b, uint axis)
-{
-    const precise float a_center = a.bounds_min[axis] * 0.5 + a.bounds_max[axis] * 0.5;
-    const precise float b_center = b.bounds_min[axis] * 0.5 + b.bounds_max[axis] * 0.5;
-    return a_center < b_center || (a_center == b_center && a.address < b.address);
-}
-
-uint orderCompactFrontier(inout RadeonWideChild children[kWideWidth], uint count)
-{
-    float3 center_min = children[0].bounds_min * 0.5 + children[0].bounds_max * 0.5;
-    float3 center_max = center_min;
-    for (uint slot = 1; slot < count; ++slot)
-    {
-        const float3 center = children[slot].bounds_min * 0.5 + children[slot].bounds_max * 0.5;
-        center_min = min(center_min, center);
-        center_max = max(center_max, center);
-    }
-    const float3 extent = center_max - center_min;
-    if (!all(isfinite(extent)) || any(extent < 0.0))
-    {
-        return 0;
-    }
-    const uint smallest = extent.x <= extent.y && extent.x <= extent.z ? 0 : (extent.y <= extent.z ? 1 : 2);
-    const uint largest = extent.x >= extent.y && extent.x >= extent.z ? 0 : (extent.y >= extent.z ? 1 : 2);
-    const uint first_axis = count == 2 ? largest : (smallest == 2 ? 0 : smallest + 1);
-    const uint second_axis = first_axis == 2 ? 0 : first_axis + 1;
-
-    // Place the lower and upper pairs on the second axis, then order each
-    // pair on the first axis. Slot bits describe the two projected quadrants.
-    const uint sort_axis = count == 2 ? first_axis : second_axis;
-    for (uint slot = 1; slot < count; ++slot)
-    {
-        const RadeonWideChild child = children[slot];
-        uint destination = slot;
-        while (destination != 0 && compactChildLess(child, children[destination - 1], sort_axis))
-        {
-            children[destination] = children[destination - 1];
-            --destination;
-        }
-        children[destination] = child;
-    }
-    if (count > 2 && compactChildLess(children[1], children[0], first_axis))
-    {
-        const RadeonWideChild child = children[0];
-        children[0] = children[1];
-        children[1] = child;
-    }
-    if (count == 4 && compactChildLess(children[3], children[2], first_axis))
-    {
-        const RadeonWideChild child = children[2];
-        children[2] = children[3];
-        children[3] = child;
-    }
-    return first_axis;
 }
 #endif
 
@@ -546,7 +473,7 @@ bool quantizeWideBounds(RadeonWideChild children[kWideWidth], uint count, out fl
 }
 
 #ifdef WIDE_SHARED_BUILD
-RadeonCompactWideNode compressNode(RadeonWideChild children[kWideWidth], uint count, uint order_axis)
+RadeonCompactWideNode compressNode(RadeonWideChild children[kWideWidth], uint count)
 {
     RadeonCompactWideNode result = (RadeonCompactWideNode)0;
     uint node_base = 0;
@@ -584,7 +511,6 @@ RadeonCompactWideNode compressNode(RadeonWideChild children[kWideWidth], uint co
     }
 
     // The shared reference bit budget guarantees 27-bit BLAS-local indices.
-    // Bit 27 of each base stores the axis selector; the top nibble holds a mask.
     result.bases_min_xy.xy = uint2(node_base | (inner_mask << kCompactWideMaskShift),
         triangle_base | (double_leaf_mask << kCompactWideMaskShift));
     result.origin_grid.w = packed_counts << 24;
@@ -597,8 +523,6 @@ RadeonCompactWideNode compressNode(RadeonWideChild children[kWideWidth], uint co
         result.bases_min_xy.x |= kCompactWideUnboundedBit;
         return result;
     }
-    result.bases_min_xy.x |= (order_axis & 1u) << 27;
-    result.bases_min_xy.y |= (order_axis & 2u) << 26;
     const uint3 exponents = asuint(scale) >> 23;
     result.origin_grid.xyz = asuint(origin);
     result.origin_grid.w |= exponents.x | (exponents.y << 8) | (exponents.z << 16);
@@ -633,7 +557,7 @@ RadeonCompressedWideNode compressNode(RadeonWideChild children[kWideWidth], uint
 }
 #endif
 
-#ifdef WIDE_DEPTH_FIRST_LAYOUT
+#ifdef WIDE_SHARED_BUILD
 uint sahFrontierTriangles(uint index)
 {
     if (index >= gInternalCount)
@@ -653,11 +577,6 @@ void linkDepthFirstChildren(uint index)
 
     RadeonWideChild children[kWideWidth];
     const uint count = getSahFrontier(index, children);
-    if (kOctantAwareTraversal)
-    {
-        orderCompactFrontier(children, count);
-    }
-
     uint node_offset = 0;
     uint triangle_offset = 0;
     uint internal_mask = 0;
@@ -697,7 +616,7 @@ uint2 depthFirstGroupBase(uint index)
 }
 #endif
 
-#if defined(WIDE_CONTIGUOUS_CHILDREN) && !defined(WIDE_EMIT)
+#if defined(WIDE_SHARED_BUILD) && !defined(WIDE_EMIT)
 void allocateContiguousChildren(uint index)
 {
     if (index >= gInternalCount)
@@ -708,7 +627,6 @@ void allocateContiguousChildren(uint index)
     uint leaves[WIDE_LEAF_CLUSTERS];
     bool planned = false;
     uint cluster_count = 0;
-#ifdef WIDE_SAH_BUILD
     planned = usesSahPlan();
     if (planned)
     {
@@ -720,7 +638,6 @@ void allocateContiguousChildren(uint index)
         // A zero root split selects a two-triangle leaf in the optimal plan.
         cluster_count = (gSahPlans[index].splits & 3u) == 0 ? 2 : 0;
     }
-#endif
     if (!planned)
     {
         cluster_count = collectCluster(index, leaves);
@@ -748,12 +665,6 @@ void allocateContiguousChildren(uint index)
 
     RadeonWideChild children[kWideWidth];
     const uint count = getFrontier(index, children);
-#ifdef WIDE_SHARED_BUILD
-    if (kOctantAwareTraversal)
-    {
-        orderCompactFrontier(children, count);
-    }
-#endif
     uint child_triangle_counts[kWideWidth];
     uint child_node_counts[kWideWidth];
     uint node_count = index == 0 ? 1 : 0;
@@ -766,12 +677,10 @@ void allocateContiguousChildren(uint index)
         {
             triangles = 1;
         }
-#ifdef WIDE_SAH_BUILD
         else if (planned)
         {
             triangles = (gSahPlans[child_index].splits & 3u) == 0 ? 2 : 0;
         }
-#endif
         else
         {
             triangles = collectCluster(child_index, leaves);
@@ -809,14 +718,12 @@ void allocateContiguousChildren(uint index)
     }
     node_base = WaveReadLaneFirst(node_base) + WavePrefixSum(node_count);
     triangle_base = WaveReadLaneFirst(triangle_base) + WavePrefixSum(triangle_count);
-#ifdef WIDE_DEPTH_FIRST_LAYOUT
     if (planned)
     {
         const uint2 base = depthFirstGroupBase(index);
         node_base = base.x;
         triangle_base = base.y;
     }
-#endif
 #ifdef WIDE_BUILD_STATS
     const uint wave_links = WaveActiveSum(count);
     if (WaveIsFirstLane())
@@ -826,13 +733,11 @@ void allocateContiguousChildren(uint index)
 #endif
     if (index == 0)
     {
-#ifdef WIDE_DEPTH_FIRST_LAYOUT
         if (planned)
         {
             writeWideAddress(0, encodeWideNode(0, count));
         }
         else
-#endif
         writeWideAddress(0, encodeWideNode(node_base++, count));
     }
     for (uint slot = 0; slot < count; ++slot)
@@ -881,7 +786,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-#if defined(WIDE_SAH_BUILD) && defined(WIDE_BUILD_STATS)
+#if defined(WIDE_SHARED_BUILD) && defined(WIDE_BUILD_STATS)
     if (index == 0 && usesSahPlan() &&
         (gNextChild[0] != gSahPlans[0].node_counts.x || gNextChild[1] != gInternalCount + 1))
     {
@@ -908,15 +813,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
     RadeonWideChild children[kWideWidth];
     const uint count = getFrontier(index, children);
-#ifdef WIDE_SHARED_BUILD
-    uint order_axis = 0;
-    if (kOctantAwareTraversal)
-    {
-        order_axis = orderCompactFrontier(children, count);
-    }
-#endif
     const uint base = gAddresses[index] >> kWideCountBits;
-#if defined(WIDE_LEAF_CLUSTERS) && !defined(WIDE_CONTIGUOUS_CHILDREN)
+#if defined(WIDE_LEAF_CLUSTERS) && !defined(WIDE_SHARED_BUILD)
     // Singleton leaves also use the packed layout so traversal has one leaf path.
     uint singleton_count = 0;
     for (uint slot = 0; slot < count; ++slot)
@@ -936,7 +834,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         RadeonWideChild child = children[slot];
         if (child.address >= gInternalCount)
         {
-#if defined(WIDE_CONTIGUOUS_CHILDREN)
+#if defined(WIDE_SHARED_BUILD)
             const uint binary_index = child.address;
             child.address = gAddresses[binary_index];
             emitTriangle((child.address & ~kWideClusterTag) >> kWideCountBits, binary_index);
@@ -955,30 +853,26 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         children[slot] = child;
     }
 #ifdef WIDE_SHARED_BUILD
-    const RadeonCompactWideNode compressed = compressNode(children, count, order_axis);
+    const RadeonCompactWideNode compressed = compressNode(children, count);
 #else
     const RadeonCompressedWideNode compressed = compressNode(children, count);
 #endif
-#if defined(WIDE_CONTIGUOUS_CHILDREN) && defined(WIDE_BUILD_STATS)
+#if defined(WIDE_SHARED_BUILD) && defined(WIDE_BUILD_STATS)
     // Validate the final addresses, including the contiguous runs of triangle clusters.
     uint next_node = kWideInvalid;
     uint next_triangle = kWideInvalid;
-#ifdef WIDE_DEPTH_FIRST_LAYOUT
     if (usesSahPlan())
     {
         const uint2 expected = depthFirstGroupBase(index);
         next_node = expected.x;
         next_triangle = expected.y;
     }
-#endif
     bool valid = true;
     for (uint slot = 0; slot < count; ++slot)
     {
         const uint address = children[slot].address;
         valid = valid && address != kWideInvalid;
-#ifdef WIDE_SHARED_BUILD
         valid = valid && decodeCompactWideAddress(compressed, slot) == address;
-#endif
         if (isWideCluster(address))
         {
             const uint first = (address & ~kWideClusterTag) >> kWideCountBits;
@@ -1012,7 +906,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         }
         return;
     }
-#ifdef WIDE_CONTIGUOUS_CHILDREN
+#ifdef WIDE_SHARED_BUILD
     allocateContiguousChildren(index);
 #else
     uint count = 0;

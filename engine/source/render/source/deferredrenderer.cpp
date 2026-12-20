@@ -164,7 +164,6 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		radeon_rays_scene_->tracer().setCompactionMode(passes.ray_compaction);
 		radeon_rays_scene_->tracer().setSortingMode(passes.ray_sorting);
-		radeon_rays_scene_->tracer().setPruneWidePending(passes.ray_tracing_prune_pending);
 		radeon_rays_scene_->setBvhMode(passes.ray_tracing_bvh_mode, passes.ray_tracing_cluster_triangles, passes.ray_tracing_leaf_triangles);
 	}
 #ifndef BOREAL_DEPLOY
@@ -1369,7 +1368,6 @@ RadeonRaysScene* DeferredRenderer::getRadeonRaysScene()
 		{
 			radeon_rays_scene_->tracer().setCompactionMode(render_settings_.passes.ray_compaction);
 			radeon_rays_scene_->tracer().setSortingMode(render_settings_.passes.ray_sorting);
-			radeon_rays_scene_->tracer().setPruneWidePending(render_settings_.passes.ray_tracing_prune_pending);
 			radeon_rays_scene_->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode,
 				render_settings_.passes.ray_tracing_cluster_triangles, render_settings_.passes.ray_tracing_leaf_triangles);
 		}

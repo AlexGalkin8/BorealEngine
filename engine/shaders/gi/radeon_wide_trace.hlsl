@@ -19,16 +19,6 @@ RWStructuredBuffer<SoftwareGiHit> gHits : register(u2);
 #endif
 static const uint kGroupSize = 128;
 static const uint kStackWords = 64;
-#ifdef WIDE_PRUNE_PENDING
-// A closest-hit entry stores the node address and the original entry distance.
-// Use the existing 64-word global scratch allocation for 32 spilled pairs.
-// The packed triangle fallback also covers unusually deep pending stacks.
-RWStructuredBuffer<uint2> gStack : register(u3);
-static const uint kLocalStackSize = 8;
-static const uint kGlobalStackSize = kStackWords / 2;
-static const uint kStackCapacity = kLocalStackSize + kGlobalStackSize;
-groupshared uint2 gLocalStack[kGroupSize * kLocalStackSize];
-#else
 RWStructuredBuffer<uint> gStack : register(u3);
 #if defined(WIDE_CLOSEST_RAYS_PER_LANE)
 // Keep barycentrics and primitive ID in LDS within the original 12-word budget per lane.
@@ -39,25 +29,13 @@ static const uint kLocalStackSize = 12;
 #endif
 static const uint kStackCapacity = kStackWords;
 groupshared uint gLocalStack[kGroupSize * kLocalStackSize];
-#endif
 
 #ifdef RAY_TRACE_ANY
 #include "gi/radeon_wide_compaction.hlsli"
 #endif
 
-void pushPending(uint address, float entry, uint ray_index, uint local_index, inout uint stack_size)
+void pushPending(uint address, uint ray_index, uint local_index, inout uint stack_size)
 {
-#ifdef WIDE_PRUNE_PENDING
-    const uint2 pending = uint2(address, asuint(entry));
-    if (stack_size < kLocalStackSize)
-    {
-        gLocalStack[stack_size * kGroupSize + local_index] = pending;
-    }
-    else
-    {
-        gStack[ray_index * kGlobalStackSize + stack_size - kLocalStackSize] = pending;
-    }
-#else
     if (stack_size < kLocalStackSize)
     {
         gLocalStack[local_index * kLocalStackSize + stack_size] = address;
@@ -66,43 +44,17 @@ void pushPending(uint address, float entry, uint ray_index, uint local_index, in
     {
         gStack[ray_index * kStackWords + stack_size] = address;
     }
-#endif
     ++stack_size;
 }
 
-uint popPending(uint ray_index, uint local_index, float closest_t, float entry_bias, inout uint stack_size)
+uint popPending(uint ray_index, uint local_index, inout uint stack_size)
 {
-#ifdef WIDE_PRUNE_PENDING
-    while (stack_size != 0)
-    {
-        --stack_size;
-        uint2 pending;
-        if (stack_size < kLocalStackSize)
-        {
-            pending = gLocalStack[stack_size * kGroupSize + local_index];
-        }
-        else
-        {
-            pending = gStack[ray_index * kGlobalStackSize + stack_size - kLocalStackSize];
-        }
-        const float entry = asfloat(pending.y);
-        // Account for floating-point error in the slab products, reciprocal and
-        // subtraction. The origin-dependent term is important far from the origin.
-        const float conservative_entry = entry - (entry_bias + abs(entry) * 2e-6);
-        if (!(conservative_entry > closest_t))
-        {
-            return pending.x;
-        }
-    }
-    return kWideInvalid;
-#else
     --stack_size;
     if (stack_size < kLocalStackSize)
     {
         return gLocalStack[local_index * kLocalStackSize + stack_size];
     }
     return gStack[ray_index * kStackWords + stack_size];
-#endif
 }
 
 // A full pending stack must not drop intersections. Preserve the closest hit
@@ -135,7 +87,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
 #ifdef RAY_TRACE_ANY
     ray_index = compactLocalRays(ray_index, ray_count, local_id.x);
 #endif
-#if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
+#if defined(WIDE_CLOSEST_RAYS_PER_LANE)
     // Each wave owns a contiguous block of rays. Idle lanes claim new rays from
     // that block, keeping hit and overflow-stack indices tied to the original ray.
     const uint rays_per_wave = WaveActiveCountBits(true) * WIDE_CLOSEST_RAYS_PER_LANE;
@@ -169,7 +121,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     uint address = kWideInvalid;
     bool assigned = false;
     bool stack_overflow = false;
-    const float entry_bias = 0.0;
     const uint root_address = gAddresses[0];
     static const uint kTraversalSteps = 16;
     while (next_ray < wave_end || WaveActiveAnyTrue(assigned))
@@ -202,12 +153,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     }
     const SoftwareGiRay ray = gRays[ray_index];
     const RadeonRaySlabs slabs = makeRaySlabs(ray.direction);
-#ifdef WIDE_PRUNE_PENDING
-    const float3 origin_product = select(slabs.parallel, 0.0, abs(ray.origin * slabs.inverse_direction));
-    const float entry_bias = max(max(origin_product.x, origin_product.y), origin_product.z) * 2e-6 + 1e-6;
-#else
-    const float entry_bias = 0.0;
-#endif
     float max_t = ray.max_t;
     float2 uv = 0.0;
     uint primitive = kWideInvalid;
@@ -220,7 +165,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
         // The bounded and continuous schedules share the same traversal body.
         if ((address & kWideLeafBit) != 0)
         {
-#if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
+#if defined(WIDE_CLOSEST_RAYS_PER_LANE)
             float2 uv = 0.0;
 #endif
             const uint base = (address & ~kWideClusterTag) >> kWideCountBits;
@@ -232,7 +177,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 if (intersectTriangle(asfloat(packed_triangle.v0_primitive.xyz), packed_triangle.v1, packed_triangle.v2,
                     ray.direction, ray.origin, ray.min_t, max_t, uv))
                 {
-#if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
+#if defined(WIDE_CLOSEST_RAYS_PER_LANE)
                     gLocalHits[local_id.x] = uint3(asuint(uv), packed_triangle.v0_primitive.w);
 #else
                     primitive = packed_triangle.v0_primitive.w;
@@ -269,11 +214,9 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     if (interval.x <= interval.y)
                     {
                         uint pending = child.address;
-                        float pending_t = interval.x;
                         if (nearest == kWideInvalid || interval.x < nearest_t)
                         {
                             pending = nearest;
-                            pending_t = nearest_t;
                             nearest = child.address;
                             nearest_t = interval.x;
                         }
@@ -284,7 +227,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                                 stack_overflow = true;
                                 break;
                             }
-                            pushPending(pending, pending_t, ray_index, local_id.x, stack_size);
+                            pushPending(pending, ray_index, local_id.x, stack_size);
                         }
                     }
                 }
@@ -302,10 +245,10 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
         address = kWideInvalid;
         if (stack_size != 0)
         {
-            address = popPending(ray_index, local_id.x, max_t, entry_bias, stack_size);
+            address = popPending(ray_index, local_id.x, stack_size);
         }
     }
-#if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
+#if defined(WIDE_CLOSEST_RAYS_PER_LANE)
             if (stack_overflow || address == kWideInvalid)
             {
                 const uint3 saved_hit = gLocalHits[local_id.x];

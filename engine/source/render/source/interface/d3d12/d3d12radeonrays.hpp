@@ -80,7 +80,6 @@ public:
 		ERayTraceStage second_stage = ERayTraceStage::kSpecularPrimary, IBuffer* csm_results = nullptr);
 	void setCompactionMode(ERayCompactionMode mode);
 	void setSortingMode(ERaySortingMode mode);
-	void setPruneWidePending(bool enabled);
 	void setSortingBounds(const math::AABB& bounds);
 #ifndef BOREAL_DEPLOY
 	void beginStats(bool enabled, uint64_t frame, bool sample_traversal = false);

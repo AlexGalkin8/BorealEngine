@@ -1,12 +1,6 @@
 #ifndef RADEON_WIDE_BVH_HLSLI
 #define RADEON_WIDE_BVH_HLSLI
 
-// Both shared-wide builder and traversal must use the same value.
-#ifndef WIDE_OCTANT_TRAVERSAL
-#define WIDE_OCTANT_TRAVERSAL 0
-#endif
-static const bool kOctantAwareTraversal = WIDE_OCTANT_TRAVERSAL != 0;
-
 static const uint kWideWidth = 4;
 
 // Temporary full-precision child bounds used while constructing compressed nodes.
@@ -98,16 +92,7 @@ uint encodeSharedWideReference(uint instance, uint address, uint node_bits)
 
 bool isUnboundedWideNode(RadeonCompactWideNode node)
 {
-    // Failed grids have no scale exponents. Bit 27 of the first base remains
-    // their marker, including hierarchies built before octant ordering.
-    const bool marker = (node.bases_min_xy.x & kCompactWideUnboundedBit) != 0;
-    return marker && (!kOctantAwareTraversal || (node.origin_grid.w & 0x00ffffffu) == 0);
-}
-
-uint compactWideOrderAxis(RadeonCompactWideNode node)
-{
-    // The unused bit below each child mask stores one axis-selector bit.
-    return ((node.bases_min_xy.x >> 27) & 1u) | ((node.bases_min_xy.y >> 26) & 2u);
+    return (node.bases_min_xy.x & kCompactWideUnboundedBit) != 0;
 }
 
 float3 decodeCompressedBounds(float3 origin, float3 scale, uint3 coordinates)

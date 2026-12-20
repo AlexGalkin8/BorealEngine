@@ -218,7 +218,6 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.passes.ray_tracing_leaf_triangles = leaf_triangles;
 	}
-	extractBoolValue(text, "ray_tracing_prune_pending", settings->render_settings.passes.ray_tracing_prune_pending);
 	const auto ray_geometry_lod = extractStringValue(text, "ray_tracing_geometry_lod");
 	if (ray_geometry_lod == "medium")
 	{

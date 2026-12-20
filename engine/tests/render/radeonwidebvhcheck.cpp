@@ -331,21 +331,16 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 		test.flush(convert);
 		// The conversion fence has completed. Every traversal below must be independent of the source.
 		test.device.getResourceManager().releaseBuffer(source);
-		for (bool prune : { false, true })
+		for (const QueryMode query : queries)
 		{
-			test.tracer.setPruneWidePending(prune);
-			for (const QueryMode query : queries)
+			compareClosest(expected_closest, test.trace<Hit>(*nodes, ray_buffer, query.compaction, query.sorting));
+			if (query.sorting == Sorting::kDisabled)
 			{
-				compareClosest(expected_closest, test.trace<Hit>(*nodes, ray_buffer, query.compaction, query.sorting));
-				if (query.sorting == Sorting::kDisabled)
-				{
-					compareAny(expected_any, test.trace<uint32_t>(*nodes, ray_buffer, query.compaction, query.sorting));
-				}
+				compareAny(expected_any, test.trace<uint32_t>(*nodes, ray_buffer, query.compaction, query.sorting));
 			}
-			std::printf("Compressed BVH4 (leaf budget %u) passed %u triangles (direct, compacted and sorted rays, pruning %s).\n",
-				leaf_triangles, triangle_count, prune ? "on" : "off");
 		}
-		test.tracer.setPruneWidePending(false);
+		std::printf("Compressed BVH4 (leaf budget %u) passed %u triangles (direct, compacted and sorted rays).\n",
+			leaf_triangles, triangle_count);
 #ifndef BOREAL_DEPLOY
 		BvhStats stats{};
 		test.tracer.fillBvhStats(*nodes, stats);

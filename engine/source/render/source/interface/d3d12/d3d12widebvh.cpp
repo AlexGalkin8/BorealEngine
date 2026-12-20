@@ -107,7 +107,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			{
 				desc.shader_state.addDefine(L"WIDE_CLOSEST_RAYS_PER_LANE", std::to_wstring(kCompressedClosestRaysPerLane));
 			}
-			if (!closest_hit)
+			else
 			{
 				desc.shader_state.addDefine(L"RAY_TRACE_ANY", L"1");
 			}
@@ -130,15 +130,6 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 				return nullptr;
 			}
 			result->trace_pipelines_[getTracePipelineIndex(closest_hit, indirect)] = pipeline;
-			if (closest_hit)
-			{
-				desc.shader_state.addDefine(L"WIDE_PRUNE_PENDING", L"1");
-				result->prune_pipelines_[indirect ? 1 : 0] = pipeline_state_manager.createPipelineState(desc);
-				if (!result->prune_pipelines_[indirect ? 1 : 0])
-				{
-					LOG_WARNING("Radeon Rays", "Deferred-node pruning shader unavailable. Using the original closest-hit traversal.");
-				}
-			}
 		}
 	}
 	// Collapsing edges cannot increase their total count. For BVH4 the selected
@@ -285,20 +276,14 @@ void D3D12WideBvh::fillStats(BvhStats& stats) const
 #endif
 
 void D3D12WideBvh::trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, IBuffer& scratch, IBuffer* active_count,
-	uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit, bool prune_pending)
+	uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit)
 {
 	using State = EResourceState;
 	commands.transitionBuffer(*children_, State::kUnorderedAccess, State::kShaderResource);
 	commands.transitionBuffer(*addresses_, State::kCommon, State::kShaderResource);
 	commands.transitionBuffer(*triangles_, State::kCommon, State::kShaderResource);
 	const bool indirect = active_count != nullptr;
-	IPipelineState* pipeline = trace_pipelines_[getTracePipelineIndex(closest_hit, indirect)];
-	const bool use_pruning = closest_hit && prune_pending && prune_pipelines_[indirect ? 1 : 0];
-	if (use_pruning)
-	{
-		pipeline = prune_pipelines_[indirect ? 1 : 0];
-	}
-	commands.setPipelineState(*pipeline);
+	commands.setPipelineState(*trace_pipelines_[getTracePipelineIndex(closest_hit, indirect)]);
 	auto* native = commands.getD3D12CommandList();
 	const uint32_t constants[] = { ray_count, static_cast<uint32_t>(triangles_->getDesc().size / kPackedTriangleStride) };
 	commands.setComputeRoot32BitConstants(0, 2, constants);
@@ -310,7 +295,7 @@ void D3D12WideBvh::trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hit
 	native->SetComputeRootUnorderedAccessView(6, getAddress(hits) + hit_offset);
 	native->SetComputeRootUnorderedAccessView(7, getAddress(scratch));
 	uint32_t rays_per_group = kCompressedTraceGroupSize;
-	if (closest_hit && !use_pruning)
+	if (closest_hit)
 	{
 		rays_per_group *= kCompressedClosestRaysPerLane;
 	}

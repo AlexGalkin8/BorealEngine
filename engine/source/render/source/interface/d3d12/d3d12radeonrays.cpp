@@ -63,10 +63,6 @@ static_assert(sizeof(SharedWideGeometry) == 48);
 constexpr uint32_t kSharedWideNodeStride = 48;
 constexpr uint32_t kSharedWideTriangleStride = 40;
 constexpr uint32_t kSharedWideCountBits = 3;
-constexpr bool kSharedWideTreeletOptimization = true;
-constexpr uint32_t kSharedWideTreeletPasses = 1;
-constexpr bool kSharedWideSahBuild = true;
-constexpr bool kSharedWideDepthFirstLayout = true;
 // SahWidePlan: four costs or layout words, four node counts, splits and arrivals or triangle count.
 constexpr uint32_t kSharedWideSahPlanStride = 40;
 constexpr uint32_t kSharedWideCounterCount = 7;
@@ -869,8 +865,8 @@ struct D3D12RadeonRays::Impl
 		scratch.addresses = resources.createBuffer({ (size_t{ max_triangles } * 2 - 1) * sizeof(uint32_t),
 			0, sizeof(uint32_t), kUsage });
 		scratch.counter = resources.createBuffer({ kSharedWideCounterCount * sizeof(uint32_t), 0, sizeof(uint32_t), kUsage });
-		scratch.sah_plans = kSharedWideSahBuild ? resources.createBuffer({
-			size_t{ std::max(1u, max_triangles - 1) } * kSharedWideSahPlanStride, 0, kSharedWideSahPlanStride, kUsage }) : nullptr;
+		scratch.sah_plans = resources.createBuffer({
+			size_t{ std::max(1u, max_triangles - 1) } * kSharedWideSahPlanStride, 0, kSharedWideSahPlanStride, kUsage });
 		const auto& [addresses, counter, sah_plans] = scratch;
 		for (IBuffer* buffer : { addresses, counter, sah_plans })
 		{
@@ -879,22 +875,19 @@ struct D3D12RadeonRays::Impl
 				retired_scratch.push_back({ buffer });
 			}
 		}
-		if (!addresses || !counter || (kSharedWideSahBuild && !sah_plans))
+		if (!addresses || !counter || !sah_plans)
 		{
 			return false;
 		}
 		SET_RENDER_OBJECT_DEBUG_NAME(*addresses, "RadeonSharedWideBuildAddresses");
 		SET_RENDER_OBJECT_DEBUG_NAME(*counter, "RadeonSharedWideBuildCounter");
-		if (sah_plans)
-		{
-			SET_RENDER_OBJECT_DEBUG_NAME(*sah_plans, "RadeonSharedWideSahPlans");
-		}
+		SET_RENDER_OBJECT_DEBUG_NAME(*sah_plans, "RadeonSharedWideSahPlans");
 		return true;
 	}
 
 	bool prepareWideBuildPipelines()
 	{
-		if (kSharedWideTreeletOptimization && (!shared_wide_treelet_init_pipeline || !shared_wide_treelet_pipeline))
+		if (!shared_wide_treelet_init_pipeline || !shared_wide_treelet_pipeline)
 		{
 			ComputePipelineDesc desc{};
 			desc.shader_state.shader_name = "gi/radeon_treelet_optimize";
@@ -910,15 +903,14 @@ struct D3D12RadeonRays::Impl
 			desc.shader_state.addDefine(L"TREELET_INIT", L"1");
 			shared_wide_treelet_init_pipeline = device.getPipelineStateManager().createPipelineState(desc);
 		}
-		if (kSharedWideTreeletOptimization && (!shared_wide_treelet_init_pipeline || !shared_wide_treelet_pipeline))
+		if (!shared_wide_treelet_init_pipeline || !shared_wide_treelet_pipeline)
 		{
 			return false;
 		}
 		const auto ready = [this]()
 		{
 			return shared_wide_allocate_pipeline && shared_wide_emit_pipeline &&
-				(!kSharedWideSahBuild || (shared_wide_sah_init_pipeline && shared_wide_sah_plan_pipeline &&
-					(!kSharedWideDepthFirstLayout || shared_wide_depth_first_links_pipeline)));
+				shared_wide_sah_init_pipeline && shared_wide_sah_plan_pipeline && shared_wide_depth_first_links_pipeline;
 		};
 		if (!ready())
 		{
@@ -926,7 +918,6 @@ struct D3D12RadeonRays::Impl
 			desc.shader_state.shader_name = "gi/radeon_wide_build";
 			desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", L"2");
 			desc.shader_state.addDefine(L"WIDE_SHARED_BUILD", L"1");
-			desc.shader_state.addDefine(L"WIDE_CONTIGUOUS_CHILDREN", L"1");
 #ifndef BOREAL_DEPLOY
 			desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
 #endif
@@ -936,24 +927,16 @@ struct D3D12RadeonRays::Impl
 			{
 				desc.resource_layout_state[slot + 2] = RootParameter::makeUAVDescriptor(slot);
 			}
-			if (kSharedWideSahBuild)
-			{
-				desc.shader_state.addDefine(L"WIDE_SAH_BUILD", L"1");
-				desc.resource_layout_state[7] = RootParameter::makeUAVDescriptor(5);
-				if (kSharedWideDepthFirstLayout)
-				{
-					desc.shader_state.addDefine(L"WIDE_DEPTH_FIRST_LAYOUT", L"1");
-					ComputePipelineDesc links_desc = desc;
-					links_desc.shader_state.addDefine(L"WIDE_DEPTH_FIRST_LINKS", L"1");
-					shared_wide_depth_first_links_pipeline = device.getPipelineStateManager().createPipelineState(links_desc);
-				}
-				ComputePipelineDesc init_desc = desc;
-				init_desc.shader_state.addDefine(L"WIDE_SAH_INIT", L"1");
-				shared_wide_sah_init_pipeline = device.getPipelineStateManager().createPipelineState(init_desc);
-				ComputePipelineDesc plan_desc = desc;
-				plan_desc.shader_state.addDefine(L"WIDE_SAH_PLAN", L"1");
-				shared_wide_sah_plan_pipeline = device.getPipelineStateManager().createPipelineState(plan_desc);
-			}
+			desc.resource_layout_state[7] = RootParameter::makeUAVDescriptor(5);
+			ComputePipelineDesc links_desc = desc;
+			links_desc.shader_state.addDefine(L"WIDE_DEPTH_FIRST_LINKS", L"1");
+			shared_wide_depth_first_links_pipeline = device.getPipelineStateManager().createPipelineState(links_desc);
+			ComputePipelineDesc init_desc = desc;
+			init_desc.shader_state.addDefine(L"WIDE_SAH_INIT", L"1");
+			shared_wide_sah_init_pipeline = device.getPipelineStateManager().createPipelineState(init_desc);
+			ComputePipelineDesc plan_desc = desc;
+			plan_desc.shader_state.addDefine(L"WIDE_SAH_PLAN", L"1");
+			shared_wide_sah_plan_pipeline = device.getPipelineStateManager().createPipelineState(plan_desc);
 			shared_wide_allocate_pipeline = device.getPipelineStateManager().createPipelineState(desc);
 			desc.shader_state.addDefine(L"WIDE_EMIT", L"1");
 			shared_wide_emit_pipeline = device.getPipelineStateManager().createPipelineState(desc);
@@ -976,10 +959,7 @@ struct D3D12RadeonRays::Impl
 		commands.transitionBuffer(*result.wide_arena, State::kCommon, State::kUnorderedAccess);
 		commands.transitionBuffer(*result.wide_geometries, State::kShaderResource, State::kUnorderedAccess);
 		commands.transitionBuffer(*addresses, State::kCommon, State::kUnorderedAccess);
-		if (sah_plans)
-		{
-			commands.transitionBuffer(*sah_plans, State::kCommon, State::kUnorderedAccess);
-		}
+		commands.transitionBuffer(*sah_plans, State::kCommon, State::kUnorderedAccess);
 		{
 			PROFILE_GPU(commands, "Build shared compressed BLAS");
 			for (uint32_t i = 0; i < geometries.size(); ++i)
@@ -1010,10 +990,7 @@ struct D3D12RadeonRays::Impl
 						native->SetComputeRootUnorderedAccessView(5, getAddress(*result.wide_arena) + result.wide_triangle_offset +
 							size_t{ geometry.triangle_offset } * kSharedWideTriangleStride);
 						native->SetComputeRootUnorderedAccessView(6, getAddress(*result.wide_geometries));
-						if (sah_plans)
-						{
-							native->SetComputeRootUnorderedAccessView(7, getAddress(*sah_plans));
-						}
+						native->SetComputeRootUnorderedAccessView(7, getAddress(*sah_plans));
 					}
 					constexpr uint32_t kMaxNodes = 128 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 					const uint32_t dispatch_count = std::max(1u, geometry.triangle_count - 1);
@@ -1030,32 +1007,27 @@ struct D3D12RadeonRays::Impl
 							commands.bufferUavBarrier(binary_arena);
 							commands.bufferUavBarrier(*addresses);
 						}
-						else if (sah_plans)
+						else
 						{
 							commands.bufferUavBarrier(*sah_plans);
 						}
 					}
 				};
-				if (kSharedWideTreeletOptimization && geometry.triangle_count > 1)
+				if (geometry.triangle_count > 1)
 				{
 					PROFILE_GPU(commands, "Optimize binary treelets");
 					// The shared-wide path consumes the temporary binary BLAS
 					// arena once. Restructure it in place before SAH conversion.
 					commands.transitionBuffer(binary_arena, State::kShaderResource, State::kUnorderedAccess);
-					for (uint32_t pass = 0; pass < kSharedWideTreeletPasses; ++pass)
-					{
-						dispatch(*shared_wide_treelet_init_pipeline, true);
-						dispatch(*shared_wide_treelet_pipeline, true);
-					}
+					dispatch(*shared_wide_treelet_init_pipeline, true);
+					dispatch(*shared_wide_treelet_pipeline, true);
 					commands.transitionBuffer(binary_arena, State::kUnorderedAccess, State::kShaderResource);
 				}
-				if (sah_plans)
 				{
 					PROFILE_GPU(commands, "SAH wide plan");
 					dispatch(*shared_wide_sah_init_pipeline);
 					dispatch(*shared_wide_sah_plan_pipeline);
 				}
-				if (sah_plans && kSharedWideDepthFirstLayout)
 				{
 					PROFILE_GPU(commands, "Depth-first wide links");
 					dispatch(*shared_wide_depth_first_links_pipeline);
@@ -1080,10 +1052,7 @@ struct D3D12RadeonRays::Impl
 			}
 		}
 		commands.transitionBuffer(*addresses, State::kUnorderedAccess, State::kCommon);
-		if (sah_plans)
-		{
-			commands.transitionBuffer(*sah_plans, State::kUnorderedAccess, State::kCommon);
-		}
+		commands.transitionBuffer(*sah_plans, State::kUnorderedAccess, State::kCommon);
 		commands.transitionBuffer(*result.wide_arena, State::kUnorderedAccess, State::kShaderResource);
 		commands.transitionBuffer(*result.wide_geometries, State::kUnorderedAccess, State::kShaderResource);
 		return true;
@@ -1182,17 +1151,11 @@ struct D3D12RadeonRays::Impl
 			treelet_rewrites += count[5];
 			treelet_passes += count[6];
 		}
-		if (kSharedWideTreeletOptimization)
+		LOG_INFO("Radeon Rays", "Treelet optimization: {} restructures in {} completed BLAS passes.", treelet_rewrites, treelet_passes);
+		LOG_INFO("Radeon Rays", "SAH wide plan: {} optimized BLASes, {} capacity fallbacks.", sah_count, sah_fallbacks);
+		if (sah_incomplete != 0)
 		{
-			LOG_INFO("Radeon Rays", "Treelet optimization: {} restructures in {} completed BLAS passes.", treelet_rewrites, treelet_passes);
-		}
-		if (kSharedWideSahBuild)
-		{
-			LOG_INFO("Radeon Rays", "SAH wide plan: {} optimized BLASes, {} capacity fallbacks.", sah_count, sah_fallbacks);
-			if (sah_incomplete != 0)
-			{
-				LOG_WARNING("Radeon Rays", "Incomplete SAH plans: {} BLASes used fixed-depth conversion.", sah_incomplete);
-			}
+			LOG_WARNING("Radeon Rays", "Incomplete SAH plans: {} BLASes used fixed-depth conversion.", sah_incomplete);
 		}
 		if (violations != 0)
 		{
@@ -1541,7 +1504,6 @@ struct D3D12RadeonRays::Impl
 	std::unordered_map<IBuffer*, RegisteredScene> registered_scenes;
 	std::unordered_map<IBuffer*, std::unique_ptr<D3D12WideBvh>> wide_scenes;
 	IPipelineState* scene_remap_pipeline = nullptr;
-	bool prune_wide_pending = false;
 	IPipelineState* shared_wide_root_pipeline = nullptr;
 	IPipelineState* shared_wide_refit_pipeline = nullptr;
 	IPipelineState* surface_update_pipeline = nullptr;
@@ -2217,7 +2179,7 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 			PROFILE_GPU(commands, wide->second->getName());
 			wide->second->trace(native, compact ? *impl_->compaction.rays : rays, compact ? *impl_->compaction.hits : hits, scratch,
 				compact ? impl_->compaction.count : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
-				closest_hit, impl_->prune_wide_pending);
+				closest_hit);
 		}
 		else if (shared_pipeline)
 		{
@@ -2274,11 +2236,6 @@ void D3D12RadeonRays::setCompactionMode(ERayCompactionMode mode)
 void D3D12RadeonRays::setSortingMode(ERaySortingMode mode)
 {
 	impl_->sorting_mode = mode;
-}
-
-void D3D12RadeonRays::setPruneWidePending(bool enabled)
-{
-	impl_->prune_wide_pending = enabled;
 }
 
 

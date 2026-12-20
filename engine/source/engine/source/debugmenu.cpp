@@ -3753,9 +3753,6 @@ static bool drawSharedRayTracingSettings(RenderPassSettings& settings, bool allo
 		changed |= drawSampleCount("Triangles per leaf (max)", settings.ray_tracing_leaf_triangles, render::kRayTracingLeafTriangleCounts);
 		ImGui::SetItemTooltip("Group small subtrees into triangle leaves. Larger leaves may reduce traversal at the cost of more triangle tests. "
 			"Changing the limit rebuilds the BVH and resets denoiser history.");
-		changed |= ImGui::Checkbox("Prune Deferred Nodes", &settings.ray_tracing_prune_pending);
-		ImGui::SetItemTooltip("Store conservative entry distances for closest-hit traversal and skip pending nodes beyond the current hit. "
-			"Uses the existing ray scratch buffer.");
 	}
 	int compaction = static_cast<int>(settings.ray_compaction);
 	if (ImGui::Combo("Ray Compaction", &compaction, "Off\0Any Hit\0"))

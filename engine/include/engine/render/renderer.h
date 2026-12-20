@@ -279,7 +279,6 @@ struct RenderPassSettings
 	ERayTracingBvhMode ray_tracing_bvh_mode = ERayTracingBvhMode::kSpatialSharedWide;
 	uint32_t ray_tracing_cluster_triangles = kDefaultRayTracingClusterTriangles;
 	uint32_t ray_tracing_leaf_triangles = 1;
-	bool ray_tracing_prune_pending = false;
 	uint32_t software_gi_rays_per_pixel = kSoftwareGiMinRaysPerPixel;
 	uint32_t software_gi_diffuse_bounces = 1;
 	ESoftwareGiPixelResolution software_gi_pixel_resolution = ESoftwareGiPixelResolution::kFull;

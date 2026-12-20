@@ -56,7 +56,7 @@ world origin, miss and inactive rays, nonzero ray offsets, direct and
 compacted queries, primary sorting, hierarchy replacement and return to Flat
 BVH. Closest-hit primitive IDs and finite barycentrics and any-hit visibility
 must match. For Compressed BVH4 the test compares leaf budgets of 1, 2, 4 and 8
-triangles with deferred-node pruning disabled and enabled. The mixed-orientation
+triangles. The mixed-orientation
 fixture also checks known hits and misses when rays are parallel to triangles and
 pass through empty space in a merged leaf's bounds.
 An entirely inactive 128-ray group and a partial final group exercise local

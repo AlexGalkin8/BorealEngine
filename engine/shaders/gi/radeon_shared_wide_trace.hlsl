@@ -73,13 +73,6 @@ uint popPending(uint ray_index, uint local_index, inout uint stack_size)
     return gStack[ray_index * kStackCapacity + stack_size];
 }
 
-// Four pending rank bits and the two-bit octant offset describe up to three
-// deferred siblings. Oversized parent references retain ordinary stack entries.
-uint packPendingGroup(uint parent, uint mask, uint near_slot)
-{
-    return kPendingGroupTag | (near_slot << 28) | (mask << 24) | parent;
-}
-
 uint packPendingGroup(uint parent, uint order)
 {
     return kPendingGroupTag | (order << 24) | parent;
@@ -99,26 +92,6 @@ uint popPendingAddress(uint ray_index, uint local_index, uint node_mask, uint in
     const uint group_base = group_instance == instance ? node_base : gInstances[group_instance].padding.x;
     const RadeonCompactWideNode node = gWideNodes[group_base + ((parent & node_mask) >> kWideCountBits)];
     const uint prefix = (parent & ~node_mask) | kWideLeafBit;
-#if WIDE_OCTANT_TRAVERSAL
-    const uint near_slot = (token >> 28) & 3u;
-    uint pending_mask = (token >> 24) & 15u;
-    const uint first = firstbitlow(pending_mask) ^ near_slot;
-    pending_mask &= pending_mask - 1u;
-    if ((pending_mask & (pending_mask - 1u)) != 0)
-    {
-        if (stack_size + 2 > kStackCapacity)
-        {
-            // Leave the remaining siblings compressed when only one entry is free.
-            pushPending(packPendingGroup(packed_parent, pending_mask, near_slot), ray_index, local_index, stack_size);
-            return decodeCompactWideAddress(node, first) | prefix;
-        }
-        const uint third = firstbithigh(pending_mask) ^ near_slot;
-        pushPending(decodeCompactWideAddress(node, third) | prefix, ray_index, local_index, stack_size);
-    }
-    const uint second = firstbitlow(pending_mask) ^ near_slot;
-    pushPending(decodeCompactWideAddress(node, second) | prefix, ray_index, local_index, stack_size);
-    return decodeCompactWideAddress(node, first) | prefix;
-#else
     const uint first = (token >> 24) & 3u;
     const uint second = (token >> 26) & 3u;
     const uint third = (token >> 28) & 3u;
@@ -134,23 +107,6 @@ uint popPendingAddress(uint ray_index, uint local_index, uint node_mask, uint in
     }
     pushPending(decodeCompactWideAddress(node, second) | prefix, ray_index, local_index, stack_size);
     return decodeCompactWideAddress(node, first) | prefix;
-#endif
-}
-
-uint expandedRayOctant(float3 direction)
-{
-    const uint3 signs = asuint(direction) >> 31;
-    const uint octant = signs.x | (signs.y << 1) | (signs.z << 2);
-    // Repeated bits allow extracting any cyclic pair of axes with one shift.
-    return octant | (octant << 3);
-}
-
-uint toOctantOrder(uint mask, uint near_slot)
-{
-    const uint pairs = (mask & 5u) << 1 | (mask & 10u) >> 1;
-    mask = (near_slot & 1u) != 0 ? pairs : mask;
-    const uint halves = (mask & 3u) << 2 | (mask & 12u) >> 2;
-    return (near_slot & 2u) != 0 ? halves : mask;
 }
 
 float2 intersectCompactWideBounds(uint3 packed_near, uint3 packed_far, uint slot, float3 step, float3 offset, float3 margin,
@@ -279,7 +235,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     float3 origin = ray.origin;
     float3 direction = ray.direction;
     RadeonRaySlabs slabs = world_slabs;
-    uint ray_octant = expandedRayOctant(direction);
     uint instance = kWideInvalid;
     uint node_base = 0;
     uint triangle_base = 0;
@@ -328,7 +283,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
 #ifndef RAY_TRACE_WORLD_SPACE_ONLY
                 getLocalRay(ray, instance, origin, direction);
                 slabs = makeRaySlabs(direction);
-                ray_octant = expandedRayOctant(direction);
 #endif
 #ifdef RAY_TRACE_SAMPLE_TRAVERSAL
                 ++entries;
@@ -376,59 +330,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 const uint3 packed_near = select(step < 0.0, packed_max, packed_min);
                 const uint3 packed_far = select(step < 0.0, packed_min, packed_max);
                 const uint prefix = address & ~(node_mask | kWideClusterTag);
-#if WIDE_OCTANT_TRAVERSAL
-                uint hit_mask = 0;
-                [unroll]
-                for (uint slot = 0; slot < 4; ++slot)
-                {
-                    if (slot < child_count)
-                    {
-                        const float2 interval = unbounded ? float2(ray.min_t, max_t) :
-                            intersectCompactWideBounds(packed_near, packed_far, slot, step, offset, margin, slabs.parallel, ray.min_t, max_t);
-                        hit_mask |= (uint(interval.x <= interval.y) << slot);
-                    }
-                }
-                if (hit_mask != 0)
-                {
-                    uint nearest_slot = firstbitlow(hit_mask);
-                    if ((hit_mask & (hit_mask - 1u)) != 0)
-                    {
-                        // A single intersecting child needs no ordering. For multiple
-                        // hits, the stored axis selects the preferred projected quadrant.
-                        const uint axis = compactWideOrderAxis(node);
-                        const uint near_slot = (ray_octant >> axis) & 3u;
-                        const uint ordered_mask = toOctantOrder(hit_mask, near_slot);
-                        nearest_slot = firstbitlow(ordered_mask) ^ near_slot;
-                        uint pending_mask = ordered_mask & (ordered_mask - 1u);
-                        const uint pending_count = countbits(pending_mask);
-                        const uint packed_parent = (address & ~kWideClusterTag) >> kWideCountBits;
-                        const bool group_pending = pending_count > 1 && packed_parent <= kPendingParentMask;
-                        const uint pending_words = group_pending ? 1 : pending_count;
-                        if (stack_size + pending_words > kStackCapacity)
-                        {
-                            overflow = true;
-                            break;
-                        }
-                        if (group_pending)
-                        {
-                            pushPending(packPendingGroup(packed_parent, pending_mask, near_slot), ray_index, local_id.x, stack_size);
-                        }
-                        else
-                        {
-                            // Push in reverse rank order for ordinary LIFO entries.
-                            while (pending_mask != 0)
-                            {
-                                const uint rank = firstbithigh(pending_mask);
-                                const uint slot = rank ^ near_slot;
-                                pushPending(decodeCompactWideAddress(node, slot) | prefix | kWideLeafBit, ray_index, local_id.x, stack_size);
-                                pending_mask ^= 1u << rank;
-                            }
-                        }
-                    }
-                    address = decodeCompactWideAddress(node, nearest_slot) | prefix | kWideLeafBit;
-                    continue;
-                }
-#else
                 uint nearest_slot = kWideInvalid;
                 float nearest_t = max_t;
                 uint pending_order = 0;
@@ -487,7 +388,6 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     address = decodeCompactWideAddress(node, nearest_slot) | prefix | kWideLeafBit;
                     continue;
                 }
-#endif
             }
         }
         address = popPendingAddress(ray_index, local_id.x, node_mask, instance, node_base, stack_size);
