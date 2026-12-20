@@ -36,7 +36,7 @@
           SkipUnchangedFiles="true" />
   </Target>
   <Target Name="CopyRadeonRaysRuntime" AfterTargets="Build"
-          Condition="'$(Platform)' == 'x64' And '$(Configuration)' != 'Deploy' And Exists('$(BorealRadeonRaysBuild)\boreal-radeonrays.dll')">
+          Condition="'$(Platform)' == 'x64' And Exists('$(BorealRadeonRaysBuild)\boreal-radeonrays.dll')">
     <PropertyGroup>
       <RadeonRaysSdk>$(BorealRadeonRaysBuild)\RadeonRays_SDK-4.1</RadeonRaysSdk>
     </PropertyGroup>

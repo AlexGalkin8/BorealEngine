@@ -19,7 +19,11 @@ FetchContent_Declare(freetype
     URL_HASH SHA256=bc5c898e4756d373e0d991bab053036c5eb2aa7c0d5c67e8662ddc6da40c4103
     SOURCE_DIR "${CMAKE_BINARY_DIR}/freetype-VER-2-13-3"
 )
-FetchContent_MakeAvailable(freetype)
+block()
+    # FreeType 2.13.3 still requests compatibility with CMake 3.5.
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+    FetchContent_MakeAvailable(freetype)
+endblock()
 add_library(Freetype::Freetype ALIAS freetype)
 set(CMAKE_DISABLE_FIND_PACKAGE_Freetype ON)
 
