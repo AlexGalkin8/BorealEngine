@@ -1,6 +1,5 @@
 #include "d3d12radeonrays.hpp"
 
-#include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
@@ -12,22 +11,16 @@
 #include "radeonrayssorting.hpp"
 #include "radeonraysstats.hpp"
 #include "radeonraystlas.hpp"
-#include "pipelinestatemanager.hpp"
+#include "radeonraystraversal.hpp"
 
-#include <engine/core/utility/log.h>
 #include <engine/math/aabb.h>
-#include <engine/render/debug/gpuprofiler.h>
 
-#include <algorithm>
-#include <array>
 #include <unordered_map>
 
 
 namespace render {
 
 namespace {
-
-constexpr uint32_t kRadeonSceneTraceGroupSize = 128;
 
 bool isPrimaryRayStage(ERayTraceStage stage)
 {
@@ -38,100 +31,6 @@ bool isPrimaryRayStage(ERayTraceStage stage)
 
 struct D3D12RadeonRays::Impl
 {
-	bool prepareSharedTracePipelines(bool world_only)
-	{
-		for (const bool closest : { false, true })
-		{
-			for (const bool indirect : { false, true })
-			{
-				IPipelineState* pipeline = prepareSharedWideTrace(closest, indirect, world_only, false);
-				if (!pipeline)
-				{
-					return false;
-				}
-			}
-		}
-		return true;
-	}
-
-	IPipelineState* prepareSharedWideTrace(bool closest_hit, bool indirect, bool world_only, bool sample_traversal)
-	{
-		const size_t index = (closest_hit ? 0u : 1u) | (indirect ? 2u : 0u) | (world_only ? 4u : 0u) |
-			(sample_traversal ? 8u : 0u);
-		auto*& pipeline = shared_wide_trace_pipelines[index];
-		if (!pipeline)
-		{
-			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/radeon_shared_wide_trace";
-			if (!closest_hit)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_ANY", L"1");
-			}
-			if (indirect)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_INDIRECT", L"1");
-			}
-			if (world_only)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_WORLD_SPACE_ONLY", L"1");
-			}
-			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
-			for (uint32_t slot = 0; slot < 4; ++slot)
-			{
-				desc.resource_layout_state[slot + 1] = RootParameter::makeSRVDescriptor(slot);
-			}
-			for (uint32_t slot = 0; slot < 5; ++slot)
-			{
-				desc.resource_layout_state[slot + 5] = RootParameter::makeUAVDescriptor(slot);
-			}
-			if (sample_traversal)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_SAMPLE_TRAVERSAL", L"1");
-				desc.resource_layout_state[10] = RootParameter::makeUAVDescriptor(5);
-			}
-			pipeline = device.getPipelineStateManager().createPipelineState(desc);
-		}
-		return pipeline;
-	}
-
-	void dispatchSharedWideTrace(D3D12CommandList& commands, IPipelineState& pipeline, const RadeonRaysTLAS::Scene& scene, IBuffer& geometry,
-		IBuffer& rays, IBuffer& hits, IBuffer& scratch, IBuffer* active_count, uint32_t count, size_t ray_offset, size_t hit_offset,
-		bool sample_traversal)
-	{
-		using State = EResourceState;
-		const auto& hierarchy = *scene.hierarchy;
-		for (IBuffer* buffer : { hierarchy.nodes.get(), hierarchy.blas.roots.get(), hierarchy.blas.arena.get() })
-		{
-			commands.transitionBuffer(*buffer, State::kCommon, State::kShaderResource);
-		}
-		commands.setPipelineState(pipeline);
-		auto* native = commands.getD3D12CommandList();
-		const uint32_t constants[] = { count, scene.first_world_instance, hierarchy.shared_node_bits, scene.instance_count };
-		commands.setComputeRoot32BitConstants(0, 4, constants);
-		native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(*hierarchy.nodes));
-		native->SetComputeRootShaderResourceView(2, getBufferGpuAddress(*hierarchy.blas.roots));
-		native->SetComputeRootShaderResourceView(3, getBufferGpuAddress(*hierarchy.blas.arena));
-		native->SetComputeRootShaderResourceView(4, getBufferGpuAddress(*hierarchy.blas.arena) + hierarchy.blas.triangle_offset);
-		native->SetComputeRootUnorderedAccessView(5, getBufferGpuAddress(geometry) + hierarchy.transform_offset);
-		native->SetComputeRootUnorderedAccessView(6, getBufferGpuAddress(active_count ? *active_count : scratch));
-		native->SetComputeRootUnorderedAccessView(7, getBufferGpuAddress(rays) + ray_offset);
-		native->SetComputeRootUnorderedAccessView(8, getBufferGpuAddress(hits) + hit_offset);
-		native->SetComputeRootUnorderedAccessView(9, getBufferGpuAddress(scratch));
-#ifndef BOREAL_DEPLOY
-		if (sample_traversal)
-		{
-			counters.bindTraversalCounters(commands, 10);
-		}
-#endif
-		commands.dispatch((count + kRadeonSceneTraceGroupSize - 1) / kRadeonSceneTraceGroupSize, 1, 1);
-		for (IBuffer* buffer : { hierarchy.nodes.get(), hierarchy.blas.roots.get(), hierarchy.blas.arena.get() })
-		{
-			commands.transitionBuffer(*buffer, State::kShaderResource, State::kCommon);
-		}
-		commands.bufferUavBarrier(hits);
-		commands.bufferUavBarrier(scratch);
-	}
-
 	~Impl()
 	{
 		// Finish outstanding work before destroying scenes, counters, scratch buffers and the SDK.
@@ -150,7 +49,7 @@ struct D3D12RadeonRays::Impl
 	RadeonRaysCompaction ray_compaction{ device.getPipelineStateManager(), buffers };
 	RadeonRaysSorting ray_sorting{ device.getPipelineStateManager(), buffers };
 	std::unordered_map<IBuffer*, std::unique_ptr<D3D12WideBvh>> wide_scenes;
-	std::array<IPipelineState*, 16> shared_wide_trace_pipelines{};
+	RadeonRaysTraversal traversal{ device.getPipelineStateManager(), *sdk };
 
 #ifndef BOREAL_DEPLOY
 	RadeonRaysStats counters{ device };
@@ -269,7 +168,7 @@ bool D3D12RadeonRays::buildScene(ICommandList& commands, std::span<const RadeonR
 	IBuffer& scratch, IBuffer& hit_remap, IBuffer* primitive_remap, uint32_t first_world_instance)
 {
 	if (impl_->wide_scenes.contains(&result) ||
-		(first_world_instance != UINT32_MAX && !impl_->prepareSharedTracePipelines(first_world_instance == 0)))
+		(first_world_instance != UINT32_MAX && !impl_->traversal.prepareSharedTracePipelines(first_world_instance == 0)))
 	{
 		return false;
 	}
@@ -326,54 +225,23 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 		return false;
 	}
 	const auto wide = impl_->wide_scenes.find(&geometry);
-	IPipelineState* shared_pipeline = nullptr;
+	RadeonRaysTraversal::Dispatch trace{
+		native, geometry, compact ? *compaction.rays : rays, compact ? *compaction.hits : hits, scratch,
+		compact ? compaction.count.get() : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
+		closest_hit, scene, wide == impl_->wide_scenes.end() ? nullptr : wide->second.get()
+	};
 #ifndef BOREAL_DEPLOY
-	bool sample_traversal = impl_->counters.prepareTrace(native);
-#else
-	constexpr bool sample_traversal = false;
+	trace.counters = impl_->counters.prepareTrace(native) ? &impl_->counters : nullptr;
 #endif
 	if (scene && scene->hierarchy)
 	{
-		const bool world_only = scene->first_world_instance == 0;
 		impl_->blas.tryCompact(native, scene->hierarchy->blas);
-		shared_pipeline = impl_->prepareSharedWideTrace(closest_hit, compact, world_only, sample_traversal);
-#ifndef BOREAL_DEPLOY
-		if (!shared_pipeline && sample_traversal)
-		{
-			sample_traversal = false;
-			shared_pipeline = impl_->prepareSharedWideTrace(closest_hit, compact, world_only, false);
-		}
-#endif
-		if (!shared_pipeline)
-		{
-			LOG_WARNING("Radeon Rays", "Engine traversal unavailable for suballocated BLAS.");
-			return false;
-		}
 	}
-	RadeonRaysContext::Trace bindings;
-	const auto* scene_handle = !scene ? nullptr : &scene->handle;
-	if (!shared_pipeline && wide == impl_->wide_scenes.end())
+	// Validate the traversal path before recording any ray sorting or compaction.
+	if (!impl_->traversal.prepare(trace))
 	{
-		auto& sdk = *impl_->sdk;
-		if (!scene_handle)
-		{
-			bindings.geometry = sdk.wrapBuffer(geometry);
-		}
-		bindings.rays = compact ? sdk.wrapBuffer(*compaction.rays) : sdk.wrapBuffer(rays, ray_offset);
-		bindings.hits = compact ? sdk.wrapBuffer(*compaction.hits) : sdk.wrapBuffer(hits, hit_offset);
-		bindings.scratch = sdk.wrapBuffer(scratch);
-		if (compact)
-		{
-			bindings.indirect_count = sdk.wrapBuffer(*compaction.count);
-		}
-		bindings.stream = sdk.wrapCommands(commands);
-		if ((!scene_handle && !bindings.geometry) || !bindings.rays || !bindings.hits || !bindings.scratch ||
-			!bindings.stream || (compact && !bindings.indirect_count))
-		{
-			return false;
-		}
+		return false;
 	}
-	using State = EResourceState;
 	if (sorted)
 	{
 		impl_->ray_sorting.sortRays(native, rays, ray_count, ray_offset);
@@ -382,40 +250,7 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	{
 		impl_->ray_compaction.compactRays(native, rays, ray_count, ray_offset);
 	}
-	commands.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
-	bool success = true;
-	{
-		PROFILE_GPU(commands, "BVH traversal");
-		if (wide != impl_->wide_scenes.end())
-		{
-			PROFILE_GPU(commands, wide->second->getName());
-			wide->second->trace(native, compact ? *compaction.rays : rays, compact ? *compaction.hits : hits, scratch,
-				compact ? compaction.count.get() : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
-				closest_hit);
-		}
-		else if (shared_pipeline)
-		{
-			PROFILE_GPU(commands, "Shared Compressed BLAS");
-			IBuffer& trace_rays = compact ? *compaction.rays : rays;
-			IBuffer& trace_hits = compact ? *compaction.hits : hits;
-			impl_->dispatchSharedWideTrace(native, *shared_pipeline, *scene, geometry, trace_rays, trace_hits, scratch,
-				compact ? compaction.count.get() : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset, sample_traversal);
-		}
-		else
-		{
-			success = impl_->sdk->trace(bindings, scene_handle, ray_count, closest_hit);
-		}
-	}
-	// The SDK binds a native compute root signature, bypassing the RHI cache.
-	if (scene)
-	{
-		native.restoreDescriptorHeap();
-	}
-	else
-	{
-		native.invalidateComputeBindings();
-	}
-	commands.transitionBuffer(scratch, State::kUnorderedAccess, State::kCommon);
+	const bool success = impl_->traversal.execute(trace);
 	if (compact)
 	{
 		impl_->ray_compaction.scatterHits(native, hits, ray_count, hit_offset, closest_hit, success);
