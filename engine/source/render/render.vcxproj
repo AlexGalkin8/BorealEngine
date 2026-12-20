@@ -114,6 +114,7 @@
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
+    <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
@@ -225,6 +226,7 @@
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\viewportguides.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passmapdiagnostics.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" Condition="'$(Configuration)' != 'Deploy'" />

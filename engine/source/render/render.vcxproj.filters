@@ -63,6 +63,9 @@
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\passmapdiagnostics.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -414,6 +417,9 @@
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\viewportguides.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passmapdiagnostics.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\ui\rmluibackend.cpp">

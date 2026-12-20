@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef BOREAL_DEPLOY
+#include "debug/passmapdiagnostics.hpp"
+#endif
+
 #include "passes/forwardtranslucencypass.hpp"
 #include "passes/shadows/shadowdrawbatch.hpp"
 #include "renderer.h"
@@ -59,9 +63,9 @@ public:
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
 	std::optional<RayTraceStats> getRayTraceStats() const override;
 	std::optional<BvhStats> getBvhStats() const override;
-	const RenderPassFrameStatus& getPassFrameStatus() const override { return pass_frame_status_; }
-	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_resources_; }
-	const PassMapFrameGraph& getPassMapFrameGraph() const override { return pass_map_graph_; }
+	const RenderPassFrameStatus& getPassFrameStatus() const override { return pass_map_.statuses; }
+	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_.resources; }
+	const PassMapFrameGraph& getPassMapFrameGraph() const override { return pass_map_.graph; }
 	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) override;
 #endif
@@ -159,9 +163,7 @@ private:
 	ITexture* picking_target_ = nullptr;
 	IPipelineState* world_grid_pipeline_ = nullptr;
 	bool world_grid_pipeline_unavailable_ = false;
-	RenderPassFrameStatus pass_frame_status_;
-	PassMapResourceInfos pass_map_resources_{};
-	PassMapFrameGraph pass_map_graph_;
+	PassMapDiagnostics pass_map_;
 	ViewportPick pick_result_;
 	uint32_t pick_x_ = UINT32_MAX;
 	uint32_t pick_y_ = UINT32_MAX;
