@@ -283,6 +283,49 @@ IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float
 	return geometry;
 }
 
+// Run before the other traces so the second batch must grow both scratch and compaction buffers.
+void checkTraceBufferGrowth(TestContext& test)
+{
+	constexpr uint32_t first_count = 64;
+	constexpr uint32_t second_count = 256;
+	IBuffer& geometry = buildTestGeometry(test, { { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } });
+	std::vector<Ray> rays(first_count + second_count);
+	for (size_t i = 0; i < rays.size(); ++i)
+	{
+		rays[i] = { { i % 2 == 0 ? 0.25f : 2.0f, 0.25f, 0 }, 0.001f, { 0, 0, 1 }, 10.0f };
+	}
+
+	std::array<uint32_t, first_count + second_count> results{};
+	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
+	IBuffer& hits = test.allocate(sizeof(results), sizeof(uint32_t), kStructuredUav);
+	IBuffer& readback = test.allocate(sizeof(results), 0, EBufferUsage::kCpuRead);
+	auto& commands = test.device.acquireCommandList(ECommandListType::kDirect, "Grow ray buffers within one submission");
+	test.upload(commands, ray_buffer, rays, State::kUnorderedAccess);
+	commands.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
+	commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
+	test.tracer.setCompactionMode(ERayCompactionMode::kAnyHit);
+	if (!test.tracer.trace(commands, geometry, ray_buffer, hits, first_count, false, ERayTraceStage::kGiSun) ||
+		!test.tracer.trace(commands, geometry, ray_buffer, hits, second_count, false, ERayTraceStage::kGiSun, 0, first_count))
+	{
+		throw std::runtime_error("Trace buffer growth failed");
+	}
+	commands.transitionBuffer(hits, State::kUnorderedAccess, State::kCopySrc);
+	commands.copyBufferToReadback(hits, readback, sizeof(results));
+	test.flush(commands);
+	if (!readback.read(results.data(), sizeof(results)))
+	{
+		throw std::runtime_error("Trace buffer growth readback failed");
+	}
+	for (size_t i = 0; i < results.size(); ++i)
+	{
+		if ((results[i] != kMiss) != (i % 2 == 0))
+		{
+			throw std::runtime_error("Growing trace buffers corrupted a batch");
+		}
+	}
+	std::puts("Trace buffer growth within one submission passed.");
+}
+
 void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& positions,
 	const std::vector<Ray>& rays, std::span<const uint32_t> known_primitives = {})
 {
@@ -585,6 +628,8 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 		IBuffer& wide_shared = buildTestScene(test, shared_inputs, ESceneKind::kSharedWide, first_world, mixed);
 		const auto closest = test.trace<Hit>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
 		const auto any = test.trace<uint32_t>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
+		// Sorting packs primary rays and must scatter hits even when any-hit compaction is disabled.
+		compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, C::kDisabled, S::kOriginDirection));
 		for (const auto compaction : { C::kDisabled, C::kAnyHit })
 		{
 			compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, compaction, S::kDisabled));
@@ -640,8 +685,27 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 		{
 			throw std::runtime_error("Sampled alternate-root visits unavailable");
 		}
+		const auto& counts = measured->stages[static_cast<size_t>(ERayTraceStage::kGiPrimary)];
+		uint32_t valid = 0;
+		uint32_t hits = 0;
+		for (size_t i = kRayOffset; i < rays.size(); ++i)
+		{
+			if (rays[i].max_t > 0.0f)
+			{
+				++valid;
+				hits += closest[i].instance != kMiss;
+			}
+		}
+		if (measured->frame != 1 || counts.submitted != kRayCount || counts.valid != valid || counts.hits != hits)
+		{
+			throw std::runtime_error("Ray counters disagree with the native closest-hit reference");
+		}
 		test.tracer.finishStats();
 		test.tracer.beginStats(false, 0);
+		if (test.tracer.getStats())
+		{
+			throw std::runtime_error("Disabled ray counters retained stale results");
+		}
 #endif
 		test.tracer.releaseScene(wide_shared);
 		test.tracer.releaseScene(baseline);
@@ -1071,6 +1135,7 @@ try
 	std::puts(info ? "D3D12 GPU-based validation enabled." : "D3D12 GPU-based validation unavailable.");
 	tracer->setSortingBounds(math::AABB({ -2, -2, 0 }, { 22, 22, 20 }));
 	TestContext test{ *device, *tracer };
+	checkTraceBufferGrowth(test);
 	for (uint32_t count : { 1u, 2u, 4u, 7u, 8u, 257u, 513u })
 	{
 		checkHierarchy(test, count);
