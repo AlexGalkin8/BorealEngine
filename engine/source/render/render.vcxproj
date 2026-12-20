@@ -122,6 +122,7 @@
     <ClInclude Include="source\passes\shadows\shadowdrawbatch.hpp" />
     <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
+    <ClInclude Include="source\frameresources.hpp" />
     <ClInclude Include="source\passes\depthprepass.hpp" />
     <ClInclude Include="source\passes\gbufferpass.hpp" />
     <ClInclude Include="source\passes\deferredlightingpass.hpp" />
@@ -190,6 +191,7 @@
     <ClCompile Include="source\staticmeshdraw.cpp" />
     <ClCompile Include="source\passes\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
+    <ClCompile Include="source\frameresources.cpp" />
     <ClCompile Include="source\passes\depthprepass.cpp" />
     <ClCompile Include="source\passes\gbufferpass.cpp" />
     <ClCompile Include="source\passes\deferredlightingpass.cpp" />

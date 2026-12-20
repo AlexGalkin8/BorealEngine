@@ -1,3 +1,6 @@
+#include "../../source/render/source/frameresources.hpp"
+#include "../../source/render/source/frametargetresize.hpp"
+
 #include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/gpuresourcemanager.h>
@@ -10,6 +13,67 @@
 namespace {
 
 using Payload = std::array<uint32_t, 4>;
+
+
+bool checkFrameResources(render::GpuResourceManager& manager)
+{
+	using namespace render;
+
+	FrameResources frame(manager);
+	FrameTargetResize initial(manager);
+	frame.stageResize(64, 48, initial);
+	if (!frame.applyResize(initial))
+	{
+		return false;
+	}
+
+	ITexture* white = &frame.white();
+	ITexture* black = &frame.black();
+	ITexture* cube = &frame.blackCube();
+	ITexture* depth = &frame.depth();
+	ITexture* color = &frame.getGBuffer().base_color;
+	ITexture* lighting = &frame.lighting();
+#ifndef BOREAL_DEPLOY
+	ITexture* picking = frame.getOrCreatePickingTarget();
+	if (!picking || picking->getWidth() != 64 || picking->getHeight() != 48)
+	{
+		return false;
+	}
+#endif
+	// Abandon a staged resize as if a later pass could not allocate its targets.
+	{
+		FrameTargetResize abandoned(manager);
+		frame.stageResize(96, 64, abandoned);
+	}
+	if (&frame.depth() != depth || &frame.getGBuffer().base_color != color || &frame.lighting() != lighting)
+	{
+		return false;
+	}
+
+	FrameTargetResize replacement(manager);
+	frame.stageResize(128, 72, replacement);
+	if (!frame.applyResize(replacement))
+	{
+		return false;
+	}
+	const auto gbuffer = frame.getGBuffer();
+	for (ITexture* texture : { &gbuffer.depth, &gbuffer.base_color, &gbuffer.normal, &gbuffer.material, &gbuffer.motion,
+		&gbuffer.geometric_normal, &gbuffer.emissive, &gbuffer.specular, &frame.lighting() })
+	{
+		if (texture->getWidth() != 128 || texture->getHeight() != 72)
+		{
+			return false;
+		}
+	}
+#ifndef BOREAL_DEPLOY
+	picking = frame.getOrCreatePickingTarget();
+	if (!picking || picking->getWidth() != 128 || picking->getHeight() != 72 || picking != frame.getOrCreatePickingTarget())
+	{
+		return false;
+	}
+#endif
+	return &frame.white() == white && &frame.black() == black && &frame.blackCube() == cube && cube->getDesc().cube;
+}
 
 
 bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destination)
@@ -124,6 +188,7 @@ int main()
 		// Borrowed pointers must still refer to the original heap objects.
 		if (first_buffer->getDesc().size != sizeof(Payload) || first_texture->getDesc().width != 1) return 5;
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
+		if (!checkFrameResources(manager)) return 7;
 		device.reset();
 		std::printf("PASS: resource lifetime and upload allocator checks; device teardown %d\n", iteration + 1);
 	}

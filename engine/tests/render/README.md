@@ -29,7 +29,7 @@ Use **Debug | x64** for [gpuresourcemanager_smoke.cpp](gpuresourcemanager_smoke.
 
 ```powershell
 New-Item -ItemType Directory -Path engine/build/checks -Force | Out-Null
-cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include `
+cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include /Iengine/include/engine/render `
   engine/tests/render/gpuresourcemanager_smoke.cpp `
   /Fe:engine/build/checks/gpumanagercheck.exe /Fo:engine/build/checks/gpumanagercheck.obj /link `
   /LIBPATH:engine/build/lib/render/x64/Debug /LIBPATH:engine/build/lib/core/x64/Debug /LIBPATH:engine/build/lib/platform/x64/Debug `
@@ -50,7 +50,8 @@ $env:PATH = "$debugOutput;$env:PATH"
 The check repeats device creation and destruction three times. It verifies managed
 pointer stability after resource storage grows, aligned upload suballocations
 while two command lists record concurrently, page growth, fence-gated reuse,
-and GPU copies from nonzero upload offsets. Nonzero exit means failure. It
+and GPU copies from nonzero upload offsets. It also checks frame target replacement,
+rollback of a staged resize, fallback texture reuse and viewport picking target size. Nonzero exit means failure. It
 requires no window.
 
 ## Radeon Rays wide BVH check

@@ -7,19 +7,7 @@ namespace render {
 
 class IRenderDevice;
 struct RenderPassSettings;
-
-
-struct GBufferTargets
-{
-	ITexture& depth;
-	ITexture& base_color;
-	ITexture& normal;
-	ITexture& material;
-	ITexture& motion;
-	ITexture& geometric_normal;
-	ITexture& emissive;
-	ITexture& specular;
-};
+struct GBufferTargets;
 
 
 class GBufferPass final

@@ -126,6 +126,9 @@
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\frameresources.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\depthprepass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -333,6 +336,9 @@
       <Filter>source\passes\shadows</Filter>
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\frameresources.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\depthprepass.cpp">

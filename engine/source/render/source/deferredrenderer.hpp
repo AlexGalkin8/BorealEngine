@@ -4,6 +4,7 @@
 #include "debug/passmapdiagnostics.hpp"
 #endif
 
+#include "frameresources.hpp"
 #include "passes/forwardtranslucencypass.hpp"
 #include "passes/shadows/shadowdrawbatch.hpp"
 #include "renderer.h"
@@ -38,7 +39,6 @@ class RadeonRaysScene;
 class ScreenSpaceReflectionsPass;
 class ScreenSpaceDepthPyramid;
 class ITexture;
-class FrameTargetResize;
 class RenderMeshCache;
 class EnvironmentLightingCache;
 }  // namespace render
@@ -96,8 +96,7 @@ private:
 		ERenderOutput output, float delta_seconds);
 	void endFrame(const FrameContext& frame);
 
-	bool initTextures();
-	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	bool resizeFrameTargets(uint32_t width, uint32_t height);
 	bool initGeometryPasses();
 	RadeonRaysScene* getRadeonRaysScene();
 
@@ -107,6 +106,7 @@ private:
 #endif
 
 private:
+	FrameResources resources_;
 	std::unique_ptr<GpuMeshCullingPass> gpu_mesh_culling_pass_;
 	std::unique_ptr<DepthPrepass> depth_prepass_;
 	std::unique_ptr<GBufferPass> gbuffer_pass_;
@@ -132,19 +132,6 @@ private:
 	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
-	ITexture* depth_texture_ = nullptr;
-	ITexture* gbuffer_base_color_ = nullptr;
-	ITexture* gbuffer_normal_ = nullptr;
-	ITexture* gbuffer_material_ = nullptr;
-	ITexture* gbuffer_motion_ = nullptr;
-	ITexture* gbuffer_emissive_ = nullptr;
-	ITexture* gbuffer_specular_ = nullptr;
-	ITexture* gbuffer_geometric_normal_ = nullptr;
-	ITexture* scene_lighting_hdr_ = nullptr;
-	ITexture* default_white_texture_ = nullptr;
-	ITexture* default_black_texture_ = nullptr;
-	ITexture* default_black_cube_ = nullptr;
-
 	math::Matrix4x4 previous_view_projection_{};
 	StaticMeshDrawLists scene_mesh_draws_;
 	ActorWorldTransforms scene_mesh_transforms_;
@@ -167,7 +154,6 @@ private:
 	bool used_taa_jitter_ = false;
 #ifndef BOREAL_DEPLOY
 	StaticMeshPipelines picking_pipelines_;
-	ITexture* picking_target_ = nullptr;
 	IPipelineState* world_grid_pipeline_ = nullptr;
 	bool world_grid_pipeline_unavailable_ = false;
 	PassMapDiagnostics pass_map_;

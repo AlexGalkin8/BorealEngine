@@ -1,6 +1,7 @@
 #include "gbufferpass.hpp"
 
 #include "deferredrenderformats.hpp"
+#include "frameresources.hpp"
 #include "rendermeshcache.hpp"
 #include "renderer.h"
 #include "interface/commandlist.h"
