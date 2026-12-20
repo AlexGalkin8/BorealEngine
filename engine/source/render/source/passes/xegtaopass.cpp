@@ -80,7 +80,24 @@ public:
 		, pipelines_(pipelines)
 	{}
 
-	~XeGtaoPass() override { releaseTargets(); }
+	~XeGtaoPass() override
+	{
+		if (last_nrd_use_)
+		{
+			render_device_.waitForDirectQueue(last_nrd_use_);
+		}
+		nrd_.reset();
+		GpuResourceManager& resources = render_device_.getResourceManager();
+		const std::array targets = { &depth_pyramid_, &raw_term_, &denoised_term_, &denoise_scratch_, &edges_, &raw_output_, &output_ };
+		for (ITexture** target : targets)
+		{
+			if (*target)
+			{
+				resources.releaseTexture(**target);
+				*target = nullptr;
+			}
+		}
+	}
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
 	{
@@ -104,28 +121,6 @@ public:
 		desc.format = kAmbientOcclusionFormat;
 		targets.allocate(raw_output_, desc, "XeGTAO Raw Visibility");
 		targets.allocate(output_, desc, "XeGTAO Visibility");
-	}
-
-	void releaseTargets() override
-	{
-		if (last_nrd_use_)
-		{
-			render_device_.waitForDirectQueue(last_nrd_use_);
-			last_nrd_use_ = 0;
-		}
-		nrd_.reset();
-		tried_nrd_ = false;
-		invalidateHistory();
-		GpuResourceManager& resources = render_device_.getResourceManager();
-		const std::array targets = { &depth_pyramid_, &raw_term_, &denoised_term_, &denoise_scratch_, &edges_, &raw_output_, &output_ };
-		for (ITexture** target : targets)
-		{
-			if (*target)
-			{
-				resources.releaseTexture(**target);
-				*target = nullptr;
-			}
-		}
 	}
 
 	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override

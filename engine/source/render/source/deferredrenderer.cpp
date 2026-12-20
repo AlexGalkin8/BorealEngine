@@ -10,6 +10,7 @@
 #include "pipelinestatemanager.hpp"
 #include "environmentlightingcache.hpp"
 #include "passes/deferredlightingpass.hpp"
+#include "passes/forwardtranslucencypass.hpp"
 #include "passes/depthprepass.hpp"
 #include "passes/gbufferpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
@@ -52,58 +53,11 @@ namespace render {
 std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render_device, const RenderSettings& render_settings)
 {
 	std::unique_ptr<DeferredRenderer> deferred_renderer(new DeferredRenderer(render_device, render_settings));
-	if (!deferred_renderer->initGeometryPasses())
+	if (!deferred_renderer->passes_.initialize(render_device, deferred_renderer->pipeline_state_manager_, render_settings))
 	{
 		return nullptr;
 	}
 
-	IPipelineStateManager& pipeline_state_manager = deferred_renderer->pipeline_state_manager_;
-	deferred_renderer->ambient_occlusion_pass_ = IAmbientOcclusionPass::create(render_device, pipeline_state_manager,
-		render_settings.ambient_occlusion);
-	if (!deferred_renderer->ambient_occlusion_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->deferred_lighting_pass_ = DeferredLightingPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->deferred_lighting_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->global_illumination_pass_ = ScreenSpaceGlobalIlluminationPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->global_illumination_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->sky_pass_ = ISkyPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->sky_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->screen_space_reflections_pass_ = ScreenSpaceReflectionsPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->screen_space_reflections_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->forward_translucency_pass_ = ForwardTranslucencyPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->forward_translucency_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->postprocess_pass_ = PostprocessPass::create(render_device, pipeline_state_manager, render_settings.taa_implementation);
-	if (!deferred_renderer->postprocess_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->directional_shadow_pass_ = DirectionalShadowPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->directional_shadow_pass_)
-	{
-		return nullptr;
-	}
-	deferred_renderer->point_shadow_pass_ = PointShadowPass::create(render_device, pipeline_state_manager);
-	if (!deferred_renderer->point_shadow_pass_)
-	{
-		return nullptr;
-	}
 
 	if (!deferred_renderer->resizeFrameTargets(render_settings.render_width, render_settings.render_height))
 	{
@@ -202,18 +156,18 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 void DeferredRenderer::beginFrame(const FrameContext& frame)
 {
-	if (radeon_rays_scene_)
+	if (passes_.ray_scene)
 	{
-		radeon_rays_scene_->tracer().setCompactionMode(frame.passes.ray_compaction);
-		radeon_rays_scene_->tracer().setSortingMode(frame.passes.ray_sorting);
-		radeon_rays_scene_->setBvhMode(frame.passes.ray_tracing_bvh_mode, frame.passes.ray_tracing_cluster_triangles,
+		passes_.ray_scene->tracer().setCompactionMode(frame.passes.ray_compaction);
+		passes_.ray_scene->tracer().setSortingMode(frame.passes.ray_sorting);
+		passes_.ray_scene->setBvhMode(frame.passes.ray_tracing_bvh_mode, frame.passes.ray_tracing_cluster_triangles,
 			frame.passes.ray_tracing_leaf_triangles);
 	}
 #ifndef BOREAL_DEPLOY
 	++ray_trace_frame_;
-	if (radeon_rays_scene_)
+	if (passes_.ray_scene)
 	{
-		radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
+		passes_.ray_scene->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
 	}
 #endif
 }
@@ -263,7 +217,7 @@ void DeferredRenderer::prepareScene(FrameContext& frame)
 		used_taa_jitter_ = use_jitter;
 	}
 
-	frame.jitter_pixels = use_jitter ? postprocess_pass_->getTaaJitterPixels() : math::Vector2{};
+	frame.jitter_pixels = use_jitter ? passes_.postprocess->getTaaJitterPixels() : math::Vector2{};
 	if (use_jitter)
 	{
 		frame.camera.setProjectionJitter({
@@ -399,22 +353,22 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 		frame.camera.getNearPlane() };
 
 	const std::span<const StaticMeshDraw> opaque = frame.draws.opaque;
-	frame.use_gpu_culling = gpu_mesh_culling_pass_ && frame.passes.gpu_mesh_culling &&
+	frame.use_gpu_culling = passes_.mesh_culling && frame.passes.gpu_mesh_culling &&
 		(frame.passes.depth_prepass || frame.passes.gbuffer || (frame.passes.forward_translucency && !frame.draws.translucent.empty()));
 #ifndef BOREAL_DEPLOY
-	if (gpu_mesh_culling_pass_ && !frame.use_gpu_culling)
+	if (passes_.mesh_culling && !frame.use_gpu_culling)
 	{
-		gpu_mesh_culling_pass_->resetStats();
+		passes_.mesh_culling->resetStats();
 	}
 #endif
 	const GpuMeshDrawSettings draw_settings{
 		.sort_depth = frame.passes.gpu_sorting && (frame.passes.depth_prepass || frame.passes.gbuffer),
 		.batch_depth = frame.passes.depth_prepass,
-		.batch_gbuffer = frame.passes.gbuffer && gbuffer_pass_->supportsBatching(),
+		.batch_gbuffer = frame.passes.gbuffer && passes_.gbuffer->supportsBatching(),
 	};
 	if (frame.use_gpu_culling)
 	{
-		const auto result = gpu_mesh_culling_pass_->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
+		const auto result = passes_.mesh_culling->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
 			view_projection, lod_view, frame.motion_frame, mesh_snapshot_version_, mesh_instance_version_, mesh_transform_updates_,
 			draw_settings, resources_.white());
 		if (result)
@@ -425,20 +379,15 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 	const std::span<const StaticMeshDraw> camera_draws = frame.gpuMeshes() ? opaque.subspan(opaque_mesh_count_) : opaque;
 	if (frame.passes.depth_prepass)
 	{
-		depth_prepass_->execute(frame.gbuffer.depth, camera_draws, view_projection, frame.gpuMeshes(), lod_view);
+		passes_.depth->execute(frame.gbuffer.depth, camera_draws, view_projection, frame.gpuMeshes(), lod_view);
 	}
 	if (frame.gpuMeshes() && frame.passes.depth_prepass && frame.passes.gbuffer && frame.passes.gpu_occlusion_culling)
 	{
-		if (!occlusion_depth_pyramid_initialized_)
-		{
-			occlusion_depth_pyramid_ = ScreenSpaceDepthPyramid::create(render_device_, true);
-			occlusion_depth_pyramid_initialized_ = true;
-		}
-		const ITexture* hierarchy = occlusion_depth_pyramid_
-			? occlusion_depth_pyramid_->execute(frame.gbuffer.depth, "GPU occlusion depth hierarchy") : nullptr;
+		auto* pyramid = passes_.getDepthPyramid(render_device_, true);
+		const ITexture* hierarchy = pyramid ? pyramid->execute(frame.gbuffer.depth, "GPU occlusion depth hierarchy") : nullptr;
 		if (hierarchy)
 		{
-			const auto filtered = gpu_mesh_culling_pass_->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
+			const auto filtered = passes_.mesh_culling->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
 				view_projection, lod_view, frame.motion_frame, mesh_snapshot_version_, mesh_instance_version_, mesh_transform_updates_,
 				draw_settings, resources_.white(), hierarchy);
 			if (filtered)
@@ -447,7 +396,7 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 			}
 		}
 	}
-	gbuffer_pass_->execute(frame.gbuffer, camera_draws, frame.terrain_draws, view_projection, frame.gpuMeshes(), frame.motion_frame,
+	passes_.gbuffer->execute(frame.gbuffer, camera_draws, frame.terrain_draws, view_projection, frame.gpuMeshes(), frame.motion_frame,
 		lod_view, frame.passes);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && frame.passes.gbuffer)
@@ -480,21 +429,21 @@ void DeferredRenderer::prepareLighting(FrameContext& frame)
 			{
 				if (auto* ray_scene = getRadeonRaysScene())
 				{
-					software_gi_pass_ = SoftwareGiPass::create(render_device_, pipeline_state_manager_, resources_.white(), *ray_scene);
+					passes_.software_gi = SoftwareGiPass::create(render_device_, pipeline_state_manager_, resources_.white(), *ray_scene);
 				}
 				software_gi_initialized_ = true;
 			}
-			software_gi_scene_ready = software_gi_pass_ &&
-				software_gi_pass_->prepareScene(std::span(frame.draws.opaque).first(opaque_mesh_count_), ray_geometry_version_,
+			software_gi_scene_ready = passes_.software_gi &&
+				passes_.software_gi->prepareScene(std::span(frame.draws.opaque).first(opaque_mesh_count_), ray_geometry_version_,
 					mesh_snapshot_version_, frame.passes.ray_tracing_geometry_lod);
 			diffuse_ready = prepare_diffuse_gi && software_gi_scene_ready &&
-				software_gi_pass_->prepareDiffuse();
+				passes_.software_gi->prepareDiffuse();
 		}
 	}
 	frame.paths = resolveLightingPaths(frame.plan, frame.passes, software_gi_scene_ready, diffuse_ready);
-	if (software_gi_pass_ && !frame.paths.use_software_gi)
+	if (passes_.software_gi && !frame.paths.use_software_gi)
 	{
-		software_gi_pass_->invalidatePixelHistory();
+		passes_.software_gi->invalidatePixelHistory();
 	}
 }
 
@@ -516,9 +465,9 @@ void DeferredRenderer::renderShadows(FrameContext& frame)
 	const uint32_t point_shadow_budget = frame.scene.getPointShadowMapBudget();
 	const size_t point_shadow_count = std::min<size_t>(point_shadow_budget, point_shadow_order_.size());
 	const bool cull_cascades = sun_casts_shadows && std::min(sun.cascade_shadow_distance, frame.camera.getFarPlane()) > frame.camera.getNearPlane()
-		&& directional_shadow_pass_->supportsCascadeCulling();
+		&& passes_.directional_shadows->supportsCascadeCulling();
 	const ShadowDrawBatchView shadow_batch = sun_casts_shadows || (frame.use_point_shadows && point_shadow_count > 0)
-		? shadow_draw_batch_.prepare(opaque.first(opaque_mesh_count_), mesh_instance_version_, cull_cascades) : ShadowDrawBatchView{};
+		? passes_.shadow_draws.prepare(opaque.first(opaque_mesh_count_), mesh_instance_version_, cull_cascades) : ShadowDrawBatchView{};
 	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
 	frame.draw_translucency = frame.passes.forward_translucency && !frame.plan.show_reflection_color && !frame.plan.show_reflection_debug &&
 		!frame.plan.isolate_lighting && !frame.draws.translucent.empty();
@@ -528,19 +477,19 @@ void DeferredRenderer::renderShadows(FrameContext& frame)
 		gpu_meshes ? gpu_meshes->opaque_count : 0u,
 		frame.draw_translucency ? static_cast<uint32_t>(frame.draws.translucent.size()) : 0u
 	};
-	frame.has_shadow = frame.passes.directional_shadows && directional_shadow_pass_->execute(
+	frame.has_shadow = frame.passes.directional_shadows && passes_.directional_shadows->execute(
 		sun, frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.show_shadow_map, frame.passes.gbuffer,
 		frame.draws.opaque, shadow_batch, translucent_receivers);
 
 	frame.point_shadows = frame.use_point_shadows
-		? point_shadow_pass_->execute(point_lights, point_shadow_order_, frame.draws.opaque, point_shadow_budget, shadow_batch)
+		? passes_.point_shadows->execute(point_lights, point_shadow_order_, frame.draws.opaque, point_shadow_budget, shadow_batch)
 		: PointShadowOutput{};
 }
 
 
 bool DeferredRenderer::traceReflections(const FrameContext& frame)
 {
-	return screen_space_reflections_pass_->execute(frame.camera, { frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.material,
+	return passes_.ssr->execute(frame.camera, { frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.material,
 		frame.paths.ssr_hierarchy ? frame.screen_depth_pyramid : nullptr, &frame.gbuffer.geometric_normal },
 		frame.passes.ssr_max_trace_distance, frame.passes.ssr_noise_pattern, frame.passes.ssr_step_count);
 }
@@ -550,16 +499,11 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 {
 	if (frame.paths.ssgi_hierarchy || frame.paths.ssr_hierarchy)
 	{
-		if (!screen_space_depth_pyramid_initialized_)
-		{
-			screen_space_depth_pyramid_ = ScreenSpaceDepthPyramid::create(render_device_);
-			screen_space_depth_pyramid_initialized_ = true;
-		}
-		if (screen_space_depth_pyramid_)
+		if (auto* pyramid = passes_.getDepthPyramid(render_device_, false))
 		{
 			const char* name = frame.paths.ssgi_hierarchy ? (frame.paths.hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
 				: "SSR depth hierarchy";
-			frame.screen_depth_pyramid = screen_space_depth_pyramid_->execute(frame.gbuffer.depth, name);
+			frame.screen_depth_pyramid = pyramid->execute(frame.gbuffer.depth, name);
 		}
 	}
 
@@ -568,21 +512,21 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 	const SoftwareGiReceivers gi_receivers{
 		frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.base_color, frame.gbuffer.material,
 		frame.gbuffer.emissive, frame.gbuffer.specular, frame.gbuffer.motion,
-		&frame.gbuffer.geometric_normal, &deferred_lighting_pass_->getSpecularResponse(),
-		frame.has_shadow && frame.passes.software_gi_sun_csm ? directional_shadow_pass_.get() : nullptr,
-		frame.early_ssr_ready ? &screen_space_reflections_pass_->getHitTexture() : nullptr,
+		&frame.gbuffer.geometric_normal, &passes_.lighting->getSpecularResponse(),
+		frame.has_shadow && frame.passes.software_gi_sun_csm ? passes_.directional_shadows.get() : nullptr,
+		frame.early_ssr_ready ? &passes_.ssr->getHitTexture() : nullptr,
 		frame.early_ssr_ready ? &frame.lighting : nullptr,
-		frame.paths.hybrid_diffuse ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr,
+		frame.paths.hybrid_diffuse ? &passes_.lighting->getSsgiSourceLighting() : nullptr,
 		frame.paths.ssgi_hierarchy ? frame.screen_depth_pyramid : nullptr,
 		frame.early_ssr_ready && frame.paths.ssr_hierarchy && frame.screen_depth_pyramid
 	};
 	frame.specular_sky = { frame.environment.radiance, frame.scene.getDiffuseIblIntensity() };
 	frame.paired = frame.paths.pair_primary_rays
-		? software_gi_pass_->preparePairedPrimary(frame.camera, gi_receivers, frame.software_gi_lights,
+		? passes_.software_gi->preparePairedPrimary(frame.camera, gi_receivers, frame.software_gi_lights,
 			frame.software_gi_sky, frame.specular_sky, frame.passes, frame.paths.share_primary_rays)
 		: PairedPrimaryRays{};
 	frame.diffuse_sky = frame.paths.trace_sky_irradiance
-		? deferred_lighting_pass_->traceDiffuseSky(frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.geometric_normal,
+		? passes_.lighting->traceDiffuseSky(frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.geometric_normal,
 			*frame.environment.radiance, std::span(frame.draws.opaque).first(opaque_mesh_count_), ray_geometry_version_, mesh_snapshot_version_,
 			frame.gbuffer.motion, frame.motion_frame, frame.passes, getRadeonRaysScene(), frame.paths.share_primary_rays, frame.paths.hybrid_diffuse,
 			frame.paths.ssgi_hierarchy ? frame.screen_depth_pyramid : nullptr, frame.paired)
@@ -590,7 +534,7 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 	if (frame.paired && frame.paths.share_primary_rays && frame.diffuse_sky.primary.rays != frame.paired.diffuse.rays)
 	{
 		frame.paired = !frame.diffuse_sky.primary
-			? software_gi_pass_->preparePairedPrimary(frame.camera, gi_receivers, frame.software_gi_lights, frame.software_gi_sky,
+			? passes_.software_gi->preparePairedPrimary(frame.camera, gi_receivers, frame.software_gi_lights, frame.software_gi_sky,
 				frame.specular_sky, frame.passes, false)
 			: PairedPrimaryRays{};
 	}
@@ -599,15 +543,15 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 	frame.ambient_visibility = &resources_.white();
 	if (frame.passes.ambient_occlusion && (show_ambient_occlusion || frame.use_screen_ao))
 	{
-		ambient_occlusion_pass_->execute(frame.camera,
+		passes_.ao->execute(frame.camera,
 			{ frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.material, frame.gbuffer.motion }, frame.passes);
 		const bool filtered = render_settings_.ambient_occlusion == EAmbientOcclusion::kXeGtao
 			? frame.passes.xegtao_denoise != EXeGtaoDenoise::kOff : frame.passes.ambient_occlusion_blur;
-		frame.ambient_visibility = &ambient_occlusion_pass_->getOutput(filtered);
+		frame.ambient_visibility = &passes_.ao->getOutput(filtered);
 	}
 	else
 	{
-		ambient_occlusion_pass_->invalidateHistory();
+		passes_.ao->invalidateHistory();
 	}
 	return gi_receivers;
 }
@@ -621,7 +565,7 @@ void DeferredRenderer::renderDeferredLighting(const FrameContext& frame)
 			frame.gbuffer.depth, frame.gbuffer.base_color,
 			frame.gbuffer.normal, frame.gbuffer.material, frame.gbuffer.geometric_normal, frame.gbuffer.emissive, frame.gbuffer.specular,
 			*frame.ambient_visibility,
-			frame.has_shadow ? directional_shadow_pass_->getOutput() : resources_.white(),
+			frame.has_shadow ? passes_.directional_shadows->getOutput() : resources_.white(),
 			resources_.white(),
 			resources_.blackCube(),
 			frame.environment.diffuse_irradiance,
@@ -631,7 +575,7 @@ void DeferredRenderer::renderDeferredLighting(const FrameContext& frame)
 			frame.point_shadows.maps,
 		};
 
-		deferred_lighting_pass_->execute(
+		passes_.lighting->execute(
 			frame.scene, frame.camera, render_settings_.lighting_model, lighting_inputs,
 			frame.lighting, frame.passes, frame.paths.output_reflection_inputs, frame.paths.output_ssgi_source, frame.plan.view);
 	}
@@ -651,34 +595,34 @@ void DeferredRenderer::renderIndirectLighting(FrameContext& frame, const Softwar
 {
 	if (frame.paths.use_ssgi)
 	{
-		global_illumination_pass_->execute(frame.camera, {
-			frame.gbuffer.depth, frame.gbuffer.normal, deferred_lighting_pass_->getSsgiSourceLighting(),
+		passes_.ssgi->execute(frame.camera, {
+			frame.gbuffer.depth, frame.gbuffer.normal, passes_.lighting->getSsgiSourceLighting(),
 			frame.gbuffer.base_color, frame.gbuffer.material,
 			frame.gbuffer.geometric_normal, frame.gbuffer.emissive, frame.gbuffer.specular, frame.gbuffer.motion,
 			frame.paths.ssgi_hierarchy ? frame.screen_depth_pyramid : nullptr
 		}, previous_view_projection_, frame.passes, render_settings_.lighting_model);
 		if (!frame.plan.show_indirect)
 		{
-			global_illumination_pass_->composite(frame.lighting);
+			passes_.ssgi->composite(frame.lighting);
 		}
 	}
 	else
 	{
-		global_illumination_pass_->invalidateHistory();
+		passes_.ssgi->invalidateHistory();
 		if (frame.plan.show_indirect)
 		{
-			global_illumination_pass_->clearOutput(frame.plan.show_ssgi_raw);
+			passes_.ssgi->clearOutput(frame.plan.show_ssgi_raw);
 		}
 	}
 
 	auto diffuse_primary = frame.diffuse_sky.primary ? frame.diffuse_sky.primary : frame.paired.diffuse;
 	if (frame.paired && frame.passes.pair_gi_specular_shadows)
 	{
-		software_gi_pass_->preparePairedShadows(gi_receivers, frame.software_gi_lights, frame.software_gi_sky, frame.specular_sky, frame.passes,
+		passes_.software_gi->preparePairedShadows(gi_receivers, frame.software_gi_lights, frame.software_gi_sky, frame.specular_sky, frame.passes,
 			diffuse_primary, frame.paired.specular);
 	}
 	frame.software_gi_output = frame.paths.use_software_gi
-		? software_gi_pass_->resolve(frame.camera, gi_receivers, frame.plan.show_indirect ? nullptr : &frame.lighting,
+		? passes_.software_gi->resolve(frame.camera, gi_receivers, frame.plan.show_indirect ? nullptr : &frame.lighting,
 			frame.software_gi_lights, frame.software_gi_sky, frame.passes, diffuse_primary)
 		: nullptr;
 }
@@ -692,7 +636,7 @@ void DeferredRenderer::renderSky(FrameContext& frame)
 	frame.sky_radiance = frame.environment.radiance ? frame.environment.radiance : (show_sun_disk ? &resources_.black() : nullptr);
 	if (frame.passes.sky && !frame.plan.isolate_lighting && frame.sky_radiance)
 	{
-		sky_pass_->execute(frame.camera, frame.gbuffer.depth, frame.lighting, *frame.sky_radiance, show_sun_disk ? &sun : nullptr);
+		passes_.sky->execute(frame.camera, frame.gbuffer.depth, frame.lighting, *frame.sky_radiance, show_sun_disk ? &sun : nullptr);
 	}
 }
 
@@ -700,12 +644,12 @@ void DeferredRenderer::renderSky(FrameContext& frame)
 ITexture& DeferredRenderer::renderReflections(FrameContext& frame, const SoftwareGiReceivers& gi_receivers)
 {
 	frame.software_specular = frame.paths.trace_software_specular
-		? software_gi_pass_->resolveSpecular(frame.camera, gi_receivers, frame.software_gi_lights, frame.specular_sky, frame.passes,
+		? passes_.software_gi->resolveSpecular(frame.camera, gi_receivers, frame.software_gi_lights, frame.specular_sky, frame.passes,
 			frame.paired.specular)
 		: nullptr;
-	if (software_gi_pass_ && !frame.software_specular)
+	if (passes_.software_gi && !frame.software_specular)
 	{
-		software_gi_pass_->invalidateSpecularHistory();
+		passes_.software_gi->invalidateSpecularHistory();
 	}
 
 	frame.ssr_ready = frame.paths.hybrid_specular ? frame.early_ssr_ready : (frame.paths.trace_reflections && traceReflections(frame));
@@ -713,9 +657,9 @@ ITexture& DeferredRenderer::renderReflections(FrameContext& frame, const Softwar
 	frame.composite_reflections = frame.composite_ssr || frame.software_specular || frame.plan.show_reflection_debug;
 	const EReflectionCompositeOutput reflection_output = frame.plan.show_reflection_sources ? EReflectionCompositeOutput::kSources :
 		(frame.plan.show_software_specular ? EReflectionCompositeOutput::kSoftwareSpecular : EReflectionCompositeOutput::kSceneColor);
-	const ITexture& reflection_ibl = frame.paths.output_reflection_inputs ? deferred_lighting_pass_->getSpecularIbl() : resources_.black();
+	const ITexture& reflection_ibl = frame.paths.output_reflection_inputs ? passes_.lighting->getSpecularIbl() : resources_.black();
 	ITexture& scene_color_hdr = frame.composite_reflections
-		? screen_space_reflections_pass_->composite(frame.lighting, reflection_ibl, deferred_lighting_pass_->getSpecularResponse(),
+		? passes_.ssr->composite(frame.lighting, reflection_ibl, passes_.lighting->getSpecularResponse(),
 			frame.software_specular, frame.composite_ssr, frame.early_ssr_ready && frame.software_specular, reflection_output)
 		: frame.lighting;
 #ifndef BOREAL_DEPLOY
@@ -736,10 +680,10 @@ void DeferredRenderer::renderTranslucency(const FrameContext& frame, ITexture& s
 			frame.environment.diffuse_irradiance ? *frame.environment.diffuse_irradiance : resources_.white(),
 			frame.environment.diffuse_irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
 			frame.gbuffer.depth, scene_color_hdr,
-			frame.has_shadow ? directional_shadow_pass_->getShadowMap() : resources_.white(),
-			frame.has_shadow ? &directional_shadow_pass_->getSamplingConstants() : nullptr
+			frame.has_shadow ? passes_.directional_shadows->getShadowMap() : resources_.white(),
+			frame.has_shadow ? &passes_.directional_shadows->getSamplingConstants() : nullptr
 		};
-		forward_translucency_pass_->execute(frame.draws.translucent, frame.camera, frame.scene.getDirectionalLight(), inputs,
+		passes_.translucency->execute(frame.draws.translucent, frame.camera, frame.scene.getDirectionalLight(), inputs,
 			frame.passes.gpu_sorting ? frame.gpuMeshes() : nullptr, mesh_snapshot_version_, translucent_version_);
 	}
 }
@@ -748,13 +692,13 @@ void DeferredRenderer::renderTranslucency(const FrameContext& frame, ITexture& s
 void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& scene_color_hdr, ITexture& output_target,
 	ERenderOutput output, float delta_seconds)
 {
-	ITexture& shadow_visibility = frame.has_shadow ? directional_shadow_pass_->getOutput() : resources_.white();
-	ITexture& shadow_debug_source = frame.show_shadow_map ? directional_shadow_pass_->getShadowMap() : shadow_visibility;
+	ITexture& shadow_visibility = frame.has_shadow ? passes_.directional_shadows->getOutput() : resources_.white();
+	ITexture& shadow_debug_source = frame.show_shadow_map ? passes_.directional_shadows->getShadowMap() : shadow_visibility;
 
 	const ITexture* indirect_output = frame.plan.show_gi_sky ? &frame.lighting : frame.software_gi_output;
 	const PostprocessInputs postprocess_inputs = {
 		frame.plan.show_indirect
-			? (indirect_output ? *indirect_output : global_illumination_pass_->getOutput(frame.plan.show_ssgi_raw)) : scene_color_hdr,
+			? (indirect_output ? *indirect_output : passes_.ssgi->getOutput(frame.plan.show_ssgi_raw)) : scene_color_hdr,
 		frame.gbuffer.depth,
 		frame.gbuffer.base_color,
 		frame.gbuffer.normal,
@@ -762,13 +706,13 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		*frame.ambient_visibility,
 		frame.gbuffer.motion,
 		shadow_debug_source,
-		frame.plan.show_reflections ? screen_space_reflections_pass_->getHitTexture() : frame.lighting,
+		frame.plan.show_reflections ? passes_.ssr->getHitTexture() : frame.lighting,
 		frame.jitter_pixels,
 		frame.camera.getNearPlane(),
 		frame.camera.getFarPlane()
 	};
 	const EDebugRenderView postprocess_view = frame.plan.show_reflection_sources ? EDebugRenderView::kLightingHDR : render_settings_.debug_view;
-	postprocess_pass_->execute(postprocess_inputs, output_target, postprocess_view, frame.passes, output, delta_seconds);
+	passes_.postprocess->execute(postprocess_inputs, output_target, postprocess_view, frame.passes, output, delta_seconds);
 
 #ifndef BOREAL_DEPLOY
 	pass_map_.record({
@@ -776,29 +720,29 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		.plan = frame.plan,
 		.paths = frame.paths,
 		.inputs = postprocess_inputs,
-		.postprocess = *postprocess_pass_,
-		.lighting = *deferred_lighting_pass_,
-		.ssgi = *global_illumination_pass_,
+		.postprocess = *passes_.postprocess,
+		.lighting = *passes_.lighting,
+		.ssgi = *passes_.ssgi,
 		.gpu_meshes = frame.gpuMeshes(),
 		.mesh_instance_count = opaque_mesh_count_,
-		.gpu_culling_available = gpu_mesh_culling_pass_ != nullptr,
+		.gpu_culling_available = passes_.mesh_culling != nullptr,
 		.use_gpu_culling = frame.use_gpu_culling,
 		.has_translucent_draws = !frame.draws.translucent.empty(),
 		.draw_translucency = frame.draw_translucency,
-		.sorted_translucent = frame.draw_translucency && forward_translucency_pass_->scheduledGpuSort(),
+		.sorted_translucent = frame.draw_translucency && passes_.translucency->scheduledGpuSort(),
 		.isolated_actor = frame.rendering_isolated_actor,
 		.shadow_visibility = frame.has_shadow ? &shadow_visibility : nullptr,
 		.point_shadows = frame.point_shadows,
 		.use_point_shadows = frame.use_point_shadows,
 		.ambient_visibility = frame.ambient_visibility != &resources_.white() ? frame.ambient_visibility : nullptr,
 		.use_screen_ao = frame.use_screen_ao,
-		.ao_nrd_active = ambient_occlusion_pass_->usedNrd(),
+		.ao_nrd_active = passes_.ao->usedNrd(),
 		.lighting_hdr = frame.lighting,
 		.sky_irradiance = frame.diffuse_sky.texture,
 		.sky_radiance = frame.sky_radiance,
 		.software_gi_output = frame.software_gi_output,
-		.hybrid_diffuse_active = frame.software_gi_output && software_gi_pass_->usedScreenTrace(),
-		.reflection_hits = frame.ssr_ready ? &screen_space_reflections_pass_->getHitTexture() : nullptr,
+		.hybrid_diffuse_active = frame.software_gi_output && passes_.software_gi->usedScreenTrace(),
+		.reflection_hits = frame.ssr_ready ? &passes_.ssr->getHitTexture() : nullptr,
 		.software_specular = frame.software_specular,
 		.reflection_output = frame.composite_reflections ? &scene_color_hdr : nullptr,
 		.early_ssr_ready = frame.early_ssr_ready,
@@ -811,39 +755,13 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 void DeferredRenderer::endFrame(const FrameContext& frame)
 {
 #ifndef BOREAL_DEPLOY
-	if (radeon_rays_scene_)
+	if (passes_.ray_scene)
 	{
-		radeon_rays_scene_->tracer().finishStats();
+		passes_.ray_scene->tracer().finishStats();
 	}
 #endif
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
-	if (screen_space_depth_pyramid_)
-	{
-		screen_space_depth_pyramid_->recordSubmission(frame_fence);
-	}
-	if (occlusion_depth_pyramid_)
-	{
-		occlusion_depth_pyramid_->recordSubmission(frame_fence);
-	}
-	ambient_occlusion_pass_->recordSubmission(frame_fence);
-	if (radeon_rays_scene_)
-	{
-		radeon_rays_scene_->recordSubmission(frame_fence);
-	}
-	if (software_gi_pass_)
-	{
-		software_gi_pass_->recordSubmission(frame_fence);
-	}
-	shadow_draw_batch_.recordSubmission(frame_fence);
-	directional_shadow_pass_->recordSubmission(frame_fence);
-	if (gpu_mesh_culling_pass_)
-	{
-		gpu_mesh_culling_pass_->recordSubmission(frame_fence);
-	}
-	if (frame.point_shadows.maps.front().texture && frame_fence != 0)
-	{
-		point_shadow_pass_->recordSubmission(frame_fence);
-	}
+	passes_.recordSubmission(frame_fence);
 	if (!frame.terrain_draws.meshes.empty() && frame_fence != 0)
 	{
 		terrain_last_use_ = frame_fence;
@@ -851,14 +769,6 @@ void DeferredRenderer::endFrame(const FrameContext& frame)
 	if (frame.foliage_instances.count != 0 && frame_fence != 0)
 	{
 		foliage_last_use_ = frame_fence;
-	}
-	if (frame.draw_translucency)
-	{
-		forward_translucency_pass_->recordSubmission(frame_fence);
-	}
-	if (frame.passes.deferred_lighting)
-	{
-		deferred_lighting_pass_->recordSubmission(frame_fence);
 	}
 	// Terrain and foliage draws belong to the frame, appended after the cached scene meshes.
 	while (frame.draws.opaque.size() > opaque_mesh_count_)
@@ -928,8 +838,7 @@ void DeferredRenderer::setAmbientOcclusion(EAmbientOcclusion implementation)
 	ASSERT_MSG_RETURN_VOID(targets.apply(), "Failed to allocate the requested ambient occlusion target");
 
 	render_device_.waitGpuIdle();
-	ambient_occlusion_pass_->releaseTargets();
-	ambient_occlusion_pass_ = std::move(replacement);
+	passes_.ao = std::move(replacement);
 	render_settings_.ambient_occlusion = implementation;
 }
 
@@ -938,7 +847,7 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 {
 	if (implementation != render_settings_.taa_implementation)
 	{
-		if (postprocess_pass_->setTaaImplementation(pipeline_state_manager_, implementation,
+		if (passes_.postprocess->setTaaImplementation(pipeline_state_manager_, implementation,
 			render_settings_.render_width, render_settings_.render_height))
 		{
 			render_settings_.taa_implementation = implementation;
@@ -953,19 +862,13 @@ void DeferredRenderer::invalidateMotionHistory()
 	rendered_terrain_last_frame_ = false;
 	rendered_foliage_last_frame_ = false;
 	mesh_history_valid_ = false;
-	postprocess_pass_->invalidateTaaHistory();
-	ambient_occlusion_pass_->invalidateHistory();
-	global_illumination_pass_->invalidateHistory();
-	if (software_gi_pass_)
-	{
-		software_gi_pass_->invalidateSpecularHistory();
-	}
+	passes_.invalidateMotionHistory();
 }
 
 
 void DeferredRenderer::invalidateExposureHistory()
 {
-	postprocess_pass_->invalidateExposureHistory();
+	passes_.postprocess->invalidateExposureHistory();
 }
 
 
@@ -992,31 +895,31 @@ void DeferredRenderer::resize(uint32_t width, uint32_t height)
 #ifndef BOREAL_DEPLOY
 std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowVolumes() const
 {
-	return render_settings_.passes.directional_shadows ? directional_shadow_pass_->getVolumes() : std::span<const DirectionalShadowVolume>{};
+	return render_settings_.passes.directional_shadows ? passes_.directional_shadows->getVolumes() : std::span<const DirectionalShadowVolume>{};
 }
 
 
 std::optional<GpuMeshCullingStats> DeferredRenderer::getGpuMeshCullingStats() const
 {
-	return gpu_mesh_culling_pass_ ? gpu_mesh_culling_pass_->getStats() : std::nullopt;
+	return passes_.mesh_culling ? passes_.mesh_culling->getStats() : std::nullopt;
 }
 
 
 std::optional<PointLightCullingStats> DeferredRenderer::getPointLightCullingStats() const
 {
 	return render_settings_.passes.deferred_lighting && render_settings_.passes.tiled_point_lights
-		? deferred_lighting_pass_->getPointLightCullingStats() : std::nullopt;
+		? passes_.lighting->getPointLightCullingStats() : std::nullopt;
 }
 
 std::optional<RayTraceStats> DeferredRenderer::getRayTraceStats() const
 {
-	return radeon_rays_scene_ ? radeon_rays_scene_->tracer().getStats() : std::nullopt;
+	return passes_.ray_scene ? passes_.ray_scene->tracer().getStats() : std::nullopt;
 }
 
 
 std::optional<BvhStats> DeferredRenderer::getBvhStats() const
 {
-	return radeon_rays_scene_ ? radeon_rays_scene_->getBvhStats() : std::nullopt;
+	return passes_.ray_scene ? passes_.ray_scene->getBvhStats() : std::nullopt;
 }
 
 
@@ -1046,7 +949,7 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 	viewport_grid_spacing_ = show_world_grid ? spacing : 0.0f;
 	if (viewport_grid_spacing_ != previous_viewport_grid_spacing_)
 	{
-		postprocess_pass_->invalidateTaaHistory();
+		passes_.postprocess->invalidateTaaHistory();
 		previous_viewport_grid_spacing_ = viewport_grid_spacing_;
 	}
 	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds);
@@ -1064,23 +967,23 @@ RadeonRaysScene* DeferredRenderer::getRadeonRaysScene()
 {
 	if (!radeon_rays_scene_initialized_)
 	{
-		radeon_rays_scene_ = RadeonRaysScene::create(render_device_);
+		passes_.ray_scene = RadeonRaysScene::create(render_device_);
 		radeon_rays_scene_initialized_ = true;
-		if (radeon_rays_scene_)
+		if (passes_.ray_scene)
 		{
-			radeon_rays_scene_->tracer().setCompactionMode(render_settings_.passes.ray_compaction);
-			radeon_rays_scene_->tracer().setSortingMode(render_settings_.passes.ray_sorting);
-			radeon_rays_scene_->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode,
+			passes_.ray_scene->tracer().setCompactionMode(render_settings_.passes.ray_compaction);
+			passes_.ray_scene->tracer().setSortingMode(render_settings_.passes.ray_sorting);
+			passes_.ray_scene->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode,
 				render_settings_.passes.ray_tracing_cluster_triangles, render_settings_.passes.ray_tracing_leaf_triangles);
 		}
 #ifndef BOREAL_DEPLOY
-		if (radeon_rays_scene_)
+		if (passes_.ray_scene)
 		{
-			radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
+			passes_.ray_scene->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
 		}
 #endif
 	}
-	return radeon_rays_scene_.get();
+	return passes_.ray_scene.get();
 }
 
 
@@ -1091,7 +994,7 @@ DeferredRenderer::~DeferredRenderer()
 DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings)
 	: IRenderer(render_device, render_settings)
 	, resources_(render_device.getResourceManager())
-	, shadow_draw_batch_(render_device)
+	, passes_(render_device)
 {}
 
 
@@ -1100,46 +1003,8 @@ bool DeferredRenderer::resizeFrameTargets(uint32_t width, uint32_t height)
 	// Publish shared and pass-local textures together, or keep the complete previous frame set.
 	FrameTargetResize targets(render_device_.getResourceManager());
 	resources_.stageResize(width, height, targets);
-	directional_shadow_pass_->resize(width, height, targets);
-	ambient_occlusion_pass_->resize(width, height, targets);
-	deferred_lighting_pass_->resize(width, height, targets);
-	global_illumination_pass_->resize(width, height, targets);
-	screen_space_reflections_pass_->resize(width, height, targets);
-	postprocess_pass_->resize(width, height, targets);
+	passes_.resize(width, height, targets);
 	return resources_.applyResize(targets);
-}
-
-
-bool DeferredRenderer::initGeometryPasses()
-{
-	depth_prepass_ = DepthPrepass::create(render_device_, pipeline_state_manager_);
-	if (!depth_prepass_)
-	{
-		return false;
-	}
-#ifndef BOREAL_DEPLOY
-	GraphicsPipelineDesc picking_desc = makeStaticMeshPipelineDesc("depth_prepass");
-	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
-	picking_desc.output_merger_state.addRenderTarget(ETextureFormat::kR32_Float);
-	picking_desc.output_merger_state.depth_stencil.depth_write = false;
-	picking_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	picking_desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(2, 1, 0);
-	if (!createMaskedDepthPipelines(pipeline_state_manager_, picking_desc, picking_pipelines_))
-	{
-		return false;
-	}
-#endif
-
-	gbuffer_pass_ = GBufferPass::create(render_device_, pipeline_state_manager_);
-	if (!gbuffer_pass_)
-	{
-		return false;
-	}
-	if (depth_prepass_->supportsGpuInstances() && gbuffer_pass_->supportsGpuInstances())
-	{
-		gpu_mesh_culling_pass_ = GpuMeshCullingPass::create(render_device_, pipeline_state_manager_);
-	}
-	return true;
 }
 
 
@@ -1166,7 +1031,7 @@ void DeferredRenderer::pickMesh(const scene::Scene& scene, const StaticMeshDrawL
 	const int32_t x = static_cast<int32_t>(pick_x_);
 	const int32_t y = static_cast<int32_t>(pick_y_);
 	commands.setScissorRect(x, y, x + 1, y + 1);
-	drawStaticMeshIds(commands, draws, view_projection, picking_pipelines_, lod_view);
+	drawStaticMeshIds(commands, draws, view_projection, passes_.picking, lod_view);
 	commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 

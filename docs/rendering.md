@@ -33,6 +33,31 @@ and [DeferredRenderer::render](../engine/source/render/source/deferredrenderer.c
 The renderer records the pass map for diagnostics after scheduling the passes.
 The C++ calls determine execution order.
 
+## Pass lifecycle
+
+[DeferredPasses](../engine/source/render/source/deferredpasses.cpp) groups the
+passes used by the deferred renderer. Add each new top-level pass to
+`DeferredPasses::forEach` once. Use the optional branch for passes that may
+be unavailable or created on demand. The visitor looks up the current
+instance on every notification, including after an AO implementation switch.
+
+Implement only the hooks a pass needs. The compiler checks for each call
+when instantiating the visitor.
+
+- `resize(width, height, targets)` stages textures in the same
+  [resize transaction](gpu-resources.md#resize-and-shutdown) as the shared
+  [frame resources](../engine/source/render/source/frameresources.hpp).
+  Only the renderer commits the transaction.
+- `invalidateHistory()` resets motion-dependent data. Postprocessing resets
+  TAA separately so exposure survives a motion reset.
+- `recordSubmission(fence)` receives the direct queue fence even for passes
+  skipped this frame. Track actual buffer use before advancing a ring slot.
+  Deferred lighting also forwards this notification to diffuse sky tracing
+  when the main lighting draw is skipped.
+
+The renderer schedules draws explicitly. Visiting a pass never runs its
+draw or dispatch commands.
+
 ## G-buffer contract
 
 The depth target uses `D32_FLOAT` with near depth 0 and far depth 1.

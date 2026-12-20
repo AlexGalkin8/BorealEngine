@@ -148,8 +148,7 @@ bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_
 	}
 	if (previous_version != ray_scene_.geometry().version)
 	{
-		invalidatePixelHistory();
-		invalidateSpecularHistory();
+		invalidateHistory();
 	}
 	return true;
 }
@@ -408,6 +407,13 @@ bool SoftwareGiPass::ensureOutput(ITexture*& output, const ITexture& depth, cons
 	FrameTargetResize resize(device_.getResourceManager());
 	resize.allocate(output, desc, name);
 	return resize.apply();
+}
+
+
+void SoftwareGiPass::invalidateHistory()
+{
+	invalidatePixelHistory();
+	invalidateSpecularHistory();
 }
 
 

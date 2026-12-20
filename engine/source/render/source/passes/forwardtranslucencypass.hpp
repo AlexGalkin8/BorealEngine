@@ -89,6 +89,7 @@ private:
 	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
+	bool used_this_frame_ = false;
 };
 
 }  // namespace render

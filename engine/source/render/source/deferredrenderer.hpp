@@ -4,9 +4,8 @@
 #include "debug/passmapdiagnostics.hpp"
 #endif
 
+#include "deferredpasses.hpp"
 #include "frameresources.hpp"
-#include "passes/forwardtranslucencypass.hpp"
-#include "passes/shadows/shadowdrawbatch.hpp"
 #include "renderer.h"
 #include "staticmeshdraw.hpp"
 
@@ -23,21 +22,8 @@ class Camera;
 
 namespace render {
 class IPipelineState;
-class ISkyPass;
-class IAmbientOcclusionPass;
-class DirectionalShadowPass;
-class PointShadowPass;
-class DepthPrepass;
-class GBufferPass;
-class GpuMeshCullingPass;
-class PostprocessPass;
-class DeferredLightingPass;
-class IGlobalIlluminationPass;
-class SoftwareGiPass;
 struct SoftwareGiReceivers;
 class RadeonRaysScene;
-class ScreenSpaceReflectionsPass;
-class ScreenSpaceDepthPyramid;
 class ITexture;
 class RenderMeshCache;
 class EnvironmentLightingCache;
@@ -97,7 +83,6 @@ private:
 	void endFrame(const FrameContext& frame);
 
 	bool resizeFrameTargets(uint32_t width, uint32_t height);
-	bool initGeometryPasses();
 	RadeonRaysScene* getRadeonRaysScene();
 
 #ifndef BOREAL_DEPLOY
@@ -107,30 +92,12 @@ private:
 
 private:
 	FrameResources resources_;
-	std::unique_ptr<GpuMeshCullingPass> gpu_mesh_culling_pass_;
-	std::unique_ptr<DepthPrepass> depth_prepass_;
-	std::unique_ptr<GBufferPass> gbuffer_pass_;
-	ShadowDrawBatch shadow_draw_batch_;
-	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
-	std::unique_ptr<PointShadowPass> point_shadow_pass_;
-	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
-	std::unique_ptr<RadeonRaysScene> radeon_rays_scene_;
+	DeferredPasses passes_;
+	bool software_gi_initialized_ = false;
 	bool radeon_rays_scene_initialized_ = false;
 #ifndef BOREAL_DEPLOY
 	uint64_t ray_trace_frame_ = 0;
 #endif
-	std::unique_ptr<DeferredLightingPass> deferred_lighting_pass_;
-	std::unique_ptr<IGlobalIlluminationPass> global_illumination_pass_;
-	std::unique_ptr<ScreenSpaceDepthPyramid> screen_space_depth_pyramid_;
-	bool screen_space_depth_pyramid_initialized_ = false;
-	std::unique_ptr<ScreenSpaceDepthPyramid> occlusion_depth_pyramid_;
-	bool occlusion_depth_pyramid_initialized_ = false;
-	std::unique_ptr<SoftwareGiPass> software_gi_pass_;
-	bool software_gi_initialized_ = false;
-	std::unique_ptr<ISkyPass> sky_pass_;
-	std::unique_ptr<ScreenSpaceReflectionsPass> screen_space_reflections_pass_;
-	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
-	std::unique_ptr<PostprocessPass> postprocess_pass_;
 
 	math::Matrix4x4 previous_view_projection_{};
 	StaticMeshDrawLists scene_mesh_draws_;
@@ -153,7 +120,6 @@ private:
 	bool rendered_foliage_last_frame_ = false;
 	bool used_taa_jitter_ = false;
 #ifndef BOREAL_DEPLOY
-	StaticMeshPipelines picking_pipelines_;
 	IPipelineState* world_grid_pipeline_ = nullptr;
 	bool world_grid_pipeline_unavailable_ = false;
 	PassMapDiagnostics pass_map_;

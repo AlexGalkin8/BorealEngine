@@ -56,6 +56,7 @@ private:
 	ShadowDepthPipelines depth_pipelines_;
 	std::array<ITexture*, scene::kMaxPointShadowMaps> shadow_maps_{};
 	FenceValue last_use_ = 0;
+	bool used_this_frame_ = false;
 };
 
 }  // namespace render

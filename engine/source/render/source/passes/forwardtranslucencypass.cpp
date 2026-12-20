@@ -161,6 +161,7 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 		render_device_.waitForDirectQueue(previous_use);
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
+	used_this_frame_ = true;
 	lighting_buffer.upload(&lighting, sizeof(lighting));
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Forward translucency");
@@ -208,6 +209,11 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 
 void ForwardTranslucencyPass::recordSubmission(FenceValue fence)
 {
+	if (!used_this_frame_ || fence == 0)
+	{
+		return;
+	}
+	used_this_frame_ = false;
 	lighting_fences_[lighting_slot_] = fence;
 	lighting_slot_ = (lighting_slot_ + 1) % kBackBufferCount;
 }

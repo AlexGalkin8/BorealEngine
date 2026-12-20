@@ -131,6 +131,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 	if (commands)
 	{
 		render_device_.submitCommandList(*commands);
+		used_this_frame_ = true;
 #ifndef BOREAL_DEPLOY
 		output.status = ERenderPassStatus::kScheduled;
 #endif
@@ -141,6 +142,11 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 
 void PointShadowPass::recordSubmission(FenceValue fence)
 {
+	if (!used_this_frame_ || fence == 0)
+	{
+		return;
+	}
+	used_this_frame_ = false;
 	last_use_ = fence;
 }
 

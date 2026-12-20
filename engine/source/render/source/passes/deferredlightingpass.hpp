@@ -125,6 +125,7 @@ private:
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	std::array<FenceValue, kBackBufferCount> point_light_fences_{};
 	uint32_t lighting_slot_ = 0;
+	bool used_this_frame_ = false;
 	uint32_t point_light_slot_ = 0;
 	ITexture* specular_ibl_ = nullptr;
 	ITexture* specular_response_ = nullptr;

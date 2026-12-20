@@ -27,6 +27,19 @@ public:
 		, blur_pipeline_state_(blur_pipeline_state)
 	{}
 
+	~ComputeAmbientOcclusionPass() override
+	{
+		GpuResourceManager& resources = render_device_.getResourceManager();
+		if (raw_output_)
+		{
+			resources.releaseTexture(*raw_output_);
+		}
+		if (output_)
+		{
+			resources.releaseTexture(*output_);
+		}
+	}
+
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
 	{
 		ITexture::Desc desc = {};
@@ -36,15 +49,6 @@ public:
 		desc.unordered_access = true;
 		targets.allocate(raw_output_, desc, "ComputeAmbientOcclusionRaw");
 		targets.allocate(output_, desc, "ComputeAmbientOcclusion");
-	}
-
-	void releaseTargets() override
-	{
-		GpuResourceManager& resources = render_device_.getResourceManager();
-		resources.releaseTexture(*raw_output_);
-		resources.releaseTexture(*output_);
-		raw_output_ = nullptr;
-		output_ = nullptr;
 	}
 
 	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override

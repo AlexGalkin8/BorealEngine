@@ -139,6 +139,7 @@ public:
 		const SoftwareGiSky& diffuse_sky, const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, bool share_with_sky);
 	void preparePairedShadows(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
 		const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, SharedPrimaryRays& diffuse, SharedPrimaryRays& specular);
+	void invalidateHistory();
 	void invalidatePixelHistory();
 	void invalidateSpecularHistory();
 	bool usedScreenTrace() const;

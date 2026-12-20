@@ -116,7 +116,6 @@ bool PostprocessPass::setTaaImplementation(
 	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
 
 	render_device_.waitGpuIdle();
-	taa_pass_->releaseTargets();
 	taa_pass_ = std::move(replacement);
 	return true;
 }

@@ -357,6 +357,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 		render_device_.waitForDirectQueue(previous_use);
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
+	used_this_frame_ = true;
 	const IBuffer& point_light_buffer = *point_light_buffers_[point_light_slot_];
 	const IBuffer& point_light_index_buffer = sortPointLights(point_light_buffer, camera_position,
 		std::span(scene_lights).first(scene_light_count), constants.point_light_count, passes.gpu_sorting);
@@ -482,6 +483,11 @@ void DeferredLightingPass::recordSubmission(FenceValue fence)
 	{
 		sky_radeon_rays_->recordSubmission(fence);
 	}
+	if (!used_this_frame_ || fence == 0)
+	{
+		return;
+	}
+	used_this_frame_ = false;
 #ifndef BOREAL_DEPLOY
 	if (point_light_culling_pass_)
 	{

@@ -55,10 +55,9 @@ public:
 	static std::unique_ptr<ITaaPass> create(
 		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation);
 
-	virtual ~ITaaPass() = default;
+	virtual ~ITaaPass();
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	void releaseTargets();
 	void invalidateHistory();
 	math::Vector2 getJitterPixels() const;
 	const ITexture& execute(const TaaInputs& inputs);

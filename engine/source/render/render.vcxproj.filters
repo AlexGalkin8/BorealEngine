@@ -99,6 +99,9 @@
     <ClInclude Include="source\environmentlighting.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\deferredpasses.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\deferredrenderer.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -318,6 +321,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\environmentlighting.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\deferredpasses.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\deferredrenderer.cpp">
