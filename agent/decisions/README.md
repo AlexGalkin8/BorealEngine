@@ -6,10 +6,14 @@
 | [002 — ImGui editor](002-imgui-editor.md) | Accepted by the user on 2026-11-20 |
 | [003 — resource ownership](003-resource-ownership.md) | Accepted by the user on 2026-11-20 |
 
-Accepted direction does not mean completed implementation. Details beyond a decision's
-scope remain open. Record significant choices with alternatives: pipeline, ownership,
-scene format and subsystem boundaries. Minor local edits need no separate decision.
-File name: `NNN-short-topic.md`.
+These records preserve the context at the time of each decision. For the
+implementation at `1204218` and uncommitted changes, see
+[rendering](../../docs/rendering.md), [the editor](../../docs/editor.md) and
+[GPU lifetimes](../../docs/gpu-resources.md).
+
+Record significant choices and their alternatives in `NNN-short-topic.md`.
+Examples include pipeline design, ownership, scene format and subsystem
+boundaries. Minor local edits need no separate decision.
 
 ## Template
 

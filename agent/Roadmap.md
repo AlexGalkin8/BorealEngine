@@ -2,25 +2,50 @@
 
 ## Current implementation snapshot
 
-As of December 1, 2026 (`353e0e3`), deferred PBR, postprocessing, a level editor,
-project generation, Deploy packaging and runtime level transitions are implemented.
-See [current state](../docs/current-state.md) for source evidence and verification limits.
-The historical milestone table below is retained as planning context; its old
-"Proposed" labels are not a current inventory. Acceptance and target hardware
-performance still require evidence separate from feature implementation.
+This table compares the source at `1204218` with the
+[original milestone plan](#historical-milestone-plan). See [current state](../docs/current-state.md)
+for evidence and verification limits and the [documentation index](../docs/README.md)
+for workflows. Earlier task reports cover the revisions they tested.
+
+| Stage | Implemented at `1204218` | Evidence and remaining checks |
+|---|---|---|
+| M0. Stable baseline | The engine, editor and game projects define x64 Debug and Release configurations. | Repeat [builds](../docs/build.md), textured sample startup, [resize](tasks/005-window-resize.md) and D3D12 diagnostics for the revision under test. |
+| M1. Static models and materials | Assimp imports static models by default. TinyGLTF remains available for glTF and GLB. | Verify transforms, winding, normals, tangents and geometry sharing on a known fixture for each import path. |
+| M2. Depth and G-buffer | The optional depth prepass feeds a [seven-target G-buffer](../docs/rendering.md#g-buffer-contract). | [007](tasks/007-depth-prepass.md) and [011](tasks/011-gbuffer-pass.md) cover the original passes. Check the current attachments and depth across resize in a new capture. |
+| M3. Deferred lighting | [Deferred PBR](../docs/rendering.md#lighting-and-visibility) includes directional and point lighting, shadows and indirect lighting options. | [012](tasks/012-deferred-directional-lighting.md) covers directional lighting. Compare the current modes at a fixed camera and exposure. |
+| M4. Postprocessing | The renderer supports manual and metered exposure, temporal adaptation, tone mapping and SDR output. | See [postprocessing](tasks/016-postprocess-and-debug-views.md) and [eye adaptation](tasks/032-auto-exposure.md). Check reference pixels, exposure transitions and resize together. |
+| M5. Minimal editor | The [editor](../docs/editor.md) supports project creation, object editing, level persistence, Play and packaging. | Reopen an edited level after restart and compare transforms and assets. See [editor development](#editor-development) for gaps in undo and recovery. |
+| M6. Integrated demo | [Showcase](../docs/running-showcase.md), [level transitions](../docs/level-transitions.md) and [Deploy packaging](tasks/037-deploy-build.md) are available. | The integrated performance run remains open. Capture an editor-authored level and record frame times and limitations using the measurement criteria below. |
+| M7. Terrain extension | [BorealTerrain](../samples/borealterrain/README.md) supports heightfield editing, cover painting, runtime deformation and checkpoints. | [033](tasks/033-heightmap-terrain.md) covers 64 m and 128 m terrain. Check a reference slope and measure GPU cost before extending culling or LOD. |
+
+**Uncommitted changes** include [ray-tracing hierarchy selection and diagnostics](../docs/rendering.md#uncommitted-ray-tracing-changes)
+and [Radeon Rays staging in Deploy](../docs/build.md#optional-ray-tracing-and-denoising).
+The local [editor roadmap](EditorRoadmap.md) and [LedGiShow task](tasks/052-led-gi-showcase-scene.md)
+are uncommitted plans. The [backlog](tasks/Backlog.md) tracks priorities, and
+the [technology roadmap](TechnologyRoadmap.md) lists research candidates.
+
+## Editor development
+
+The [editor roadmap](EditorRoadmap.md) tracks the work following the M5
+baseline. Project and level management, viewport picking, transform gizmos,
+partial undo, terrain tools, Play and packaging are available in the sources.
+The current plan separates authoring reliability from rendering experiments
+so each can progress independently.
+
+| Priority | Outcome | First checks |
+|---|---|---|
+| P0 · E1–E4 | Reliable editing, recovery, object identity, portable assets and per-instance materials | [Undo an exposure change](tasks/053-editor-edit-history.md), [repair a missing model](tasks/057-editor-asset-validation.md) and [edit one material instance](tasks/059-editor-materials.md). |
+| P1 · E5–E8 | Shared render diagnostics, repeatable measurements and level design tools | Combine [render presets](tasks/061-editor-render-settings.md) and [fixed views](tasks/063-editor-camera-bookmarks.md) for a [Cornell Box comparison](tasks/064-editor-render-comparison.md). Extend placement and terrain editing. |
+| P2 · E4, E9–E10 | Asset viewers, animation, reusable content and project tools | Start [Sequencer Lite](tasks/070-editor-sequencer.md) when [LedGiShow](tasks/052-led-gi-showcase-scene.md) needs repeatable motion. Keep the remaining tools independently scheduled. |
 
 ## Historical milestone plan
 
-Updated 2026-11-22. Baseline checked against `73f912a` and the repository's
-task reports. The milestones follow the accepted [deferred pipeline](decisions/001-deferred-pipeline.md)
-and [ImGui editor](decisions/002-imgui-editor.md) decisions. The sequence and
-scope below are proposed. See the [prioritized backlog](tasks/Backlog.md) for
-dependencies and individual work items.
+The 2026-11-22 plan used `73f912a` and the task reports available then.
+The milestones follow the accepted [deferred pipeline](decisions/001-deferred-pipeline.md)
+and [ImGui editor](decisions/002-imgui-editor.md) decisions. The status labels
+and sequence below describe the original proposal at that revision.
 
-See the [technology roadmap](TechnologyRoadmap.md) for research candidates,
-adoption prerequisites and decisions beyond the baseline.
-
-| Stage | Scope and exit criteria | Status |
+| Stage | Scope and exit criteria | Status on 2026-11-22 |
 |---|---|---|
 | M0. Stable baseline | Build Debug and Release, run the textured sample, verify resize and check debug-layer output. | Build, texturing and shutdown evidence in tasks 002–004. Resize smoke checks in 005 and later rendering tasks. |
 | M1. Static models and materials | Verify import transforms and winding on a small fixture; check normals, tangents and shared geometry across instances. | glTF base color and normal maps exercised. Broader import and instance checks remain proposed. |
@@ -31,7 +56,7 @@ adoption prerequisites and decisions beyond the baseline.
 | M6. Integrated demo | Render an editor-authored level through the full pipeline. Record reference captures, known limitations and steady-state frame times. | Proposed. Depends on M3–M5. |
 | M7. Terrain extension | First validate a [small heightmap level](tasks/033-heightmap-terrain.md) through the same depth, G-buffer and lighting passes. Test large-world features as a separate increment. | Candidate after M6. Terrain design remains open. |
 
-## Sequence and decisions
+## Historical sequence and decisions
 
 1. **Next.** Write down the contract for albedo, normal, depth, HDR and back-buffer
    formats and color spaces. Implement and capture task 012. Use the existing

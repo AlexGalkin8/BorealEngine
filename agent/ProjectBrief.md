@@ -1,6 +1,8 @@
 # BorealEngine project brief
 
-Updated: 2026-11-20, based on user decisions.
+The goals below reflect user decisions recorded on 2026-11-20. See the
+[current state](../docs/current-state.md) for implementation evidence and
+verification limits, and the [documentation index](../docs/README.md) for guides.
 
 ## Confirmed goal
 
@@ -42,13 +44,27 @@ Define a reference scene and quality settings before validating performance.
 - Comments, commit messages and documentation are in English; conversation is in Russian.
   Durable instructions are in agent/AGENTS.md.
 
+## Current implementation
+
+At `1204218` the Windows x64 engine uses C++20 and Direct3D 12. Assimp is
+the default model importer, with a TinyGLTF option for glTF and GLB. The
+[renderer](../docs/rendering.md) implements the baseline passes, directional
+and point shadows, forward translucency and exposure adaptation. The
+[editor](../docs/editor.md) creates projects, saves JSON levels and runs
+Play in the viewport or fullscreen. [BorealShowcase](../docs/running-showcase.md)
+and [BorealTerrain](../samples/borealterrain/README.md) exercise rendering
+and terrain workflows in separate game solutions.
+
+**Uncommitted changes** include the [Radeon Rays hierarchy options](../docs/rendering.md#uncommitted-ray-tracing-changes)
+and [Deploy runtime staging for Radeon Rays](../docs/build.md#optional-ray-tracing-and-denoising).
+See the [roadmap](Roadmap.md) for milestone checks and proposed work.
+
 ## Technical starting point
 
 Source inspection on 2026-11-20 found C++20, Windows, D3D12, a Visual Studio solution,
 tinygltf import, actors/components, an FPS camera and JSON scene descriptions.
-This is a snapshot; check current sources. Selecting deferred rendering does not
-mean it is implemented. The initial analysis did not confirm a successful build
-or visual correctness.
+At that point deferred rendering was a design decision. The initial analysis
+did not confirm a successful build or visual correctness.
 
 ## Open questions
 
@@ -56,10 +72,8 @@ or visual correctness.
 |---|---|
 | CPU/GPU budget allocation, memory budgets and quality settings | Before performance validation |
 | Reference scene scale, object count and light count | When preparing the test level |
-| G-buffer contents/formats, depth convention and alpha masking | Before depth/G-buffer implementation |
-| Material model, light types and postprocess effects | During lighting/postprocessing design |
-| Transparency, shadows and additional passes | In separate tasks after baseline contracts |
-| Level format and editor/runtime boundary | Before editor implementation |
+| Quality, performance and compatibility of additional materials, lights and effects | For each proposal, compare against the existing [rendering pipeline](../docs/rendering.md) |
+| Stable object references, save recovery and asset portability | During [editor stages E1–E3](EditorRoadmap.md) |
 | Vulkan, other platforms and advanced rendering priorities | After the baseline or on explicit request |
 
 Do not invent unspecified parameters and present them as user requirements.

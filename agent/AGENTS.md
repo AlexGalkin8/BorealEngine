@@ -43,8 +43,9 @@ platform priorities remain open.
 - `engine/third_party`: dependencies; tinygltf uses a submodule.
 
 Inspect current sources and git diff before changes. Historical reviews, README
-claims and class names do not prove implemented behavior. Only modify third-party
-code when required by the current task.
+claims and class names do not prove implemented behavior. Keep third-party source
+code unchanged. Implement integrations, fixes and optimizations in engine-owned
+code.
 
 ## Naming
 
@@ -56,7 +57,7 @@ code when required by the current task.
 
 ## Project materials
 
-Three dedicated chats handle development, independent review and devlog/X publishing.
+Four dedicated chats handle development, independent review, devlog/X publishing and Git/GitHub.
 Follow [ChatWorkflow](ChatWorkflow.md) for responsibilities and handoffs.
 
 Start with [agent/README.md](README.md).

@@ -15,7 +15,7 @@ selected; external tools may remain sources of models.
 Proposed initial scope: viewport, object list, add/remove models, transform inspector,
 and level save/load. This breakdown is an agent proposal; expand it in separate tasks.
 UI/input/render integration, object identity and serialization are needed.
-Editor code placement, level format, gizmos and UI layout remain open.
+This decision left editor code placement, level format, gizmos and layout open.
 Editor dependencies should have a clear boundary with runtime code.
 
 ## Startup project browser
@@ -33,4 +33,9 @@ projects in per-user editor state and add entries after a project opens successf
 Create a level, add and modify objects, save, restart the application and restore
 the result. Verify input and viewport resize. Revisit if the user changes the
 level-authoring approach or tooling requirements expand substantially.
-The editor has not been implemented as part of this documentation task.
+
+## Implementation follow-up
+
+The [editor guide](../../docs/editor.md) describes the workspace available at
+`1204218`. The [project descriptor](../../docs/scenes.md#find-the-settings-and-data)
+points to the settings file, which selects the data root and startup level.

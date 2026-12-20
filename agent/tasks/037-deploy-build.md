@@ -1,8 +1,14 @@
 # 037 — Add the Deploy configuration to Visual Studio
 
 - Date: 2026-12-01
-- Status: implemented; local verification complete
+- Status: implemented. Local verification passed. A separate-machine check remains open.
 - Related roadmap milestone: M6. Integrated demo
+
+For the [current Deploy build](../../docs/build.md#build-a-deploy-package),
+select `Deploy | x64` in [BorealShowcase.slnx](../../samples/borealshowcase/BorealShowcase.slnx).
+The default package in `samples/borealshowcase/build/bin/x64/Deploy/` starts
+in `motion_vectors` and includes `test_pbr_material` in the F6 menu.
+The solution paths and commands below describe the original verification.
 
 ## Outcome and scope
 

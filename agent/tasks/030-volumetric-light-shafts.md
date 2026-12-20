@@ -1,6 +1,7 @@
 # 030. Add volumetric light shafts
 
-Status: Planned. The directional scattering entry point is in place.
+Status: Planned. Commit `680e678` removed the fog pass scaffold. The proposal
+requires a volumetric fog pass before forward translucency.
 
 ## Scope
 

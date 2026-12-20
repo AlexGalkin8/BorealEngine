@@ -16,8 +16,7 @@ to consuming objects. Related work: [task 004](../tasks/004-render-resource-life
 
 unique_ptr may be used inside the owning manager. It must not be moved into
 consumer objects as a workaround for missing lifetime management.
-These responsibilities describe the intended architecture, not existing complete
-implementations: the current scene ResourceManager only caches CPU model data.
+At the time of this decision, the scene ResourceManager cached CPU model data.
 
 ## GPU lifetime
 
@@ -26,7 +25,7 @@ upload memory reuse must respect completion of all queues that use them. Values
 from independent queue fences are not interchangeable. Waiting for GPU idle is
 acceptable during shutdown; it is not the intended per-resource release policy.
 
-## Implementation details still open
+## Open questions at the time of the decision
 
 Manager placement/API names, handle representation and invalidation, cache eviction,
 asset-manager integration and fence retirement interfaces need concrete design.
@@ -38,4 +37,11 @@ not a completed implementation or a final dynamic-release design.
 Rework the provisional renderer-owned unique_ptr shutdown fix. Preserve valid
 cleanup ordering and reporting changes. Verify shared resource use, shutdown,
 subsequent resize/release scenarios and absence of premature GPU destruction.
-Do not claim the revised ownership implemented until code and checks establish it.
+
+## Implementation follow-up
+
+At `1204218` the device owns a GPU resource manager. Its release operations
+erase the owning pointer immediately. Callers arrange safe retirement, as
+the mesh cache does for terrain and foliage. See [GPU resources and descriptors](../../docs/gpu-resources.md)
+for ownership boundaries and [render checks](../../engine/tests/render/README.md)
+for verification.

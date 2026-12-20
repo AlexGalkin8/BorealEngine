@@ -1,217 +1,163 @@
 # BorealEngine
 
-A personal C++20 game engine focused on real-time rendering with DirectX 12.
-Built to explore rendering techniques, GPU resource management, and the tools used to inspect a frame.
+BorealEngine is a personal C++20 game engine for Windows and DirectX 12.
+Use the editor to build a level, explore lighting in BorealShowcase, or
+deform a heightfield at runtime in BorealTerrain.
 
 [Build](#build) · [Run the editor](#run-the-editor) · [Run the sample](#run-the-sample-in-debug-or-release) · [Documentation](docs/README.md) · [GPU capture](docs/gpu-capture-tools.md) · [Development updates](https://x.com/alexandgalkin)
 
 ![BorealEngine editor with viewport, Outliner, transform gizmo and object properties](docs/images/editor-workspace.png)
 
-*BorealEngine editor: material-test scene, model hierarchy, transform gizmo and object properties. Artwork: ft-lab, CC0. [Capture details and credits](docs/images/README.md).*
+*The editor shows the ft-lab material test (CC0), its model hierarchy and a selected actor. [Capture details and credits](docs/images/README.md).*
 
 ## Editor and runtime
 
-BorealEngine now includes a Dear ImGui level editor and a separate BorealShowcase sample.
+- Create a C++ game project, import static models and author multiple levels.
+  The default Assimp importer supports glTF, GLB, OBJ and FBX.
+- Edit transforms, cameras and lights. Sculpt terrain and place foliage.
+  Play a copy of the level in the viewport or fullscreen.
+- Load levels from game code while worker jobs prepare assets. The engine
+  activates the new scene after its GPU uploads finish.
+- Package selected levels into a standalone Windows x64 game.
 
-- Create or reopen projects, generate a C++ game solution, and author multiple levels.
-- Select objects in the viewport or Outliner, inspect imported model hierarchy, and edit transforms with ImGuizmo.
-- Save levels, undo/redo edits, and play a copy of the scene in the viewport or fullscreen.
-- Package one level or a multi-level project into a Windows x64 Deploy build.
-- Request level changes from game code. Worker jobs import the next scene and prepare material textures; activation waits for the graphics upload fence.
-
-[Editor workflow](docs/editor.md) · [Level transitions](docs/level-transitions.md) · [Current state and verification scope](docs/current-state.md)
+[Editor workflow](docs/editor.md) · [Scenes and assets](docs/scenes.md) · [Level transitions](docs/level-transitions.md)
 
 ## Rendering
 
-| Area | Implemented features |
+| Area | Features |
 |---|---|
-| Pipeline | Depth prepass, G-buffer, deferred PBR lighting, and forward translucency |
-| Materials | Metallic-roughness materials, normal and occlusion maps, emissive, vertex colors, alpha blending, double-sided and unlit shading, texture transforms, and mip chains |
-| Shadows | Directional shadow maps, three cascades with blended transitions, PCF and PCSS filtering |
-| Anti-aliasing | FXAA and TAA; raster and compute TAA implementations, motion vectors, jitter, and history reprojection |
-| Ambient occlusion | Raster and compute SSAO with depth/normal-aware filtering |
-| Exposure | GPU log-luminance histogram metering and manual EV control |
-| Assets | Assimp import paths for glTF/GLB, OBJ, and FBX; optional TinyGLTF backend for glTF/GLB |
-| Debugging | Dear ImGui pass controls, ordered CPU/GPU timing trees, debug views, PIX and RenderDoc frame capture, and named GPU events |
+| Geometry | Mesh culling, optional depth prepass and hierarchical depth occlusion, seven G-buffer targets, forward translucency |
+| Materials | Deferred PBR, metallic-roughness and specular-glossiness inputs, normal and occlusion maps, emissive and unlit surfaces |
+| Lighting | Environment lighting, directional cascades with PCF and PCSS, tiled point lights and cubemap shadows |
+| Visibility | Raster and compute SSAO, XeGTAO, optional traced sky visibility |
+| Indirect light | Screen-space GI and reflections, reflective shadow maps, optional Radeon Rays software tracing and NRD denoising |
+| Image processing | Motion vectors, TAA, FXAA, histogram auto exposure with temporal adaptation and tone mapping |
+| Inspection | Pass map, debug views, CPU and GPU timings, Tracy profiling, PIX and RenderDoc capture |
+
+[Follow a frame](docs/rendering.md) · [Inspect the G-buffer](docs/rendering.md#g-buffer-contract) · [Install optional dependencies](docs/build.md#optional-ray-tracing-and-denoising)
 
 ### A closer look
 
 ![Alpha blending and material close-up](docs/images/alpha-blending.png)
 
-*Fresh close-up of alpha-blended materials; native render with a caption appended.*
+*Native render of alpha-blended materials with a caption appended.*
 
 ![PCF and PCSS directional shadow comparison](docs/images/shadow-filtering.png)
 
-*Matched PCF/PCSS captures with native-resolution detail crops. The 5-degree light source setting is used to make the filtering difference visible.*
+*Matched PCF and PCSS captures with native-resolution detail crops. A 5-degree light source setting makes the filtering difference visible.*
 
 ## Project status
 
-Under active development. APIs and asset formats may change. The screenshots are recorded development results, not a compatibility suite or performance benchmark.
-
-- Model import is currently demonstrated with static assets; format-specific material coverage varies.
-- Auto exposure applies the target EV immediately; gradual eye adaptation is pending.
-- TAA and SSAO still need broader camera-motion and scene coverage.
-- Windows/DirectX 12 is the implemented backend. The editor supports static level authoring; additional platforms remain future directions.
-- Background level preparation does not guarantee hitch-free transitions: GPU resource creation and activation still run on the engine thread.
-
-See the [roadmap](agent/Roadmap.md) and [project brief](agent/ProjectBrief.md) for planned work.
+The engine is under active development. APIs and asset formats can change.
+The [current state](docs/current-state.md) distinguishes the source at
+`1204218` from uncommitted changes to ray tracing and packaging. It also
+lists known limitations and the scope of past verification.
 
 ## Documentation
 
-See the [documentation index](docs/README.md) for sample guides, developer references, and upcoming pages.
+Start with the [documentation index](docs/README.md) for workflows, developer
+guides and tests. The [project brief](agent/ProjectBrief.md) and
+[roadmap](agent/Roadmap.md) describe the goals and planned work.
 
 ## Build
 
 ### Requirements
 
-- Windows 10/11, x64, with a DirectX 12-capable GPU and driver.
-- Visual Studio 2026 with **Desktop development with C++** and the **MSVC v145** toolset.
-- Windows SDK with DirectX 12 headers and libraries, including `dxcapi.h`; Shader Model 6.6 support is required by the current shaders.
-- Git with submodule support.
-
-The Visual Studio projects use C++20 and provide Debug, Release, and Deploy configurations for x64.
+Use Windows x64 with Direct3D 12 feature level 12.0 and Shader Model 6.6
+or higher. Install Visual Studio 2026 with Desktop development with C++,
+MSVC v145, C++ CMake tools and the Windows SDK with DXC. You also need
+CMake 4.2 or newer, Git and Git LFS.
 
 ### Get the sources
 
 ```powershell
+git lfs install
 git clone --recurse-submodules https://github.com/AlexGalkin8/BorealEngine.git
 cd BorealEngine
-```
-
-For an existing checkout, initialize the Assimp and TinyGLTF submodules:
-
-```powershell
-git submodule update --init --recursive
+git lfs pull
 ```
 
 ### Build the solution
 
-Install CMake 4.2 or newer and the Visual Studio **C++ CMake tools for Windows**
-component. MSBuild builds Assimp from the pinned
-`engine/third_party/assimp/source` submodule when the selected configuration
-has no complete installation. It also builds RmlUi and FreeType as needed.
-To build Assimp ahead of time, use:
+In Developer PowerShell for Visual Studio 2026, build Showcase from the
+repository root. The first build restores dependencies.
 
 ```powershell
-.\scripts\build_assimp.ps1
-```
-
-The script builds the x64 Debug and Release variants. Use `-Configuration Debug` or
-`-Configuration Release` for a single variant.
-
-Debug and Release builds download the pinned FidelityFX SDK and build Brixelizer
-when the runtime is missing. MSBuild stages the runtime and shader includes beside the executable.
-Use `/p:BorealUseBrixelizer=false` to build without it.
-
-Open the solution for the application you want to build and restore its NuGet packages,
-and select **Debug | x64** or **Release | x64**.
-
-- [BorealEngine.slnx](engine/BorealEngine.slnx) builds the engine and editor.
-- [BorealShowcase.slnx](samples/borealshowcase/BorealShowcase.slnx) builds the sample and its engine dependencies.
-- [BorealTerrain](samples/borealterrain/README.md) is the development sample for deformable terrain.
-
-Alternatively, run these commands from **Developer PowerShell for Visual Studio 2026** at the repository root:
-
-```powershell
-msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Debug /p:Platform=x64
-msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
 msbuild samples/borealshowcase/BorealShowcase.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
 ```
 
-Assimp is the default model importer for `.gltf`, `.glb`, `.obj` and `.fbx`.
-To build with the TinyGLTF importer, add `/p:BorealUseAssimp=false` to the
-MSBuild command. This defines `BOREAL_USE_ASSIMP=0` and enables glTF/GLB import.
-
-Use the checked-in solutions for BorealEngine and Showcase. Generate solutions for new games from the editor's project browser.
+See the [build guide](docs/build.md) for the editor, Terrain, dependency
+options and startup troubleshooting.
 
 ### Build a Deploy package
 
-Open the sample solution, select **Deploy | x64** in Visual Studio, and choose
-**Build Solution**. Deploy uses the Release build of Assimp. From Developer
-PowerShell:
-
-```powershell
-msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64
-```
-
-The package is staged in `samples/borealshowcase/build/bin/x64/Deploy/`. Copy the entire
-directory to run it on another compatible machine. It requires the
-[Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
-and a D3D12 driver with Shader Model 6.6. Launch `BorealShowcase.exe` from any working
-directory, or use `BorealShowcase.exe --settings data/motion_vectors_settings.json` to boot
-the second packaged scene.
-
-To package a saved Showcase level as the startup scene, pass its name from Developer PowerShell:
-
-```powershell
-msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=606
-```
-
-The selected level is staged in `samples/borealshowcase/build/bin/x64/Deploy-606/`.
-Copy the entire directory and run `BorealShowcase.exe`. The staging step rewrites the packaged
-level to use local model references and copies its environment and input configuration.
-Use **Scene → Package Level...** in Showcase or a project created with **New Project** to build the open level in the background.
-The **Deploy Package** window provides the build log and opens or runs the finished package.
-Selected-level packaging supports GLB, glTF, and OBJ models, including local buffers, material libraries, and images
-within each model directory. A missing level, model, environment, or model resource fails the build.
-
-Deploy uses MSVC speed optimization and link-time code generation. It excludes the
-developer UI, PIX and RenderDoc integration, profiling instrumentation, and debug
-validation. DXC compiles the packaged shaders at startup with optimizations enabled.
-The default Showcase package contains `test_pbr_material` and `motion_vectors`. Deploy packages include runtime DLLs and dependency licenses.
+Build [BorealShowcase.slnx](samples/borealshowcase/BorealShowcase.slnx) in
+**Deploy | x64** and run
+`samples/borealshowcase/build/bin/x64/Deploy/BorealShowcase.exe`.
+The standard package starts in `motion_vectors`. Press **F6** to load
+`test_pbr_material`. See [packaging](docs/build.md#build-a-deploy-package)
+to choose other levels and copy a complete build.
 
 ## Run the editor
 
-Build `engine/BorealEngine.slnx` in Debug or Release x64 and run **Editor**.
-Open BorealShowcase or create a project, then author levels and enter Play.
-See the [editor guide](docs/editor.md) for project setup, controls, level editing and packaging.
-
-## Change levels from game code
-
-Use `Engine::requestSceneChange` to request a level change and query its status.
-See [runtime level transitions](docs/level-transitions.md) for the API, worker preparation and GPU upload synchronization.
+Open [BorealEngine.slnx](engine/BorealEngine.slnx), select **Editor** in
+**Debug | x64** or **Release | x64** and press **F5**. Choose **Boreal Showcase**
+or create a project. Follow the [editor guide](docs/editor.md) to author,
+play and package levels.
 
 ## Run the sample in Debug or Release
 
-Open `samples/borealshowcase/BorealShowcase.slnx` and run **BorealShowcase**.
-See the [Showcase guide](docs/running-showcase.md) for launch setup, scene selection and tools.
+Open [BorealShowcase.slnx](samples/borealshowcase/BorealShowcase.slnx) and
+press **F5** with **BorealShowcase** selected. For a direct Release launch,
+start in the repository root.
+
+```powershell
+Set-Location .\samples\borealshowcase
+.\build\bin\x64\Release\BorealShowcase.exe
+```
+
+Showcase opens [Intel Sponza](samples/borealshowcase/README.md#intel-sponza)
+at 1280 × 720. Its assets require Git LFS. For terrain editing and
+deformation, run the separate [BorealTerrain sample](samples/borealterrain/README.md).
 
 ### Controls
 
-See [Showcase controls](docs/running-showcase.md#controls) for camera bindings and shortcuts.
+Hold the right mouse button to look around and use **WASD** to move.
+Press **F6** for levels and **F1** for the debug menu. See
+[Showcase controls](docs/running-showcase.md#controls).
+
+## Change levels from game code
+
+Use the [level transition API](docs/level-transitions.md#game-api) to request
+a level, reset the current one and check the result.
 
 ## Architecture
 
-| Module | Purpose |
+| Module | Responsibility |
 |---|---|
-| core | Fundamental types, utilities, CPU asset import, and worker jobs |
-| math | Vectors, matrices, and transforms |
-| geometry | Geometry code |
-| platform | Windows windowing and input |
-| render | Rendering interfaces and DirectX 12 backend |
-| scene | Scene objects, model resources, and cameras |
-| engine | Engine setup and main loop |
+| [core](engine/include/engine/core/) | Common types, CPU asset import and worker jobs |
+| [math](engine/include/engine/math/) | Vectors, matrices and coordinate conventions |
+| [geometry](engine/include/engine/geometry/) | Geometry algorithms and bounding volume hierarchies |
+| [platform](engine/include/engine/platform/) | Windows windowing and input |
+| [scene](engine/include/engine/scene/) | Scene objects, cameras, terrain and CPU model resources |
+| [render](engine/include/engine/render/) | Deferred renderer, GPU interfaces and Direct3D 12 backend |
+| [engine](engine/include/engine/engine.h) | Application lifecycle, scene loading and frame loop |
+
+Read [Rendering a frame](docs/rendering.md) for pass order and
+[GPU resources and descriptors](docs/gpu-resources.md) for ownership and
+synchronization.
 
 ## Repository structure
 
-```text
-BorealEngine/
-├── agent/                      Project goals, decisions, tasks, and devlog
-├── docs/                       Usage guides and saved screenshots
-├── editor/                     Project browser, level authoring, and packaging UI
-├── engine/
-│   ├── BorealEngine.slnx       Main Visual Studio solution
-│   ├── include/engine/         Public headers
-│   ├── source/                 Engine modules
-│   ├── shaders/                HLSL sources
-│   └── third_party/            Dependencies, including the Assimp and TinyGLTF submodules
-├── samples/borealshowcase/
-│   ├── BorealShowcase.vcxproj   Sample application project
-│   ├── source/                 Sample entry point
-│   └── data/                   Settings, input bindings, scenes, and models
-└── scripts/                    Helper scripts
-```
+| Directory | Contents |
+|---|---|
+| [docs/](docs/README.md) | User guides, developer references and screenshots |
+| [editor/](editor/) | Project browser, level editor and packaging UI |
+| [engine/](engine/) | Public headers, implementation, shaders, dependencies and tests |
+| [samples/](samples/) | Showcase and Terrain game solutions, settings and assets |
+| [scripts/](scripts/) | Build and asset setup scripts |
+| [agent/](agent/README.md) | Goals, decisions, task records and devlog |
 
 ## Contact
 
-Author: [Aleksandr Galkin](https://github.com/AlexGalkin8) · [X](https://x.com/alexandgalkin)
+[Aleksandr Galkin](https://github.com/AlexGalkin8) · [X](https://x.com/alexandgalkin)

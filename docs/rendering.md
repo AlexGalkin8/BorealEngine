@@ -1,0 +1,160 @@
+# Rendering a frame
+
+The runtime and editor use the same Direct3D 12 deferred renderer. In the
+standalone sample, press **F1** and open **Render → Pass Map** to see which
+passes ran, why others were skipped, and which textures they produced.
+This guide follows the source at `1204218`. The last section covers
+uncommitted changes in the working tree.
+
+## From the scene to the screen
+
+1. `Engine::frame` obtains the swap-chain back buffer. A game frame targets
+   that buffer directly. A visible editor viewport calls `renderViewport`,
+   which applies the viewport settings and calls the same `render` function
+   with a texture target.
+2. `DeferredRenderer` prepares the model and environment caches, updates
+   the mesh draw lists, and appends terrain and foliage for this frame.
+   GPU mesh culling can supply indirect draws. With a depth prepass, GPU
+   occlusion culling can filter those draws again against a depth pyramid
+   before the G-buffer pass.
+3. The renderer fills the G-buffer, prepares shadows and visibility, and
+   shades opaque pixels into an `RGBA16_FLOAT` HDR target. It resolves
+   indirect diffuse lighting, draws the sky, and composites reflections.
+   Some ray and screen-space traces start ahead of deferred lighting.
+4. Forward translucency blends sorted draws into the HDR scene color.
+   Postprocessing leaves the back buffer in `kPresent` or the viewport
+   texture in `kShaderResource` for UI composition.
+5. The renderer executes pending direct command lists and passes the returned
+   fence value to the consumers that track frame submissions. The engine
+   draws applicable overlays and UI before calling `present()`.
+
+Follow the calls in [Engine::frame](../engine/source/engine/source/engine.cpp)
+and [DeferredRenderer::render](../engine/source/render/source/deferredrenderer.cpp).
+The renderer records the pass map for diagnostics after scheduling the passes.
+The C++ calls determine execution order.
+
+## G-buffer contract
+
+The depth target uses `D32_FLOAT` with near depth 0 and far depth 1.
+Without a depth prepass, the G-buffer pass clears and writes depth itself.
+It clears all seven color targets even when G-buffer drawing is disabled.
+
+| Target | Format | Shader output |
+|---|---|---|
+| 0 · Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
+| 1 · Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
+| 2 · Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
+| 3 · Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
+| 4 · Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
+| 5 · Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and −1 for unlit surfaces. |
+| 6 · Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
+
+Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
+against the [mesh shader](../engine/shaders/gbuffer.hlsl) and
+[terrain shader](../engine/shaders/gbuffer_terrain.hlsl) when changing a channel.
+The [space transforms](../engine/shaders/space_transform.hlsli) reconstruct
+world position from pixel center, depth and the inverse view-projection matrix.
+
+## Lighting and visibility
+
+The PBR path evaluates a Cook–Torrance BRDF with GGX, Smith masking and
+Schlick Fresnel. For metallic-roughness materials, reflectance at normal
+incidence interpolates from 0.04 to the base color as metallic increases.
+Specular anti-aliasing uses the larger of material roughness and filtered
+roughness. Directional shadows use cascades. Point lights can use cube
+shadow maps and per-tile light masks. The **Lighting model** menu also offers
+Diffuse and Blinn-Phong.
+
+For diffuse image-based lighting (IBL), the renderer can trace sky visibility
+with Radeon Rays or the optional Brixelizer backend. When a traced sky texture
+is available it already includes visibility. The environment irradiance
+fallback can use raster SSAO, compute SSAO or XeGTAO. This explains why an
+enabled AO pass can have no consumer in the final view.
+
+See the [BRDF](../engine/shaders/brdf.hlsli),
+[deferred lighting shader](../engine/shaders/deferred_lighting.hlsl) and
+[lighting pass](../engine/source/render/source/passes/deferredlightingpass.cpp).
+
+## Indirect diffuse and reflections
+
+Open **Render → Passes → Indirect Diffuse** to choose a GI method. Its
+**Rays** tab reports per-stage counters for software tracing.
+
+| Method | Where the indirect signal comes from |
+|---|---|
+| SSGI | Screen-space rays sample lighting from visible surfaces. |
+| RSM | Reflective shadow maps capture depth, reflectance and normals for selected point lights. This path requires point shadows and eligible captures. |
+| SSGI + RSM | The composite blends estimates for lights covered by both methods and retains the other SSGI contributions. |
+| Software GI | Radeon Rays traces scene geometry from probes or screen pixels. The software light inputs include the sun and the first active point light. |
+| SSGI + Software GI | Pixel GI uses screen tracing with a software fallback for the single diffuse bounce with sky bounce enabled. |
+
+The shared Radeon Rays scene uses opaque mesh instances with source
+geometry. Alpha-masked meshes and the terrain and foliage draws appended
+later to the frame list fall outside this set. Pixel GI can share primary
+hits with the Radeon Rays sky pass. Its filter choices include temporal
+bilateral filtering, NRD REBLUR and NRD RELAX.
+
+BorealShowcase enables both screen-space reflections (SSR) and software
+specular tracing with SSR fallback. In hybrid mode an early SSR hit with
+at least 95% confidence can skip a software ray. The composite adjusts the
+specular IBL already in the HDR image to account for the available reflection
+signal. In **Render → Debug view → Reflection Sources**, red shows the SSR
+weight, green the software contribution weight and blue the remaining IBL
+weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
+
+See [sample settings](../samples/borealshowcase/data/settings.json),
+[GI selection](../engine/source/engine/source/debugmenu.cpp),
+[software tracing](../engine/source/render/source/passes/gi/softwaregipixeltrace.cpp),
+[hybrid diffuse composition](../engine/shaders/gi/ssgi_composite.hlsl) and
+[reflection composition](../engine/shaders/ssr_composite.hlsl).
+
+## Postprocessing and inspection
+
+**Render → Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
+motion to resolve HDR history before exposure. It requires the final view,
+G-buffer and postprocessing with FXAA off. Manual EV is the default. Optional
+[histogram metering](../engine/shaders/exposure_resolve.hlsl) computes a
+target EV and adapts toward it over time using separate brightening and
+darkening rates. The first valid reading initializes the history. See the
+[exposure checks](../agent/tasks/032-auto-exposure.md) for reset and resize
+behavior. The output shader maps exposed color with `x / (1 + x)` and
+encodes sRGB. FXAA runs after tone mapping.
+The **HDR lighting (clipped SDR)** view clamps the HDR signal for display.
+
+Use **Direct Only**, **Diffuse IBL Only** and **Indirect Only** to isolate
+lighting. Debug views can change which passes run. Return to **Final** before
+comparing timings in **Engine → Profile Stats** or taking a
+[GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
+explains how targets and descriptor tables survive in-flight work.
+For the exact pass conditions see the
+[postprocess pass](../engine/source/render/source/passes/postprocesspass.cpp)
+and [output shader](../engine/shaders/postprocess.hlsl).
+
+## Uncommitted ray-tracing changes
+
+The working tree changes the default Radeon Rays hierarchy from flat to
+`spatial_shared_wide`. The shared hierarchy can fall back to a flat build
+when instancing is unavailable. The new **BVH** tab in the Indirect Diffuse
+and Indirect Specular windows exposes hierarchy and memory statistics.
+
+Changing **Ray Tracing BVH** rebuilds the hierarchy and resets denoiser
+history. Record the mode and [budget settings](../engine/include/engine/render/raytracing.h)
+with each comparison.
+
+| Menu option | `ray_tracing_bvh_mode` | Budget setting |
+|---|---|---|
+| Flat BVH | `flat` | None |
+| Compressed BVH4 | `compressed_bvh4` | `ray_tracing_leaf_triangles` accepts 1, 2, 4 or 8. |
+| Shared BLAS/TLAS | `spatial_shared_blas` | `ray_tracing_cluster_triangles` defaults to 524288. |
+| Compressed Wide BLAS/TLAS | `spatial_shared_wide` | Same cluster budget as Shared BLAS/TLAS. |
+
+A separate geometry revision tracks mesh-list rebuilds and transform changes
+that affect ray-traceable meshes. With a stable spatial partition, instance
+order, geometry buffers, filtered indices, LOD and cluster budget, the
+compressed shared path can reuse bottom-level structures (BLAS) and update
+the top-level structure (TLAS) for a transform edit. Moving a formerly
+static mesh can change the partition and require a full build.
+
+See the [settings loader](../engine/source/engine/source/settings.cpp),
+[renderer defaults](../engine/include/engine/render/renderer.h) and
+[ray-scene preparation](../engine/source/render/source/passes/gi/radeonraysscene.cpp).

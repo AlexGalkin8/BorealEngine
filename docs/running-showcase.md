@@ -1,42 +1,58 @@
 # Run BorealShowcase
 
-1. Open the sample solution and set **BorealShowcase** as the startup project.
-2. The debugger uses `$(ProjectDir)` (the `samples/borealshowcase` directory) as its working directory.
-3. Build the sample. The build copies the x64 DXC runtime from the selected Windows SDK and
-   `WinPixEventRuntime.dll` from the restored NuGet package, plus the Assimp runtime
-   in the default configuration, into the executable's output directory.
-   Shader compilation happens at runtime.
-4. Launch the sample with the selected configuration. Development builds locate the
-   engine shader directory from the sample executable's location in the checkout.
+## Launch from the checkout
 
-The executable is built under `samples/borealshowcase/build/bin/x64/<Configuration>/`. Launching it directly still requires `samples/borealshowcase` as the working directory.
+1. Follow the [build guide](build.md) and fetch the [Intel Sponza assets](../samples/borealshowcase/README.md#intel-sponza)
+   with Git LFS. Debug and Release start in `intel_sponza`.
+2. Open [BorealShowcase.slnx](../samples/borealshowcase/BorealShowcase.slnx),
+   choose **Debug | x64** or **Release | x64**, and set **BorealShowcase** as
+   the startup project. Build the solution and press **F5**.
+3. Press **F6** to open **Levels**. Click a level or select one with the arrow
+   keys and press **Enter**. During a switch the loading panel shows the target
+   level. Press **F6** again to close the menu without switching.
 
-The sample reads `data/settings.json` and starts in `test_pbr_material`, a
-glTF material test scene, with PBR lighting enabled by default. Press **F1 → Scene** to switch to `pbr_materials_test`
-for the metallic sphere grid or `pudge_lighting` for a textured character
-under directional and point lights. Scene definitions live in
-`data/scenes/<scene>/<scene>.json` and resolve model paths from the scene's
-`models` directory when `scene_path` names that scene.
+To launch a Release build directly, run these commands from the repository root.
+
+```powershell
+Set-Location .\samples\borealshowcase
+.\build\bin\x64\Release\BorealShowcase.exe
+```
+
+Visual Studio sets the working directory to the sample project. Debug and
+Release resolve the default [settings](../samples/borealshowcase/data/settings.json)
+and its relative data root from that directory. The build also copies settings,
+input and selected levels to the output, but that copy contains only a subset
+of the project. The loading UI always loads from `data/ui` beside the executable.
+The shader compiler looks for a staged `shaders` directory there first, then
+searches parent directories for `engine/shaders`.
+
+The default Deploy package starts in `motion_vectors` and includes
+`test_pbr_material` as the second level. Its settings and data resolve relative
+to the executable. See [Build a Deploy package](build.md#build-a-deploy-package).
+
+## Choose a level
+
+| Level | What to inspect |
+|---|---|
+| `intel_sponza` | Directional lighting, the sky and indirect light in the atrium |
+| `cornell_box` and `cornell_box_spheres` | Diffuse color bleeding, shadow filtering and reflections |
+| `many_lights` | Tiled light culling and the point-shadow cubemap budget |
+| `test_pbr_material` and `pbr_materials_test` | glTF materials and the metallic sphere grid |
+| `motion_vectors` | Motion vectors and temporal history |
+
+For controlled comparisons, see the [Showcase experiments](../samples/borealshowcase/README.md).
+For level discovery and asset paths, see [Scenes](scenes.md).
 
 ## Tools
 
-See the [tools guide](tools.md) for command-line commands and GPU capture.
+In Debug or Release, press **F1** and choose **Render > Pass Map** to inspect
+pass status and resources. Use **Render > Passes** to open individual pass
+controls, **Render > Debug view** to inspect intermediate results, and
+**Scene > Restart Level** to reload the current level.
 
-In Debug and Release builds, open **F1 → Render → Rendering statistics → Counters**.
-The **RHI** group shows draw calls, submitted triangles and compute dispatches
-from the last frame submitted by the engine, plus the running total of failed
-shader-visible descriptor allocations. The draw totals include render passes and
-overlays. Triangle counts include instances of triangle-list draws.
-
-Engine code can register named counters by group with `core::DebugStats::registerStat`
-and keep the returned handle for `add` and `set`. Frame counters publish and
-reset at the end of the engine frame. Persistent counters keep their values
-across frames. Deploy builds omit this instrumentation.
-
-In Debug and Release builds, open **F1 → Render → Rendering statistics → Descriptor heaps**
-to see capacity, current use, free slots and peak use since heap creation.
-The shader-visible heap also shows the largest contiguous free range. Its used
-count includes descriptors waiting for GPU completion and reclamation.
+For descriptor heaps and engine counters, open **Engine > Profile Stats**,
+select **Advanced**, then choose **Counters**. See [Profile Stats](tools.md#profile-stats)
+and the [GPU capture guide](gpu-capture-tools.md).
 
 ## Controls
 
@@ -46,8 +62,12 @@ count includes descriptors waiting for GPU completion and reclamation.
 | Move left / right | A / D |
 | Move up / down | E / Q |
 | Move faster | Hold Left Shift |
-| Look around | Hold right mouse button and move the mouse |
-| Toggle the debug menu and panels | F1 |
+| Look around | Hold the right mouse button and move the mouse |
+| Toggle the level menu | F6 |
+| Select a level in the menu | Up / Down, then Enter, or click a level |
+| Toggle the debug menu in Debug or Release | F1 |
 | Toggle borderless fullscreen | F11 |
 
-Movement bindings, speed, sprint multiplier, and mouse sensitivity are configured in `samples/borealshowcase/data/input.json`. Mouse look is currently gated directly by the right mouse button in the Windows input implementation.
+The **Levels** menu captures game input while open. Edit movement bindings,
+speed, sprint multiplier and mouse sensitivity in [input.json](../samples/borealshowcase/data/input.json).
+The Windows input code checks the right mouse button directly for mouse look.

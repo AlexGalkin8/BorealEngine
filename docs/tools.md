@@ -1,22 +1,26 @@
 # Tools
 
 Run BorealShowcase with arguments from PowerShell or set **Debugging > Command
-Arguments** in its Visual Studio project properties. See [Run the sample](../README.md#run-the-sample)
+Arguments** in its Visual Studio project properties. See [Run the sample](running-showcase.md)
 for the working directory and runtime dependencies.
 
 - [Command-line reference](command-line.md) lists the sample's startup commands
   and explains how to combine them.
 - [GPU capture tools](gpu-capture-tools.md) covers RenderDoc and PIX setup, frame capture,
   and opening the capture interface.
+- [Frame inspection](#frame-inspection) covers the pass graph, resource previews,
+  ray counts, and CPU job timeline in Debug and Release.
+- [Profile Stats](#profile-stats) and [Tracy](#tracy) cover local measurements
+  and connected captures.
 
 ## Shader Hot Reload
 
 With Showcase or Boreal Editor running in Debug or Release, save an HLSL file
 under `engine/shaders`. The engine checks the source files and the includes
-used by active graphics and compute pipelines four times per second. If the
+used by active graphics and compute pipelines at most once every 250 ms. If the
 executable has a sibling `shaders` directory, edit the files there instead.
 
-The engine builds replacements with the existing pipeline layouts and shader
+The engine builds replacements using the existing pipeline layouts and shader
 defines. A successful update waits for outstanding GPU work and makes the new
 pipelines visible to the next frame. This can briefly pause rendering. On a
 compile or PSO error, the existing pipelines keep running and the Output window
@@ -37,6 +41,35 @@ msbuild samples/borealshowcase/BorealShowcase.slnx /m /p:Configuration=Debug /p:
 Deploy always excludes profiling. `BorealUseTracy=true` enables the optional
 Tracy provider only in a profiling build. Frame capture tools and debug counters
 remain available in Debug and Release when profiling is disabled.
+
+## Frame inspection
+
+Open **F1 → Render → Pass Map** in Showcase. Use the mouse wheel to zoom,
+drag with the middle mouse button to pan, and select **Fit to View** to
+recenter. Filter by **Executed** or **Skipped** to see which stages ran.
+**Freeze Frame** holds the pass states, connections, resource parameters, and
+GPU timings. A resource preview still shows live rendering.
+
+Open **F1 → Render → Passes** to adjust individual stages. In a profiling
+build, use a pass's **Profile** tab to inspect GPU timings. For Radeon Rays,
+open **Indirect Diffuse → Rays** to see the sampled frame number and ray
+counts by stage. **Traced** counts active rays after visibility reuse.
+**Clear** counts valid rays that missed geometry within their trace distance.
+
+**Uncommitted working-tree change.** Both **Indirect Diffuse** and
+**Indirect Specular** expose a **BVH** tab for hierarchy memory and
+traversal statistics. **Sample traversal** samples one in 64 ray slots in
+engine-owned scene traversal. Turn it off for GPU timing comparisons.
+See [BVH modes and settings](rendering.md#uncommitted-ray-tracing-changes).
+
+In a profiling build, enable **F1 → Engine → Collect detailed timings** and
+open **Engine → CPU Map** to see main-thread stages and worker jobs. Use
+**Freeze Frame** to inspect a frame and **Pin as A** to compare it with
+another frame. **Resume Live** resumes collection while keeping the baseline.
+
+See the [debug menu](../engine/source/engine/source/debugmenu.cpp) and
+[CPU Map](../engine/source/engine/source/profiling/cpumap.cpp) for the
+collection controls and display logic.
 
 ## Profile Stats
 
@@ -77,20 +110,25 @@ second, including while the five-second graph is frozen.
   Mark again to replace the snapshot, or use **Clear Baseline** to remove it.
   DXGI changes compare usage per segment. Newly registered pools compare
   against zero, and unavailable readings show a dash.
-- **Counters** shows descriptor heap usage and engine counters.
-  **Reset Peaks** sets each descriptor heap's **Peak used** to its current
-  usage. Subsequent allocations can raise the peak again.
+- **Counters** shows descriptor heap usage, the largest contiguous free
+  shader-visible range, and engine counters. **Reset Peaks** sets each
+  heap's **Peak used** to its current usage. The **RHI** group tracks draws,
+  submitted triangles, compute dispatches, and accumulated shader-visible
+  allocation failures. Direct triangle-list draws include instance counts.
+  Indirect draws contribute to the draw counter only. For indirect batches
+  the counter uses the submitted maximum, so GPU culling can reduce the
+  actual draw count.
 - **Timing Trees** shows nested CPU and GPU zones in Debug and Release with profiling enabled.
   **Last**, **Avg**, and **Peak** show the latest completed sample, the smoothed
   average, and the maximum since the zone's statistics were initialized or reset.
   Rows stay in execution order, with the highest **Avg** highlighted within
   each group of active sibling zones.
 
-With **Engine → Collect detailed timings** checked, Release collects zones while
-**Timing Trees** or a pass profile is visible, including pinned windows. In Debug,
-collection also runs with those windows closed. Uncheck the menu item to stop
-collecting detailed timings for both views. Frame summaries and Tracy continue
-collecting independently.
+With **Engine → Collect detailed timings** checked, Release collects local
+timing zones while **Pass Map**, **Timing Trees**, or a pass profile is
+visible, including pinned windows. Debug also collects these zones with
+the windows closed. The CPU Map captures frames while visible and live.
+Frame summaries and Tracy operate independently of the detailed timings switch.
 
 CPU and GPU usage describe the Showcase
 process. GPU usage is the busiest engine on the adapter selected by Showcase.
@@ -113,7 +151,7 @@ For the built-in ImGui Metrics window, use **Tools → Pin ImGui Metrics**.
 Use [Tracy 0.14.1](https://github.com/wolfpld/tracy/releases/tag/v0.14.1) to capture
 the engine's CPU zones, GPU command lists, frame markers, and RHI counter plots.
 From Developer PowerShell at the repository root, build the optimized sample with
-symbols and the Tracy client enabled:
+symbols and the Tracy client enabled.
 
 ```powershell
 msbuild samples/borealshowcase/BorealShowcase.slnx /m /p:Configuration=Release /p:Platform=x64 /p:BorealUseTracy=true
@@ -134,7 +172,7 @@ The engine publishes each GPU zone once its submission fence has completed.
 To start the viewer automatically with Showcase, pass `--tool tracy`. The
 viewer connects to the client at `127.0.0.1:8086`. Windows looks for
 `tracy-profiler.exe` if no path is given. Use `tool-path` to select a specific
-viewer executable:
+viewer executable.
 
 ```text
 --tool tracy tool-path "C:\Tools\Tracy\tracy-profiler.exe"

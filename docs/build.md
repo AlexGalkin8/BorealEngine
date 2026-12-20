@@ -1,0 +1,156 @@
+# Build and package BorealEngine
+
+Run the commands below from the repository root in **Developer PowerShell for
+Visual Studio 2026**. The editor, Showcase and Terrain have separate solutions
+and share engine build outputs. Build one solution at a time.
+
+## Prerequisites
+
+- Windows x64, a Direct3D 12 device with feature level 12.0 or higher, and a
+  driver that supports Shader Model 6.6.
+- Visual Studio 2026 with **Desktop development with C++**, MSVC v145,
+  **C++ CMake tools for Windows** (including Ninja), and a Windows SDK with
+  `dxcapi.h`, `dxcompiler.dll` and `dxil.dll`.
+- CMake 4.2 or newer on `PATH` for the Visual Studio 18 2026 generator.
+- Git, Git LFS and access to the dependency downloads on the first build.
+  PowerShell 7 runs the optional Radeon Rays and NRD commands below.
+
+## Get the sources
+
+```powershell
+git lfs install
+git clone --recurse-submodules https://github.com/AlexGalkin8/BorealEngine.git
+cd BorealEngine
+```
+
+For an existing checkout, initialize both importer submodules and fetch the
+large scene files. Intel Sponza is the development startup level for Showcase.
+Its buffers, textures and HDR environment must contain the actual assets.
+
+```powershell
+git submodule update --init --recursive
+git lfs pull
+```
+
+See [Intel Sponza](../samples/borealshowcase/README.md#intel-sponza) to fetch
+only this level. Restoring the original archive still requires the sky-only
+HDR file from Git LFS.
+
+## Build the solution
+
+Select **Debug | x64** or **Release | x64** in Visual Studio and restore
+NuGet packages. The following commands build the three applications in
+Release. Substitute `Debug` for a development build with debug validation.
+
+```powershell
+msbuild engine/BorealEngine.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
+msbuild samples/borealshowcase/BorealShowcase.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
+msbuild samples/borealterrain/BorealTerrain.slnx /restore /p:RestorePackagesConfig=true /m /p:Configuration=Release /p:Platform=x64
+```
+
+| Application | Release executable | What to open |
+|---|---|---|
+| [Editor](editor.md) | `editor/build/bin/x64/Release/Editor.exe` | A `.borealproject` or a new project |
+| [BorealShowcase](running-showcase.md) | `samples/borealshowcase/build/bin/x64/Release/BorealShowcase.exe` | Intel Sponza, Cornell Box and material tests |
+| [BorealTerrain](../samples/borealterrain/README.md) | `samples/borealterrain/build/bin/x64/Release/BorealTerrain.exe` | Terrain editing and runtime deformation |
+
+For direct Debug or Release launches, use the sample project directory as
+the working directory to access all its levels. The Visual Studio projects
+set this automatically. The [scene guide](scenes.md) explains path resolution.
+
+## Dependency setup
+
+| Dependency | How the build obtains it |
+|---|---|
+| Assimp | The core project runs [build_assimp.ps1](../scripts/build_assimp.ps1) when the selected bundled install is incomplete. Deploy uses the Release libraries. Pass `/p:BorealUseAssimp=false` to select TinyGLTF for glTF/GLB import. |
+| RmlUi and FreeType | The [RmlUi target](../engine/third_party/rmlui/rmlui.targets) builds the pinned libraries with CMake. Deploy uses their Release configuration. |
+| WinPixEventRuntime | The development build uses the NuGet package under `engine/packages`. Use the restore flags above for a clean checkout. |
+| Brixelizer | Debug and Release automatically [restore and build](../engine/brixelizer.targets) the runtime for diffuse sky visibility. Use `/p:BorealUseBrixelizer=false` to omit it. Deploy excludes this path. |
+
+To prepare both Assimp configurations ahead of time, run
+`.\scripts\build_assimp.ps1`. The script also accepts `-Configuration Debug`
+or `-Configuration Release`.
+
+### Optional ray tracing and denoising
+
+For software ray tracing and the NRD denoisers, run the corresponding scripts
+before building the application. Each downloads pinned archives and verifies
+their hashes.
+
+```powershell
+pwsh -NoProfile -File .\engine\third_party\radeonrays\build.ps1
+pwsh -NoProfile -File .\engine\third_party\nrd\build.ps1
+```
+
+- [Radeon Rays 4.1](../engine/third_party/radeonrays/build.ps1) stages its
+  DLL and kernels into Showcase Release by default. Later Debug and Release
+  builds copy them from `engine/build/radeonrays` if the DLL exists.
+- [NRD 4.18.0](../engine/third_party/nrd/build.ps1) builds a Release DLL with
+  embedded DXIL. [nrd.props](../engine/nrd.props) detects its headers and DLL
+  when MSBuild evaluates the project. Rebuild the application after installing
+  NRD. Use `/p:BorealUseNrd=false` to disable the integration.
+
+**Uncommitted working tree at `1204218`.** The local
+[runtime staging target](../engine/applicationruntime.targets) also copies
+Radeon Rays into x64 Deploy when available. A checkout of the commit alone
+stages it for development configurations only.
+
+## Build a Deploy package
+
+Build the game's solution in **Deploy | x64**. The engine solution skips
+the editor in this configuration. For the standard Showcase package, run
+
+```powershell
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64
+```
+
+Launch `samples/borealshowcase/build/bin/x64/Deploy/BorealShowcase.exe`.
+The [Showcase project](../samples/borealshowcase/BorealShowcase.vcxproj)
+stages [the motion preset](../samples/borealshowcase/deploy/motion_vectors_settings.json)
+as `data/settings.json`. It starts in `motion_vectors`. Press **F6** to
+switch to `test_pbr_material`. This package omits the large Sponza dataset.
+
+### Select levels
+
+These examples use levels included in the repository. The first builds
+one level. The second packages both rooms with the sphere scene selected
+at startup. Quote the pipe-separated argument in PowerShell.
+
+```powershell
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=cornell_box
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=cornell_box_spheres '/p:BorealDeployLevels=cornell_box|cornell_box_spheres'
+```
+
+The output directories under the game's `build/bin/x64/` are
+`Deploy-cornell_box/` and `DeployProject/`, respectively. Include the startup
+level in the selection. With no overrides, generated games package their
+configured startup level. The editor offers the same [packaging workflow](editor.md).
+
+The [staging script](../engine/deploy/stage_scene.ps1) resolves model paths,
+copies dependencies, rewrites the packaged JSON and invokes the
+[texture cooker](../engine/deploy/texturecooker.cpp) for compressed mip chains.
+Selected-level staging accepts GLB, glTF and OBJ. Referenced buffers, images
+and material libraries must stay within the model directory. Convert FBX
+assets to a supported package format first. Terrain materials and cover use
+glTF/GLB assets under the data root. Foliage also accepts OBJ.
+
+Copy the entire output directory, including `data`, shaders, DLLs, any
+runtime kernels and licenses. The destination needs the
+[Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+and the graphics capabilities listed above. Deploy resolves relative
+settings and data paths from the executable directory. It omits the editor,
+debug UI, profiler and capture backends.
+
+## Diagnose startup
+
+- **Missing DXC or shader source.** The [runtime targets](../engine/applicationruntime.targets)
+  copy the x64 SDK compiler and validator. The [shader compiler](../engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp)
+  looks for `shaders/` beside the executable first. In development builds,
+  if that directory is absent, it searches parent directories for `engine/shaders`.
+  Deploy loads the packaged sources. DXC compiles them at startup.
+- **Wrong scene or missing model.** Check the working directory, the selected
+  settings file and the level assets. After an LFS pull, rebuild if you
+  launch from a staged output directory.
+- **Missing software GI or denoising options.** Verify optional dependencies
+  in the application's actual output directory. Check the active passes and
+  their inputs using the [rendering guide](rendering.md).

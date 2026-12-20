@@ -1,6 +1,7 @@
 # 031. Add HDR lens flare
 
-Status: Planned. The pass scaffold is connected to postprocessing.
+Status: Planned. Commit `680e678` removed the bloom and lens flare scaffolds.
+The ordering below describes the proposed HDR passes before tone mapping.
 
 ## Scope
 

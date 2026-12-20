@@ -1,50 +1,53 @@
 # BorealEngine documentation
 
-## Current capabilities
+[Project overview](../README.md) · [Current state and verification](current-state.md) · [Source tree](../README.md#repository-structure)
 
-- [Current state](current-state.md): implemented scope, source revisions and verification limits.
-- [Editor workflow](editor.md): projects, level authoring, Play and packaging.
-- [Runtime level transitions](level-transitions.md): game API, worker preparation and GPU upload completion.
+## Build and run
 
-## Run and inspect the sample
+| Goal | Guide |
+|---|---|
+| Set up a Windows workstation | [Build requirements, dependencies and solutions](build.md) |
+| Explore an existing scene | [Run BorealShowcase](running-showcase.md) and check the [controls](running-showcase.md#controls) |
+| Compare lighting techniques | [Sponza, Cornell Box, software GI and Many Lights](../samples/borealshowcase/README.md) |
+| Deform terrain and restore checkpoints | [BorealTerrain](../samples/borealterrain/README.md) |
+| Create a game and edit levels | [Editor workflow](editor.md) |
+| Ship selected levels | [Editor packaging](editor.md#package) or [Deploy with MSBuild](build.md#build-a-deploy-package) |
 
-- [Build BorealEngine](../README.md#build) covers prerequisites, submodules,
-  and the Visual Studio solution.
-- [Run BorealShowcase](running-showcase.md) covers launch setup and
-  scene selection. See [Controls](running-showcase.md#controls) for input bindings.
-- [Tools](tools.md) is the entry point for the
-  [command-line reference](command-line.md) and
-  [GPU capture guide](gpu-capture-tools.md).
+## Work with scenes
 
-## Develop the engine
+- [Projects, settings and scenes](scenes.md) explains how the engine finds
+  levels, resolves model paths and reads scene data.
+- [Runtime level transitions](level-transitions.md) covers scene changes,
+  resets, loading status, worker jobs and GPU upload completion.
+- [Command-line reference](command-line.md) lists settings overrides,
+  development options and parsing rules.
 
-- [Engine modules](../README.md#architecture) and the
-  [repository layout](../README.md#repository-structure) show where to start
-  in the source tree.
-- The [deferred pipeline decision](../agent/decisions/001-deferred-pipeline.md)
-  and the [resource ownership decision](../agent/decisions/003-resource-ownership.md)
-  record the rationale behind the design.
-- The [GPU resource manager smoke check](../engine/tests/render/README.md)
-  describes how to exercise creation, upload, and teardown.
+## Understand and inspect a frame
 
-## Next pages
+1. [Follow a frame](rendering.md) from the game or editor to the screen.
+   Check the [G-buffer channels](rendering.md#g-buffer-contract),
+   [lighting](rendering.md#lighting-and-visibility) and
+   [GI and reflection paths](rendering.md#indirect-diffuse-and-reflections).
+2. [Inspect passes and debug views](tools.md#frame-inspection), use
+   [Profile Stats](tools.md#profile-stats), [Tracy](tools.md#tracy) or
+   [shader hot reload](tools.md#shader-hot-reload).
+3. [Capture a frame with PIX or RenderDoc](gpu-capture-tools.md).
+4. [Trace GPU resources and descriptors](gpu-resources.md) through creation,
+   upload, submission, resize and shutdown. Run the
+   [render checks](../engine/tests/render/README.md) when changing these paths.
 
-1. **Running the sample and working with scenes.** Link to the build and CLI
-   instructions. Explain the working directory, scene selection, scene JSON,
-   and how model paths resolve.
-2. **Rendering architecture.** Follow a frame from the engine loop through
-   the deferred passes to presentation. Show where the scene, renderer,
-   and D3D12 backend exchange data.
-3. **G-buffer and deferred PBR.** Document render-target formats and channel
-   meanings, glTF metallic-roughness inputs, lighting, and debug views.
-4. **GPU resources and descriptors.** Explain ownership, upload, resize,
-   shutdown, and when each queue's fence permits descriptor reuse.
+## Project records
+
+The [module map](../README.md#architecture) links to public headers.
+[Architectural decisions](../agent/decisions/README.md) record design intent.
+The [roadmap](../agent/Roadmap.md) and [task index](../agent/tasks/README.md)
+track plans and past checks. For screenshots, see the [image credits](images/README.md)
+and [repository presentation notes](repository-presentation.md).
 
 ## Doxygen
 
-Use this index and the guides in this directory as the Markdown sources for
-the HTML manual. Generate the C++ API reference from documentation comments
-in `engine/include/engine`. Keep usage and architecture in the guides, and
-document caller-facing contracts alongside public declarations. For render
-interfaces, spell out ownership, lifetime, and synchronization requirements
-where they affect callers.
+A generated API reference is planned. The repository currently provides
+these Markdown guides and [public headers](../engine/include/engine/).
+There is no project Doxygen configuration or HTML generation step.
+Keep usage examples here and document ownership, lifetime and synchronization
+contracts alongside the public declarations when adding API comments.

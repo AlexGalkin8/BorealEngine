@@ -1,10 +1,18 @@
 # GPU capture tools
 
-BorealShowcase selects RenderDoc or PIX on Windows with `--tool <name>`. Run the
-examples from `samples/borealshowcase` or add the
-flags to the sample project's **Debugging > Command Arguments** in Visual Studio.
-See [Run the sample](running-showcase.md) for the working directory and
-runtime dependencies.
+Use a Debug or Release build of [BorealShowcase](running-showcase.md). Run
+the examples from `samples/borealshowcase` or put the flags in **Debugging >
+Command Arguments** in the Visual Studio project properties.
+
+1. Start the sample with `--tool renderdoc` or `--tool pix`.
+2. Navigate to the scene and camera position you want to inspect.
+3. Press **F1** and choose **Tools > Capture frame**. The engine brackets the
+   render, overlays, and presentation of one frame. Check the log for the
+   saved path.
+
+If **Capture frame** is disabled, check the startup log for a capture API
+initialization warning. A missing or incompatible capture DLL lets the
+sample continue with capture disabled.
 
 ## Launch options
 
@@ -14,16 +22,15 @@ for how to combine it with other startup commands.
 | Option | Behavior |
 |---|---|
 | `tool-path <path>` | Overrides the selected tool's library path. |
-| `open-capture-tool live` | Opens the RenderDoc UI and connects to the running sample. |
-| `open-capture-tool capture` | Opens the saved capture after a manual frame capture. |
+| `open-capture-tool live` | RenderDoc only. Opens the UI at startup and connects to the running sample. |
+| `open-capture-tool capture` | RenderDoc and PIX. Opens the saved capture after a manual frame capture. |
 
 ## RenderDoc
 
 Use `--tool renderdoc` to enable the in-process capture API. The sample loads
 `%ProgramFiles%\RenderDoc\renderdoc.dll` by default before initializing D3D12.
-For a custom installation, pass `tool-path` with the path to the DLL. If the
-capture API is unavailable, the sample logs a warning and starts normally.
-Press **F1** in the sample, then select **Tools > Capture frame**. The sample logs the saved `.rdc` path.
+For a custom installation, pass `tool-path` with the path to the DLL. The
+engine logs the `.rdc` path when RenderDoc reports it.
 
 ```powershell
 .\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc
@@ -38,10 +45,9 @@ Install [PIX on Windows](https://learn.microsoft.com/windows/pix/). With
 `--tool pix`, the engine loads `WinPixGpuCapturer.dll` from the latest
 installation under `%ProgramFiles%\Microsoft PIX` before creating the D3D12
 device. With a custom installation, pass `tool-path` with the DLL path.
-If the library is unavailable, the engine logs a warning and starts normally.
 
-Press **F1**, then select **Tools > Capture frame**. The engine saves a
-`.wpix` file under `%TEMP%\BorealEngine\captures` and logs its path. Add
+The engine saves a `.wpix` file under `%TEMP%\BorealEngine\captures` and
+logs its path. Add
 `open-capture-tool capture` to open the file with the Windows association
 for `.wpix`. To attach to a running sample, use the PIX UI with the matching
 installed version.

@@ -2,9 +2,9 @@
 
 ## Main development chat
 
-Own planning, architecture, implementation, integration and Git preparation. Create
-each commit only with explicit user approval under the agent/AGENTS.md rules. This is
-the primary coordinator. Update relevant task documents with scope, commit IDs,
+Own planning, architecture, implementation, integration and Git preparation. Hand
+completed changes to the Git and GitHub chat for repository operations by default.
+This is the primary development coordinator. Update relevant task documents with scope, commit IDs,
 checks and remaining limitations. Keep shader responsibilities from agent/AGENTS.md.
 Request independent review against a specific commit/range or clearly identified
 working-tree snapshot. Do not treat unreviewed work as reviewed.
@@ -37,10 +37,24 @@ this chat does not itself request publication of an unspecified post. Do not rep
 a draft as published. If direct posting is unavailable, provide a ready-to-post
 draft and state the limitation. Do not schedule recurring posts unless requested.
 
+## Git and GitHub chat
+
+Own Git and GitHub operations for BorealEngine by default. Inspect the current
+branch, upstream, staged and unstaged changes, untracked files and submodules before
+preparing commits. Group changes by completed task and review their diffs. Use
+English commit messages consistent with repository history and follow the approval
+and verification rules in agent/AGENTS.md. Report commit IDs and remaining changes.
+
+Handle branches, tags, synchronization, pull requests and releases when requested.
+Use explicit paths when staging, preserve concurrent work and check the repository
+state after Git operations. Report checks actually run and any limitations.
+Coordinate implementation fixes with the development chat when necessary.
+
 ## Shared working directory
 
 Use repository documents as durable handoffs, not assumed access to other chats'
-history. Only the main chat owns shared code and Git by default. Reviews should
+history. The main development chat owns shared code and the Git and GitHub chat
+owns repository operations by default. Reviews should
 record the inspected commit to avoid confusion if development continues. Do not
 run concurrent builds into shared output directories. Background chats must wait
 for a concrete assignment rather than starting an unsolicited implementation,

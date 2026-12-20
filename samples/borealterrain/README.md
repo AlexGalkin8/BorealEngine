@@ -4,13 +4,31 @@ BorealTerrain is the development sample for deformable terrain. Its startup leve
 
 ## Run the sample
 
-Open `BorealTerrain.slnx` in Visual Studio 2026, select **Debug | x64** or **Release | x64**, and run **BorealTerrain**. See the [engine build instructions](../../README.md#build) for dependencies.
+Open [BorealTerrain.slnx](BorealTerrain.slnx) in Visual Studio 2026, select
+**Debug | x64** or **Release | x64**, and run **BorealTerrain**. See the
+[build guide](../../docs/build.md) for dependencies.
 
-When launching directly, run `build/bin/x64/Debug/BorealTerrain.exe` or the Release equivalent with this directory as the working directory.
+For a direct launch after building, run the following from the repository root.
+
+```powershell
+Set-Location .\samples\borealterrain
+.\build\bin\x64\Debug\BorealTerrain.exe
+```
+
+Open **F1 > Scene > terrain_play** to start at ground level. The
+[input configuration](data/input.json) binds **F** to a crater at the camera
+aim point. In the standalone game, **F5** saves a checkpoint, **F8** restarts
+the level and **F9** restores its checkpoint. The sample ignores these actions
+while a level switch is pending.
 
 ## Open in the editor
 
-Run **Editor** from the engine solution. Choose **Open Project** and select `BorealTerrain.borealproject`.
+Run **Editor** from the engine solution. Choose **Open Project** and select
+[BorealTerrain.borealproject](BorealTerrain.borealproject). Use **Scene >
+Open Level** to switch between `terrain_test` and `terrain_play`. **F** frames
+a selection in object editing mode and creates a crater during Play. Save
+changes from Play with **Play > Stop and Keep Terrain Changes**, then
+**Scene > Save Level**. See the [editor guide](../../docs/editor.md).
 
 ## Set the terrain material
 
@@ -106,10 +124,11 @@ Restart Level** to reload the authored level and return to its starting camera.
 
 Press **F9** to restore the checkpoint and walk across the crater. Close the
 application, relaunch it, and open the same level. The authored terrain loads
-first. Press **F9** to restore the checkpoint again. The slot is stored under
-`%LOCALAPPDATA%/borealterrain/saves`. The level JSON stores the authored scene.
+first. Press **F9** to restore the checkpoint again. The slot for this level is
+`%LOCALAPPDATA%/borealterrain/saves/level-terrain_play.sav`. The level JSON stores the authored scene.
 The checkpoint stores the sample's terrain and camera state, with camera
-vertical velocity reinitialized on load.
+vertical velocity reinitialized on load. Restoring a checkpoint requires a
+matching level name, terrain dimensions, camera type and save format.
 
 ## Walk the saved trench in Play
 
