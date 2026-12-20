@@ -7,6 +7,9 @@
     <Filter Include="source">
       <UniqueIdentifier>{de0df81e-220d-4107-a2b8-2a35b740bab5}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\debug">
+      <UniqueIdentifier>{f60b28c3-72ff-414a-b7d2-021f7b657506}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\profiling">
       <UniqueIdentifier>{97247bd3-cdce-4a08-9e81-27ad07c113f8}</UniqueIdentifier>
     </Filter>
@@ -14,6 +17,24 @@
   <ItemGroup>
     <ClInclude Include="source\debugmenu.h">
       <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\frametimings.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\passcontrols.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\passmap.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\passprofile.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\passsettings.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="source\debug\widgets.hpp">
+      <Filter>source\debug</Filter>
     </ClInclude>
     <ClInclude Include="source\lightingquality.hpp">
       <Filter>source</Filter>
@@ -40,6 +61,30 @@
     </ClCompile>
     <ClCompile Include="source\debugmenu.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\layout.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\lightcontrols.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passcontrols.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passmap.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passprofile.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passsettings.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\profilestats.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\widgets.cpp">
+      <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\profiling\cpumap.cpp">
       <Filter>source\profiling</Filter>

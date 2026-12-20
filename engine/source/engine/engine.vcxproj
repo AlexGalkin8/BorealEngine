@@ -99,6 +99,12 @@
     <ClInclude Include="..\..\include\engine\engine.h" />
     <ClInclude Include="..\..\include\engine\viewporthost.h" />
     <ClInclude Include="source\debugmenu.h" />
+    <ClInclude Include="source\debug\frametimings.hpp" />
+    <ClInclude Include="source\debug\passcontrols.hpp" />
+    <ClInclude Include="source\debug\passmap.hpp" />
+    <ClInclude Include="source\debug\passprofile.hpp" />
+    <ClInclude Include="source\debug\passsettings.hpp" />
+    <ClInclude Include="source\debug\widgets.hpp" />
     <ClInclude Include="source\lightingquality.hpp" />
     <ClInclude Include="source\profiling\cpumap.hpp" />
     <ClInclude Include="source\profiling\engineprofiler.hpp" />
@@ -107,6 +113,14 @@
   <ItemGroup>
     <ClCompile Include="source\engine.cpp" />
     <ClCompile Include="source\debugmenu.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\layout.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\lightcontrols.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passcontrols.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passmap.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passprofile.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passsettings.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\profilestats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\widgets.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\profiling\cpumap.cpp">
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
     </ClCompile>
