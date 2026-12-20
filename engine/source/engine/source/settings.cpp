@@ -99,7 +99,7 @@ static bool extractUIntValue(std::string_view text, std::string_view key, uint32
 	return true;
 }
 
-static void extractBoolValue(std::string_view text, std::string_view key, bool& value)
+static bool extractBoolValue(std::string_view text, std::string_view key, bool& value)
 {
 	const std::string pattern = std::string("\"") + std::string(key) + "\"";
 	const size_t key_pos = text.find(pattern);
@@ -107,13 +107,15 @@ static void extractBoolValue(std::string_view text, std::string_view key, bool& 
 	const size_t begin = colon_pos == std::string_view::npos ? colon_pos : text.find_first_not_of(" \t\r\n", colon_pos + 1);
 	if (begin == std::string_view::npos)
 	{
-		return;
+		return false;
 	}
 	const std::string_view token = text.substr(begin, text.find_first_of(" \t\r\n,}]", begin) - begin);
 	if (token == "true" || token == "false")
 	{
 		value = token == "true";
+		return true;
 	}
+	return false;
 }
 
 } // namespace
@@ -188,25 +190,22 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	extractBoolValue(text, "software_specular_reflections", settings->render_settings.passes.software_specular_reflections);
 	extractBoolValue(text, "software_specular_ssr_fallback", settings->render_settings.passes.software_specular_ssr_fallback);
 	bool instanced_bvh = false;
-	extractBoolValue(text, "ray_tracing_instanced_bvh", instanced_bvh);
+	const bool legacy_instanced_bvh = extractBoolValue(text, "ray_tracing_instanced_bvh", instanced_bvh);
 	const auto bvh_mode = extractStringValue(text, "ray_tracing_bvh_mode");
-	if (bvh_mode == "spatial_clusters")
+	if (bvh_mode == "flat" || (bvh_mode.empty() && legacy_instanced_bvh && !instanced_bvh))
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialClusters;
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kFlat;
 	}
-	else if (bvh_mode == "mesh_instances" || (bvh_mode.empty() && instanced_bvh))
+	else if (bvh_mode == "spatial_shared_wide" || bvh_mode == "spatial_shared_wide_sbvh")
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kMeshInstances;
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedWide;
 	}
-	else if (bvh_mode == "bvh4")
+	else if (bvh_mode == "spatial_shared_blas" || bvh_mode == "spatial_alternate_roots" || bvh_mode == "spatial_clusters" ||
+		bvh_mode == "mesh_instances" || (bvh_mode.empty() && instanced_bvh))
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kWide4;
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedBlas;
 	}
-	else if (bvh_mode == "bvh8")
-	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kWide8;
-	}
-	else if (bvh_mode == "compressed_bvh4")
+	else if (bvh_mode == "compressed_bvh4" || bvh_mode == "bvh4" || bvh_mode == "bvh8")
 	{
 		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kCompressedWide4;
 	}
@@ -216,8 +215,12 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.passes.ray_tracing_cluster_triangles = cluster_triangles;
 	}
-	extractBoolValue(text, "ray_tracing_static_fast_path", settings->render_settings.passes.ray_tracing_static_fast_path);
-	extractBoolValue(text, "ray_tracing_packed_bvh", settings->render_settings.passes.ray_tracing_packed_bvh);
+	uint32_t leaf_triangles = 1;
+	if (extractUIntValue(text, "ray_tracing_leaf_triangles", leaf_triangles) &&
+		std::ranges::find(render::kRayTracingLeafTriangleCounts, leaf_triangles) != std::end(render::kRayTracingLeafTriangleCounts))
+	{
+		settings->render_settings.passes.ray_tracing_leaf_triangles = leaf_triangles;
+	}
 	extractBoolValue(text, "ray_tracing_prune_pending", settings->render_settings.passes.ray_tracing_prune_pending);
 	const auto ray_geometry_lod = extractStringValue(text, "ray_tracing_geometry_lod");
 	if (ray_geometry_lod == "medium")
@@ -285,7 +288,11 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	extractBoolValue(text, "pair_gi_specular_shadows", settings->render_settings.passes.pair_gi_specular_shadows);
 	extractBoolValue(text, "reuse_shadow_visibility", settings->render_settings.passes.reuse_shadow_visibility);
 	const auto ray_compaction = extractStringValue(text, "ray_compaction");
-	if (ray_compaction == "any_hit")
+	if (ray_compaction == "off" || ray_compaction == "disabled")
+	{
+		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kDisabled;
+	}
+	else if (ray_compaction == "any_hit")
 	{
 		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAnyHit;
 	}

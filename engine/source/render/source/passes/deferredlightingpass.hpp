@@ -90,9 +90,10 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	DiffuseSkyResult traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
-		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws, uint64_t geometry_version,
-		const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes, RadeonRaysScene* ray_scene,
-		bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired);
+		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws,
+		uint64_t geometry_version, uint64_t mesh_snapshot, const ITexture& motion, const MeshMotionFrame& motion_frame,
+		const RenderPassSettings& passes, RadeonRaysScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
+		const PairedPrimaryRays& paired);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
 		bool output_ssgi_source, EDebugRenderView debug_view);

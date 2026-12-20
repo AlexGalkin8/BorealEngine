@@ -132,16 +132,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		radeon_rays_scene_->tracer().setCompactionMode(passes.ray_compaction, passes.reuse_shadow_visibility);
 		radeon_rays_scene_->tracer().setSortingMode(passes.ray_sorting);
-		radeon_rays_scene_->tracer().setStaticFastPath(passes.ray_tracing_static_fast_path);
-		radeon_rays_scene_->tracer().setPackedBvh(passes.ray_tracing_packed_bvh);
 		radeon_rays_scene_->tracer().setPruneWidePending(passes.ray_tracing_prune_pending);
-		radeon_rays_scene_->setBvhMode(passes.ray_tracing_bvh_mode, passes.ray_tracing_cluster_triangles);
+		radeon_rays_scene_->setBvhMode(passes.ray_tracing_bvh_mode, passes.ray_tracing_cluster_triangles, passes.ray_tracing_leaf_triangles);
 	}
 #ifndef BOREAL_DEPLOY
 	++ray_trace_frame_;
 	if (radeon_rays_scene_)
 	{
-		radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_);
+		radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
 	}
 	ModelUploadTimings upload_timings;
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);
@@ -276,16 +274,24 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 #endif
 	}
 	cached_scene_mesh_revision_ = mesh_changes->revision;
+	StaticMeshDrawLists& draws = scene_mesh_draws_;
 	if (rebuild_meshes || !mesh_transform_updates_.empty())
 	{
 		++mesh_instance_version_;
+	}
+	const auto changes_ray_geometry = [&draws](const StaticMeshTransformUpdate& update)
+	{
+		return !update.translucent && draws.opaque[update.draw_index].mesh.hasRayTracingGeometry();
+	};
+	if (rebuild_meshes || std::ranges::any_of(mesh_transform_updates_, changes_ray_geometry))
+	{
+		++ray_geometry_version_;
 	}
 	if (rebuild_meshes || std::ranges::any_of(mesh_transform_updates_, &StaticMeshTransformUpdate::translucent))
 	{
 		++translucent_version_;
 	}
 	const MeshMotionFrame motion_frame{ previous_view_projection_, mesh_frame_index, mesh_history_valid_ ? 1u : 0u };
-	StaticMeshDrawLists& draws = scene_mesh_draws_;
 	const size_t mesh_instance_count = opaque_mesh_count_;
 	if (foliage_instances.count != 0)
 	{
@@ -405,7 +411,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 				software_gi_initialized_ = true;
 			}
 			software_gi_scene_ready = software_gi_pass_ &&
-				software_gi_pass_->prepareScene(opaque.first(mesh_instance_count), mesh_instance_version_, passes.ray_tracing_geometry_lod);
+				software_gi_pass_->prepareScene(opaque.first(mesh_instance_count), ray_geometry_version_, mesh_snapshot_version_,
+					passes.ray_tracing_geometry_lod);
 			use_software_gi = prepare_diffuse_gi && software_gi_scene_ready &&
 				software_gi_pass_->prepareDiffuse(software_gi_lights, passes.software_gi_rays_per_probe, trace_software_gi_pixels);
 		}
@@ -547,7 +554,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		: PairedPrimaryRays{};
 	const DiffuseSkyResult diffuse_sky = trace_sky_irradiance
 		? deferred_lighting_pass_->traceDiffuseSky(camera, depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_,
-			*environment.radiance, opaque.first(mesh_instance_count), mesh_instance_version_,
+			*environment.radiance, opaque.first(mesh_instance_count), ray_geometry_version_, mesh_snapshot_version_,
 			*gbuffer_motion_, motion_frame, passes, trace_radeon_sky ? getRadeonRaysScene() : nullptr, share_primary_rays, hybrid_diffuse,
 			ssgi_hierarchy ? screen_depth_pyramid : nullptr, paired)
 		: DiffuseSkyResult{};
@@ -1413,6 +1420,12 @@ std::optional<RayTraceStats> DeferredRenderer::getRayTraceStats() const
 }
 
 
+std::optional<BvhStats> DeferredRenderer::getBvhStats() const
+{
+	return radeon_rays_scene_ ? radeon_rays_scene_->getBvhStats() : std::nullopt;
+}
+
+
 ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
 	const ViewportRenderSettings& settings, float delta_seconds)
 {
@@ -1463,15 +1476,14 @@ RadeonRaysScene* DeferredRenderer::getRadeonRaysScene()
 		{
 			radeon_rays_scene_->tracer().setCompactionMode(render_settings_.passes.ray_compaction, render_settings_.passes.reuse_shadow_visibility);
 			radeon_rays_scene_->tracer().setSortingMode(render_settings_.passes.ray_sorting);
-			radeon_rays_scene_->tracer().setStaticFastPath(render_settings_.passes.ray_tracing_static_fast_path);
-			radeon_rays_scene_->tracer().setPackedBvh(render_settings_.passes.ray_tracing_packed_bvh);
 			radeon_rays_scene_->tracer().setPruneWidePending(render_settings_.passes.ray_tracing_prune_pending);
-			radeon_rays_scene_->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode, render_settings_.passes.ray_tracing_cluster_triangles);
+			radeon_rays_scene_->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode,
+				render_settings_.passes.ray_tracing_cluster_triangles, render_settings_.passes.ray_tracing_leaf_triangles);
 		}
 #ifndef BOREAL_DEPLOY
 		if (radeon_rays_scene_)
 		{
-			radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_);
+			radeon_rays_scene_->tracer().beginStats(ray_trace_stats_enabled_, ray_trace_frame_, bvh_traversal_stats_enabled_);
 		}
 #endif
 	}

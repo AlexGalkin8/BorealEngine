@@ -3659,6 +3659,7 @@ static bool drawRayTraceQualityPreset(RenderPassSettings& settings)
 		{ "Quality", Resolution::kFull, Resolution::kAdaptive, 57.797f, 39.516f },
 		{ "Balanced", Resolution::kAdaptive, Resolution::kAdaptive, 41.462f, 34.618f },
 		{ "Performance", Resolution::kAdaptive4x4, Resolution::kAdaptive, 40.734f, 35.069f },
+		{ "Half resolution", Resolution::kHalf, Resolution::kHalf, 0.0f, 0.0f },
 	};
 	const auto matches = [&](const Preset& preset)
 	{
@@ -3673,10 +3674,17 @@ static bool drawRayTraceQualityPreset(RenderPassSettings& settings)
 			ImGui::Text("Specular %s", getRayTraceResolutionLabel(preset.specular));
 			ImGui::TextDisabled("Shared by Software GI and Software Specular.");
 			ImGui::Separator();
-			drawRelativeGpuTime("Sponza", preset.sponza_ms, kPresets[0].sponza_ms);
-			drawRelativeGpuTime("Village Street", preset.village_ms, kPresets[0].village_ms);
-			ImGui::TextDisabled("GI + reflections, 1080p, one ray, one bounce, hybrid SSR.");
-			ImGui::TextDisabled("RTX 3070 Ti Laptop. Savings depend on the scene.");
+			if (preset.diffuse == Resolution::kHalf)
+			{
+				ImGui::TextUnformatted("75% fewer trace pixels per pass than Full. Output resolution stays unchanged.");
+			}
+			else
+			{
+				drawRelativeGpuTime("Sponza", preset.sponza_ms, kPresets[0].sponza_ms);
+				drawRelativeGpuTime("Village Street", preset.village_ms, kPresets[0].village_ms);
+				ImGui::TextDisabled("GI + reflections, 1080p, one ray, one bounce, hybrid SSR.");
+				ImGui::TextDisabled("RTX 3070 Ti Laptop. Savings depend on the scene.");
+			}
 			ImGui::EndTooltip();
 		}
 	};
@@ -3807,31 +3815,29 @@ static bool drawSharedRayTracingSettings(RenderPassSettings& settings, bool allo
 {
 	ImGui::SeparatorText("Shared ray tracing");
 	int bvh_mode = static_cast<int>(settings.ray_tracing_bvh_mode);
-	bool changed = ImGui::Combo("Ray Tracing BVH", &bvh_mode, "Flat BVH\0Mesh BLAS/TLAS\0Spatial BLAS/TLAS\0BVH4\0BVH8\0Compressed BVH4\0");
+	bool changed = ImGui::Combo("Ray Tracing BVH", &bvh_mode,
+		"Flat BVH\0Compressed BVH4\0Shared BLAS/TLAS\0Compressed Wide BLAS/TLAS\0");
 	if (changed)
 	{
 		settings.ray_tracing_bvh_mode = static_cast<render::ERayTracingBvhMode>(bvh_mode);
 	}
-	ImGui::SetItemTooltip("Spatial BLAS/TLAS partitions static triangles and keeps movable meshes instanced. "
-		"BVH4 and BVH8 collapse the flat binary hierarchy into wider nodes with full-precision bounds. "
-		"Compressed BVH4 uses 64-byte nodes with conservative 8-bit child bounds. "
+	ImGui::SetItemTooltip("Shared BLAS/TLAS partitions static triangles and keeps movable meshes instanced. "
+		"Compressed BVH4 prioritizes tracing speed. Compressed Wide BLAS/TLAS minimizes hierarchy memory. "
 		"Changing the mode rebuilds the BVH and resets denoiser history.");
-	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialClusters)
+	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedBlas ||
+		settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedWide)
 	{
 		changed |= drawSampleCount("Triangles per cluster (max)", settings.ray_tracing_cluster_triangles,
 			render::kRayTracingClusterTriangleCounts);
 		ImGui::SetItemTooltip("Maximum static triangles per spatial BLAS. Smaller clusters reduce bounds size but increase TLAS entries.");
-		changed |= ImGui::Checkbox("Static Fast Path", &settings.ray_tracing_static_fast_path);
-		ImGui::SetItemTooltip("Trace world-space spatial clusters without transforming rays. Local-space mesh instances retain their transforms.");
-		if (settings.ray_tracing_static_fast_path)
-		{
-			changed |= ImGui::Checkbox("Packed BLAS Nodes", &settings.ray_tracing_packed_bvh);
-			ImGui::SetItemTooltip("Pack the hierarchy into a shared node buffer with direct links to static clusters. "
-				"Requires extra GPU memory for the packed copy.");
-		}
+		ImGui::TextDisabled(settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedWide ?
+			"Shared compressed BVH4 nodes and triangle leaves." : "Shared BLAS buffer with alternate TLAS roots.");
 	}
 	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kCompressedWide4)
 	{
+		changed |= drawSampleCount("Triangles per leaf (max)", settings.ray_tracing_leaf_triangles, render::kRayTracingLeafTriangleCounts);
+		ImGui::SetItemTooltip("Group small subtrees into triangle leaves. Larger leaves may reduce traversal at the cost of more triangle tests. "
+			"Changing the limit rebuilds the BVH and resets denoiser history.");
 		changed |= ImGui::Checkbox("Prune Deferred Nodes", &settings.ray_tracing_prune_pending);
 		ImGui::SetItemTooltip("Store conservative entry distances for closest-hit traversal and skip pending nodes beyond the current hit. "
 			"Uses the existing ray scratch buffer.");
@@ -4645,6 +4651,121 @@ static void drawPassProfile(const PassControls& pass, const render::IRenderer& r
 #endif
 
 
+static void drawBvhStats(render::IRenderer& renderer)
+{
+	const auto stats = renderer.getBvhStats();
+	if (!stats)
+	{
+		ImGui::TextDisabled("Waiting for the shared Radeon Rays BVH.");
+		return;
+	}
+	constexpr std::array names = { "Flat BVH", "Compressed BVH4", "Shared BLAS/TLAS", "Compressed Wide BLAS/TLAS" };
+	const auto mode = static_cast<size_t>(stats->mode);
+	ImGui::Text("%s | LOD%u", names[mode], stats->geometry_lod);
+	ImGui::TextDisabled("Revision %llu", static_cast<unsigned long long>(stats->revision));
+	ImGui::SeparatorText("Geometry");
+	ImGui::Text("Triangles  %u", stats->triangles);
+	if (stats->instance_count != 0)
+	{
+		ImGui::Text("BLAS  %u   Instances  %u", stats->blas_count, stats->instance_count);
+		ImGui::Text("TLAS nodes  %llu", static_cast<unsigned long long>(stats->tlas_nodes));
+	}
+	ImGui::Text("Binary nodes  %llu", static_cast<unsigned long long>(stats->binary_nodes));
+	ImGui::Text("Internal  %llu   Leaves  %llu", static_cast<unsigned long long>(stats->binary_nodes - stats->binary_leaves),
+		static_cast<unsigned long long>(stats->binary_leaves));
+	if (stats->wide_memory.buffer_bytes != 0)
+	{
+		if (stats->wide_nodes && stats->wide_leaves && stats->wide_records)
+		{
+			ImGui::Text("Wide nodes  %u", *stats->wide_nodes + *stats->wide_leaves);
+			ImGui::Text("Internal  %u   Leaves  %u", *stats->wide_nodes, *stats->wide_leaves);
+			if (stats->wide_record_capacity != 0)
+			{
+				ImGui::Text("Wide records  %u / %llu (%.1f%%)", *stats->wide_records,
+					static_cast<unsigned long long>(stats->wide_record_capacity),
+					100.0 * *stats->wide_records / stats->wide_record_capacity);
+			}
+			else
+			{
+				ImGui::Text("Wide records  %u / 0", *stats->wide_records);
+			}
+			ImGui::SetItemTooltip("Used GPU records versus reserved capacity. Uncompressed nodes store one record per child.");
+		}
+		else
+		{
+			ImGui::TextDisabled("Wide node count awaiting GPU readback.");
+		}
+	}
+	if (stats->alternate_roots != 0)
+	{
+		ImGui::Text("Alternate entry roots  %u", stats->alternate_roots);
+		ImGui::Text("Alternate TLAS internal nodes  %u", stats->alternate_tlas_nodes);
+	}
+	ImGui::SeparatorText("GPU memory");
+	const auto total = stats->getTotalMemory();
+	ImGui::Text("Total allocated  %.2f MiB", total.allocated_bytes / kBytesPerMiB);
+	ImGui::TextDisabled("%.2f MiB buffer capacity | %.1f B per scene triangle",
+		total.buffer_bytes / kBytesPerMiB, static_cast<double>(total.allocated_bytes) / stats->triangles);
+	if (ImGui::BeginTable("BVH memory", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+	{
+		ImGui::TableSetupColumn("Buffer");
+		ImGui::TableSetupColumn("Capacity (MiB)");
+		ImGui::TableSetupColumn("Allocated (MiB)");
+		ImGui::TableHeadersRow();
+		const auto row = [](const char* label, const render::BvhMemoryStats& memory)
+		{
+			if (memory.buffer_bytes == 0)
+			{
+				return;
+			}
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(label);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.2f", memory.buffer_bytes / kBytesPerMiB);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.2f", memory.allocated_bytes / kBytesPerMiB);
+		};
+		row("Binary BVH", stats->binary_memory);
+		row("Wide BVH", stats->wide_memory);
+		row("Alternate TLAS", stats->alternate_tlas_memory);
+		row("Instance / primitive remap", stats->remap_memory);
+		ImGui::EndTable();
+	}
+	ImGui::Text("Build scratch (temporary)  %.2f MiB", stats->build_scratch.allocated_bytes / kBytesPerMiB);
+	ImGui::TextWrapped("Active hierarchy GPU allocations, including retained binary fallback. "
+		"Build scratch, retired hierarchies, ray buffers and surface shading data are excluded from the total.");
+	ImGui::SeparatorText("Traversal");
+	static bool sample_traversal = false;
+	ImGui::Checkbox("Sample traversal", &sample_traversal);
+	ImGui::SetItemTooltip("Sample one in 64 ray slots in engine-owned scene traversal. Disable when measuring GPU time.");
+	if (sample_traversal)
+	{
+		renderer.setRayTraceStatsEnabled(true, true);
+		if (const auto rays = renderer.getRayTraceStats())
+		{
+			const auto row = [](const char* label, const render::BvhTraversalCounts& counts)
+			{
+				if (counts.sampled_rays != 0)
+				{
+					ImGui::Text("%s  %.2f nodes/ray  %.2f triangles/ray", label,
+						static_cast<double>(counts.node_visits) / counts.sampled_rays,
+						static_cast<double>(counts.triangle_tests) / counts.sampled_rays);
+					ImGui::TextDisabled("%u sampled rays, %u node visits (~%.2f M/frame)", counts.sampled_rays,
+						counts.node_visits, 64.0 * counts.node_visits / 1000000.0);
+				}
+			};
+			row("Closest", rays->closest);
+			row("Any", rays->any);
+			if (rays->closest.sampled_rays == 0 && rays->any.sampled_rays == 0)
+			{
+				ImGui::TextDisabled("No engine-owned scene traversal samples.");
+			}
+		}
+	}
+}
+
+
 static void drawGiRayStats(render::IRenderer& renderer)
 {
 	renderer.setRayTraceStatsEnabled(true);
@@ -4808,6 +4929,11 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 				ImGui::EndTabItem();
 			}
 #endif
+			if ((gi_group || specular_pass) && ImGui::BeginTabItem("BVH"))
+			{
+				drawBvhStats(renderer);
+				ImGui::EndTabItem();
+			}
 			if (gi_group && ImGui::BeginTabItem("Rays"))
 			{
 				drawGiRayStats(renderer);

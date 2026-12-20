@@ -97,14 +97,21 @@ SoftwareGiRay generateSoftwareGiDiffuseRay(float3 origin, float3 shading_normal,
     return ray;
 }
 
-void getSoftwareGiHitSurface(StructuredBuffer<float3> vertices, SoftwareGiHit hit, out float3 position, out float3 normal)
+void getSoftwareGiHitSurface(StructuredBuffer<float3> vertices, SoftwareGiHit hit, out float3 position, out float3 normal,
+    out float3 ab, out float3 ac)
 {
     const uint i = 3 * hit.primitive_index;
     const float3 a = vertices[i];
-    const float3 ab = vertices[i + 1] - a;
-    const float3 ac = vertices[i + 2] - a;
+    ab = vertices[i + 1] - a;
+    ac = vertices[i + 2] - a;
     position = a + hit.uv.x * ab + hit.uv.y * ac;
     normal = normalize(cross(ab, ac));
+}
+
+void getSoftwareGiHitSurface(StructuredBuffer<float3> vertices, SoftwareGiHit hit, out float3 position, out float3 normal)
+{
+    float3 ab, ac;
+    getSoftwareGiHitSurface(vertices, hit, position, normal, ab, ac);
 }
 
 float3 getSoftwareGiHitShadingNormal(StructuredBuffer<SoftwareGiSurfaceTriangle> triangles,

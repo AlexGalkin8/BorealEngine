@@ -33,7 +33,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     if (gOwners[slot] == 0) return;
     const HitLightingCacheEntry entry = gEntries[slot];
     if (any(entry.key != key)) return;
-    gResults[id.x] = float4(entry.radiance.rgb, distance);
+    gResults[id.x] = float4(entry.incoming_lighting.rgb, distance);
     // Preserve the closest-hit record and suppress the secondary visibility rays.
     ray.max_t = 0.0;
     gRays[id.x] = ray;

@@ -4,7 +4,7 @@
 struct HitLightingCacheEntry
 {
     uint4 key;
-    float4 radiance;
+    float4 incoming_lighting;
 };
 
 static const float kHitLightingCacheCellSize = 0.1;

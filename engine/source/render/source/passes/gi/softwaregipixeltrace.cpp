@@ -34,7 +34,7 @@ struct FrameConstants
 	uint32_t width;
 	uint32_t height;
 	uint32_t sample_offset;
-	uint32_t history_valid;
+	uint32_t history_sample_limit;
 	float distance;
 	uint32_t sample_count;
 	math::Vector3 camera_position;
@@ -92,6 +92,13 @@ struct SunShadowConstants
 };
 
 static_assert(sizeof(SunShadowConstants) == 55 * sizeof(uint32_t));
+
+bool sameSunLighting(const SoftwareGiLights& previous, const SoftwareGiLights& current)
+{
+	return previous.sun_direction == current.sun_direction && previous.sun_gain == current.sun_gain &&
+		previous.sun_shadows == current.sun_shadows && previous.sun_trace_distance == current.sun_trace_distance;
+}
+
 
 uint32_t getSunDepthCoverage(const DirectionalShadowSamplingConstants& shadow, const math::AABB& bounds)
 {
@@ -566,9 +573,16 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	}
 	const bool use_sun_csm = csm_depth_coverage != 0 && buffers.sun_csm_results;
 	const bool use_ssr_fallback = specular_ && receivers.ssr_hits != nullptr;
-	bool use_history = history_valid_ && previous_lights_ == lights && previous_sky_ == sky && geometry_version_ == geometry.version;
+	bool use_history = history_valid_ && previous_sky_ == sky && geometry_version_ == geometry.version &&
+		sameSunLighting(previous_lights_, lights);
 	// The bilateral fallback has only receiver motion and cannot reproject mirror reflections.
-	const bool use_bilateral_history = use_history && (!specular_ || previous_view_ == camera.getViewMatrix());
+	const bool use_bilateral_history = use_history && previous_denoiser_ == ESoftwareGiDenoiser::kTemporalBilateral &&
+		(!specular_ || previous_view_ == camera.getViewMatrix());
+	// Unlike NRD, the fallback has no local anti-lag. Shorten its history on point light changes.
+	// A point light can disappear from the active set entirely. Keep history outside its influence
+	// and let the denoiser adapt to the changed radiance instead of restarting both full-screen signals.
+	const bool point_light_changed = use_history && previous_lights_ != lights;
+	const uint32_t history_sample_limit = point_light_changed ? 8u : 64u;
 	using Method = ESoftwareGiDenoiser;
 	const auto denoiser = specular_ ? Method::kReblur : settings.software_gi_pixel_denoiser;
 	const bool nrd_requested = denoiser == Method::kReblur || denoiser == Method::kRelax;
@@ -582,7 +596,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		selected.nrd->resize(buffers.width, buffers.height, previous_fence);
 	FrameConstants frame{
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), previous_view_projection_,
-		buffers.width, buffers.height, sample_offset_, use_bilateral_history && previous_denoiser_ == Method::kTemporalBilateral ? 1u : 0u,
+		buffers.width, buffers.height, sample_offset_, use_bilateral_history ? history_sample_limit : 0u,
 		geometry.distance, rays_per_pixel, camera.getPosition(), settings.specular_anti_aliasing ? 1u : 0u, use_ssr_fallback ? 1u : 0u
 	};
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect,
@@ -600,7 +614,7 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	if (previous_hit_cache_ != cache_ready)
 	{
 		use_history = false;
-		frame.history_valid = 0;
+		frame.history_sample_limit = 0;
 	}
 
 	SharedPrimaryRays active_primary;
@@ -1088,12 +1102,15 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		adaptive_block_size != previous_adaptive_block_size_)
 	{
 		use_history = false;
-		frame.history_valid = 0;
+		frame.history_sample_limit = 0;
 	}
 	const uint32_t next = 1 - history_index_;
+	using History = NrdDenoiser::History;
+	const auto history = !use_history || previous_denoiser_ != denoiser ? History::kReset :
+		(point_light_changed ? History::kResponsive : History::kContinue);
 	const ITexture* filtered = try_nrd
 		? selected.nrd->execute(commands, camera, receivers, *buffers.radiance, *buffers.surface[next], rays_per_pixel,
-			use_history && previous_denoiser_ == denoiser, settings.specular_anti_aliasing)
+			history, previous_lights_, lights, settings.specular_anti_aliasing)
 		: nullptr;
 	if (nrd_requested && !filtered && !selected.fallback_reported)
 	{

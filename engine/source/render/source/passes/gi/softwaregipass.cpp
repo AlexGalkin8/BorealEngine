@@ -33,7 +33,8 @@ namespace {
 constexpr uint32_t kGridSize = 6;
 constexpr uint32_t kProbeCount = kGridSize * kGridSize * kGridSize;
 constexpr size_t kRayStride = 32;
-constexpr size_t kHitStride = 16;
+constexpr uint32_t kHitStride = 16;
+constexpr uint32_t kAnyHitStride = sizeof(uint32_t);
 constexpr size_t kProbeStride = 6 * (16 + 8);
 
 struct ProbeRay
@@ -213,11 +214,14 @@ std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IP
 	update.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SoftwareGiLightingConstants) / sizeof(uint32_t));
 	update.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
 	IPipelineState* reduce = pipeline_states.createPipelineState(update);
-	update.shader_state.addDefine(L"SOFTWARE_GI_SHADOW_RAYS", L"1");
-	update.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+
+	ComputePipelineDesc shadow{};
+	shadow.shader_state.shader_name = update.shader_state.shader_name;
+	shadow.shader_state.addDefine(L"SOFTWARE_GI_SHADOW_RAYS", L"1");
+	shadow.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
-	update.resource_layout_state[2] = {};
-	IPipelineState* shadow_rays = pipeline_states.createPipelineState(update);
+	shadow.resource_layout_state[1] = update.resource_layout_state[1];
+	IPipelineState* shadow_rays = pipeline_states.createPipelineState(shadow);
 
 	GraphicsPipelineDesc resolve{};
 	resolve.shader_state.shader_name = "gi/software_gi_resolve";
@@ -268,10 +272,11 @@ SoftwareGiLights SoftwareGiPass::makeLights(const scene::PointLight* point, cons
 }
 
 
-bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, ERayTracingGeometryLod lod)
+bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot,
+	ERayTracingGeometryLod lod)
 {
 	const uint64_t previous_version = ray_scene_.geometry().version;
-	if (!ray_scene_.prepare(draws, geometry_version, lod, &white_texture_))
+	if (!ray_scene_.prepare(draws, geometry_version, lod, &white_texture_, mesh_snapshot))
 	{
 		return false;
 	}
@@ -416,7 +421,7 @@ bool SoftwareGiPass::prepareTraceBuffers(std::unique_ptr<PrimaryBuffers>& buffer
 	}
 	auto next = std::make_unique<PrimaryBuffers>(device_.getResourceManager());
 	const auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	const size_t hit_stride = closest_hit ? kHitStride : sizeof(uint32_t);
+	const uint32_t hit_stride = closest_hit ? kHitStride : kAnyHitStride;
 	next->rays = next->allocate(size_t{ray_count} * kRayStride, kRayStride, usage, ray_name);
 	next->hits = next->allocate(size_t{ray_count} * hit_stride, hit_stride, usage, hit_name);
 	if (!next->rays || !next->hits)
@@ -790,10 +795,10 @@ bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
 	constexpr auto structured = EBufferUsage::kStructured;
 	constexpr auto uav = EBufferUsage::kUnorderedAccess;
 	next->rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiRays");
-	next->hits = next->allocate(ray_count * kHitStride, kHitStride, structured | uav, "SoftwareGiHits");
+	next->hits = next->allocate(size_t{ ray_count } * kHitStride, kHitStride, structured | uav, "SoftwareGiHits");
 	next->shadow_rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiShadowRays");
-	next->shadow_hits = next->allocate(ray_count * sizeof(uint32_t), sizeof(uint32_t), structured | uav, "SoftwareGiShadowHits");
-	next->sun_shadow_hits = next->allocate(ray_count * sizeof(uint32_t), sizeof(uint32_t), structured | uav, "SoftwareGiSunShadowHits");
+	next->shadow_hits = next->allocate(size_t{ ray_count } * kAnyHitStride, kAnyHitStride, structured | uav, "SoftwareGiShadowHits");
+	next->sun_shadow_hits = next->allocate(size_t{ ray_count } * kAnyHitStride, kAnyHitStride, structured | uav, "SoftwareGiSunShadowHits");
 	next->probes = next->allocate(kProbeCount * kProbeStride, kProbeStride, structured | uav, "SoftwareGiProbes");
 	if (!next->rays || !next->hits || !next->shadow_rays || !next->shadow_hits || !next->sun_shadow_hits || !next->probes)
 	{

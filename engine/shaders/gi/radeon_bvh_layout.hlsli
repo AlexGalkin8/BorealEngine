@@ -14,6 +14,22 @@ struct RadeonBvhNode
     float3 right_max_or_v3;
 };
 
+struct SharedBlasInstance
+{
+    uint node_offset;
+    uint3 padding;
+    float4 row0;
+    float4 row1;
+    float4 row2;
+};
+
 static const uint kRadeonLeaf = 0xffffffff;
+// A tagged reference carries the instance and BLAS-local node index in one stack word.
+static const uint kSharedBlasReference = 0x80000000;
+
+uint encodeSharedBlasReference(uint instance, uint node, uint node_bits)
+{
+    return kSharedBlasReference | (instance << node_bits) | node;
+}
 
 #endif

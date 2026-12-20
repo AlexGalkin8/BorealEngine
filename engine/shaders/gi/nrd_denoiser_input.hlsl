@@ -32,6 +32,7 @@ RWTexture2D<float2> gNrdMotion : register(u2);
 RWTexture2D<float> gNrdViewZ : register(u3);
 #if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
 RWTexture2D<float4> gResolveSurface : register(u4);
+RWTexture2D<float> gConfidence : register(u5);
 #endif
 
 cbuffer NrdDenoiserInput : register(b0)
@@ -43,6 +44,10 @@ cbuffer NrdDenoiserInput : register(b0)
     uint gReblur;
     uint gGatherDivisor;
     uint gSpecularAntiAliasing;
+    float4x4 gInverseViewProjection;
+    float4 gOldLight;
+    float4 gNewLight;
+    float gEditStrength;
 }
 
 float4 packNrdNormalRoughness(float3 normal, float roughness)
@@ -117,6 +122,14 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
     gNrdViewZ[id.xy] = view_z;
 #if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
+    if (gEditStrength > 0.0)
+    {
+        const float3 p = reconstructWorldPosition(float2(receiver) + 0.5, depth, float2(width, height), gInverseViewProjection);
+        const float old_distance = distance(p, gOldLight.xyz) / max(gOldLight.w, 1e-5);
+        const float new_distance = distance(p, gNewLight.xyz) / max(gNewLight.w, 1e-5);
+        const float influence = 1.0 - smoothstep(0.7, 1.4, min(old_distance, new_distance));
+        gConfidence[id.xy] = valid ? 1.0 - gEditStrength * influence : 1.0;
+    }
     gResolveSurface[id.xy] = valid ? float4(normal, view_z) : 0.0;
 #endif
 }

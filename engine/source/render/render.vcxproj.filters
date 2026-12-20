@@ -78,6 +78,9 @@
     <ClInclude Include="..\..\include\engine\render\raytracestats.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\raytracing.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -119,6 +122,9 @@
     </ClInclude>
     <ClInclude Include="source\passes\deferredlightingpass.hpp">
       <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\affinetransform.hpp">
+      <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\deferredrenderformats.hpp">
       <Filter>source</Filter>

@@ -52,13 +52,20 @@ int main(int argc, char** argv)
 			masked_mesh = std::move(mesh);
 		}
 	}
-	const auto uploads = resources.takePendingModelUploads();
+	const auto has_gpu_model = [](const std::string&) { return false; };
+	const auto uploads = resources.takePendingModelUploads(has_gpu_model);
 	const auto upload = uploads.find(argv[1]);
 	if (model.primitives.size() != 2 || !distant_actor->getMesh().hasResourcePath() || !masked_mesh.hasResourcePath() ||
 		upload == uploads.end() || upload->second.model.get() != &model || upload->second.textures.size() != 1 ||
-		upload->second.textures.front().pixel_data.empty() || !model.textures.empty() || !resources.takePendingModelUploads().empty())
+		!model.textures.empty() || !resources.takePendingModelUploads(has_gpu_model).empty())
 	{
 		std::fputs("Fixture import or the upload handoff failed.\n", stderr);
+		return 3;
+	}
+	const asset::LoadedTextureData& texture = upload->second.textures.front();
+	if (texture.width != 1 || texture.height != 1 || (texture.pixel_data.empty() && texture.encoded_data.empty()))
+	{
+		std::fputs("The upload lost the 1x1 texture or its deferred image data.\n", stderr);
 		return 3;
 	}
 	scene::MeshSlot masked_slot;
@@ -169,8 +176,8 @@ int main(int argc, char** argv)
 	}
 	handle_actor->setMesh(opaque_mesh);
 	if (!handle_scene.raycastClosest(ray, 0.0f, 10.0f, hit) || hit.actor != handle_actor || hit.t != 2.0f ||
-		!handle_scene.getResourceManager().takePendingModelUploads().contains(argv[1]) ||
-		!handle_scene.getResourceManager().takePendingModelUploads().empty())
+		!handle_scene.getResourceManager().takePendingModelUploads(has_gpu_model).contains(argv[1]) ||
+		!handle_scene.getResourceManager().takePendingModelUploads(has_gpu_model).empty())
 	{
 		std::fputs("A mesh handle did not register both the BVH source and the render upload.\n", stderr);
 		return 16;

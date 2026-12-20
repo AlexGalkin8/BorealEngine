@@ -32,19 +32,14 @@ cbuffer SceneTraceConstants : register(b0)
 {
     uint gRayCount;
     uint gFirstWorldInstance;
-#ifdef RAY_TRACE_PACKED
-    uint gTopNodeCount;
-    uint gRootNode;
+#ifdef RAY_TRACE_SHARED_DIRECT
+    uint gSharedNodeBits;
 #endif
 }
 
-#ifdef RAY_TRACE_PACKED
-StructuredBuffer<RadeonBvhNode> gPackedNodes : register(t0);
-StructuredBuffer<uint> gInstanceRoots : register(t1);
-#else
-RWStructuredBuffer<RadeonBvhNode> gTopNodes : register(u0);
-StructuredBuffer<RadeonBvhNode> gBottomNodes[] : register(t0);
-#endif
+StructuredBuffer<RadeonBvhNode> gSharedTopNodes : register(t0);
+StructuredBuffer<SharedBlasInstance> gSharedInstances : register(t1);
+StructuredBuffer<RadeonBvhNode> gSharedBlas : register(t2);
 RWStructuredBuffer<RadeonTransform> gTransforms : register(u1);
 RWStructuredBuffer<uint> gActiveRayCount : register(u2);
 RWStructuredBuffer<SoftwareGiRay> gRays : register(u3);
@@ -54,6 +49,27 @@ RWStructuredBuffer<uint> gHits : register(u4);
 RWStructuredBuffer<SoftwareGiHit> gHits : register(u4);
 #endif
 RWStructuredBuffer<uint> gStack : register(u5);
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+RWStructuredBuffer<uint4> gTraversalCounts : register(u6);
+
+void recordTraversal(uint ray_index, uint node_visits, uint triangle_tests, uint instance_entries)
+{
+    // Deterministic sparse sample; counters are aggregated once per sampled ray.
+    if ((ray_index & 63) != 0)
+    {
+        return;
+    }
+#ifdef RAY_TRACE_ANY
+    const uint row = 1;
+#else
+    const uint row = 0;
+#endif
+    InterlockedAdd(gTraversalCounts[row].x, 1);
+    InterlockedAdd(gTraversalCounts[row].y, node_visits);
+    InterlockedAdd(gTraversalCounts[row].z, triangle_tests);
+    InterlockedAdd(gTraversalCounts[row].w, instance_entries);
+}
+#endif
 
 static const uint kGroupSize = 128;
 static const uint kLocalStackSize = 16;
@@ -127,37 +143,69 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     float3 origin = gRays[ray_index].origin;
     float3 direction = gRays[ray_index].direction;
     const float min_t = gRays[ray_index].min_t;
-    float3 inverse_direction = inverseRayDirection(direction);
+    RadeonRaySlabs slabs = makeRaySlabs(direction);
     float2 uv = 0.0;
     uint current_instance = kSoftwareGiMiss;
+    uint blas_base = 0;
+#ifdef RAY_TRACE_SHARED_DIRECT
+    const uint node_mask = (1u << gSharedNodeBits) - 1u;
+#endif
 #ifndef RAY_TRACE_ANY
     uint closest_instance = kSoftwareGiMiss;
     uint closest_primitive = kSoftwareGiMiss;
 #endif
-#ifdef RAY_TRACE_PACKED
-    uint node_index = gRootNode;
-#else
     uint node_index = 0;
-#endif
 
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+    uint node_visits = 0;
+    uint triangle_tests = 0;
+    uint instance_entries = 0;
+#endif
     while (node_index != kSoftwareGiMiss)
     {
-#ifdef RAY_TRACE_PACKED
-        const RadeonBvhNode node = gPackedNodes[node_index];
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+        ++node_visits;
+#endif
+#if defined(RAY_TRACE_SHARED_DIRECT)
+        const bool in_blas = (node_index & kSharedBlasReference) != 0;
+        RadeonBvhNode node;
+        if (in_blas)
+        {
+            const uint instance = (node_index & ~kSharedBlasReference) >> gSharedNodeBits;
+            if (instance != current_instance)
+            {
+                current_instance = instance;
+                blas_base = gSharedInstances[instance].node_offset;
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+                ++instance_entries;
+#endif
+            }
+            node = gSharedBlas[blas_base + (node_index & node_mask)];
+        }
+        else
+        {
+            node = gSharedTopNodes[node_index];
+        }
 #else
         RadeonBvhNode node;
         if (current_instance == kSoftwareGiMiss)
         {
-            node = gTopNodes[node_index];
+            node = gSharedTopNodes[node_index];
         }
         else
         {
-            node = gBottomNodes[NonUniformResourceIndex(current_instance)][node_index];
+            node = gSharedBlas[blas_base + node_index];
         }
 #endif
         if (node.left_child != kSoftwareGiMiss)
         {
-            const uint2 children = intersectChildren(node, inverse_direction, origin, min_t, max_t);
+            uint2 children = intersectChildren(node, slabs, origin, min_t, max_t);
+#ifdef RAY_TRACE_SHARED_DIRECT
+            // Deferred children retain their instance identity even when traversal resumes
+            // from another BLAS. Local child indices in the original arena remain unchanged.
+            const uint reference_prefix = in_blas ? (node_index & ~node_mask) : 0;
+            children |= reference_prefix;
+#endif
             if (children.y != kSoftwareGiMiss)
             {
                 pushStack(children.y, local_pointer, local_begin, global_pointer);
@@ -168,20 +216,16 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 continue;
             }
         }
-#if !defined(RAY_TRACE_PACKED) || !defined(RAY_TRACE_WORLD_SPACE_ONLY)
-#ifdef RAY_TRACE_PACKED
-        else if (node_index < gTopNodeCount)
-#else
+#ifndef RAY_TRACE_SHARED_DIRECT
         else if (current_instance == kSoftwareGiMiss)
-#endif
         {
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+            ++instance_entries;
+#endif
             current_instance = node.right_child;
             pushStack(kTopLevelSentinel, local_pointer, local_begin, global_pointer);
-#ifdef RAY_TRACE_PACKED
-            node_index = gInstanceRoots[current_instance];
-#else
-            node_index = 0;
-#endif
+            blas_base = gSharedInstances[current_instance].node_offset;
+            node_index = node.unused0;
 #ifndef RAY_TRACE_WORLD_SPACE_ONLY
             if (current_instance < gFirstWorldInstance)
             {
@@ -191,29 +235,34 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     dot(origin, transform.row2.xyz) + transform.row2.w);
                 direction = float3(dot(direction, transform.row0.xyz),
                     dot(direction, transform.row1.xyz), dot(direction, transform.row2.xyz));
-                inverse_direction = inverseRayDirection(direction);
+                slabs = makeRaySlabs(direction);
             }
 #endif
             continue;
         }
 #endif
-        else if (intersectTriangle(node, direction, origin, min_t, max_t, uv))
+        else
         {
-#ifdef RAY_TRACE_PACKED
-            const uint hit_instance = current_instance == kSoftwareGiMiss ? node.unused0 : current_instance;
-#else
-            const uint hit_instance = current_instance;
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+            ++triangle_tests;
 #endif
+            if (intersectTriangle(node, direction, origin, min_t, max_t, uv))
+            {
+                const uint hit_instance = current_instance;
 #ifdef RAY_TRACE_ANY
-            gHits[ray_index] = hit_instance;
-            return;
-#else
-            closest_instance = hit_instance;
-            closest_primitive = node.right_child;
+                gHits[ray_index] = hit_instance;
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+                recordTraversal(ray_index, node_visits, triangle_tests, instance_entries);
 #endif
+                return;
+#else
+                closest_instance = hit_instance;
+                closest_primitive = node.right_child;
+#endif
+            }
         }
         node_index = popStack(local_pointer, local_begin, global_pointer, global_begin);
-#if !defined(RAY_TRACE_PACKED) || !defined(RAY_TRACE_WORLD_SPACE_ONLY)
+#ifndef RAY_TRACE_SHARED_DIRECT
         if (node_index == kTopLevelSentinel)
         {
             node_index = popStack(local_pointer, local_begin, global_pointer, global_begin);
@@ -222,13 +271,16 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
             {
                 origin = gRays[ray_index].origin;
                 direction = gRays[ray_index].direction;
-                inverse_direction = inverseRayDirection(direction);
+                slabs = makeRaySlabs(direction);
             }
 #endif
             current_instance = kSoftwareGiMiss;
         }
 #endif
     }
+#ifdef RAY_TRACE_SAMPLE_TRAVERSAL
+    recordTraversal(ray_index, node_visits, triangle_tests, instance_entries);
+#endif
 #ifndef RAY_TRACE_ANY
     if (closest_instance != kSoftwareGiMiss)
     {

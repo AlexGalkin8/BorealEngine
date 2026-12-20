@@ -59,6 +59,7 @@ public:
 	std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const override;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
 	std::optional<RayTraceStats> getRayTraceStats() const override;
+	std::optional<BvhStats> getBvhStats() const override;
 	const RenderPassFrameStatus& getPassFrameStatus() const override { return pass_frame_status_; }
 	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_resources_; }
 	const PassMapFrameGraph& getPassMapFrameGraph() const override { return pass_map_graph_; }
@@ -142,6 +143,7 @@ private:
 	uint64_t cached_scene_mesh_revision_ = 0;
 	uint64_t mesh_snapshot_version_ = 0;
 	uint64_t mesh_instance_version_ = 0;
+	uint64_t ray_geometry_version_ = 0;
 	uint64_t translucent_version_ = 0;
 	uint32_t mesh_frame_index_ = 0;
 	std::vector<StaticMeshTransformUpdate> mesh_transform_updates_;

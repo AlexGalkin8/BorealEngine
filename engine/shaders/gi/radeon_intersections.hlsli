@@ -24,66 +24,84 @@
 #include "gi/radeon_bvh_layout.hlsli"
 #include "gi/software_gi_common.hlsli"
 
-float signedEpsilon(float direction)
+struct RadeonRaySlabs
 {
-    return direction < 0.0 ? -1e-5 : 1e-5;
+    float3 inverse_direction;
+    bool3 parallel;
+};
+
+RadeonRaySlabs makeRaySlabs(float3 direction)
+{
+    RadeonRaySlabs slabs;
+    slabs.parallel = direction == 0.0;
+    // Keep offsets in ray-origin space on parallel axes, including rays on a slab boundary.
+    slabs.inverse_direction = rcp(select(slabs.parallel, 1.0, direction));
+    return slabs;
 }
 
-float3 inverseRayDirection(float3 direction)
+float2 intersectSlabs(float3 near_distances, float3 far_distances, bool3 parallel, float min_t, float max_t)
 {
-    return float3(
-        1.0 / (abs(direction.x) > 1e-5 ? direction.x : signedEpsilon(direction.x)),
-        1.0 / (abs(direction.y) > 1e-5 ? direction.y : signedEpsilon(direction.y)),
-        1.0 / (abs(direction.z) > 1e-5 ? direction.z : signedEpsilon(direction.z)));
-}
-
-float2 intersectBounds(float3 origin, float3 inverse_direction, float3 bounds_min, float3 bounds_max, float min_t, float max_t)
-{
-    const float3 offset = -origin * inverse_direction;
-    const float3 far_values = bounds_max * inverse_direction + offset;
-    const float3 near_values = bounds_min * inverse_direction + offset;
-    const float3 far_distances = max(far_values, near_values);
-    const float3 near_distances = min(far_values, near_values);
+    if (any(parallel))
+    {
+        // A parallel axis admits the whole ray segment or rejects it outright.
+        const bool3 outside = select(near_distances > 0.0, true, far_distances < 0.0);
+        near_distances = select(parallel, select(outside, 1.0, min_t), near_distances);
+        far_distances = select(parallel, select(outside, -1.0, max_t), far_distances);
+    }
     const float exit = min(min(min(far_distances.x, far_distances.y), far_distances.z), max_t);
     const float entry = max(max(max(near_distances.x, near_distances.y), near_distances.z), min_t);
     return float2(entry, exit);
 }
 
-uint2 intersectChildren(RadeonBvhNode node, float3 inverse_direction, float3 origin, float min_t, float max_t)
+float2 intersectBounds(float3 origin, RadeonRaySlabs slabs, float3 bounds_min, float3 bounds_max, float min_t, float max_t)
 {
-    const float2 left = intersectBounds(origin, inverse_direction, node.left_min_or_v0, node.left_max_or_v1, min_t, max_t);
-    const float2 right = intersectBounds(origin, inverse_direction, node.right_min_or_v2, node.right_max_or_v3, min_t, max_t);
+    const float3 t0 = (bounds_min - origin) * slabs.inverse_direction;
+    const float3 t1 = (bounds_max - origin) * slabs.inverse_direction;
+    return intersectSlabs(min(t0, t1), max(t0, t1), slabs.parallel, min_t, max_t);
+}
+
+uint2 intersectChildren(RadeonBvhNode node, RadeonRaySlabs slabs, float3 origin, float min_t, float max_t)
+{
+    const float2 left = intersectBounds(origin, slabs, node.left_min_or_v0, node.left_max_or_v1, min_t, max_t);
+    const float2 right = intersectBounds(origin, slabs, node.right_min_or_v2, node.right_max_or_v3, min_t, max_t);
     const uint left_child = left.x <= left.y ? node.left_child : kSoftwareGiMiss;
     const uint right_child = right.x <= right.y ? node.right_child : kSoftwareGiMiss;
     return left.x < right.x && left_child != kSoftwareGiMiss ? uint2(left_child, right_child) : uint2(right_child, left_child);
 }
 
-bool intersectTriangle(RadeonBvhNode node, float3 direction, float3 origin, float min_t, inout float closest_t, inout float2 uv)
+bool intersectTriangle(float3 v0, float3 v1, float3 v2, float3 direction, float3 origin,
+    float min_t, inout float closest_t, inout float2 uv)
 {
-    const float3 edge1 = node.left_max_or_v1 - node.left_min_or_v0;
-    const float3 edge2 = node.right_min_or_v2 - node.left_min_or_v0;
+    const float3 edge1 = v1 - v0;
+    const float3 edge2 = v2 - v0;
     const float3 s1 = cross(direction, edge2);
     const float inverse_determinant = rcp(dot(s1, edge1));
-    const float3 offset = origin - node.left_min_or_v0;
+    const float3 offset = origin - v0;
     const float u = dot(offset, s1) * inverse_determinant;
-    if (u < 0.0 || u > 1.0)
+    // Cluster bounds can admit rays parallel to individual triangles. Reject NaN barycentrics.
+    if (!(u >= 0.0 && u <= 1.0))
     {
         return false;
     }
     const float3 s2 = cross(offset, edge1);
     const float v = dot(direction, s2) * inverse_determinant;
-    if (v < 0.0 || u + v > 1.0)
+    if (!(v >= 0.0 && u + v <= 1.0))
     {
         return false;
     }
     const float t = dot(edge2, s2) * inverse_determinant;
-    if (t < min_t || t > closest_t)
+    if (!(t >= min_t && t <= closest_t))
     {
         return false;
     }
     closest_t = t;
     uv = float2(u, v);
     return true;
+}
+
+bool intersectTriangle(RadeonBvhNode node, float3 direction, float3 origin, float min_t, inout float closest_t, inout float2 uv)
+{
+    return intersectTriangle(node.left_min_or_v0, node.left_max_or_v1, node.right_min_or_v2, direction, origin, min_t, closest_t, uv);
 }
 
 #endif

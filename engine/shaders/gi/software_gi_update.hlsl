@@ -183,7 +183,38 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 }
 #else
 
-float3 getHitDiffuseReflectance(SoftwareGiHit hit)
+// Approximate a diffuse ray's angular footprint. Specular rays use the trace
+// pixel footprint and receiver roughness to select a narrower cone.
+static const float kDiffuseMaterialConeSpread = 1.0 / 64.0;
+
+float getHitMaterialLogFootprint(float distance, float incidence, float cone_spread)
+{
+    const float width = distance * cone_spread / max(abs(incidence), 0.25);
+    return log2(max(width, 1e-5));
+}
+
+float getHitMaterialMip(Texture2D<float4> texture_source, float2 uv_ab, float2 uv_ac,
+    float3 gradient_b, float3 gradient_c, float log_footprint)
+{
+    uint width, height, mip_count;
+    texture_source.GetDimensions(0, width, height, mip_count);
+    if (mip_count <= 1)
+    {
+        return 0.0;
+    }
+
+    // Convert the world-space footprint to texels using the triangle's UV gradients.
+    const float2 dimensions = float2(width, height);
+    const float2 texel_ab = uv_ab * dimensions;
+    const float2 texel_ac = uv_ac * dimensions;
+    const float3 gradient_u = texel_ab.x * gradient_b + texel_ac.x * gradient_c;
+    const float3 gradient_v = texel_ab.y * gradient_b + texel_ac.y * gradient_c;
+    const float density_squared = max(dot(gradient_u, gradient_u), dot(gradient_v, gradient_v));
+    const float mip = log_footprint + 0.5 * log2(max(density_squared, 1e-20));
+    return clamp(mip, 0.0, float(mip_count - 1));
+}
+
+float3 getHitDiffuseReflectance(SoftwareGiHit hit, float3 ab, float3 ac, float log_footprint)
 {
     const SoftwareGiSurfaceTriangle hit_triangle = gTriangles[hit.primitive_index];
     const SoftwareGiSurfaceMaterial material = gMaterials[hit_triangle.material];
@@ -193,27 +224,41 @@ float3 getHitDiffuseReflectance(SoftwareGiHit hit)
     const float3 weights = float3(1.0 - hit.uv.x - hit.uv.y, hit.uv);
 
     float3 base_color = material.base_color_factor * (a.color * weights.x + b.color * weights.y + c.color * weights.z);
+    float metallic = material.metallic_factor;
+    if (material.base_color_texture == 0 && material.metallic_texture == 0)
+    {
+        return base_color * ((1.0 - saturate(metallic)) * 0.96);
+    }
+
+    // Gradients of the two non-origin barycentric coordinates on the world-space triangle.
+    const float3 area_normal = cross(ab, ac);
+    const float inverse_area_squared = rcp(max(dot(area_normal, area_normal), 1e-20));
+    const float3 gradient_b = cross(ac, area_normal) * inverse_area_squared;
+    const float3 gradient_c = cross(area_normal, ab) * inverse_area_squared;
     if (material.base_color_texture != 0)
     {
         const float2 uv = a.base_uv * weights.x + b.base_uv * weights.y + c.base_uv * weights.z;
         const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.base_color_texture)];
-        // Secondary rays have no screen-space derivatives. Sample an explicit mip from the same sRGB view as the G-buffer.
+        const float mip = getHitMaterialMip(texture_source, b.base_uv - a.base_uv, c.base_uv - a.base_uv,
+            gradient_b, gradient_c, log_footprint);
+        // The same sRGB view and trilinear samplers are used by the G-buffer.
         if ((material.flags & kMaterialFlagClampBaseColorU) != 0)
         {
-            base_color *= texture_source.SampleLevel(gLinearClampUSampler, uv, 0.0).rgb;
+            base_color *= texture_source.SampleLevel(gLinearClampUSampler, uv, mip).rgb;
         }
         else
         {
-            base_color *= texture_source.SampleLevel(gLinearWrapSampler, uv, 0.0).rgb;
+            base_color *= texture_source.SampleLevel(gLinearWrapSampler, uv, mip).rgb;
         }
     }
 
-    float metallic = material.metallic_factor;
     if (material.metallic_texture != 0)
     {
         const float2 uv = a.metallic_uv * weights.x + b.metallic_uv * weights.y + c.metallic_uv * weights.z;
         const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.metallic_texture)];
-        metallic *= texture_source.SampleLevel(gLinearWrapSampler, uv, 0.0).b;
+        const float mip = getHitMaterialMip(texture_source, b.metallic_uv - a.metallic_uv, c.metallic_uv - a.metallic_uv,
+            gradient_b, gradient_c, log_footprint);
+        metallic *= texture_source.SampleLevel(gLinearWrapSampler, uv, mip).b;
     }
     return base_color * ((1.0 - saturate(metallic)) * 0.96);
 }
@@ -271,13 +316,15 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     }
     else if (gTerminalBounce == 0 && ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
     {
-        float3 position, geometric_normal;
-        getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal);
+        float3 position, geometric_normal, ab, ac;
+        getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal, ab, ac);
         if (dot(geometric_normal, ray.direction) < 0.0)
         {
             const float3 normal = getSoftwareGiHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
             // Cosine-weighted sampling cancels the Lambert cosine and 1/pi in the sampling weight.
-            path.throughput *= getHitDiffuseReflectance(hit);
+            const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
+            const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), kDiffuseMaterialConeSpread);
+            path.throughput *= getHitDiffuseReflectance(hit, ab, ac, log_footprint);
             float3 incoming = 0.0;
             if (dot(geometric_normal, gSunDirection) > 0.0 && (gSunShadows == 0 || gSunOccluded[index] == kSoftwareGiMiss))
             {
@@ -332,14 +379,30 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float view_z = abs(dot(gRays[pixel_index].origin, gViewDepthDirection) + gViewDepthOffset);
     // Diffuse REBLUR packs hit distance here. Specular REBLUR needs the receiver roughness, so it packs distance at its input.
     const float inverse_hit_distance_range = rcp(3.0 + 0.1 * view_z);
+    const float pixel_cone_spread = rcp(max(float(gTraceSize.y), 1.0));
     float4 signal = 0.0;
     for (uint index = pixel_index; index < gRayCount; index += gPixelCount)
     {
+#ifdef SOFTWARE_GI_SPECULAR
+        const float roughness = gSpecularWeights[index].w;
+        const float material_cone_spread = max(pixel_cone_spread, kDiffuseMaterialConeSpread * roughness * roughness);
+#else
+        const float material_cone_spread = max(pixel_cone_spread, kDiffuseMaterialConeSpread);
+#endif
 #if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && defined(SOFTWARE_GI_SPECULAR)
         const float4 cached = gCachedHitLighting[index];
         if (cached.w > 0.0)
         {
-            signal.rgb += gSpecularWeights[index].rgb * cached.rgb;
+            // Reuse incoming lighting, but evaluate the hit material with this ray's footprint.
+            if (any(cached.rgb > 0.0))
+            {
+                const SoftwareGiRay cached_ray = gRays[index];
+                const SoftwareGiHit cached_hit = gHits[index];
+                float3 position, geometric_normal, ab, ac;
+                getSoftwareGiHitSurface(gVertices, cached_hit, position, geometric_normal, ab, ac);
+                const float log_footprint = getHitMaterialLogFootprint(cached.w, dot(geometric_normal, cached_ray.direction), material_cone_spread);
+                signal.rgb += gSpecularWeights[index].rgb * getHitDiffuseReflectance(cached_hit, ab, ac, log_footprint) * cached.rgb;
+            }
             signal.w += track_hit_distance ? cached.w : 0.0;
             continue;
         }
@@ -374,10 +437,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
         if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
         {
-            float3 position, geometric_normal;
-            getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal);
+            float3 position, geometric_normal, ab, ac;
+            getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal, ab, ac);
+            const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
 #ifdef SOFTWARE_GI_SPECULAR
-            hit_distance = max(dot(position - ray.origin, ray.direction), 1e-4);
+            hit_distance = distance;
 #endif
             if (dot(geometric_normal, ray.direction) < 0.0)
             {
@@ -390,7 +454,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 {
                     incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
                 }
-                const float3 reflected = any(incoming > 0.0) ? getHitDiffuseReflectance(hit) * incoming : 0.0;
+                const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), material_cone_spread);
+                const float3 reflected = any(incoming > 0.0) ? getHitDiffuseReflectance(hit, ab, ac, log_footprint) * incoming : 0.0;
 #if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
                 const uint4 key = getHitLightingCacheKey(hit, position);
                 const uint slot = getHitLightingCacheIndex(key, gHitCacheMask);
@@ -398,7 +463,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 InterlockedCompareExchange(gHitCacheOwners[slot], 0u, 1u, previous_owner);
                 if (previous_owner == 0)
                 {
-                    const HitLightingCacheEntry entry = { key, float4(reflected, 0.0) };
+                    const HitLightingCacheEntry entry = { key, float4(incoming, 0.0) };
                     gHitCacheEntries[slot] = entry;
                 }
 #endif
@@ -414,7 +479,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 if (track_hit_distance)
                 {
                     // Distance describes the bounce geometry even when that surface is in shadow.
-                    const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
                     hit_distance = reblur ? saturate(distance * inverse_hit_distance_range) : distance;
                 }
 #endif
@@ -469,8 +533,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         float3 radiance = 0.0;
         if (hit.instance != kSoftwareGiMiss)
         {
-            float3 position, normal;
-            getSoftwareGiHitSurface(gVertices, hit, position, normal);
+            float3 position, normal, ab, ac;
+            getSoftwareGiHitSurface(gVertices, hit, position, normal, ab, ac);
             distance = length(position - ray.origin);
             const bool front_face = dot(normal, ray.direction) < 0.0;
             front_hits += front_face ? 1 : 0;
@@ -478,7 +542,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             if (front_face)
             {
                 const float3 irradiance = evaluateHitIrradiance(index, position, normal, normal);
-                radiance = any(irradiance > 0.0) ? getHitDiffuseReflectance(hit) * (irradiance / kPi) : 0.0;
+                const float log_footprint = getHitMaterialLogFootprint(distance, dot(normal, ray.direction), kDiffuseMaterialConeSpread);
+                radiance = any(irradiance > 0.0) ? getHitDiffuseReflectance(hit, ab, ac, log_footprint) * (irradiance / kPi) : 0.0;
             }
         }
         const float3 weight = abs(ray.direction);

@@ -70,6 +70,8 @@ struct MeshLodRange
 
 struct RenderMesh
 {
+	bool hasRayTracingGeometry() const { return source_geometry && alpha_mode == asset::EAlphaMode::kOpaque; }
+
 	IBuffer* vertex_buffer = nullptr;
 	IBuffer* index_buffer = nullptr;
 	ITexture* base_color_texture = nullptr;

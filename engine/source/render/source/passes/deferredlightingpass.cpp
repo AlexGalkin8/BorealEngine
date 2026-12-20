@@ -237,9 +237,10 @@ void DeferredLightingPass::allocateRsmSourceLighting(uint32_t width, uint32_t he
 
 
 DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
-	const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws, uint64_t geometry_version,
-	const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes, RadeonRaysScene* ray_scene,
-	bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired)
+	const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws,
+	uint64_t geometry_version, uint64_t mesh_snapshot, const ITexture& motion, const MeshMotionFrame& motion_frame,
+	const RenderPassSettings& passes, RadeonRaysScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
+	const PairedPrimaryRays& paired)
 {
 	const uint32_t width = depth.getWidth();
 	const uint32_t height = depth.getHeight();
@@ -291,7 +292,7 @@ DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& came
 	}
 	const ITexture* traced = nullptr;
 	SharedPrimaryRays primary;
-	if (sky_radeon_rays_ && ray_scene && ray_scene->prepare(draws, geometry_version, passes.ray_tracing_geometry_lod))
+	if (sky_radeon_rays_ && ray_scene && ray_scene->prepare(draws, geometry_version, passes.ray_tracing_geometry_lod, nullptr, mesh_snapshot))
 	{
 		traced = sky_radeon_rays_->execute(ray_scene->geometry(), camera, depth, normal,
 			geometric_normal, radiance, *sky_irradiance_, motion, motion_frame, passes, share_primary, screen_trace, depth_pyramid,

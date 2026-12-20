@@ -136,9 +136,13 @@
     <File Path="shaders/gi/radeon_bvh_layout.hlsli" />
     <File Path="shaders/gi/radeon_intersections.hlsli" />
     <File Path="shaders/gi/radeon_wide_bvh.hlsli" />
+    <File Path="shaders/gi/radeon_treelet_optimize.hlsl" />
     <File Path="shaders/gi/radeon_wide_build.hlsl" />
     <File Path="shaders/gi/radeon_wide_trace.hlsl" />
-    <File Path="shaders/gi/radeon_pack_nodes.hlsl" />
+    <File Path="shaders/gi/radeon_shared_wide_trace.hlsl" />
+    <File Path="shaders/gi/radeon_wide_compaction.hlsli" />
+    <File Path="shaders/gi/radeon_alternate_roots.hlsl" />
+    <File Path="shaders/gi/radeon_surface_update.hlsl" />
     <File Path="shaders/gi/hit_lighting_cache.hlsli" />
     <File Path="shaders/gi/ssgi_filter.hlsl" />
     <File Path="shaders/gi/ssgi_material.hlsli" />

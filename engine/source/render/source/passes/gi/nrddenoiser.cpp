@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -33,6 +34,15 @@ namespace {
 using State = EResourceState;
 constexpr nrd::Identifier kDenoiser = 0;
 
+struct LightEdit
+{
+	math::Vector3 old_position{};
+	float old_radius = 0.0f;
+	math::Vector3 new_position{};
+	float new_radius = 0.0f;
+	float strength = 0.0f;
+};
+
 struct InputConstants
 {
 	uint32_t width;
@@ -43,6 +53,8 @@ struct InputConstants
 	uint32_t reblur;
 	uint32_t gather_divisor;
 	uint32_t specular_anti_aliasing;
+	math::Matrix4x4 inverse_view_projection;
+	LightEdit edit;
 };
 
 ETextureFormat translateFormat(nrd::Format format)
@@ -118,6 +130,8 @@ struct Textures
 	{
 		switch (description.type)
 		{
+			case nrd::ResourceType::IN_DIFF_CONFIDENCE:
+			case nrd::ResourceType::IN_SPEC_CONFIDENCE: return confidence;
 			case nrd::ResourceType::IN_MV: return motion;
 			case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return normal;
 			case nrd::ResourceType::IN_VIEWZ: return depth;
@@ -144,6 +158,7 @@ struct Textures
 	GpuResourceManager& resources;
 	uint32_t width;
 	uint32_t height;
+	ITexture* confidence = nullptr;
 	ITexture* noisy = nullptr;
 	ITexture* normal = nullptr;
 	ITexture* motion = nullptr;
@@ -173,6 +188,7 @@ struct NrdDenoiser::Impl
 	}
 
 	bool createPipelines();
+	bool configurePixelHistory(bool responsive);
 	bool recordDispatches(ICommandList& commands, const nrd::CommonSettings& settings);
 	ITexture* denoise(ICommandList& commands, const scene::Camera& camera, bool use_history);
 	void prepareInputs(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
@@ -185,6 +201,7 @@ struct NrdDenoiser::Impl
 	HMODULE module = nullptr;
 	nrd::Instance* instance = nullptr;
 	decltype(&nrd::DestroyInstance) destroy = nullptr;
+	decltype(&nrd::SetDenoiserSettings) set_denoiser_settings = nullptr;
 	decltype(&nrd::SetCommonSettings) set_common_settings = nullptr;
 	decltype(&nrd::GetComputeDispatches) get_dispatches = nullptr;
 	const nrd::InstanceDesc* description = nullptr;
@@ -195,7 +212,50 @@ struct NrdDenoiser::Impl
 	nrd::CommonSettings previous{};
 	math::Vector2 previous_uv_jitter{};
 	bool history_valid = false;
+	bool responsive_history = false;
+	LightEdit edit{};
+	uint32_t edit_frames = 0;
 };
+
+
+bool NrdDenoiser::Impl::configurePixelHistory(bool responsive)
+{
+	// Shorten accumulation during lighting changes without discarding the denoised frame.
+	constexpr uint32_t kMovingFrames = 6;
+	constexpr uint32_t kFastFrames = 3;
+	if (reblur)
+	{
+		nrd::ReblurSettings settings{};
+		if (input == EInput::kSoftwareSpecular)
+		{
+			// A GGX sample below the geometric surface has no hit distance.
+			settings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
+		}
+		else if (!responsive)
+		{
+			// Diffuse paths sampled once per pixel can change sharply when a ray finds a bright surface.
+			settings.maxFastAccumulatedFrameNum = 12;
+			settings.antilagSettings.luminanceSigmaScale = 4.0f;
+		}
+		if (responsive)
+		{
+			settings.maxAccumulatedFrameNum = kMovingFrames;
+			settings.maxFastAccumulatedFrameNum = kFastFrames;
+			settings.maxStabilizedFrameNum = 2;
+			settings.historyFixFrameNum = 2;
+		}
+		return set_denoiser_settings(*instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
+	}
+
+	nrd::RelaxSettings settings{};
+	if (responsive)
+	{
+		settings.diffuseMaxAccumulatedFrameNum = kMovingFrames;
+		settings.diffuseMaxFastAccumulatedFrameNum = kFastFrames;
+		settings.historyFixFrameNum = 2;
+	}
+	return set_denoiser_settings(*instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
+}
 
 
 bool NrdDenoiser::Impl::createPipelines()
@@ -220,8 +280,8 @@ bool NrdDenoiser::Impl::createPipelines()
 	switch (input)
 	{
 	case EInput::kDiffuseLighting:
-	case EInput::kPixelGi: prepare_inputs = create_input(nullptr, 5); break;
-	case EInput::kSoftwareSpecular: prepare_inputs = create_input(L"NRD_SPECULAR_INPUT", 5, 6); break;
+	case EInput::kPixelGi: prepare_inputs = create_input(nullptr, 6); break;
+	case EInput::kSoftwareSpecular: prepare_inputs = create_input(L"NRD_SPECULAR_INPUT", 6, 6); break;
 	case EInput::kXeGtao: texture_define = L"NRD_XEGTAO_INPUT"; break;
 	case EInput::kSky: texture_define = L"NRD_SKY_INPUT"; break;
 	}
@@ -423,29 +483,9 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 	{
 		return nullptr;
 	}
-	const auto configure = [&](const auto& settings)
+	if (input == EInput::kPixelGi || input == EInput::kSoftwareSpecular)
 	{
-		decltype(&nrd::SetDenoiserSettings) set_denoiser_settings = nullptr;
-		return bind(set_denoiser_settings, "SetDenoiserSettings") &&
-			set_denoiser_settings(*impl->instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
-	};
-	if (input == EInput::kPixelGi && impl->reblur)
-	{
-		nrd::ReblurSettings settings{};
-		// Diffuse paths sampled once per pixel can change sharply when a ray finds a bright surface.
-		settings.maxFastAccumulatedFrameNum = 12;
-		settings.antilagSettings.luminanceSigmaScale = 4.0f;
-		if (!configure(settings))
-		{
-			return nullptr;
-		}
-	}
-	else if (input == EInput::kSoftwareSpecular)
-	{
-		nrd::ReblurSettings settings{};
-		// A GGX sample below the geometric surface has no hit distance.
-		settings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
-		if (!configure(settings))
+		if (!bind(impl->set_denoiser_settings, "SetDenoiserSettings") || !impl->configurePixelHistory(false))
 		{
 			return nullptr;
 		}
@@ -458,7 +498,8 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 		settings.atrousIterationNum = 3;
 		// An unoccluded ray can occasionally sample a much brighter HDR sky texel.
 		settings.enableAntiFirefly = input == EInput::kSky;
-		if (!configure(settings))
+		if (!bind(impl->set_denoiser_settings, "SetDenoiserSettings") ||
+			impl->set_denoiser_settings(*impl->instance, kDenoiser, &settings) != nrd::Result::SUCCESS)
 		{
 			return nullptr;
 		}
@@ -480,6 +521,14 @@ bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fenc
 	}
 	auto next = std::make_unique<Textures>(impl_->device.getResourceManager(), width, height);
 	const bool specular = impl_->input == EInput::kSoftwareSpecular;
+	if (impl_->input == EInput::kPixelGi || specular)
+	{
+		next->confidence = next->allocate(ETextureFormat::kR8_Unorm, 1, "NrdLightConfidence");
+		if (!next->confidence)
+		{
+			return false;
+		}
+	}
 	next->noisy = next->allocate(ETextureFormat::kRGBA16_Float, 1, specular ? "NrdSpecularRadiance" : "NrdDiffuseRadiance");
 	next->normal = next->allocate(ETextureFormat::kRGB10A2_Unorm, 1, "NrdNormalRoughness");
 	next->motion = next->allocate(ETextureFormat::kRG16_Float, 1, "NrdMotion");
@@ -507,14 +556,14 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	const ITexture* specular_response, bool specular_anti_aliasing)
 {
 	const auto& buffers = *textures;
-	const std::array all_outputs{ buffers.noisy, buffers.normal, buffers.motion, buffers.depth, resolve_surface };
-	const auto outputs = std::span(all_outputs).first(resolve_surface ? 5 : 4);
+	const std::array all_outputs{ buffers.noisy, buffers.normal, buffers.motion, buffers.depth, resolve_surface, buffers.confidence };
+	const auto outputs = std::span(all_outputs).first(resolve_surface ? 6 : 4);
 	for (ITexture* output : outputs)
 	{
 		commands.transitionTexture(*output, State::kShaderResource, State::kUnorderedAccess);
 	}
 	commands.setPipelineState(resolve_surface ? *prepare_inputs : *prepare_texture_inputs);
-	std::array<DescriptorResource, 11> bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
+	std::array<DescriptorResource, 12> bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
 		DescriptorResource::textureSRV(&guides.material), DescriptorResource::textureSRV(&guides.motion), radiance };
 	size_t binding_count = 5;
 	if (specular_response)
@@ -527,7 +576,8 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	}
 	commands.setDescriptorSet(0, std::span(bindings).first(binding_count));
 	const InputConstants input{ buffers.width, buffers.height, sample_count, camera.getNearPlane(), camera.getFarPlane(),
-		reblur ? 1u : 0u, gather_divisor, specular_anti_aliasing ? 1u : 0u };
+		reblur ? 1u : 0u, gather_divisor, specular_anti_aliasing ? 1u : 0u,
+		camera.buildInverseViewProjection(camera.getPosition()), edit };
 	commands.setComputeRoot32BitConstants(1, sizeof(input) / sizeof(uint32_t), &input);
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
 	for (ITexture* output : outputs)
@@ -538,8 +588,42 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 
 
 ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-	IBuffer& radiance, ITexture& surface, uint32_t sample_count, bool use_history, bool specular_anti_aliasing)
+	IBuffer& radiance, ITexture& surface, uint32_t sample_count, History history,
+	const SoftwareGiLights& previous, const SoftwareGiLights& current, bool specular_anti_aliasing)
 {
+	if (!impl_->textures || !impl_->textures->confidence)
+	{
+		return nullptr;
+	}
+	const bool changed = history == History::kResponsive;
+	const float movement = (previous.point_position - current.point_position).length();
+	const bool responsive = changed && previous.point_radius > 0 && current.point_radius > 0 &&
+		movement > 0 && movement <= 0.25f * current.point_radius && previous.point_gain == current.point_gain &&
+		previous.point_radius == current.point_radius;
+	if (changed && !responsive)
+	{
+		// Keep both influence volumes when disabling a light selects a different active light.
+		const float gain = std::max(previous.point_gain.length(), current.point_gain.length());
+		const float radius = std::max(previous.point_radius, current.point_radius);
+		const float delta = (previous.point_gain - current.point_gain).length() / std::max(gain, 1e-5f) +
+			(movement + std::abs(previous.point_radius - current.point_radius)) / std::max(radius, 1e-5f);
+		const float strength = previous.point_shadows != current.point_shadows ? 1.0f : std::min(1.0f, 3.0f * delta);
+		impl_->edit = { previous.point_position, previous.point_radius, current.point_position, current.point_radius, strength };
+		impl_->edit_frames = strength >= 0.9f ? 4u : 1u;
+	}
+	else if (history == History::kReset || responsive || impl_->edit_frames == 0)
+	{
+		impl_->edit = {};
+		impl_->edit_frames = 0;
+	}
+	if (impl_->responsive_history != responsive)
+	{
+		if (!impl_->configurePixelHistory(responsive))
+		{
+			return nullptr;
+		}
+		impl_->responsive_history = responsive;
+	}
 	const bool specular = impl_->input == EInput::kSoftwareSpecular;
 	PROFILE_GPU(commands, specular ? "NRD REBLUR Specular" : (impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse"));
 	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
@@ -549,7 +633,12 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 		specular && specular_anti_aliasing);
 	commands.transitionBuffer(radiance, State::kShaderResource, State::kCommon);
 	commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
-	return impl_->denoise(commands, camera, use_history);
+	auto* result = impl_->denoise(commands, camera, history != History::kReset);
+	if (impl_->edit_frames > 0)
+	{
+		--impl_->edit_frames;
+	}
+	return result;
 }
 
 
@@ -567,6 +656,7 @@ ITexture* NrdDenoiser::Impl::denoise(ICommandList& commands, const scene::Camera
 	const bool continue_history = use_history && history_valid;
 	auto projection = camera.getProjectionMatrix();
 	nrd::CommonSettings settings{};
+	settings.isHistoryConfidenceAvailable = continue_history && edit.strength > 0.0f;
 	settings.accumulationMode = continue_history ? nrd::AccumulationMode::CONTINUE : nrd::AccumulationMode::CLEAR_AND_RESTART;
 	settings.frameIndex = continue_history ? previous.frameIndex + 1 : 0;
 	settings.denoisingRange = camera.getFarPlane();
@@ -610,7 +700,7 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice&) { return 
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice&) { return nullptr; }
 bool NrdDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
-	IBuffer&, ITexture&, uint32_t, bool, bool) { return nullptr; }
+	IBuffer&, ITexture&, uint32_t, History, const SoftwareGiLights&, const SoftwareGiLights&, bool) { return nullptr; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const NrdGuides&,
 	const ITexture&, uint32_t, bool) { return nullptr; }
 

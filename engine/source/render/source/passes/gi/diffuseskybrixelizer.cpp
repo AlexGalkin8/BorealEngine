@@ -253,7 +253,7 @@ struct DiffuseSkyBrixelizer::Impl
 		std::vector<FfxBrixelizerInstanceDescription> instances;
 		for (const StaticMeshDraw& draw : draws)
 		{
-			if (!draw.mesh.source_geometry || draw.mesh.alpha_mode != asset::EAlphaMode::kOpaque)
+			if (!draw.mesh.hasRayTracingGeometry())
 			{
 				continue;
 			}

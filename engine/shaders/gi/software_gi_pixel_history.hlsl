@@ -34,7 +34,7 @@ cbuffer SoftwareGiPixelConstants : register(b0)
     float4x4 gPreviousViewProjection;
     uint2 gTraceSize;
     uint gSampleOffset;
-    uint gHistoryValid;
+    uint gHistorySampleLimit;
     float gTraceDistance;
     uint gSampleCount;
     float gCameraX;
@@ -167,7 +167,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         surface = float4(normal, mul(gCurrentViewProjection, float4(p, 1.0)).w);
         const float current_samples = float(gSampleCount);
         light = float4(gRadiance[index].rgb / current_samples, current_samples);
-        if (gHistoryValid != 0)
+        if (gHistorySampleLimit != 0)
         {
             const float4 prev_clip = mul(gPreviousViewProjection, float4(p, 1.0));
             const float2 uv = ndcToUv(prev_clip.xy / max(prev_clip.w, 1e-6));
@@ -179,7 +179,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                 if (dot(previous_surface.xyz, normal) > 0.94 &&
                     abs(previous_surface.w - prev_clip.w) < max(0.025, 0.015 * prev_clip.w) && previous_light.a > 0.0)
                 {
-                    const float samples = min(previous_light.a + current_samples, 64.0);
+                    const float samples = min(previous_light.a + current_samples, max(current_samples, float(gHistorySampleLimit)));
                     light = float4(lerp(previous_light.rgb, light.rgb, current_samples / samples), samples);
                 }
             }

@@ -129,7 +129,7 @@ public:
 		RadeonRaysScene& ray_scene);
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
-	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, ERayTracingGeometryLod lod);
+	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot, ERayTracingGeometryLod lod);
 	bool prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_probe, bool trace_pixels);
 	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target, bool show_probes,
 		const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);

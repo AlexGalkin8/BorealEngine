@@ -4,6 +4,7 @@
 #include "interface/commandlist.h"
 
 #include <engine/math/aabb.h>
+#include <engine/render/raytracestats.h>
 
 #include <memory>
 #include <span>
@@ -19,8 +20,6 @@ class IRenderDevice;
 class ITexture;
 class AdaptiveRaySampling;
 struct StaticMeshDraw;
-enum class ERayTracingGeometryLod : uint32_t;
-enum class ERayTracingBvhMode : uint32_t;
 
 struct SharedRayRange
 {
@@ -78,14 +77,18 @@ public:
 	static std::unique_ptr<RadeonRaysScene> create(IRenderDevice& device);
 	~RadeonRaysScene();
 
-	// The white texture opts into the surface data required to shade closest hits.
+	// The white texture opts into closest-hit shading. A nonzero snapshot identifies immutable draws, meshes and materials.
+	// The geometry version changes on transform edits too. Callers without a snapshot always validate the triangle data.
 	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
-		const ITexture* white_texture = nullptr);
+		const ITexture* white_texture = nullptr, uint64_t mesh_snapshot = 0);
 	void recordSubmission(FenceValue fence);
-	void setBvhMode(ERayTracingBvhMode mode, uint32_t cluster_triangles);
+	void setBvhMode(ERayTracingBvhMode mode, uint32_t cluster_triangles, uint32_t leaf_triangles);
 
 	D3D12RadeonRays& tracer() const { return *tracer_; }
 	const RadeonRaysSceneGeometry& geometry() const { return geometry_; }
+#ifndef BOREAL_DEPLOY
+	std::optional<BvhStats> getBvhStats() const;
+#endif
 
 private:
 	struct Buffers;
@@ -96,6 +99,8 @@ private:
 	};
 
 	RadeonRaysScene(IRenderDevice& device, std::unique_ptr<D3D12RadeonRays> tracer);
+	void clearGeometry(uint64_t version, ERayTracingGeometryLod lod);
+	bool updateTransforms(std::span<const StaticMeshDraw> draws, uint64_t version);
 	bool build(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
 		const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode);
 
@@ -103,16 +108,23 @@ private:
 	std::unique_ptr<D3D12RadeonRays> tracer_;
 	RadeonRaysSceneGeometry geometry_;
 	uint64_t source_version_ = 0;
+	uint64_t mesh_snapshot_ = 0;
+	bool empty_geometry_ = false;
 	ERayTracingGeometryLod geometry_lod_{};
 	ERayTracingBvhMode requested_mode_{};
 	ERayTracingBvhMode previous_requested_mode_{};
 	uint32_t requested_cluster_triangles_ = 0;
 	uint32_t previous_cluster_triangles_ = 0;
+	uint32_t requested_leaf_triangles_ = 1;
+	uint32_t previous_leaf_triangles_ = 1;
 	std::unordered_set<uint64_t> moving_meshes_;
 	std::unique_ptr<Buffers> bvh_buffers_;
 	std::unique_ptr<Buffers> surface_buffers_;
 	std::vector<RetiredBuffers> retired_;
 	FenceValue last_fence_ = 0;
+#ifndef BOREAL_DEPLOY
+	std::optional<BvhStats> bvh_stats_;
+#endif
 };
 
 }  // namespace render

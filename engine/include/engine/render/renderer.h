@@ -2,6 +2,7 @@
 
 #include <engine/core/utility/utility.h>
 #include <engine/render/interface/common.h>
+#include <engine/render/raytracing.h>
 
 #ifndef BOREAL_DEPLOY
 #include <engine/math/matrix.h>
@@ -276,26 +277,6 @@ enum class ESoftwareGiPixelResolution : uint32_t
 	kAdaptive4x4 = 16,
 };
 
-enum class ERayTracingGeometryLod : uint32_t
-{
-	kHigh = 0,
-	kMedium = 1,
-	kLow = 2,
-};
-
-enum class ERayTracingBvhMode : uint32_t
-{
-	kFlat = 0,
-	kMeshInstances,
-	kSpatialClusters,
-	kWide4,
-	kWide8,
-	kCompressedWide4
-};
-
-inline constexpr uint32_t kRayTracingClusterTriangleCounts[] = { 65536, 131072, 262144, 524288, 1048576 };
-inline constexpr uint32_t kDefaultRayTracingClusterTriangles = 524288;
-
 enum class ESoftwareGiDenoiser : uint32_t
 {
 	kTemporalBilateral = 0,
@@ -345,18 +326,17 @@ struct RenderPassSettings
 	bool software_gi_hit_lighting_cache = true;
 	bool software_gi_sky_bounce = true;
 	bool software_gi_merge_sky_bounces = true;
-	bool software_gi_sun_csm = false;
+	bool software_gi_sun_csm = true;
 	bool software_gi_sky_bounce_cache = true;
 	bool pair_gi_specular_primary_rays = false;
 	bool pair_gi_specular_bounces = false;
 	bool pair_gi_specular_shadows = false;
-	ERayCompactionMode ray_compaction = ERayCompactionMode::kDisabled;
+	ERayCompactionMode ray_compaction = ERayCompactionMode::kAnyHit;
 	ERaySortingMode ray_sorting = ERaySortingMode::kDisabled;
 	ERayTracingGeometryLod ray_tracing_geometry_lod = ERayTracingGeometryLod::kHigh;
-	ERayTracingBvhMode ray_tracing_bvh_mode = ERayTracingBvhMode::kFlat;
+	ERayTracingBvhMode ray_tracing_bvh_mode = ERayTracingBvhMode::kSpatialSharedWide;
 	uint32_t ray_tracing_cluster_triangles = kDefaultRayTracingClusterTriangles;
-	bool ray_tracing_static_fast_path = true;
-	bool ray_tracing_packed_bvh = false;
+	uint32_t ray_tracing_leaf_triangles = 1;
 	bool ray_tracing_prune_pending = false;
 	bool reuse_shadow_visibility = false;
 	uint32_t software_gi_rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
@@ -500,7 +480,12 @@ public:
 	virtual std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const = 0;
 	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
 	virtual std::optional<RayTraceStats> getRayTraceStats() const = 0;
-	void setRayTraceStatsEnabled(bool enabled) { ray_trace_stats_enabled_ = enabled; }
+	virtual std::optional<BvhStats> getBvhStats() const = 0;
+	void setRayTraceStatsEnabled(bool enabled, bool sample_traversal = false)
+	{
+		ray_trace_stats_enabled_ = enabled;
+		bvh_traversal_stats_enabled_ = enabled && (bvh_traversal_stats_enabled_ || sample_traversal);
+	}
 	virtual const RenderPassFrameStatus& getPassFrameStatus() const = 0;
 	virtual const PassMapResourceInfos& getPassMapResourceInfos() const = 0;
 	virtual const PassMapFrameGraph& getPassMapFrameGraph() const = 0;
@@ -530,6 +515,7 @@ protected:
 
 #ifndef BOREAL_DEPLOY
 	bool ray_trace_stats_enabled_ = false;
+	bool bvh_traversal_stats_enabled_ = false;
 
 private:
 	EPassMapResource pass_resource_preview_ = EPassMapResource::kNone;
