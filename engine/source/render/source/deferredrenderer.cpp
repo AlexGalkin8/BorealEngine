@@ -1,4 +1,5 @@
 #include "deferredrenderer.hpp"
+#include "lightingplan.hpp"
 
 #include "pointlightorder.hpp"
 #include "rendermeshcache.hpp"
@@ -44,45 +45,6 @@
 
 
 namespace render {
-
-namespace {
-
-// Frame intent only. Allocation, scene availability and execution results are resolved separately.
-struct LightingPlan
-{
-	bool show_ssgi_raw;
-	bool show_gi_sky;
-	bool show_indirect;
-	bool isolate_lighting;
-	bool use_indirect;
-	bool software_requested;
-	bool wants_software_gi;
-	bool allow_ssgi;
-	bool reflections;
-};
-
-LightingPlan planLighting(const RenderPassSettings& passes, EDebugRenderView view, ELightingModel model, bool isolated_actor)
-{
-	using View = EDebugRenderView;
-	LightingPlan plan{};
-	plan.show_ssgi_raw = view == View::kSsgiRaw;
-	plan.show_gi_sky = view == View::kSoftwareGiSkyBounce;
-	plan.show_indirect = plan.show_ssgi_raw || plan.show_gi_sky || view == View::kIndirectOnly;
-	plan.isolate_lighting = plan.show_indirect || view == View::kDirectOnly || view == View::kDiffuseIblOnly;
-
-	const bool deferred = passes.deferred_lighting && passes.gbuffer;
-	const bool pbr = model == ELightingModel::kPBR;
-	plan.reflections = deferred && pbr && view == View::kFinal;
-	plan.use_indirect = deferred && passes.global_illumination && (plan.show_indirect || view == View::kFinal || view == View::kLightingHDR);
-	plan.software_requested = passes.software_gi || plan.show_gi_sky;
-	plan.wants_software_gi = plan.use_indirect && plan.software_requested && pbr && !isolated_actor && !plan.show_ssgi_raw;
-	const bool allow_raster = plan.use_indirect && !plan.show_gi_sky;
-	plan.allow_ssgi = allow_raster && passes.screen_space_global_illumination;
-	return plan;
-}
-
-}  // namespace
-
 
 std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render_device, const RenderSettings& render_settings)
 {
@@ -228,20 +190,15 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const EnvironmentTextures environment = environment_lighting_cache_->getOrCreate(scene.getEnvironmentPath());
 	const ITexture* specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	const EDebugRenderView output_view = render_settings_.debug_view;
+	bool preview_sky = false;
 #ifndef BOREAL_DEPLOY
-	const bool show_reflection_sources = output_view == EDebugRenderView::kReflectionSources;
-	const bool show_software_specular = output_view == EDebugRenderView::kSoftwareSpecularContribution;
-#else
-	constexpr bool show_reflection_sources = false;
-	constexpr bool show_software_specular = false;
+	preview_sky = getPassResourcePreview() == EPassMapResource::kDiffuseSkyIrradiance;
 #endif
-	const bool show_reflection_debug = show_reflection_sources || show_software_specular;
-	const EDebugRenderView debug_view = show_reflection_debug ? EDebugRenderView::kFinal : output_view;
-	const LightingPlan plan = planLighting(passes, debug_view, render_settings_.lighting_model, rendering_isolated_actor);
-	const bool can_composite_reflections = plan.reflections && specular_brdf_lut;
-	bool composite_ssr = passes.screen_space_reflections && can_composite_reflections;
-	const bool use_software_specular = passes.software_specular_reflections && can_composite_reflections && environment.radiance &&
-		!rendering_isolated_actor;
+	const LightingPlan plan = planLighting(passes, output_view, render_settings_.lighting_model, {
+		rendering_isolated_actor, specular_brdf_lut != nullptr, environment.radiance != nullptr,
+		environment.diffuse_irradiance != nullptr, scene.getDiffuseIblIntensity(), preview_sky
+	});
+	const EDebugRenderView debug_view = plan.view;
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimingScope draw_list_timing_scope(upload_timings);
 	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
@@ -405,19 +362,19 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const std::vector<scene::PointLight>& point_lights = scene.getPointLights();
 	const scene::DirectionalLight& sun = scene.getDirectionalLight();
-	bool use_software_gi = false;
+	bool diffuse_ready = false;
 	bool software_gi_scene_ready = false;
 	SoftwareGiLights software_gi_lights;
 	const SoftwareGiSky software_gi_sky{
 		(passes.software_gi_sky_bounce || plan.show_gi_sky) ? environment.radiance : nullptr,
 		scene.getDiffuseIblIntensity(), plan.show_gi_sky
 	};
-	if (plan.wants_software_gi || use_software_specular)
+	if (plan.wants_software_gi || plan.wants_software_specular)
 	{
 		const auto light = std::ranges::find_if(point_lights, isPointLightActive);
 		software_gi_lights = SoftwareGiPass::makeLights(light != point_lights.end() ? &*light : nullptr, sun, passes.directional_shadows);
 		const bool prepare_diffuse_gi = plan.wants_software_gi && (software_gi_lights.active() || software_gi_sky.active() || plan.show_gi_sky);
-		if (prepare_diffuse_gi || use_software_specular)
+		if (prepare_diffuse_gi || plan.wants_software_specular)
 		{
 			if (!software_gi_initialized_)
 			{
@@ -430,13 +387,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 			software_gi_scene_ready = software_gi_pass_ &&
 				software_gi_pass_->prepareScene(opaque.first(mesh_instance_count), ray_geometry_version_, mesh_snapshot_version_,
 					passes.ray_tracing_geometry_lod);
-			use_software_gi = prepare_diffuse_gi && software_gi_scene_ready &&
+			diffuse_ready = prepare_diffuse_gi && software_gi_scene_ready &&
 				software_gi_pass_->prepareDiffuse();
 		}
 	}
-	const bool trace_software_specular = use_software_specular && software_gi_scene_ready;
-	const bool output_reflection_inputs = composite_ssr || trace_software_specular || (show_reflection_sources && can_composite_reflections);
-	if (software_gi_pass_ && !use_software_gi)
+	const LightingPaths paths = resolveLightingPaths(plan, passes, software_gi_scene_ready, diffuse_ready);
+	if (software_gi_pass_ && !paths.use_software_gi)
 	{
 		software_gi_pass_->invalidatePixelHistory();
 	}
@@ -455,8 +411,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const ShadowDrawBatchView shadow_batch = sun_casts_shadows || (use_point_shadows && point_shadow_count > 0)
 		? shadow_draw_batch_.prepare(opaque.first(mesh_instance_count), mesh_instance_version_, cull_cascades) : ShadowDrawBatchView{};
 	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
-	const bool show_reflection_color = debug_view == EDebugRenderView::kScreenSpaceReflectionColor;
-	const bool draw_translucency = passes.forward_translucency && !show_reflection_color && !show_reflection_debug &&
+	const bool draw_translucency = passes.forward_translucency && !plan.show_reflection_color && !plan.show_reflection_debug &&
 		!plan.isolate_lighting && !draws.translucent.empty();
 	const bool show_shadow_map = passes.directional_shadows && render_settings_.debug_view == EDebugRenderView::kShadowMap;
 	const TranslucentShadowReceivers translucent_receivers{
@@ -470,21 +425,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	const PointShadowOutput point_shadows = use_point_shadows
 		? point_shadow_pass_->execute(point_lights, point_shadow_order_, draws.opaque, point_shadow_budget, shadow_batch)
 		: PointShadowOutput{};
-	const bool can_trace_sky = passes.deferred_lighting && passes.gbuffer && render_settings_.lighting_model == ELightingModel::kPBR &&
-		passes.diffuse_ibl_sky_visibility && !rendering_isolated_actor;
-	const bool light_diffuse_ibl = passes.deferred_lighting && passes.gbuffer && render_settings_.lighting_model == ELightingModel::kPBR &&
-		(environment.diffuse_irradiance || (can_trace_sky && environment.radiance)) && scene.getDiffuseIblIntensity() > 0.0f;
-	const bool show_diffuse_ibl = debug_view == EDebugRenderView::kFinal || debug_view == EDebugRenderView::kLightingHDR ||
-		debug_view == EDebugRenderView::kScreenSpaceReflectionColor || debug_view == EDebugRenderView::kDiffuseIblOnly;
-	const bool use_ssgi = !use_software_gi && plan.allow_ssgi;
-	const bool hybrid_diffuse = use_software_gi && passes.software_gi_ssgi_fallback &&
-		passes.software_gi_diffuse_bounces == 1 && passes.software_gi_sky_bounce && !plan.show_gi_sky;
-	const bool output_ssgi_source = use_ssgi || hybrid_diffuse;
-	const bool ssgi_hierarchy = output_ssgi_source && passes.ssgi_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
-	const bool ssr_hierarchy = (composite_ssr || show_reflection_color || render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionHits) &&
-		passes.ssr_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
 	const ITexture* screen_depth_pyramid = nullptr;
-	if (ssgi_hierarchy || ssr_hierarchy)
+	if (paths.ssgi_hierarchy || paths.ssr_hierarchy)
 	{
 		if (!screen_space_depth_pyramid_initialized_)
 		{
@@ -493,61 +435,49 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		}
 		if (screen_space_depth_pyramid_)
 		{
-			const char* name = ssgi_hierarchy ? (hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
+			const char* name = paths.ssgi_hierarchy ? (paths.hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
 				: "SSR depth hierarchy";
 			screen_depth_pyramid = screen_space_depth_pyramid_->execute(depth_texture, name);
 		}
 	}
 
 	const bool show_ambient_occlusion = debug_view == EDebugRenderView::kAmbientOcclusion;
-	const bool use_diffuse_ibl = (show_diffuse_ibl || output_ssgi_source) && light_diffuse_ibl;
-	bool show_sky_irradiance = false;
-#ifndef BOREAL_DEPLOY
-	show_sky_irradiance = getPassResourcePreview() == EPassMapResource::kDiffuseSkyIrradiance;
-#endif
-	const bool unified_for_gi = can_trace_sky && use_software_gi;
-	const bool trace_sky_irradiance = can_trace_sky && environment.radiance && (use_diffuse_ibl || show_sky_irradiance || unified_for_gi);
-	const bool share_primary_rays = unified_for_gi && trace_sky_irradiance;
 	const auto trace_ssr = [&]
 	{
 		return screen_space_reflections_pass_->execute(camera, { depth_texture, *gbuffer_normal_, *gbuffer_material_,
-			ssr_hierarchy ? screen_depth_pyramid : nullptr, gbuffer_geometric_normal_ },
+			paths.ssr_hierarchy ? screen_depth_pyramid : nullptr, gbuffer_geometric_normal_ },
 			passes.ssr_max_trace_distance, passes.ssr_noise_pattern, passes.ssr_step_count);
 	};
 	// SSR traversal reads only the G-buffer, so its hit confidence can be consumed by both independent and paired specular rays.
-	const bool hybrid_specular = passes.software_specular_ssr_fallback && trace_software_specular && composite_ssr;
-	const bool early_ssr_ready = hybrid_specular && trace_ssr();
+	const bool early_ssr_ready = paths.hybrid_specular && trace_ssr();
 	const SoftwareGiReceivers gi_receivers{
 		depth_texture, *gbuffer_normal_, *gbuffer_base_color_, *gbuffer_material_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_,
 		gbuffer_geometric_normal_, &deferred_lighting_pass_->getSpecularResponse(),
 		has_shadow && passes.software_gi_sun_csm ? directional_shadow_pass_.get() : nullptr,
 		early_ssr_ready ? &screen_space_reflections_pass_->getHitTexture() : nullptr,
 		early_ssr_ready ? scene_lighting_hdr_ : nullptr,
-		hybrid_diffuse ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr,
-		ssgi_hierarchy ? screen_depth_pyramid : nullptr,
-		early_ssr_ready && ssr_hierarchy && screen_depth_pyramid
+		paths.hybrid_diffuse ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr,
+		paths.ssgi_hierarchy ? screen_depth_pyramid : nullptr,
+		early_ssr_ready && paths.ssr_hierarchy && screen_depth_pyramid
 	};
 	const SoftwareGiSky specular_sky{ environment.radiance, scene.getDiffuseIblIntensity() };
-	const bool pair_primary_rays = (passes.pair_gi_specular_primary_rays || passes.pair_gi_specular_shadows) &&
-		use_software_gi &&
-		trace_software_specular;
-	auto paired = pair_primary_rays
+	auto paired = paths.pair_primary_rays
 		? software_gi_pass_->preparePairedPrimary(camera, gi_receivers, software_gi_lights,
-			software_gi_sky, specular_sky, passes, share_primary_rays)
+			software_gi_sky, specular_sky, passes, paths.share_primary_rays)
 		: PairedPrimaryRays{};
-	const DiffuseSkyResult diffuse_sky = trace_sky_irradiance
+	const DiffuseSkyResult diffuse_sky = paths.trace_sky_irradiance
 		? deferred_lighting_pass_->traceDiffuseSky(camera, depth_texture, *gbuffer_normal_, *gbuffer_geometric_normal_,
 			*environment.radiance, opaque.first(mesh_instance_count), ray_geometry_version_, mesh_snapshot_version_,
-			*gbuffer_motion_, motion_frame, passes, getRadeonRaysScene(), share_primary_rays, hybrid_diffuse,
-			ssgi_hierarchy ? screen_depth_pyramid : nullptr, paired)
+			*gbuffer_motion_, motion_frame, passes, getRadeonRaysScene(), paths.share_primary_rays, paths.hybrid_diffuse,
+			paths.ssgi_hierarchy ? screen_depth_pyramid : nullptr, paired)
 		: DiffuseSkyResult{};
-	if (paired && share_primary_rays && diffuse_sky.primary.rays != paired.diffuse.rays)
+	if (paired && paths.share_primary_rays && diffuse_sky.primary.rays != paired.diffuse.rays)
 	{
 		paired = !diffuse_sky.primary
 			? software_gi_pass_->preparePairedPrimary(camera, gi_receivers, software_gi_lights, software_gi_sky, specular_sky, passes, false)
 			: PairedPrimaryRays{};
 	}
-	const bool use_screen_ao = use_diffuse_ibl && !diffuse_sky.texture;
+	const bool use_screen_ao = paths.use_diffuse_ibl && !diffuse_sky.texture;
 	const ITexture* ambient_visibility = default_white_texture_;
 	if (passes.ambient_occlusion && (show_ambient_occlusion || use_screen_ao))
 	{
@@ -580,7 +510,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 		deferred_lighting_pass_->execute(
 			scene, camera, render_settings_.lighting_model, lighting_inputs,
-			*scene_lighting_hdr_, passes, output_reflection_inputs, output_ssgi_source, debug_view);
+			*scene_lighting_hdr_, passes, paths.output_reflection_inputs, paths.output_ssgi_source, debug_view);
 	}
 	else
 	{
@@ -592,12 +522,12 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		render_device_.submitCommandList(commands);
 	}
 
-	if (use_ssgi)
+	if (paths.use_ssgi)
 	{
 		global_illumination_pass_->execute(camera, {
 			depth_texture, *gbuffer_normal_, deferred_lighting_pass_->getSsgiSourceLighting(), *gbuffer_base_color_, *gbuffer_material_,
 			*gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_, *gbuffer_motion_,
-			ssgi_hierarchy ? screen_depth_pyramid : nullptr
+			paths.ssgi_hierarchy ? screen_depth_pyramid : nullptr
 		}, previous_view_projection_, passes, render_settings_.lighting_model);
 		if (!plan.show_indirect)
 		{
@@ -619,7 +549,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		software_gi_pass_->preparePairedShadows(gi_receivers, software_gi_lights, software_gi_sky, specular_sky, passes,
 			diffuse_primary, paired.specular);
 	}
-	const ITexture* software_gi_output = use_software_gi
+	const ITexture* software_gi_output = paths.use_software_gi
 		? software_gi_pass_->resolve(camera, gi_receivers, plan.show_indirect ? nullptr : scene_lighting_hdr_,
 			software_gi_lights, software_gi_sky, passes, diffuse_primary)
 		: nullptr;
@@ -631,7 +561,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		sky_pass_->execute(camera, depth_texture, *scene_lighting_hdr_, *sky_radiance, show_sun_disk ? &sun : nullptr);
 	}
-	const ITexture* software_specular = trace_software_specular
+	const ITexture* software_specular = paths.trace_software_specular
 		? software_gi_pass_->resolveSpecular(camera, gi_receivers, software_gi_lights, specular_sky, passes, paired.specular)
 		: nullptr;
 	if (software_gi_pass_ && !software_specular)
@@ -639,20 +569,18 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		software_gi_pass_->invalidateSpecularHistory();
 	}
 
-	const bool show_reflections = show_reflection_color || render_settings_.debug_view == EDebugRenderView::kScreenSpaceReflectionHits;
-	const bool trace_reflections = show_reflections || composite_ssr;
-	const bool ssr_ready = hybrid_specular ? early_ssr_ready : (trace_reflections && trace_ssr());
-	composite_ssr &= ssr_ready;
-	const bool composite_reflections = composite_ssr || software_specular || show_reflection_debug;
-	const EReflectionCompositeOutput reflection_output = show_reflection_sources ? EReflectionCompositeOutput::kSources :
-		(show_software_specular ? EReflectionCompositeOutput::kSoftwareSpecular : EReflectionCompositeOutput::kSceneColor);
-	const ITexture& reflection_ibl = output_reflection_inputs ? deferred_lighting_pass_->getSpecularIbl() : *default_black_texture_;
+	const bool ssr_ready = paths.hybrid_specular ? early_ssr_ready : (paths.trace_reflections && trace_ssr());
+	const bool composite_ssr = plan.wants_ssr && ssr_ready;
+	const bool composite_reflections = composite_ssr || software_specular || plan.show_reflection_debug;
+	const EReflectionCompositeOutput reflection_output = plan.show_reflection_sources ? EReflectionCompositeOutput::kSources :
+		(plan.show_software_specular ? EReflectionCompositeOutput::kSoftwareSpecular : EReflectionCompositeOutput::kSceneColor);
+	const ITexture& reflection_ibl = paths.output_reflection_inputs ? deferred_lighting_pass_->getSpecularIbl() : *default_black_texture_;
 	ITexture& scene_color_hdr = composite_reflections
 		? screen_space_reflections_pass_->composite(*scene_lighting_hdr_, reflection_ibl, deferred_lighting_pass_->getSpecularResponse(),
 			software_specular, composite_ssr, early_ssr_ready && software_specular, reflection_output)
 		: *scene_lighting_hdr_;
 #ifndef BOREAL_DEPLOY
-	if (viewport_grid_spacing_ > 0.0f && !world_grid_pipeline_unavailable_ && !plan.show_indirect && !show_reflection_debug)
+	if (viewport_grid_spacing_ > 0.0f && !world_grid_pipeline_unavailable_ && !plan.show_indirect && !plan.show_reflection_debug)
 	{
 		drawWorldGrid(camera, scene_color_hdr, viewport_grid_spacing_);
 	}
@@ -683,18 +611,18 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		*ambient_visibility,
 		*gbuffer_motion_,
 		shadow_debug_source,
-		show_reflections ? screen_space_reflections_pass_->getHitTexture() : *scene_lighting_hdr_,
+		plan.show_reflections ? screen_space_reflections_pass_->getHitTexture() : *scene_lighting_hdr_,
 		jitter_pixels,
 		camera.getNearPlane(),
 		camera.getFarPlane()
 	};
-	const EDebugRenderView postprocess_view = show_reflection_sources ? EDebugRenderView::kLightingHDR : output_view;
+	const EDebugRenderView postprocess_view = plan.show_reflection_sources ? EDebugRenderView::kLightingHDR : output_view;
 	postprocess_pass_->execute(postprocess_inputs, output_target, postprocess_view, passes, output, delta_seconds);
 
 #ifndef BOREAL_DEPLOY
 	using Resource = EPassMapResource;
-	const Resource reflection_color = show_reflection_sources ? Resource::kReflectionSources :
-		(show_software_specular ? Resource::kSoftwareSpecularContribution : Resource::kOpaqueColor);
+	const Resource reflection_color = plan.show_reflection_sources ? Resource::kReflectionSources :
+		(plan.show_software_specular ? Resource::kSoftwareSpecularContribution : Resource::kOpaqueColor);
 	PostprocessPass::PassMapTextures textures = postprocess_pass_->getPassMapTextures();
 	const auto add_texture = [&textures](Resource id, const ITexture* texture)
 	{
@@ -710,14 +638,14 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	add_texture(Resource::kSsao, ambient_visibility != default_white_texture_ ? ambient_visibility : nullptr);
 	const ITexture* sky_irradiance = diffuse_sky.texture;
 	add_texture(Resource::kDiffuseSkyIrradiance, sky_irradiance);
-	add_texture(Resource::kSsgiSource, output_ssgi_source ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr);
+	add_texture(Resource::kSsgiSource, paths.output_ssgi_source ? &deferred_lighting_pass_->getSsgiSourceLighting() : nullptr);
 	add_texture(Resource::kLightingHdr, scene_lighting_hdr_);
-	add_texture(Resource::kSsgiIndirect, use_ssgi && !plan.show_ssgi_raw ? &global_illumination_pass_->getOutput(false) : nullptr);
-	add_texture(Resource::kSsgiRaw, use_ssgi ? &global_illumination_pass_->getOutput(true) : nullptr);
+	add_texture(Resource::kSsgiIndirect, paths.use_ssgi && !plan.show_ssgi_raw ? &global_illumination_pass_->getOutput(false) : nullptr);
+	add_texture(Resource::kSsgiRaw, paths.use_ssgi ? &global_illumination_pass_->getOutput(true) : nullptr);
 	add_texture(Resource::kSoftwareGiIndirect, software_gi_output);
 	add_texture(Resource::kReflectionHits, ssr_ready ? &screen_space_reflections_pass_->getHitTexture() : nullptr);
 	add_texture(Resource::kSoftwareSpecular, software_specular);
-	if (output_reflection_inputs)
+	if (paths.output_reflection_inputs)
 	{
 		add_texture(Resource::kSpecularIbl, &deferred_lighting_pass_->getSpecularIbl());
 		add_texture(Resource::kSpecularResponse, &deferred_lighting_pass_->getSpecularResponse());
@@ -847,8 +775,8 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	pass_frame_status_.set(Pass::kPointLightCulling, passes.tiled_point_lights, light_culling_status);
 	pass_frame_status_.set(Pass::kDeferredLighting, passes.deferred_lighting);
 
-	const State ssgi_blocker = use_software_gi ? State::kUsingSoftwareGi : deferred_blocker;
-	const State ssgi_status = use_ssgi ? State::kScheduled : ssgi_blocker;
+	const State ssgi_blocker = paths.use_software_gi ? State::kUsingSoftwareGi : deferred_blocker;
+	const State ssgi_status = paths.use_ssgi ? State::kScheduled : ssgi_blocker;
 	pass_frame_status_.set(Pass::kSsgi, passes.global_illumination && passes.screen_space_global_illumination, ssgi_status);
 	State software_status = deferred_blocker;
 	if (software_gi_output)
@@ -868,7 +796,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		gi_method = hybrid_diffuse_active ? GiMethod::kSsgiWithSoftwareGi :
 			GiMethod::kSoftwarePixels;
 	}
-	else if (use_ssgi)
+	else if (paths.use_ssgi)
 	{
 		gi_method = GiMethod::kSsgi;
 	}
@@ -884,29 +812,29 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		reflection_blocker = pbr ? State::kNeedsSpecularBrdf : State::kNeedsPbr;
 	}
-	const State ssr_status = ssr_ready ? (show_reflections ? State::kDebugOutput : State::kScheduled) :
-		(trace_reflections ? State::kPreparationFailed : reflection_blocker);
-	pass_frame_status_.set(Pass::kSsr, passes.screen_space_reflections || show_reflections, ssr_status);
+	const State ssr_status = ssr_ready ? (plan.show_reflections ? State::kDebugOutput : State::kScheduled) :
+		(paths.trace_reflections ? State::kPreparationFailed : reflection_blocker);
+	pass_frame_status_.set(Pass::kSsr, passes.screen_space_reflections || plan.show_reflections, ssr_status);
 
 	State software_specular_status = reflection_blocker;
 	if (software_specular)
 	{
 		software_specular_status = State::kScheduled;
 	}
-	else if (use_software_specular)
+	else if (plan.wants_software_specular)
 	{
 		software_specular_status = State::kPreparationFailed;
 	}
-	else if (can_composite_reflections)
+	else if (plan.can_composite_reflections)
 	{
 		software_specular_status = rendering_isolated_actor ? State::kDebugView : State::kNoEnvironment;
 	}
 	pass_frame_status_.set(Pass::kSoftwareSpecular, passes.software_specular_reflections, software_specular_status);
-	const State composite_status = show_reflection_debug ? State::kDebugOutput :
+	const State composite_status = plan.show_reflection_debug ? State::kDebugOutput :
 		(composite_reflections ? State::kScheduled : State::kNoReflectionInputs);
 	pass_frame_status_.set(Pass::kReflectionComposite, composite_status);
 
-	const bool debug_composite_bypass = show_reflection_color || show_reflection_debug || plan.isolate_lighting;
+	const bool debug_composite_bypass = plan.show_reflection_color || plan.show_reflection_debug || plan.isolate_lighting;
 	const State translucency_status = debug_composite_bypass ? State::kDebugView :
 		(draw_translucency ? State::kScheduled : State::kNoTranslucency);
 	pass_frame_status_.set(Pass::kForwardTranslucency, passes.forward_translucency, translucency_status);
@@ -993,24 +921,24 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		if (sky_irradiance)
 		{
 			graph.write(Pass::kDeferredLighting, { Resource::kDiffuseSkyIrradiance });
-			if (use_diffuse_ibl)
+			if (paths.use_diffuse_ibl)
 			{
 				graph.read(Pass::kDeferredLighting, { Resource::kDiffuseSkyIrradiance });
 			}
 		}
 		graph.write(Pass::kDeferredLighting, { Resource::kLightingHdr });
-		if (output_reflection_inputs)
+		if (paths.output_reflection_inputs)
 		{
 			graph.write(Pass::kDeferredLighting, { Resource::kSpecularIbl, Resource::kSpecularResponse });
 		}
-		if (output_ssgi_source)
+		if (paths.output_ssgi_source)
 		{
 			graph.write(Pass::kDeferredLighting, { Resource::kSsgiSource });
 		}
 	}
 
 	Resource scene_color = Resource::kLightingHdr;
-	if (use_ssgi)
+	if (paths.use_ssgi)
 	{
 		graph.read(Pass::kSsgi, { Resource::kSsgiSource, Resource::kDepth, Resource::kGBufferAlbedo, Resource::kGBufferNormal,
 			Resource::kGBufferMaterial });
@@ -1064,18 +992,18 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 	if (composite_reflections)
 	{
-		if (!show_reflection_debug)
+		if (!plan.show_reflection_debug)
 		{
 			graph.read(Pass::kReflectionComposite, { scene_color });
 		}
-		if (output_reflection_inputs && !show_software_specular)
+		if (paths.output_reflection_inputs && !plan.show_software_specular)
 		{
 			graph.read(Pass::kReflectionComposite, { Resource::kSpecularIbl });
 		}
 		if (composite_ssr)
 		{
 			graph.read(Pass::kReflectionComposite, { Resource::kReflectionHits });
-			if (!show_reflection_debug)
+			if (!plan.show_reflection_debug)
 			{
 				graph.read(Pass::kReflectionComposite, { Resource::kSpecularResponse });
 			}
@@ -1100,7 +1028,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	{
 		scene_color = plan.show_ssgi_raw ? Resource::kSsgiRaw : Resource::kSsgiIndirect;
 	}
-	else if (show_reflection_color)
+	else if (plan.show_reflection_color)
 	{
 		graph.read(Pass::kPostprocess, { Resource::kReflectionHits });
 	}

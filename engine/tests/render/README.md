@@ -4,11 +4,24 @@ Run each example from the repository root in **Developer PowerShell for
 Visual Studio 2026** with the x64 C++ tools active. The commands assume the
 default profiling and debug-name options. Build the matching
 [BorealShowcase configuration](../../../docs/build.md) first to produce
-the libraries and stage the DLLs. Both checks require a D3D12 device.
+the libraries and stage the DLLs. The lighting plan check runs on the CPU without engine libraries.
 
 See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
+
+## Lighting plan check
+
+Run this standalone check before changing GI fallback, reflection debug views,
+depth hierarchy selection or sky ray sharing. Replace `/DBOREAL_RELEASE` with
+`/DBOREAL_DEPLOY` to check the shipping configuration.
+
+```powershell
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Fo"$env:TEMP\lightingplancheck.obj" /Fe"$env:TEMP\lightingplancheck.exe" engine\tests\render\lightingplancheck.cpp
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\lightingplancheck.exe" }
+```
+
+A nonzero exit code identifies the failed check in the source.
 
 ## GPU resource manager smoke check
 

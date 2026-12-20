@@ -99,6 +99,9 @@
     <ClInclude Include="source\deferredrenderer.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\lightingplan.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\skypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>

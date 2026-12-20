@@ -112,6 +112,7 @@
     <ClInclude Include="..\..\include\engine\render\raytracestats.h" />
     <ClInclude Include="..\..\include\engine\render\raytracing.h" />
     <ClInclude Include="source\deferredrenderer.hpp" />
+    <ClInclude Include="source\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />
     <ClInclude Include="source\modeluploadtimings.hpp" />
