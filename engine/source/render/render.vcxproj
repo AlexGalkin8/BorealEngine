@@ -178,6 +178,7 @@
     <ClInclude Include="source\interface\d3d12\radeonraysresources.hpp" />
     <ClInclude Include="source\interface\d3d12\radeonrayssorting.hpp" />
     <ClInclude Include="source\interface\d3d12\radeonraysstats.hpp" />
+    <ClInclude Include="source\interface\d3d12\radeonraystlas.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12widebvh.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shader.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shadercompiler.hpp" />
@@ -288,6 +289,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\radeonrayssorting.cpp" />
     <ClCompile Include="source\interface\d3d12\radeonraysstats.cpp" />
+    <ClCompile Include="source\interface\d3d12\radeonraystlas.cpp">
+      <AdditionalIncludeDirectories>..\..\third_party\radeonrays\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shader.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shadercompiler.cpp" />
