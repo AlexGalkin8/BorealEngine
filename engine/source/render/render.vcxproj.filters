@@ -156,6 +156,9 @@
     <ClInclude Include="source\passes\gi\softwaregipass.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\gi\softwarerays.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\gi\radeonraysscene.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
@@ -351,6 +354,9 @@
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\softwaregipass.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwarerays.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\radeonraysscene.cpp">

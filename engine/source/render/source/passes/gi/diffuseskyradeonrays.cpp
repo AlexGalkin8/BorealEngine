@@ -1,4 +1,5 @@
 #include "diffuseskyradeonrays.hpp"
+#include "softwarerays.hpp"
 
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
@@ -21,15 +22,11 @@
 #include <engine/scene/camera.h>
 
 #include <algorithm>
-#include <vector>
 
 
 namespace render {
 
 namespace {
-constexpr uint32_t kRadeonRayStride = 32;
-constexpr uint32_t kRadeonFullHitStride = 16;
-constexpr uint32_t kMaxBatchRays = 1920 * 1080;
 constexpr uint32_t kSkyGroupSize = 8;
 using State = EResourceState;
 
@@ -59,37 +56,6 @@ static_assert(sizeof(SkyBatch) == 3 * sizeof(uint32_t));
 static_assert(sizeof(SkyRayConstants) == 22 * sizeof(uint32_t));
 static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));
 }  // namespace
-
-
-struct DiffuseSkyRadeonRays::Buffers
-{
-	explicit Buffers(GpuResourceManager& resources) : resources(resources) {}
-	Buffers(const Buffers&) = delete;
-	Buffers& operator=(const Buffers&) = delete;
-
-	IBuffer* allocate(size_t size, uint32_t stride, [[maybe_unused]] const char* name)
-	{
-		const EBufferUsage usage = EBufferUsage::kUnorderedAccess | EBufferUsage::kStructured;
-		IBuffer* buffer = resources.createBuffer({ size, 0, stride, usage });
-		if (buffer)
-		{
-			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "{}", name);
-			owned.push_back(buffer);
-		}
-		return buffer;
-	}
-
-	~Buffers()
-	{
-		for (IBuffer* buffer : owned)
-		{
-			resources.releaseBuffer(*buffer);
-		}
-	}
-
-	GpuResourceManager& resources;
-	std::vector<IBuffer*> owned;
-};
 
 
 std::unique_ptr<DiffuseSkyRadeonRays> DiffuseSkyRadeonRays::create(IRenderDevice& device, D3D12RadeonRays& tracer)
@@ -148,12 +114,13 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 	const uint32_t ray_count = width * height * rays_per_pixel;
 	const bool pair_primary = share_primary && paired && paired.diffuse.from_sky && paired.diffuse.ray_count == ray_count;
 	const bool resample = width != output.getWidth() || height != output.getHeight();
-	if ((!pair_primary && !prepareRayBuffers(ray_count)) || (resample && !prepareFilterTarget(width, height, output)))
+	if ((!pair_primary && !SoftwareRayBatch::prepare(trace_buffers_, device_, last_use_, ray_count, true,
+		"DiffusePrimaryRays", "DiffusePrimaryHits")) || (resample && !prepareFilterTarget(width, height, output)))
 	{
 		return nullptr;
 	}
-	IBuffer& rays = pair_primary ? *paired.diffuse.rays : *rays_;
-	IBuffer& hits = pair_primary ? *paired.diffuse.hits : *hits_;
+	IBuffer& rays = pair_primary ? *paired.diffuse.rays : *trace_buffers_->rays;
+	IBuffer& hits = pair_primary ? *paired.diffuse.hits : *trace_buffers_->hits;
 	if (share_primary && screen_trace && !screen_trace_initialized_)
 	{
 		screen_trace_ = DiffuseScreenTrace::create(device_);
@@ -232,9 +199,9 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 			commands.transitionBuffer(bvh, State::kCommon, State::kUnorderedAccess);
 			commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
 			// Retain sample-major hits for GI while bounding scratch to one traversal window.
-			for (uint32_t first_ray = 0; first_ray < ray_count && resolved; first_ray += kMaxBatchRays)
+			for (uint32_t first_ray = 0; first_ray < ray_count && resolved; first_ray += kSoftwareRayBatchSize)
 			{
-				const uint32_t count = std::min(kMaxBatchRays, ray_count - first_ray);
+				const uint32_t count = std::min(kSoftwareRayBatchSize, ray_count - first_ray);
 				const uint32_t specular_count = pair_primary && first_ray + count == ray_count ? paired.specular.ray_count : 0u;
 				resolved = tracer_.trace(commands, bvh, rays, hits, count + specular_count,
 					true, ERayTraceStage::kDiffusePrimary, specular_count, first_ray);
@@ -363,28 +330,6 @@ DiffuseSkyRadeonRays::DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRay
 	, resample_(resample)
 	, adaptive_resolve_(adaptive_resolve)
 {}
-
-
-bool DiffuseSkyRadeonRays::prepareRayBuffers(uint32_t ray_count)
-{
-	if (ray_count <= ray_capacity_)
-	{
-		return true;
-	}
-	auto next = std::make_unique<Buffers>(device_.getResourceManager());
-	IBuffer* rays = next->allocate(size_t{ray_count} * kRadeonRayStride, kRadeonRayStride, "DiffusePrimaryRays");
-	IBuffer* hits = next->allocate(size_t{ray_count} * kRadeonFullHitStride, kRadeonFullHitStride, "DiffusePrimaryHits");
-	if (!rays || !hits)
-	{
-		return false;
-	}
-	waitForLastUse();
-	trace_buffers_ = std::move(next);
-	rays_ = rays;
-	hits_ = hits;
-	ray_capacity_ = ray_count;
-	return true;
-}
 
 
 bool DiffuseSkyRadeonRays::prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output)

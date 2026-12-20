@@ -14,7 +14,7 @@ namespace render {
 class D3D12RadeonRays;
 class AdaptiveRaySampling;
 class DiffuseScreenTrace;
-class IBuffer;
+struct SoftwareRayBatch;
 class IPipelineState;
 class NrdDenoiser;
 class IRenderDevice;
@@ -39,8 +39,6 @@ public:
 	~DiffuseSkyRadeonRays();
 
 private:
-	struct Buffers;
-
 	struct SkyHistoryFrame
 	{
 		uint64_t geometry_version;
@@ -59,7 +57,6 @@ private:
 
 	DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& generate,
 		IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve);
-	bool prepareRayBuffers(uint32_t ray_count);
 	bool prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output);
 	bool prepareNrd(uint32_t width, uint32_t height);
 	void waitForLastUse();
@@ -80,10 +77,7 @@ private:
 	std::optional<SkyHistoryFrame> last_sky_frame_;
 	uint32_t history_sample_index_ = 0;
 	ITexture* filter_target_ = nullptr;
-	std::unique_ptr<Buffers> trace_buffers_;
-	IBuffer* rays_ = nullptr;
-	IBuffer* hits_ = nullptr;
-	uint32_t ray_capacity_ = 0;
+	std::unique_ptr<SoftwareRayBatch> trace_buffers_;
 	FenceValue last_use_ = 0;
 	bool used_this_frame_ = false;
 };

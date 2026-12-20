@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <vector>
 
 
 namespace scene {
@@ -30,6 +29,7 @@ class HitLightingCache;
 class DirectionalShadowPass;
 struct RenderPassSettings;
 enum class ERayTracingGeometryLod : uint32_t;
+struct SoftwareRayBatch;
 struct SharedPrimaryRays;
 struct SharedRayRange;
 struct PairedPrimaryRays;
@@ -147,39 +147,45 @@ public:
 	~SoftwareGiPass();
 
 private:
-	struct PrimaryBuffers;
+	struct TracePath
+	{
+		TracePath(GpuResourceManager& resources, bool specular);
+		~TracePath();
+		void invalidateHistory();
+
+		GpuResourceManager& resources;
+		const bool specular;
+		bool initialized = false;
+		std::unique_ptr<SoftwareGiPixelTrace> trace;
+		ITexture* output = nullptr;
+	};
+
 	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& composite);
 
 	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
-	bool prepareSpecular();
-	bool prepareTraceBuffers(std::unique_ptr<PrimaryBuffers>& buffers, uint32_t ray_count, bool closest_hit,
-		const char* ray_name, const char* hit_name);
+	bool prepareTrace(TracePath& path);
 	SoftwareGiTraceGeometry getTraceGeometry() const;
 	SkyBounceCache* getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings);
-	const ITexture* resolvePixels(SoftwareGiPixelTrace& trace, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-		ITexture& output, SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+	const ITexture* resolvePixels(TracePath& path, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+		SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
 		const SharedPrimaryRays& primary, ITexture* composite_target);
 
 private:
 	IRenderDevice& device_;
 	const ITexture& white_texture_;
 	RadeonRaysScene& ray_scene_;
-	std::unique_ptr<SoftwareGiPixelTrace> pixel_trace_;
-	std::unique_ptr<SoftwareGiPixelTrace> specular_trace_;
+	TracePath diffuse_;
+	TracePath specular_;
 	std::unique_ptr<SkyBounceCache> sky_bounce_cache_;
 	std::unique_ptr<HitLightingCache> hit_lighting_cache_;
 	SoftwareGiLights cached_hit_lights_;
 	SoftwareGiSky cached_hit_sky_;
 	uint64_t cached_hit_geometry_version_ = 0;
 	bool hit_lighting_cache_ready_ = false;
-	std::unique_ptr<PrimaryBuffers> primary_buffers_;
-	std::unique_ptr<PrimaryBuffers> paired_sun_buffers_;
-	std::unique_ptr<PrimaryBuffers> paired_point_buffers_;
-	bool pixel_trace_initialized_ = false;
-	bool specular_trace_initialized_ = false;
+	std::unique_ptr<SoftwareRayBatch> primary_buffers_;
+	std::unique_ptr<SoftwareRayBatch> paired_sun_buffers_;
+	std::unique_ptr<SoftwareRayBatch> paired_point_buffers_;
 	IPipelineState& composite_pipeline_;
-	ITexture* indirect_ = nullptr;
-	ITexture* specular_ = nullptr;
 	uint64_t last_use_ = 0;
 	bool used_this_frame_ = false;
 };

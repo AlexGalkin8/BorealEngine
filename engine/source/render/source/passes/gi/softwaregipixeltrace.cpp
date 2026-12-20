@@ -1,4 +1,5 @@
 #include "softwaregipixeltrace.hpp"
+#include "softwarerays.hpp"
 
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
@@ -149,9 +150,6 @@ struct ResolveConstants
 	uint32_t reblur;
 };
 
-// A full-resolution sample fits in one batch. Higher sample counts reuse these ray buffers.
-constexpr uint32_t kMaxBatchRays = kSoftwareGiMaxTraceWidth * kSoftwareGiMaxTraceHeight;
-
 using State = EResourceState;
 
 enum class LightingPass
@@ -178,23 +176,13 @@ struct SoftwareGiPixelTrace::Buffers
 {
 	explicit Buffers(GpuResourceManager& resources)
 		: resources(resources)
+		, storage(resources)
 	{
 	}
 
 	IBuffer* allocateRayBuffer(uint32_t stride, const char* name)
 	{
-		return allocateBuffer(size_t{ray_capacity} * stride, stride, name);
-	}
-
-	IBuffer* allocateBuffer(size_t size, uint32_t stride, const char* name)
-	{
-		const auto usage = EBufferUsage::kUnorderedAccess | EBufferUsage::kStructured;
-		IBuffer* buffer = resources.createBuffer({ size, 0, stride, usage });
-		if (buffer)
-		{
-			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
-		}
-		return buffer;
+		return storage.allocate(ray_capacity, stride, name);
 	}
 
 	ITexture* allocateTexture(const char* name)
@@ -214,14 +202,6 @@ struct SoftwareGiPixelTrace::Buffers
 
 	~Buffers()
 	{
-		for (IBuffer* buffer : { rays, hits, shadow_rays, shadow_hits, sun_shadow_hits, sun_csm_results, radiance,
-			bounce_rays[0], bounce_rays[1], bounce_hits[0], bounce_hits[1], bounce_paths, sky_irradiance, specular_weights, cached_hit_lighting })
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
 		for (ITexture* texture : { light[0], light[1], surface[0], surface[1] })
 		{
 			if (texture)
@@ -232,6 +212,7 @@ struct SoftwareGiPixelTrace::Buffers
 	}
 
 	GpuResourceManager& resources;
+	SoftwareRayBuffers storage;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t ray_capacity = 0;
@@ -365,7 +346,7 @@ SoftwareGiPixelTrace::TraceFrame SoftwareGiPixelTrace::prepareFrame(const Softwa
 	}
 	const uint32_t rays_per_pixel = specular_ ? 1 :
 		std::clamp(settings.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
-	const uint32_t rays_per_batch = std::min(rays_per_pixel, kMaxBatchRays / pixel_count);
+	const uint32_t rays_per_batch = std::min(rays_per_pixel, kSoftwareRayBatchSize / pixel_count);
 	const bool trace_sky = sky.active();
 	const bool merge_sky_bounces = trace_sky && (specular_ || settings.software_gi_merge_sky_bounces);
 	const bool separate_sky = trace_sky && !merge_sky_bounces;
@@ -1191,12 +1172,12 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 	next->width = width;
 	next->height = height;
 	next->ray_capacity = ray_capacity;
-	next->rays = next->allocateRayBuffer(32, "PixelGiRays");
-	next->hits = next->allocateRayBuffer(16, "PixelGiHits");
-	next->shadow_rays = next->allocateRayBuffer(32, "PixelGiShadowRays");
-	next->shadow_hits = next->allocateRayBuffer(4, "PixelGiShadowHits");
-	next->sun_shadow_hits = next->allocateRayBuffer(4, "PixelGiSunShadowHits");
-	next->radiance = next->allocateBuffer(size_t{width} * height * 16, 16, "PixelGiRadiance");
+	next->rays = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiRays");
+	next->hits = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiHits");
+	next->shadow_rays = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiShadowRays");
+	next->shadow_hits = next->allocateRayBuffer(kSoftwareAnyHitStride, "PixelGiShadowHits");
+	next->sun_shadow_hits = next->allocateRayBuffer(kSoftwareAnyHitStride, "PixelGiSunShadowHits");
+	next->radiance = next->storage.allocate(width * height, 16, "PixelGiRadiance");
 	next->light[0] = next->allocateTexture("PixelGiHistoryLight0");
 	next->light[1] = next->allocateTexture("PixelGiHistoryLight1");
 	next->surface[0] = next->allocateTexture("PixelGiHistorySurface0");
@@ -1216,8 +1197,8 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 	}
 	if (bounce_segments != 0)
 	{
-		next->bounce_rays[0] = next->allocateRayBuffer(32, "PixelGiBounceRays0");
-		next->bounce_hits[0] = next->allocateRayBuffer(16, "PixelGiBounceHits0");
+		next->bounce_rays[0] = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiBounceRays0");
+		next->bounce_hits[0] = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiBounceHits0");
 		next->bounce_paths = next->allocateRayBuffer(6 * sizeof(float), "PixelGiBouncePaths");
 		if (!next->bounce_rays[0] || !next->bounce_hits[0] || !next->bounce_paths)
 		{
@@ -1225,8 +1206,8 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 		}
 		if (bounce_segments > 1)
 		{
-			next->bounce_rays[1] = next->allocateRayBuffer(32, "PixelGiBounceRays1");
-			next->bounce_hits[1] = next->allocateRayBuffer(16, "PixelGiBounceHits1");
+			next->bounce_rays[1] = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiBounceRays1");
+			next->bounce_hits[1] = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiBounceHits1");
 			if (!next->bounce_rays[1] || !next->bounce_hits[1])
 			{
 				return false;
@@ -1256,11 +1237,8 @@ bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, IBuf
 {
 	[[maybe_unused]] const bool bounce = stage == ERayTraceStage::kGiBounce || stage == ERayTraceStage::kSpecularBounce;
 	PROFILE_GPU(commands, closest ? "Trace closest hits" : (bounce ? "Trace terminal sky visibility" : "Trace shadow hits"));
-	transition(commands, { &geometry, &rays, &hits }, State::kCommon, State::kUnorderedAccess);
-	const bool success = tracer_.trace(commands, geometry, rays, hits, ray_count, closest, stage, 0, 0,
+	return traceSoftwareRays(tracer_, commands, geometry, rays, hits, ray_count, closest, stage, 0,
 		ERayTraceStage::kSpecularPrimary, csm_results);
-	transition(commands, { &geometry, &rays, &hits }, State::kUnorderedAccess, State::kCommon);
-	return success;
 }
 
 }  // namespace render

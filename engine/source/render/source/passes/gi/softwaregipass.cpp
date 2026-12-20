@@ -2,6 +2,7 @@
 #include "hitlightingcache.hpp"
 #include "softwaregipixeltrace.hpp"
 #include "radeonraysscene.hpp"
+#include "softwarerays.hpp"
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
@@ -30,56 +31,11 @@ namespace render {
 
 namespace {
 
-constexpr size_t kRayStride = 32;
-constexpr uint32_t kHitStride = 16;
-constexpr uint32_t kAnyHitStride = sizeof(uint32_t);
-void transition(ICommandList& commands, std::initializer_list<IBuffer*> buffers, EResourceState from, EResourceState to)
+bool canCacheHitLighting(const RenderPassSettings& settings, const SoftwareGiSky& sky)
 {
-	for (IBuffer* buffer : buffers)
-	{
-		commands.transitionBuffer(*buffer, from, to);
-	}
+	return settings.software_gi_hit_lighting_cache && settings.software_gi_diffuse_bounces == 1 &&
+		!sky.isolate && (settings.software_gi_merge_sky_bounces || !sky.active());
 }
-
-struct SoftwareGiBuffers
-{
-	explicit SoftwareGiBuffers(GpuResourceManager& resource_manager)
-		: resources(resource_manager)
-	{
-	}
-
-	SoftwareGiBuffers(const SoftwareGiBuffers&) = delete;
-	SoftwareGiBuffers& operator=(const SoftwareGiBuffers&) = delete;
-
-	IBuffer* allocate(size_t size, uint32_t stride, EBufferUsage usage, const char* name)
-	{
-		if (size == 0)
-		{
-			return nullptr;
-		}
-		IBuffer* buffer = resources.createBuffer({ size, 0, stride, usage });
-		if (buffer)
-		{
-			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
-			buffers.push_back(buffer);
-		}
-		return buffer;
-	}
-
-	~SoftwareGiBuffers()
-	{
-		for (IBuffer* buffer : buffers)
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
-	}
-
-	GpuResourceManager& resources;
-	std::vector<IBuffer*> buffers;
-};
 
 }  // namespace
 
@@ -138,16 +94,6 @@ SkyBounceCache::~SkyBounceCache()
 		}
 	}
 }
-
-
-struct SoftwareGiPass::PrimaryBuffers : SoftwareGiBuffers
-{
-	using SoftwareGiBuffers::SoftwareGiBuffers;
-
-	IBuffer* rays = nullptr;
-	IBuffer* hits = nullptr;
-	uint32_t capacity = 0;
-};
 
 
 std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IPipelineStateManager& pipeline_states,
@@ -218,12 +164,7 @@ bool SoftwareGiPass::prepareDiffuse()
 	{
 		return false;
 	}
-	if (!pixel_trace_initialized_)
-	{
-		pixel_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_);
-		pixel_trace_initialized_ = true;
-	}
-	return pixel_trace_ != nullptr;
+	return prepareTrace(diffuse_);
 }
 
 
@@ -231,11 +172,7 @@ const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const Softw
 	const SoftwareGiLights& pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
 	const SharedPrimaryRays& primary)
 {
-	if (!ensureOutput(indirect_, receivers.depth, "SoftwareGiIndirect"))
-	{
-		return nullptr;
-	}
-	return resolvePixels(*pixel_trace_, camera, receivers, *indirect_, sky.isolate ? SoftwareGiLights{} : pixel_lights,
+	return resolvePixels(diffuse_, camera, receivers, sky.isolate ? SoftwareGiLights{} : pixel_lights,
 		sky, settings, primary, composite_target);
 }
 
@@ -244,48 +181,22 @@ const ITexture* SoftwareGiPass::resolveSpecular(const scene::Camera& camera, con
 	SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary)
 {
 	PROFILE_CPU("Indirect Specular");
-	if (!prepareSpecular() || !ensureOutput(specular_, receivers.depth, "SoftwareSpecularRadiance"))
+	if (!prepareTrace(specular_))
 	{
 		return nullptr;
 	}
-	return resolvePixels(*specular_trace_, camera, receivers, *specular_, lights, sky, settings, primary, nullptr);
+	return resolvePixels(specular_, camera, receivers, lights, sky, settings, primary, nullptr);
 }
 
 
-bool SoftwareGiPass::prepareSpecular()
+bool SoftwareGiPass::prepareTrace(TracePath& path)
 {
-	if (!specular_trace_initialized_)
+	if (!path.initialized)
 	{
-		specular_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_, true);
-		specular_trace_initialized_ = true;
+		path.trace = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_, path.specular);
+		path.initialized = true;
 	}
-	return specular_trace_ != nullptr;
-}
-
-
-bool SoftwareGiPass::prepareTraceBuffers(std::unique_ptr<PrimaryBuffers>& buffers, uint32_t ray_count, bool closest_hit,
-	const char* ray_name, const char* hit_name)
-{
-	if (buffers && buffers->capacity >= ray_count)
-	{
-		return true;
-	}
-	auto next = std::make_unique<PrimaryBuffers>(device_.getResourceManager());
-	const auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	const uint32_t hit_stride = closest_hit ? kHitStride : kAnyHitStride;
-	next->rays = next->allocate(size_t{ray_count} * kRayStride, kRayStride, usage, ray_name);
-	next->hits = next->allocate(size_t{ray_count} * hit_stride, hit_stride, usage, hit_name);
-	if (!next->rays || !next->hits)
-	{
-		return false;
-	}
-	if (buffers && last_use_ != 0)
-	{
-		device_.waitForDirectQueue(last_use_);
-	}
-	next->capacity = ray_count;
-	buffers = std::move(next);
-	return true;
+	return path.trace != nullptr;
 }
 
 
@@ -316,7 +227,7 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 	SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky, const SoftwareGiSky& specular_sky,
 	const RenderPassSettings& settings, bool share_with_sky)
 {
-	if (!pixel_trace_ || !prepareSpecular())
+	if (!diffuse_.trace || !prepareTrace(specular_))
 	{
 		return {};
 	}
@@ -329,7 +240,8 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 	const uint32_t diffuse_count = diffuse_width * diffuse_height * shared_samples;
 	const uint32_t specular_count = specular_width * specular_height;
 	if (diffuse_count == 0 || specular_count == 0 ||
-		!prepareTraceBuffers(primary_buffers_, diffuse_count + specular_count, true, "PairedPrimaryRays", "PairedPrimaryHits"))
+		!SoftwareRayBatch::prepare(primary_buffers_, device_, last_use_, diffuse_count + specular_count, true,
+			"PairedPrimaryRays", "PairedPrimaryHits"))
 	{
 		return {};
 	}
@@ -341,23 +253,19 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 	const auto geometry = getTraceGeometry();
 	lights.sun_trace_distance = geometry.distance;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse + Specular/Paired Primary");
-	const bool specular_ready = specular_trace_->preparePrimary(commands, camera, receivers, geometry, lights, specular_sky,
+	const bool specular_ready = specular_.trace->preparePrimary(commands, camera, receivers, geometry, lights, specular_sky,
 		settings, batch.specular, last_use_, getSkyBounceCache(specular_sky, settings));
 	bool success = specular_ready;
 	if (success && !share_with_sky)
 	{
 		const SoftwareGiLights diffuse_lights = diffuse_sky.isolate ? SoftwareGiLights{} : lights;
-		success = pixel_trace_->preparePrimary(commands, camera, receivers, geometry, diffuse_lights, diffuse_sky,
+		success = diffuse_.trace->preparePrimary(commands, camera, receivers, geometry, diffuse_lights, diffuse_sky,
 			settings, batch.diffuse, last_use_, getSkyBounceCache(diffuse_sky, settings));
 		if (success)
 		{
 			PROFILE_GPU(commands, "Trace paired closest hits");
-			using State = EResourceState;
-			const auto resources = { buffers.rays, buffers.hits, &geometry.bvh };
-			transition(commands, resources, State::kCommon, State::kUnorderedAccess);
-			success = ray_scene_.tracer().trace(commands, geometry.bvh, *buffers.rays, *buffers.hits, batch.rayCount(),
+			success = traceSoftwareRays(ray_scene_.tracer(), commands, geometry.bvh, *buffers.rays, *buffers.hits, batch.rayCount(),
 				true, ERayTraceStage::kGiPrimary, specular_count);
-			transition(commands, resources, State::kUnorderedAccess, State::kCommon);
 		}
 	}
 	device_.submitCommandList(commands);
@@ -370,8 +278,7 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 	const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, SharedPrimaryRays& diffuse, SharedPrimaryRays& specular)
 {
 	const bool reproject = settings.software_gi_reproject_hits && diffuse.screen_hits && receivers.diffuse_screen_source && receivers.geometric_normal;
-	const bool cache = settings.software_gi_hit_lighting_cache && settings.software_gi_diffuse_bounces == 1 &&
-		(specular_sky == diffuse_sky) && !diffuse_sky.isolate && (settings.software_gi_merge_sky_bounces || !diffuse_sky.active());
+	const bool cache = specular_sky == diffuse_sky && canCacheHitLighting(settings, diffuse_sky);
 	const bool pair_sun = lights.sun_shadows && !settings.software_gi_sun_csm;
 	if (!diffuse || !specular || diffuse_sky.isolate || reproject || cache || (!lights.point_shadows && !pair_sun))
 	{
@@ -380,12 +287,11 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 	const auto [width, height] = getSoftwareGiPixelTraceSize(receivers.depth.getWidth(), receivers.depth.getHeight(),
 		settings.software_gi_pixel_resolution);
 	const uint32_t pixels = width * height;
-	constexpr uint32_t kMaxBatch = kSoftwareGiMaxTraceWidth * kSoftwareGiMaxTraceHeight;
 	if (pixels == 0)
 	{
 		return;
 	}
-	const uint32_t diffuse_count = pixels * std::min(diffuse.ray_count / pixels, kMaxBatch / pixels);
+	const uint32_t diffuse_count = pixels * std::min(diffuse.ray_count / pixels, kSoftwareRayBatchSize / pixels);
 	const uint32_t specular_count = specular.ray_count;
 	if (diffuse_count == 0 || specular_count == 0)
 	{
@@ -395,12 +301,11 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 	lights.sun_trace_distance = geometry.distance;
 	const uint32_t total = diffuse_count + specular_count;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse + Specular/Paired Shadows");
-	using State = EResourceState;
-	const auto pair = [&](std::unique_ptr<PrimaryBuffers>& storage, SharedRayRange& diffuse_output, SharedRayRange& specular_output,
+	const auto pair = [&](std::unique_ptr<SoftwareRayBatch>& storage, SharedRayRange& diffuse_output, SharedRayRange& specular_output,
 		bool sun, ERayTraceStage diffuse_stage, ERayTraceStage specular_stage, const char* ray_name, const char* hit_name,
 		[[maybe_unused]] const char* label)
 	{
-		if (!prepareTraceBuffers(storage, total, false, ray_name, hit_name))
+		if (!SoftwareRayBatch::prepare(storage, device_, last_use_, total, false, ray_name, hit_name))
 		{
 			return;
 		}
@@ -411,16 +316,13 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 			const SharedRayRange input{ primary.rays, primary.hits, primary.first_ray, output.ray_count };
 			return trace.generateShadowRays(commands, geometry, lights, input, output, sun);
 		};
-		if (!generate(*pixel_trace_, diffuse, a) || !generate(*specular_trace_, specular, b))
+		if (!generate(*diffuse_.trace, diffuse, a) || !generate(*specular_.trace, specular, b))
 		{
 			return;
 		}
 		PROFILE_GPU(commands, label);
-		const auto resources = { storage->rays, storage->hits, &geometry.bvh };
-		transition(commands, resources, State::kCommon, State::kUnorderedAccess);
-		const bool traced = ray_scene_.tracer().trace(commands, geometry.bvh, *storage->rays, *storage->hits, total,
-			false, diffuse_stage, specular_count, 0, specular_stage);
-		transition(commands, resources, State::kUnorderedAccess, State::kCommon);
+		const bool traced = traceSoftwareRays(ray_scene_.tracer(), commands, geometry.bvh, *storage->rays, *storage->hits, total,
+			false, diffuse_stage, specular_count, specular_stage);
 		if (traced)
 		{
 			diffuse_output = a;
@@ -442,21 +344,26 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 }
 
 
-const ITexture* SoftwareGiPass::resolvePixels(SoftwareGiPixelTrace& trace, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-	ITexture& output, SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+const ITexture* SoftwareGiPass::resolvePixels(TracePath& path, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
 	const SharedPrimaryRays& primary, ITexture* composite_target)
 {
+	const char* name = path.specular ? "SoftwareSpecularRadiance" : "SoftwareGiIndirect";
+	if (!path.trace || !ensureOutput(path.output, receivers.depth, name))
+	{
+		return nullptr;
+	}
+	auto& trace = *path.trace;
 	const auto geometry = getTraceGeometry();
 	lights.sun_trace_distance = geometry.distance;
 	used_this_frame_ = true;
 	SkyBounceCache* sky_cache = getSkyBounceCache(sky, settings);
-	const bool diffuse = &trace == pixel_trace_.get();
+	const bool diffuse = !path.specular;
 	HitLightingCache* hit_cache = nullptr;
 	if (diffuse)
 	{
 		hit_lighting_cache_ready_ = false;
-		if (settings.software_gi_hit_lighting_cache && settings.software_specular_reflections && !sky.isolate &&
-			settings.software_gi_diffuse_bounces == 1 && (settings.software_gi_merge_sky_bounces || !sky.active()))
+		if (settings.software_specular_reflections && canCacheHitLighting(settings, sky))
 		{
 			if (!hit_lighting_cache_)
 			{
@@ -470,7 +377,7 @@ const ITexture* SoftwareGiPass::resolvePixels(SoftwareGiPixelTrace& trace, const
 	{
 		hit_cache = hit_lighting_cache_.get();
 	}
-	const bool success = trace.execute(camera, receivers, output, geometry, lights, sky, settings, primary, composite_target, last_use_,
+	const bool success = trace.execute(camera, receivers, *path.output, geometry, lights, sky, settings, primary, composite_target, last_use_,
 		sky_cache, hit_cache);
 	if (diffuse && success && hit_cache && trace.usedHitCache())
 	{
@@ -479,7 +386,7 @@ const ITexture* SoftwareGiPass::resolvePixels(SoftwareGiPixelTrace& trace, const
 		cached_hit_geometry_version_ = geometry.version;
 		hit_lighting_cache_ready_ = true;
 	}
-	return success ? &output : nullptr;
+	return success ? path.output : nullptr;
 }
 
 
@@ -506,25 +413,19 @@ bool SoftwareGiPass::ensureOutput(ITexture*& output, const ITexture& depth, cons
 
 void SoftwareGiPass::invalidatePixelHistory()
 {
-	if (pixel_trace_)
-	{
-		pixel_trace_->invalidateHistory();
-	}
+	diffuse_.invalidateHistory();
 }
 
 
 void SoftwareGiPass::invalidateSpecularHistory()
 {
-	if (specular_trace_)
-	{
-		specular_trace_->invalidateHistory();
-	}
+	specular_.invalidateHistory();
 }
 
 
 bool SoftwareGiPass::usedScreenTrace() const
 {
-	return pixel_trace_ && pixel_trace_->usedScreenTrace();
+	return diffuse_.trace && diffuse_.trace->usedScreenTrace();
 }
 
 
@@ -546,19 +447,36 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 }
 
 
+SoftwareGiPass::TracePath::TracePath(GpuResourceManager& resources, bool specular)
+	: resources(resources)
+	, specular(specular)
+{
+}
+
+
+SoftwareGiPass::TracePath::~TracePath()
+{
+	if (output)
+	{
+		resources.releaseTexture(*output);
+	}
+}
+
+
+void SoftwareGiPass::TracePath::invalidateHistory()
+{
+	if (trace)
+	{
+		trace->invalidateHistory();
+	}
+}
+
+
 SoftwareGiPass::~SoftwareGiPass()
 {
 	if (last_use_)
 	{
 		device_.waitForDirectQueue(last_use_);
-	}
-	if (indirect_)
-	{
-		device_.getResourceManager().releaseTexture(*indirect_);
-	}
-	if (specular_)
-	{
-		device_.getResourceManager().releaseTexture(*specular_);
 	}
 }
 
@@ -568,6 +486,8 @@ SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_text
 	: device_(device)
 	, white_texture_(white_texture)
 	, ray_scene_(ray_scene)
+	, diffuse_(device.getResourceManager(), false)
+	, specular_(device.getResourceManager(), true)
 	, composite_pipeline_(composite)
 {
 }
