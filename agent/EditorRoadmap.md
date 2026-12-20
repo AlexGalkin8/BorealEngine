@@ -76,7 +76,9 @@ tasks constrain the order of implementation.
   Check emitted surface color and its contribution to GI independently.
 - **Terrain.** The cover picker in 069 can proceed with the existing two
   materials. Keep tests at 64 × 64 m and 128 × 128 m. Use 039 for roads.
-  Water and larger worlds remain outside this editor plan.
+  Future water placement, dynamic sky and wind controls follow the
+  [natural environment candidates](tasks/Backlog.md#natural-environments-and-weather).
+  Larger worlds remain deferred.
 
 For each delivered increment, record the revision, checks, remaining limits
 and next step in its task. Update the [task index](tasks/README.md) and

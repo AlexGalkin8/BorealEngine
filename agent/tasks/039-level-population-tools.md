@@ -24,6 +24,7 @@ Status: Place Objects and the grass brush are implemented. Roads and water are p
 
 - Add a pond scene object with a bounded surface and an editable water level. Use the existing translucency path for the first material and evaluate shoreline depth blending and reflections on that pond.
 - Accept when the pond has a stable shoreline during camera movement and its bounds and level survive save and reload.
+- The pond is the first slice of the [realistic water and rivers candidate](Backlog.md#natural-environments-and-weather).
 
 ## Verification
 
