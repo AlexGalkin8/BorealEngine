@@ -10,6 +10,8 @@
 #include "pipelinestatemanager.hpp"
 #include "environmentlightingcache.hpp"
 #include "passes/deferredlightingpass.hpp"
+#include "passes/depthprepass.hpp"
+#include "passes/gbufferpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
 #include "passes/ambientocclusionpass.hpp"
 #include "passes/shadows/directionalshadowpass.hpp"
@@ -50,7 +52,7 @@ namespace render {
 std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render_device, const RenderSettings& render_settings)
 {
 	std::unique_ptr<DeferredRenderer> deferred_renderer(new DeferredRenderer(render_device, render_settings));
-	if (!deferred_renderer->initPipelineStates())
+	if (!deferred_renderer->initGeometryPasses())
 	{
 		return nullptr;
 	}
@@ -405,7 +407,7 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 	const GpuMeshDrawSettings draw_settings{
 		.sort_depth = frame.passes.gpu_sorting && (frame.passes.depth_prepass || frame.passes.gbuffer),
 		.batch_depth = frame.passes.depth_prepass,
-		.batch_gbuffer = frame.passes.gbuffer && gpu_mesh_pipelines_.batched_gbuffer.variants[0],
+		.batch_gbuffer = frame.passes.gbuffer && gbuffer_pass_->supportsBatching(),
 	};
 	if (frame.use_gpu_culling)
 	{
@@ -420,7 +422,7 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 	const std::span<const StaticMeshDraw> camera_draws = frame.gpuMeshes() ? opaque.subspan(opaque_mesh_count_) : opaque;
 	if (frame.passes.depth_prepass)
 	{
-		depthPrepass(camera_draws, view_projection, frame.gpuMeshes(), lod_view);
+		depth_prepass_->execute(frame.depth_texture, camera_draws, view_projection, frame.gpuMeshes(), lod_view);
 	}
 	if (frame.gpuMeshes() && frame.passes.depth_prepass && frame.passes.gbuffer && frame.passes.gpu_occlusion_culling)
 	{
@@ -442,9 +444,10 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 			}
 		}
 	}
-	const size_t terrain_count = frame.terrain_draws.meshes.size();
-	gBufferPass(camera_draws.first(camera_draws.size() - terrain_count), camera_draws.last(terrain_count),
-		frame.terrain_draws, view_projection, frame.gpuMeshes(), frame.motion_frame, lod_view);
+	const GBufferTargets targets{ frame.depth_texture, *gbuffer_base_color_, *gbuffer_normal_, *gbuffer_material_,
+		*gbuffer_motion_, *gbuffer_geometric_normal_, *gbuffer_emissive_, *gbuffer_specular_ };
+	gbuffer_pass_->execute(targets, camera_draws, frame.terrain_draws, view_projection, frame.gpuMeshes(), frame.motion_frame,
+		lod_view, frame.passes);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && frame.passes.gbuffer)
 	{
@@ -1151,22 +1154,15 @@ void DeferredRenderer::allocateResizableTextures(uint32_t width, uint32_t height
 }
 
 
-bool DeferredRenderer::initPipelineStates()
+bool DeferredRenderer::initGeometryPasses()
 {
-	GraphicsPipelineDesc depth_desc = {};
-	depth_desc.shader_state.shader_name = "depth_prepass";
-	depth_desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex;
-	depth_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
-	depth_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32, 0);
-	depth_desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
-	if (!createStaticMeshPipelines(pipeline_state_manager_, depth_desc, depth_prepass_pipelines_) ||
-		!createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, masked_depth_prepass_pipelines_) ||
-		!createMaskedDepthPipelines(pipeline_state_manager_, depth_desc, foliage_depth_prepass_pipelines_, true))
+	depth_prepass_ = DepthPrepass::create(render_device_, pipeline_state_manager_);
+	if (!depth_prepass_)
 	{
 		return false;
 	}
 #ifndef BOREAL_DEPLOY
-	GraphicsPipelineDesc picking_desc = depth_desc;
+	GraphicsPipelineDesc picking_desc = makeStaticMeshPipelineDesc("depth_prepass");
 	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
 	picking_desc.output_merger_state.addRenderTarget(ETextureFormat::kR32_Float);
 	picking_desc.output_merger_state.depth_stencil.depth_write = false;
@@ -1178,138 +1174,18 @@ bool DeferredRenderer::initPipelineStates()
 	}
 #endif
 
-	GraphicsPipelineDesc gbuffer_desc = depth_desc;
-	gbuffer_desc.shader_state.shader_name = "gbuffer";
-	configureStaticMeshMaterialPipeline(gbuffer_desc);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferBaseColorFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMaterialFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferMotionFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferGeometricNormalFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferEmissiveFormat);
-	gbuffer_desc.output_merger_state.addRenderTarget(kGBufferSpecularFormat);
-	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
-	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, gbuffer_pipelines_))
+	gbuffer_pass_ = GBufferPass::create(render_device_, pipeline_state_manager_);
+	if (!gbuffer_pass_)
 	{
 		return false;
 	}
-	gbuffer_desc.output_merger_state.depth_stencil.depth_write = true;
-	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLess;
-	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, gbuffer_depth_write_pipelines_))
-	{
-		return false;
-	}
-	if (render_device_.getInfo().supports_wave_operations &&
-		createGpuMeshInstancePipelines(pipeline_state_manager_, depth_desc, gbuffer_desc, gpu_mesh_pipelines_,
-			render_device_.getInfo().supports_unbounded_srv_tables))
+	if (depth_prepass_->supportsGpuInstances() && gbuffer_pass_->supportsGpuInstances())
 	{
 		gpu_mesh_culling_pass_ = GpuMeshCullingPass::create(render_device_, pipeline_state_manager_);
 	}
-	GraphicsPipelineDesc foliage_gbuffer_desc = gbuffer_desc;
-	foliage_gbuffer_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
-	foliage_gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, kMeshMaterialTextureCount + 1 } });
-	if (!createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc, foliage_gbuffer_depth_write_pipelines_))
-	{
-		return false;
-	}
-	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
-	foliage_gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	if (!createStaticMeshPipelines(pipeline_state_manager_, foliage_gbuffer_desc, foliage_gbuffer_pipelines_))
-	{
-		return false;
-	}
-	gbuffer_desc.shader_state.shader_name = "gbuffer_terrain";
-	gbuffer_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t), 0);
-	gbuffer_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kMeshMaterialTextureCount } });
-	gbuffer_desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(3, sizeof(TerrainCoverConstants) / sizeof(uint32_t), 0);
-	if (!createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, terrain_gbuffer_depth_write_pipelines_))
-	{
-		return false;
-	}
-	gbuffer_desc.output_merger_state.depth_stencil.depth_write = false;
-	gbuffer_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	return createStaticMeshPipelines(pipeline_state_manager_, gbuffer_desc, terrain_gbuffer_pipelines_);
+	return true;
 }
 
-
-void DeferredRenderer::depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
-	const GpuMeshCullingOutput* gpu_meshes, const MeshLodView& lod_view)
-{
-	PROFILE_CPU("Depth prepass");
-	ITexture& depth_texture = *depth_texture_;
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Depth prepass");
-	command_list.setDepthStencil(depth_texture);
-	command_list.clearDepthStencil(depth_texture);
-	command_list.setFullscreenViewport(depth_texture);
-	if (gpu_meshes)
-	{
-		drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_mesh_pipelines_.depth, &gpu_mesh_pipelines_.masked_depth);
-	}
-	drawStaticMeshDepth(command_list, draws, view_projection, depth_prepass_pipelines_, masked_depth_prepass_pipelines_,
-		foliage_depth_prepass_pipelines_, 0, &lod_view);
-
-	render_device_.submitCommandList(command_list);
-}
-
-
-void DeferredRenderer::gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-	const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
-	const MeshMotionFrame& motion_frame, const MeshLodView& lod_view)
-{
-	const RenderPassSettings& passes = render_settings_.passes;
-	const char* name = passes.gbuffer ? "G-buffer" : "Clear G-buffer";
-	PROFILE_CPU(name);
-	ITexture& depth_texture = *depth_texture_;
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, name);
-	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_material_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_emissive_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.transitionTexture(*gbuffer_specular_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	command_list.setRenderTargets(
-		{ gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_, gbuffer_geometric_normal_, gbuffer_emissive_, gbuffer_specular_ },
-		&depth_texture);
-	command_list.clearRenderTarget(*gbuffer_base_color_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_material_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_motion_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_geometric_normal_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_emissive_, 0.0f, 0.0f, 0.0f, 0.0f);
-	command_list.clearRenderTarget(*gbuffer_specular_, 0.0f, 0.0f, 0.0f, 0.0f);
-	if (!passes.depth_prepass)
-	{
-		command_list.clearDepthStencil(depth_texture);
-	}
-	if (passes.gbuffer)
-	{
-		const StaticMeshPipelines& pipelines = passes.depth_prepass ? gbuffer_pipelines_ : gbuffer_depth_write_pipelines_;
-		const StaticMeshPipelines& foliage_pipelines = passes.depth_prepass ? foliage_gbuffer_pipelines_ : foliage_gbuffer_depth_write_pipelines_;
-		const StaticMeshPipelines& terrain_pipelines = passes.depth_prepass ? terrain_gbuffer_pipelines_ : terrain_gbuffer_depth_write_pipelines_;
-		command_list.setFullscreenViewport(depth_texture);
-		if (gpu_meshes)
-		{
-			const StaticMeshPipelines& gpu_pipelines = passes.depth_prepass ? gpu_mesh_pipelines_.gbuffer : gpu_mesh_pipelines_.gbuffer_depth_write;
-			const StaticMeshPipelines& batched_pipelines =
-				passes.depth_prepass ? gpu_mesh_pipelines_.batched_gbuffer : gpu_mesh_pipelines_.batched_gbuffer_depth_write;
-			drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_pipelines, nullptr, &batched_pipelines);
-		}
-		drawStaticMeshGBuffer(command_list, meshes, view_projection, pipelines, foliage_pipelines, motion_frame, &lod_view);
-		drawTerrainGBuffer(command_list, terrain, view_projection, terrain_pipelines, layers);
-	}
-	command_list.transitionTexture(*gbuffer_base_color_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_material_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_motion_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_geometric_normal_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_emissive_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(*gbuffer_specular_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	render_device_.submitCommandList(command_list);
-}
 
 
 #ifndef BOREAL_DEPLOY

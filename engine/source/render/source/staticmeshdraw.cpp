@@ -1,5 +1,6 @@
 #include "staticmeshdraw.hpp"
 
+#include "deferredrenderformats.hpp"
 #include "interface/commandlist.h"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
@@ -283,6 +284,32 @@ void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor&
 }
 
 
+GraphicsPipelineDesc makeStaticMeshPipelineDesc(const char* shader_name)
+{
+	GraphicsPipelineDesc desc{};
+	desc.shader_state.shader_name = shader_name;
+	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex;
+	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(CameraObjectConstants) / sizeof(uint32_t));
+	desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
+	return desc;
+}
+
+
+void configureGpuMeshConstants(GraphicsPipelineDesc& desc)
+{
+	desc.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(DrawConstants) / sizeof(uint32_t));
+}
+
+
+void configureIndirectMeshDraw(GraphicsPipelineDesc& desc)
+{
+	desc.indirect_draw_index_root_parameter = 0;
+	desc.indirect_draw_index_root_offset = offsetof(DrawConstants, first_instance) / sizeof(uint32_t);
+}
+
+
 void configureStaticMeshMaterialPipeline(GraphicsPipelineDesc& desc)
 {
 	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
@@ -463,62 +490,6 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
 		drawGeometry(commands, draw.mesh, draw.instance_count, chooseCameraMeshLod(draw, lod_view));
 	}
-}
-
-bool createGpuMeshInstancePipelines(IPipelineStateManager& pipeline_state_manager, const GraphicsPipelineDesc& depth_desc,
-	const GraphicsPipelineDesc& gbuffer_desc, GpuMeshInstancePipelines& pipelines, bool supports_texture_tables)
-{
-	GpuMeshInstancePipelines result;
-	GraphicsPipelineDesc depth = depth_desc;
-	depth.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
-	depth.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(DrawConstants) / sizeof(uint32_t));
-	depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
-	GraphicsPipelineDesc indirect_depth = depth;
-	indirect_depth.indirect_draw_index_root_parameter = 0;
-	indirect_depth.indirect_draw_index_root_offset = offsetof(DrawConstants, first_instance) / sizeof(uint32_t);
-	if (!createStaticMeshPipelines(pipeline_state_manager, indirect_depth, result.depth) ||
-		!createMaskedDepthPipelines(pipeline_state_manager, depth, result.masked_depth, false, true))
-	{
-		return false;
-	}
-
-	GraphicsPipelineDesc gbuffer = gbuffer_desc;
-	gbuffer.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
-	gbuffer.resource_layout_state = {};
-	gbuffer.resource_layout_state[0] = depth.resource_layout_state[0];
-	gbuffer.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
-	gbuffer.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
-	if (!createStaticMeshPipelines(pipeline_state_manager, gbuffer, result.gbuffer_depth_write))
-	{
-		return false;
-	}
-	gbuffer.output_merger_state.depth_stencil.depth_write = false;
-	gbuffer.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
-	if (!createStaticMeshPipelines(pipeline_state_manager, gbuffer, result.gbuffer))
-	{
-		return false;
-	}
-	if (supports_texture_tables)
-	{
-		gbuffer.shader_state.addDefine(L"BOREAL_GPU_GBUFFER", L"1");
-		gbuffer.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 3 } });
-		gbuffer.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
-		gbuffer.indirect_draw_index_root_parameter = indirect_depth.indirect_draw_index_root_parameter;
-		gbuffer.indirect_draw_index_root_offset = indirect_depth.indirect_draw_index_root_offset;
-		StaticMeshPipelines equal_depth;
-		StaticMeshPipelines write_depth;
-		if (createStaticMeshPipelines(pipeline_state_manager, gbuffer, equal_depth))
-		{
-			gbuffer.output_merger_state.depth_stencil = gbuffer_desc.output_merger_state.depth_stencil;
-			if (createStaticMeshPipelines(pipeline_state_manager, gbuffer, write_depth))
-			{
-				result.batched_gbuffer = equal_depth;
-				result.batched_gbuffer_depth_write = write_depth;
-			}
-		}
-	}
-	pipelines = result;
-	return true;
 }
 
 

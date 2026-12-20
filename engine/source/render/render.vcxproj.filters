@@ -126,6 +126,12 @@
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\depthprepass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gbufferpass.hpp">
+      <Filter>source\passes</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\deferredlightingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
@@ -328,6 +334,12 @@
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\depthprepass.cpp">
+      <Filter>source\passes</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gbufferpass.cpp">
+      <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\deferredlightingpass.cpp">
       <Filter>source\passes</Filter>

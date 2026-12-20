@@ -26,6 +26,8 @@ class ISkyPass;
 class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PointShadowPass;
+class DepthPrepass;
+class GBufferPass;
 class GpuMeshCullingPass;
 class PostprocessPass;
 class DeferredLightingPass;
@@ -96,14 +98,9 @@ private:
 
 	bool initTextures();
 	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	bool initPipelineStates();
+	bool initGeometryPasses();
 	RadeonRaysScene* getRadeonRaysScene();
 
-	void depthPrepass(std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
-		const MeshLodView& lod_view);
-	void gBufferPass(std::span<const StaticMeshDraw> meshes, std::span<const StaticMeshDraw> terrain,
-		const TerrainMeshes& layers, const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes,
-		const MeshMotionFrame& motion_frame, const MeshLodView& lod_view);
 #ifndef BOREAL_DEPLOY
 	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection, const MeshLodView& lod_view);
 	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
@@ -111,7 +108,8 @@ private:
 
 private:
 	std::unique_ptr<GpuMeshCullingPass> gpu_mesh_culling_pass_;
-	GpuMeshInstancePipelines gpu_mesh_pipelines_;
+	std::unique_ptr<DepthPrepass> depth_prepass_;
+	std::unique_ptr<GBufferPass> gbuffer_pass_;
 	ShadowDrawBatch shadow_draw_batch_;
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
 	std::unique_ptr<PointShadowPass> point_shadow_pass_;
@@ -133,16 +131,6 @@ private:
 	std::unique_ptr<ScreenSpaceReflectionsPass> screen_space_reflections_pass_;
 	std::unique_ptr<ForwardTranslucencyPass> forward_translucency_pass_;
 	std::unique_ptr<PostprocessPass> postprocess_pass_;
-
-	StaticMeshPipelines depth_prepass_pipelines_;
-	StaticMeshPipelines masked_depth_prepass_pipelines_;
-	StaticMeshPipelines foliage_depth_prepass_pipelines_;
-	StaticMeshPipelines gbuffer_pipelines_;
-	StaticMeshPipelines gbuffer_depth_write_pipelines_;
-	StaticMeshPipelines foliage_gbuffer_pipelines_;
-	StaticMeshPipelines foliage_gbuffer_depth_write_pipelines_;
-	StaticMeshPipelines terrain_gbuffer_pipelines_;
-	StaticMeshPipelines terrain_gbuffer_depth_write_pipelines_;
 
 	ITexture* depth_texture_ = nullptr;
 	ITexture* gbuffer_base_color_ = nullptr;
