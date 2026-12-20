@@ -124,21 +124,6 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
             return float4(0.0, 0.0, 0.0, 1.0);
         color = gSceneLighting.SampleLevel(gLinearClampSampler, hit.xy, 0.0).rgb;
     }
-    else if (gDebugView == 16 || gDebugView == 18)
-    {
-        uint width, height;
-        gAlbedo.GetDimensions(width, height);
-        const float2 uv = position.xy / float2(width, height);
-        const float4 gather = gSceneLighting.SampleLevel(gPointClampSampler, uv, 0.0);
-        if (gDebugView == 18)
-        {
-            // Red marks a fresh sample, green marks the history cap, and black marks missing history.
-            const float history = saturate((gather.a - 1.0) / (kMaxRsmHistoryFrames - 1.0));
-            const float3 history_color = lerp(float3(1.0, 0.15, 0.08), float3(0.08, 0.85, 0.20), history);
-            return float4(gather.a > 0.0 ? history_color : 0.0, 1.0);
-        }
-        color = gather.rgb;
-    }
     else
     {
         color = gSceneLighting.Load(coordinates).rgb;

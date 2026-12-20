@@ -211,31 +211,7 @@ float calculateSpecularRoughness(float perceptual_roughness, float3 world_normal
 }
 
 
-#if defined(BOREAL_POINT_RSM)
-#include "gi/ssgi_material.hlsli"
-
-struct RsmCaptureOutput
-{
-    float4 reflectance : SV_Target0;
-    float2 normal : SV_Target1;
-};
-
-RsmCaptureOutput pixelShader(VS_OUTPUT input)
-{
-    const float4 base_color = sampleBaseColor(input.texcoord);
-    float3 face_normal;
-    const float3 normal = calculateWorldNormal(input, gNormalTexture, gNormalScale, gMaterialFlags, face_normal);
-    float4 specular;
-    const float2 material = calculateMaterial(input.metallic_roughness_texcoord, loadMeshMaterial(), gMaterialTexture, specular);
-    clipMaterialAlpha(base_color.a, input.color.a);
-
-    RsmCaptureOutput output;
-    const float3 albedo = base_color.rgb * input.color.rgb * gBaseColorFactor.rgb;
-    output.reflectance = float4(calculateSsgiDiffuseReflectance(albedo, material.g, specular, isUnlitMaterial() ? 0.0 : 1.0), 1.0);
-    output.normal = encodeOctahedralNormal(normal);
-    return output;
-}
-#elif !defined(BOREAL_TERRAIN_GBUFFER)
+#if !defined(BOREAL_TERRAIN_GBUFFER)
 float calculateSmoothSurfaceOffset(VS_OUTPUT input, float3 face_normal)
 {
     const float normal_length_squared = dot(input.world_normal, input.world_normal);

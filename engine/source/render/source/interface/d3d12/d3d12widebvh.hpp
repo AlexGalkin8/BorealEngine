@@ -17,7 +17,7 @@ class IBuffer;
 class IPipelineState;
 
 // GPU-resident wide hierarchy built from an immutable Radeon Rays flat BVH.
-// The source remains alive until this hierarchy is retired by the scene fence.
+// Only the conversion dispatches read the binary source. The node buffer identifies the resulting scene.
 class D3D12WideBvh final
 {
 public:
@@ -28,6 +28,7 @@ public:
 	D3D12WideBvh(const D3D12WideBvh&) = delete;
 	D3D12WideBvh& operator=(const D3D12WideBvh&) = delete;
 
+	IBuffer& getNodes() const { return *children_; }
 	const char* getName() const { return "Compressed BVH4"; }
 	void trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, IBuffer& scratch, IBuffer* active_count,
 		uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit, bool prune_pending);
@@ -38,10 +39,9 @@ public:
 #endif
 
 private:
-	D3D12WideBvh(GpuResourceManager& resources, IBuffer& binary);
+	explicit D3D12WideBvh(GpuResourceManager& resources);
 
 	GpuResourceManager& resources_;
-	IBuffer& binary_;
 	IBuffer* children_ = nullptr;
 	IBuffer* addresses_ = nullptr;
 	IBuffer* counter_ = nullptr;

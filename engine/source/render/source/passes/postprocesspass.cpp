@@ -153,8 +153,7 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		debug_view == EDebugRenderView::kSoftwareSpecularContribution ||
 		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
 		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
-		debug_view == EDebugRenderView::kSsgiRaw ||
-		debug_view == EDebugRenderView::kRsmGather || debug_view == EDebugRenderView::kRsmIndirect;
+		debug_view == EDebugRenderView::kSsgiRaw;
 	const bool use_fxaa = passes.fxaa && passes.tone_mapping;
 #ifndef BOREAL_DEPLOY
 	recordFrameStatus(passes, debug_view, use_taa, use_auto_exposure, use_fxaa, expose_debug_lighting);

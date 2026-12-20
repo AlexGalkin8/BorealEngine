@@ -28,7 +28,6 @@ namespace render {
 
 namespace {
 
-constexpr uint32_t kDirectionRayBuckets = 64;
 constexpr uint32_t kSpatialRayBuckets = 8u * 8u * 8u * 16u;
 // Radeon Rays 4.1 DX12 TLAS result layout: BVH2 nodes, followed by aligned inverse/forward transforms.
 constexpr size_t kRadeonNodeStride = 64;
@@ -134,7 +133,7 @@ bool planWideGeometry(const RadeonRaysInstance& input, std::unordered_map<size_t
 	return true;
 }
 
-bool planSharedScene(std::span<const RadeonRaysInstance> instances, uint32_t first_world_instance, bool shared_wide, SharedScenePlan& plan)
+bool planSharedScene(std::span<const RadeonRaysInstance> instances, uint32_t first_world_instance, SharedScenePlan& plan)
 {
 	const IBuffer* arena = instances.front().geometry;
 	if (!arena || first_world_instance > instances.size() || instances.size() > kMaxAlternateEntries)
@@ -167,30 +166,17 @@ bool planSharedScene(std::span<const RadeonRaysInstance> instances, uint32_t fir
 		plan.max_triangles = std::max(plan.max_triangles, input.triangle_count);
 		SharedBlasInstance root{ static_cast<uint32_t>(input.geometry_offset / kRadeonNodeStride), {},
 			{ { m.m00, m.m01, m.m02, m.m03 }, { m.m10, m.m11, m.m12, m.m13 }, { m.m20, m.m21, m.m22, m.m23 } } };
-		if (shared_wide && !planWideGeometry(input, geometry_indices, plan, root))
+		if (!planWideGeometry(input, geometry_indices, plan, root))
 		{
 			return false;
 		}
 		plan.roots.push_back(root);
 	}
-	if (!D3D12RadeonRays::canBuildSharedScene(instance_count, plan.max_triangles, shared_wide))
+	if (!D3D12RadeonRays::canBuildSharedScene(instance_count, plan.max_triangles))
 	{
 		return false;
 	}
-	if (shared_wide)
-	{
-		plan.shared_node_bits = getWideNodeBits(plan.max_triangles);
-	}
-	else if (first_world_instance == 0)
-	{
-		// A binary BLAS can use instance leaves when direct references do not fit.
-		const uint64_t max_index = uint64_t{ plan.max_triangles - 1 } * 2;
-		const uint32_t node_bits = std::max(1u, static_cast<uint32_t>(std::bit_width(max_index)));
-		if (node_bits + std::bit_width(instance_count - 1) <= kSharedAddressBits)
-		{
-			plan.shared_node_bits = node_bits;
-		}
-	}
+	plan.shared_node_bits = getWideNodeBits(plan.max_triangles);
 	return true;
 }
 
@@ -204,9 +190,8 @@ size_t getSceneTransformOffset(uint32_t instance_count)
 struct RaySortingConstants
 {
 	uint32_t ray_count;
-	uint32_t sorting_mode;
 	uint32_t bucket_count;
-	uint32_t padding0;
+	uint32_t padding0[2];
 	math::Vector3 bounds_min;
 	float padding1;
 	math::Vector3 inv_bounds_size;
@@ -258,7 +243,6 @@ struct D3D12RadeonRays::Impl
 		uint32_t top_node_count = 0;
 		uint32_t max_entries = 0;
 		uint32_t roots_per_blas = 0;
-		IBuffer* shared_blas = nullptr;
 		uint32_t shared_node_bits = 0;
 		IBuffer* wide_arena = nullptr;
 		IBuffer* wide_geometries = nullptr;
@@ -340,7 +324,6 @@ struct D3D12RadeonRays::Impl
 		uint32_t first_world_instance = UINT32_MAX;
 		std::unique_ptr<SharedHierarchy> hierarchy;
 		bool shared_blas = false;
-		bool shared_wide = false;
 		bool ready = false;
 	};
 
@@ -378,18 +361,6 @@ struct D3D12RadeonRays::Impl
 		uint32_t capacity = 0;
 
 		std::array<IBuffer*, 4> all() const { return { rays, hits, indices, count }; }
-	};
-
-	struct ShadowCache
-	{
-		static constexpr uint32_t kCapacity = 1u << 20;
-		IBuffer* owners = nullptr;
-		IBuffer* keys = nullptr;
-		IBuffer* visibility = nullptr;
-		IBuffer* geometry = nullptr;
-		uint32_t batch = 0;
-
-		std::array<IBuffer*, 3> all() const { return { owners, keys, visibility }; }
 	};
 
 	RRCommandStream wrap(ICommandList& commands)
@@ -442,14 +413,14 @@ struct D3D12RadeonRays::Impl
 			desc.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
 			desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(1);
 			desc.resource_layout_state[3] = RootParameter::makeUAVDescriptor(2);
-			desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 4);
+			desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 2);
 			compaction_pipeline = device.getPipelineStateManager().createPipelineState(desc);
 			desc.shader_state.addDefine(L"RAY_COMPACT_SCATTER", L"1");
 			desc.resource_layout_state = {};
 			desc.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
 			desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(1);
 			desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(0);
-			desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(0, 4);
+			desc.resource_layout_state[3] = RootParameter::makeConstants32Bits(0, 2);
 			scatter_pipeline = device.getPipelineStateManager().createPipelineState(desc);
 		}
 		if (!compaction_pipeline || !scatter_pipeline)
@@ -547,13 +518,11 @@ struct D3D12RadeonRays::Impl
 	{
 		PROFILE_GPU(commands, "Sort active primary rays");
 		using State = EResourceState;
-		const ERaySortingMode mode = sorting_bounds.isValid() ? sorting_mode : ERaySortingMode::kDirection;
-		const bool spatial = mode == ERaySortingMode::kOriginDirection;
-		const uint32_t bucket_count = spatial ? kSpatialRayBuckets : kDirectionRayBuckets;
-		const math::Vector3 bounds_min = spatial ? sorting_bounds.min : math::Vector3{};
-		const math::Vector3 extent = spatial ? sorting_bounds.size() : math::Vector3{ 1.0f, 1.0f, 1.0f };
+		constexpr uint32_t bucket_count = kSpatialRayBuckets;
+		const math::Vector3 bounds_min = sorting_bounds.min;
+		const math::Vector3 extent = sorting_bounds.size();
 		const math::Vector3 inv_extent{ 1.0f / std::max(extent.x, 1e-4f), 1.0f / std::max(extent.y, 1e-4f), 1.0f / std::max(extent.z, 1e-4f) };
-		RaySortingConstants constants{ count, static_cast<uint32_t>(mode), bucket_count, 0, bounds_min, 0.0f, inv_extent, 0.0f };
+		RaySortingConstants constants{ count, bucket_count, {}, bounds_min, 0.0f, inv_extent, 0.0f };
 		constexpr uint32_t kConstants = sizeof(RaySortingConstants) / sizeof(uint32_t);
 		for (IBuffer* buffer : compaction.all())
 		{
@@ -601,113 +570,7 @@ struct D3D12RadeonRays::Impl
 		commands.transitionBuffer(rays, State::kShaderResource, State::kUnorderedAccess);
 	}
 
-	bool reserveShadowCache()
-	{
-		if (!cache_pipeline_attempted)
-		{
-			cache_pipeline_attempted = true;
-			ComputePipelineDesc claim{};
-			claim.shader_state.shader_name = "gi/ray_compaction";
-			claim.shader_state.addDefine(L"RAY_CACHE_CLAIM", L"1");
-			claim.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
-			claim.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
-			claim.resource_layout_state[2] = RootParameter::makeUAVDescriptor(1);
-			claim.resource_layout_state[3] = RootParameter::makeConstants32Bits(0, 4);
-			cache_claim_pipeline = device.getPipelineStateManager().createPipelineState(claim);
-			ComputePipelineDesc pack{};
-			pack.shader_state.shader_name = "gi/ray_compaction";
-			pack.shader_state.addDefine(L"RAY_REUSE_VISIBILITY", L"1");
-			pack.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
-			pack.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
-			pack.resource_layout_state[2] = RootParameter::makeUAVDescriptor(1);
-			pack.resource_layout_state[3] = RootParameter::makeUAVDescriptor(2);
-			pack.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 4);
-			pack.resource_layout_state[5] = RootParameter::makeSRVDescriptor(1);
-			pack.resource_layout_state[6] = RootParameter::makeSRVDescriptor(2);
-			cache_pack_pipeline = device.getPipelineStateManager().createPipelineState(pack);
-			ComputePipelineDesc scatter{};
-			scatter.shader_state.shader_name = "gi/ray_compaction";
-			scatter.shader_state.addDefine(L"RAY_REUSE_VISIBILITY", L"1");
-			scatter.shader_state.addDefine(L"RAY_COMPACT_SCATTER", L"1");
-			scatter.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
-			scatter.resource_layout_state[1] = RootParameter::makeSRVDescriptor(1);
-			scatter.resource_layout_state[2] = RootParameter::makeUAVDescriptor(0);
-			scatter.resource_layout_state[3] = RootParameter::makeConstants32Bits(0, 4);
-			scatter.resource_layout_state[4] = RootParameter::makeSRVDescriptor(2);
-			scatter.resource_layout_state[5] = RootParameter::makeSRVDescriptor(3);
-			scatter.resource_layout_state[6] = RootParameter::makeSRVDescriptor(4);
-			scatter.resource_layout_state[7] = RootParameter::makeUAVDescriptor(1);
-			cache_scatter_pipeline = device.getPipelineStateManager().createPipelineState(scatter);
-		}
-		if (!cache_claim_pipeline || !cache_pack_pipeline || !cache_scatter_pipeline)
-		{
-			return false;
-		}
-		if (shadow_cache.owners)
-		{
-			return true;
-		}
-		auto& resources = device.getResourceManager();
-		constexpr auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-		const auto allocate = [&](uint32_t stride, const char* name)
-		{
-			IBuffer* buffer = resources.createBuffer({ size_t{ShadowCache::kCapacity} * stride, 0, stride, usage });
-			if (buffer)
-			{
-				SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
-			}
-			return buffer;
-		};
-		ShadowCache next{ allocate(4, "RadeonRaysShadowOwners"), allocate(36, "RadeonRaysShadowKeys"), allocate(4, "RadeonRaysShadowVisibility") };
-		if (!next.owners || !next.keys || !next.visibility)
-		{
-			for (IBuffer* buffer : next.all())
-			{
-				if (buffer)
-				{
-					resources.releaseBuffer(*buffer);
-				}
-			}
-			return false;
-		}
-		shadow_cache = next;
-		return true;
-	}
-
-	void claimShadowRays(D3D12CommandList& commands, IBuffer& rays, uint32_t count, size_t ray_offset, IBuffer& geometry)
-	{
-		PROFILE_GPU(commands, "Claim shadow visibility cache");
-		using State = EResourceState;
-		if (shadow_cache.geometry != &geometry)
-		{
-			shadow_cache.geometry = &geometry;
-			shadow_cache.batch = 0;
-		}
-		++shadow_cache.batch;
-		for (IBuffer* buffer : shadow_cache.all())
-		{
-			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
-		}
-		commands.setPipelineState(*cache_claim_pipeline);
-		auto* native = commands.getD3D12CommandList();
-		native->SetComputeRootShaderResourceView(0, getAddress(rays) + ray_offset);
-		native->SetComputeRootUnorderedAccessView(1, getAddress(*shadow_cache.owners));
-		native->SetComputeRootUnorderedAccessView(2, getAddress(*shadow_cache.keys));
-		if (shadow_cache.batch == 1)
-		{
-			const uint32_t reset[] = { 0, 0, 0, ShadowCache::kCapacity - 1 };
-			commands.setComputeRoot32BitConstants(3, 4, reset);
-			commands.dispatch(ShadowCache::kCapacity / 128, 1, 1);
-			commands.bufferUavBarrier(*shadow_cache.owners);
-		}
-		const uint32_t constants[] = { count, 0, shadow_cache.batch, ShadowCache::kCapacity - 1 };
-		commands.setComputeRoot32BitConstants(3, 4, constants);
-		commands.dispatch((count + 127) / 128, 1, 1);
-		commands.transitionBuffer(*shadow_cache.owners, State::kUnorderedAccess, State::kShaderResource);
-		commands.transitionBuffer(*shadow_cache.keys, State::kUnorderedAccess, State::kShaderResource);
-	}
-
-	void compactRays(D3D12CommandList& commands, IBuffer& geometry, IBuffer& rays, uint32_t count, size_t ray_offset, bool cached)
+	void compactRays(D3D12CommandList& commands, IBuffer& rays, uint32_t count, size_t ray_offset)
 	{
 		PROFILE_GPU(commands, "Compact active rays");
 		using State = EResourceState;
@@ -716,35 +579,25 @@ struct D3D12RadeonRays::Impl
 			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
 		commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
-		if (cached)
-		{
-			claimShadowRays(commands, rays, count, ray_offset, geometry);
-		}
-		commands.setPipelineState(cached ? *cache_pack_pipeline : *compaction_pipeline);
+		commands.setPipelineState(*compaction_pipeline);
 		auto* native = commands.getD3D12CommandList();
 		native->SetComputeRootShaderResourceView(0, getAddress(rays) + ray_offset);
 		native->SetComputeRootUnorderedAccessView(1, getAddress(*compaction.rays));
 		native->SetComputeRootUnorderedAccessView(2, getAddress(*compaction.indices));
 		native->SetComputeRootUnorderedAccessView(3, getAddress(*compaction.count));
-		if (cached)
-		{
-			native->SetComputeRootShaderResourceView(5, getAddress(*shadow_cache.owners));
-			native->SetComputeRootShaderResourceView(6, getAddress(*shadow_cache.keys));
-		}
-		const uint32_t reset[] = { 0, 0, 0, 0 };
-		commands.setComputeRoot32BitConstants(4, 4, reset);
+		const uint32_t reset[] = { 0, 0 };
+		commands.setComputeRoot32BitConstants(4, 2, reset);
 		commands.dispatch(1, 1, 1);
 		commands.bufferUavBarrier(*compaction.count);
-		const uint32_t constants[] = { count, 0, shadow_cache.batch, ShadowCache::kCapacity - 1 };
-		commands.setComputeRoot32BitConstants(4, 4, constants);
+		const uint32_t constants[] = { count, 0 };
+		commands.setComputeRoot32BitConstants(4, 2, constants);
 		commands.dispatch((count + 127) / 128, 1, 1);
 		commands.bufferUavBarrier(*compaction.count);
 		commands.bufferUavBarrier(*compaction.rays);
 		commands.transitionBuffer(rays, State::kShaderResource, State::kUnorderedAccess);
 	}
 
-	void scatterHits(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, size_t ray_offset, size_t hit_offset,
-		bool closest_hit, bool traced, bool cached)
+	void scatterHits(D3D12CommandList& commands, IBuffer& hits, uint32_t count, size_t hit_offset, bool closest_hit, bool traced)
 	{
 		PROFILE_GPU(commands, "Scatter compacted hits");
 		using State = EResourceState;
@@ -752,36 +605,14 @@ struct D3D12RadeonRays::Impl
 		commands.transitionBuffer(*compaction.hits, State::kUnorderedAccess, State::kShaderResource);
 		if (traced)
 		{
-			commands.setPipelineState(cached ? *cache_scatter_pipeline : *scatter_pipeline);
+			commands.setPipelineState(*scatter_pipeline);
 			auto* native = commands.getD3D12CommandList();
 			native->SetComputeRootShaderResourceView(0, getAddress(*compaction.indices));
 			native->SetComputeRootShaderResourceView(1, getAddress(*compaction.hits));
 			native->SetComputeRootUnorderedAccessView(2, getAddress(hits) + hit_offset);
-			if (cached)
-			{
-				commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
-				native->SetComputeRootShaderResourceView(4, getAddress(rays) + ray_offset);
-				native->SetComputeRootShaderResourceView(5, getAddress(*shadow_cache.owners));
-				native->SetComputeRootShaderResourceView(6, getAddress(*shadow_cache.keys));
-				native->SetComputeRootUnorderedAccessView(7, getAddress(*shadow_cache.visibility));
-			}
-			const uint32_t constants[] = { count, closest_hit ? 1u : 0u, shadow_cache.batch, ShadowCache::kCapacity - 1 };
-			commands.setComputeRoot32BitConstants(3, 4, constants);
+			const uint32_t constants[] = { count, closest_hit ? 1u : 0u };
+			commands.setComputeRoot32BitConstants(3, 2, constants);
 			commands.dispatch((count + 127) / 128, 1, 1);
-			if (cached)
-			{
-				commands.transitionBuffer(rays, State::kShaderResource, State::kUnorderedAccess);
-			}
-		}
-		if (cached)
-		{
-			commands.transitionBuffer(*shadow_cache.owners, State::kShaderResource, State::kCommon);
-			commands.transitionBuffer(*shadow_cache.keys, State::kShaderResource, State::kCommon);
-			commands.transitionBuffer(*shadow_cache.visibility, State::kUnorderedAccess, State::kCommon);
-			if (!traced)
-			{
-				shadow_cache.batch = 0;
-			}
 		}
 		commands.transitionBuffer(*compaction.indices, State::kShaderResource, State::kCommon);
 		commands.transitionBuffer(*compaction.hits, State::kShaderResource, State::kCommon);
@@ -792,7 +623,7 @@ struct D3D12RadeonRays::Impl
 	static constexpr uint32_t kSurfaceTransformWords = kRadeonTransformStride / sizeof(uint32_t);
 	static constexpr uint32_t kSurfaceRangeWords = 5;
 
-	bool prepareSurfaceUpdates(const RadeonRaysSurfaceUpdates& surfaces, std::span<const RadeonRaysInstanceHitRemap> remap)
+	static bool validateSurfaceUpdates(const RadeonRaysSurfaceUpdates& surfaces, std::span<const RadeonRaysInstanceHitRemap> remap)
 	{
 		for (const RadeonRaysSurfaceUpdate& draw : surfaces.draws)
 		{
@@ -809,6 +640,11 @@ struct D3D12RadeonRays::Impl
 				return false;
 			}
 		}
+		return true;
+	}
+
+	bool prepareTransformPipelines()
+	{
 		if (!surface_update_pipeline)
 		{
 			ComputePipelineDesc desc{};
@@ -820,7 +656,18 @@ struct D3D12RadeonRays::Impl
 			desc.resource_layout_state[4] = RootParameter::makeUAVDescriptor(1);
 			surface_update_pipeline = device.getPipelineStateManager().createPipelineState(desc);
 		}
-		return surface_update_pipeline != nullptr;
+		if (!shared_wide_refit_pipeline)
+		{
+			ComputePipelineDesc desc{};
+			desc.shader_state.shader_name = "gi/radeon_alternate_roots";
+			desc.shader_state.addDefine(L"SHARED_WIDE_REFIT", L"1");
+			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 5);
+			desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
+			desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(0);
+			desc.resource_layout_state[3] = RootParameter::makeSRVDescriptor(3);
+			shared_wide_refit_pipeline = device.getPipelineStateManager().createPipelineState(desc);
+		}
+		return surface_update_pipeline && shared_wide_refit_pipeline;
 	}
 
 	void updateSurfaces(D3D12CommandList& commands, const RadeonRaysSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
@@ -862,30 +709,19 @@ struct D3D12RadeonRays::Impl
 	bool buildAlternateRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,
 		D3D12_GPU_VIRTUAL_ADDRESS roots_address)
 	{
-		const bool wide = hierarchy.wide_arena != nullptr;
-		const bool direct = hierarchy.shared_node_bits != 0;
-		auto*& pipeline = wide ? shared_wide_root_pipeline :
-			direct ? shared_direct_root_pipeline : shared_root_pipeline;
+		auto*& pipeline = shared_wide_root_pipeline;
 		if (!pipeline)
 		{
 			ComputePipelineDesc desc{};
 			desc.shader_state.shader_name = "gi/radeon_alternate_roots";
-			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, direct ? 5 : 4);
+			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 5);
 			desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
 			for (uint32_t slot = 0; slot < 3; ++slot)
 			{
 				desc.resource_layout_state[slot + 2] = RootParameter::makeUAVDescriptor(slot);
 			}
-			if (direct)
-			{
-				desc.shader_state.addDefine(L"SHARED_DIRECT_ROOTS", L"1");
-			}
 			desc.resource_layout_state[5] = RootParameter::makeSRVDescriptor(2);
-			if (wide)
-			{
-				desc.shader_state.addDefine(L"SHARED_WIDE_ROOTS", L"1");
-				desc.resource_layout_state[6] = RootParameter::makeSRVDescriptor(3);
-			}
+			desc.resource_layout_state[6] = RootParameter::makeSRVDescriptor(3);
 			pipeline = device.getPipelineStateManager().createPipelineState(desc);
 		}
 		if (!pipeline)
@@ -919,21 +755,14 @@ struct D3D12RadeonRays::Impl
 		commands.setPipelineState(*pipeline);
 		const uint32_t constants[] = { hierarchy.top_node_count, first_world_instance, hierarchy.roots_per_blas,
 			hierarchy.max_entries, hierarchy.shared_node_bits };
-		commands.setComputeRoot32BitConstants(0, direct ? 5 : 4, constants);
+		commands.setComputeRoot32BitConstants(0, 5, constants);
 		auto* native = commands.getD3D12CommandList();
 		native->SetComputeRootShaderResourceView(1, roots_address);
 		native->SetComputeRootUnorderedAccessView(2, getAddress(*hierarchy.nodes));
 		native->SetComputeRootUnorderedAccessView(3, getAddress(*entries));
 		native->SetComputeRootUnorderedAccessView(4, getAddress(*counts));
-		if (wide)
-		{
-			native->SetComputeRootShaderResourceView(5, getAddress(*hierarchy.wide_arena));
-			native->SetComputeRootShaderResourceView(6, getAddress(*hierarchy.wide_geometries));
-		}
-		else
-		{
-			native->SetComputeRootShaderResourceView(5, getAddress(*hierarchy.shared_blas));
-		}
+		native->SetComputeRootShaderResourceView(5, getAddress(*hierarchy.wide_arena));
+		native->SetComputeRootShaderResourceView(6, getAddress(*hierarchy.wide_geometries));
 		commands.dispatch(1, 1, 1);
 #ifndef BOREAL_DEPLOY
 		// Only static clusters expand into multiple roots. Moving local instances preserves both counts.
@@ -952,27 +781,9 @@ struct D3D12RadeonRays::Impl
 		return true;
 	}
 
-	bool refitWideRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,
+	void refitWideRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,
 		D3D12_GPU_VIRTUAL_ADDRESS roots_address)
 	{
-		if (!shared_wide_refit_pipeline)
-		{
-			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/radeon_alternate_roots";
-			desc.shader_state.addDefine(L"SHARED_DIRECT_ROOTS", L"1");
-			desc.shader_state.addDefine(L"SHARED_WIDE_ROOTS", L"1");
-			desc.shader_state.addDefine(L"SHARED_WIDE_REFIT", L"1");
-			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 5);
-			desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
-			desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(0);
-			desc.resource_layout_state[3] = RootParameter::makeSRVDescriptor(3);
-			shared_wide_refit_pipeline = device.getPipelineStateManager().createPipelineState(desc);
-			if (!shared_wide_refit_pipeline)
-			{
-				return false;
-			}
-		}
-
 		PROFILE_GPU(commands, "Refit alternate-root TLAS");
 		commands.setPipelineState(*shared_wide_refit_pipeline);
 		const uint32_t constants[] = { hierarchy.top_node_count, first_world_instance, hierarchy.roots_per_blas,
@@ -983,7 +794,6 @@ struct D3D12RadeonRays::Impl
 		native->SetComputeRootUnorderedAccessView(2, getAddress(*hierarchy.nodes));
 		native->SetComputeRootShaderResourceView(3, getAddress(*hierarchy.wide_geometries));
 		commands.dispatch(1, 1, 1);
-		return true;
 	}
 
 	bool allocateSharedHierarchy(SharedHierarchy& hierarchy, const SharedScenePlan& plan)
@@ -994,7 +804,7 @@ struct D3D12RadeonRays::Impl
 		hierarchy.max_entries = plan.max_entries;
 		hierarchy.roots_per_blas = plan.roots_per_blas;
 		hierarchy.top_node_count = static_cast<uint32_t>(plan.roots.size()) * 2 - 1;
-		const uint32_t top_capacity = plan.shared_node_bits ? std::max(1u, plan.max_entries - 1) : plan.max_entries * 2 - 1;
+		const uint32_t top_capacity = std::max(1u, plan.max_entries - 1);
 		hierarchy.nodes = resources.createBuffer({ size_t{ top_capacity } * kRadeonNodeStride, 0,
 			static_cast<uint32_t>(kRadeonNodeStride), kUsage });
 		hierarchy.roots = resources.createBuffer({ plan.roots.size() * sizeof(SharedBlasInstance), 0, sizeof(SharedBlasInstance),
@@ -1288,7 +1098,7 @@ struct D3D12RadeonRays::Impl
 			return false;
 		}
 		WideBuildScratch scratch;
-		if (scene.shared_wide && !allocateWideScratch(plan.max_triangles, scratch))
+		if (!allocateWideScratch(plan.max_triangles, scratch))
 		{
 			return false;
 		}
@@ -1296,16 +1106,9 @@ struct D3D12RadeonRays::Impl
 		{
 			return false;
 		}
-		if (scene.shared_wide)
+		if (!recordSharedWideBuild(commands, binary_arena, result, plan, scratch))
 		{
-			if (!recordSharedWideBuild(commands, binary_arena, result, plan, scratch))
-			{
-				return false;
-			}
-		}
-		else
-		{
-			result.shared_blas = &binary_arena;
+			return false;
 		}
 
 		using State = EResourceState;
@@ -1313,49 +1116,38 @@ struct D3D12RadeonRays::Impl
 		const bool ready = buildAlternateRoots(commands, result, scene.first_world_instance, getAddress(*result.roots));
 		commands.transitionBuffer(*result.nodes, State::kUnorderedAccess, State::kCommon);
 		commands.transitionBuffer(*result.roots, State::kShaderResource, State::kCommon);
-		if (scene.shared_wide)
-		{
-			commands.transitionBuffer(*result.wide_arena, State::kShaderResource, State::kCommon);
-			commands.transitionBuffer(*result.wide_geometries, State::kShaderResource, State::kCommon);
-		}
+		commands.transitionBuffer(*result.wide_arena, State::kShaderResource, State::kCommon);
+		commands.transitionBuffer(*result.wide_geometries, State::kShaderResource, State::kCommon);
 		if (!ready)
 		{
 			return false;
 		}
-		if (scene.shared_wide)
+		LOG_INFO("Radeon Rays", "Shared compressed BLAS arena: {} bytes, {} unique geometries, {} reserved wide nodes.",
+			result.wide_arena->getDesc().size, plan.geometries.size(), plan.wide_node_capacity);
+		result.wide_roots = std::move(plan.roots);
+		if (result.wide_counts_readback)
 		{
-			LOG_INFO("Radeon Rays", "Shared compressed BLAS arena: {} bytes, {} unique geometries, {} reserved wide nodes.",
-				result.wide_arena->getDesc().size, plan.geometries.size(), plan.wide_node_capacity);
-			result.wide_roots = std::move(plan.roots);
-			if (result.wide_counts_readback)
-			{
-				result.wide_build_geometries = std::move(plan.geometries);
-			}
-		}
-		else
-		{
-			LOG_INFO("Radeon Rays", "Shared BLAS arena: {} bytes, alternate TLAS capacity {} nodes.",
-				binary_arena.getDesc().size, result.nodes->getDesc().size / kRadeonNodeStride);
+			result.wide_build_geometries = std::move(plan.geometries);
 		}
 		return true;
 	}
 
 
-	bool prepareSharedTracePipelines(bool shared_wide, bool world_only, bool direct)
+	bool prepareSharedTracePipelines(bool world_only)
 	{
 		for (const bool closest : { false, true })
 		{
 			for (const bool indirect : { false, true })
 			{
-				IPipelineState* pipeline = shared_wide ? prepareSharedWideTrace(closest, indirect, world_only, false) :
-					prepareSharedTrace(closest, indirect, world_only, false, direct);
+				IPipelineState* pipeline = prepareSharedWideTrace(closest, indirect, world_only, false);
 				if (!pipeline)
 				{
 					return false;
 				}
 			}
 		}
-		return true;
+		// Local instances can move on the first frame. Compile both update shaders during scene preparation.
+		return world_only || prepareTransformPipelines();
 	}
 
 	void pollWideCounts(SharedHierarchy& hierarchy)
@@ -1618,90 +1410,6 @@ struct D3D12RadeonRays::Impl
 		commands.bufferUavBarrier(scratch);
 	}
 
-	IPipelineState* prepareSharedTrace(bool closest_hit, bool indirect, bool world_only, bool sample_traversal, bool shared_direct)
-	{
-		const size_t index = (closest_hit ? 0u : 1u) | (indirect ? 2u : 0u) | (world_only ? 4u : 0u) |
-			(sample_traversal ? 8u : 0u) | (shared_direct ? 16u : 0u);
-		if (!shared_trace_attempted[index])
-		{
-			shared_trace_attempted[index] = true;
-			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/radeon_scene_trace";
-			if (!closest_hit)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_ANY", L"1");
-			}
-			if (indirect)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_INDIRECT", L"1");
-			}
-			if (world_only)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_WORLD_SPACE_ONLY", L"1");
-			}
-			if (shared_direct)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_SHARED_DIRECT", L"1");
-			}
-			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, shared_direct ? 3 : 2);
-			for (uint32_t slot = 0; slot < 6; ++slot)
-			{
-				desc.resource_layout_state[slot + 1] = RootParameter::makeUAVDescriptor(slot);
-			}
-			desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
-			desc.resource_layout_state[7] = RootParameter::makeSRVDescriptor(1);
-			desc.resource_layout_state[8] = RootParameter::makeSRVDescriptor(2);
-			if (sample_traversal)
-			{
-				desc.shader_state.addDefine(L"RAY_TRACE_SAMPLE_TRAVERSAL", L"1");
-				desc.resource_layout_state[9] = RootParameter::makeUAVDescriptor(6);
-			}
-			shared_trace_pipelines[index] = device.getPipelineStateManager().createPipelineState(desc);
-			if (!shared_trace_pipelines[index])
-			{
-				LOG_WARNING("Radeon Rays", "Could not compile shared BLAS traversal variant.");
-			}
-		}
-		return shared_trace_pipelines[index];
-	}
-
-	void dispatchSharedTrace(D3D12CommandList& commands, IPipelineState& pipeline, const RegisteredScene& scene, IBuffer& geometry,
-		IBuffer& rays, IBuffer& hits, IBuffer& scratch, IBuffer* active_count, uint32_t count, size_t ray_offset, size_t hit_offset,
-		bool sample_traversal)
-	{
-		using State = EResourceState;
-		commands.setPipelineState(pipeline);
-		auto* native = commands.getD3D12CommandList();
-		const auto geometry_address = getAddress(geometry);
-		const SharedHierarchy& hierarchy = *scene.hierarchy;
-		commands.transitionBuffer(*hierarchy.nodes, State::kCommon, State::kShaderResource);
-		commands.transitionBuffer(*hierarchy.roots, State::kCommon, State::kShaderResource);
-		commands.transitionBuffer(*hierarchy.shared_blas, State::kCommon, State::kShaderResource);
-		const uint32_t constants[] = { count, scene.first_world_instance, hierarchy.shared_node_bits };
-		commands.setComputeRoot32BitConstants(0, hierarchy.shared_node_bits ? 3 : 2, constants);
-		native->SetComputeRootShaderResourceView(1, getAddress(*hierarchy.nodes));
-		native->SetComputeRootShaderResourceView(7, getAddress(*hierarchy.roots));
-		native->SetComputeRootShaderResourceView(8, getAddress(*hierarchy.shared_blas));
-		native->SetComputeRootUnorderedAccessView(2, geometry_address + getSceneTransformOffset(scene.instance_count));
-		native->SetComputeRootUnorderedAccessView(3, getAddress(active_count ? *active_count : scratch));
-		native->SetComputeRootUnorderedAccessView(4, getAddress(rays) + ray_offset);
-		native->SetComputeRootUnorderedAccessView(5, getAddress(hits) + hit_offset);
-		native->SetComputeRootUnorderedAccessView(6, getAddress(scratch));
-#ifndef BOREAL_DEPLOY
-		if (sample_traversal)
-		{
-			commands.bufferUavBarrier(*stats_buffer);
-			native->SetComputeRootUnorderedAccessView(9, getAddress(*stats_buffer) + size_t{ kRayStageCount } * 16);
-		}
-#endif
-		commands.dispatch((count + kRadeonSceneTraceGroupSize - 1) / kRadeonSceneTraceGroupSize, 1, 1);
-		commands.transitionBuffer(*hierarchy.nodes, State::kShaderResource, State::kCommon);
-		commands.transitionBuffer(*hierarchy.roots, State::kShaderResource, State::kCommon);
-		commands.transitionBuffer(*hierarchy.shared_blas, State::kShaderResource, State::kCommon);
-		commands.bufferUavBarrier(hits);
-		commands.bufferUavBarrier(scratch);
-	}
-
 	bool prepareSceneRemap()
 	{
 		if (!scene_remap_pipeline)
@@ -1770,13 +1478,6 @@ struct D3D12RadeonRays::Impl
 		{
 			resources.releaseBuffer(*sort_buckets);
 		}
-		for (IBuffer* buffer : shadow_cache.all())
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
 #ifndef BOREAL_DEPLOY
 		for (const auto& readback : stats_readbacks)
 		{
@@ -1825,12 +1526,6 @@ struct D3D12RadeonRays::Impl
 	IPipelineState* compaction_pipeline = nullptr;
 	IPipelineState* scatter_pipeline = nullptr;
 	bool compaction_pipeline_attempted = false;
-	bool reuse_shadow_visibility = false;
-	ShadowCache shadow_cache;
-	IPipelineState* cache_claim_pipeline = nullptr;
-	IPipelineState* cache_pack_pipeline = nullptr;
-	IPipelineState* cache_scatter_pipeline = nullptr;
-	bool cache_pipeline_attempted = false;
 	decltype(&rrCreateContextDX) create_context = nullptr;
 	decltype(&rrDestroyContext) destroy_context = nullptr;
 	decltype(&rrGetDevicePtrFromD3D12Resource) wrap_buffer = nullptr;
@@ -1847,10 +1542,6 @@ struct D3D12RadeonRays::Impl
 	std::unordered_map<IBuffer*, std::unique_ptr<D3D12WideBvh>> wide_scenes;
 	IPipelineState* scene_remap_pipeline = nullptr;
 	bool prune_wide_pending = false;
-	std::array<IPipelineState*, 32> shared_trace_pipelines{};
-	std::array<bool, 32> shared_trace_attempted{};
-	IPipelineState* shared_root_pipeline = nullptr;
-	IPipelineState* shared_direct_root_pipeline = nullptr;
 	IPipelineState* shared_wide_root_pipeline = nullptr;
 	IPipelineState* shared_wide_refit_pipeline = nullptr;
 	IPipelineState* surface_update_pipeline = nullptr;
@@ -1873,7 +1564,7 @@ struct D3D12RadeonRays::Impl
 
 	bool beginTraceCounters(D3D12CommandList& commands);
 	void countRays(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, bool closest_hit, ERayTraceStage stage,
-		uint32_t first_ray, bool cached, uint32_t compact_offset, IBuffer* csm_results);
+		uint32_t first_ray, IBuffer* csm_results);
 	void collectStats();
 
 	std::array<StatsReadback, kBackBufferCount> stats_readbacks;
@@ -1905,7 +1596,6 @@ void D3D12RadeonRays::Impl::collectStats()
 				{
 					readback.stats.stages[index].valid = counts[index][0];
 					readback.stats.stages[index].hits = counts[index][1];
-					readback.stats.stages[index].traced = counts[index][2];
 					readback.stats.stages[index].csm_resolved = counts[index][3];
 				}
 				const auto& closest = counts[kRayStageCount];
@@ -1944,8 +1634,7 @@ void D3D12RadeonRays::beginStats(bool enabled, uint64_t frame, bool sample_trave
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(1);
 		desc.resource_layout_state[2] = RootParameter::makeSRVDescriptor(2);
 		desc.resource_layout_state[3] = RootParameter::makeUAVDescriptor(0);
-		desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 5);
-		desc.resource_layout_state[5] = RootParameter::makeSRVDescriptor(3);
+		desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 4);
 		stats.stats_pipeline = stats.device.getPipelineStateManager().createPipelineState(desc);
 	}
 	if (!stats.stats_pipeline)
@@ -2004,7 +1693,7 @@ bool D3D12RadeonRays::Impl::beginTraceCounters(D3D12CommandList& commands)
 
 
 void D3D12RadeonRays::Impl::countRays(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, bool closest_hit,
-	ERayTraceStage stage, uint32_t first_ray, bool cached, uint32_t compact_offset, IBuffer* csm_results)
+	ERayTraceStage stage, uint32_t first_ray, IBuffer* csm_results)
 {
 	if (!active_stats || count == 0)
 	{
@@ -2015,10 +1704,6 @@ void D3D12RadeonRays::Impl::countRays(D3D12CommandList& commands, IBuffer& rays,
 	using State = EResourceState;
 	commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
 	commands.transitionBuffer(hits, State::kUnorderedAccess, State::kShaderResource);
-	if (cached)
-	{
-		commands.transitionBuffer(*compaction.indices, State::kCommon, State::kShaderResource);
-	}
 	if (csm_results)
 	{
 		commands.transitionBuffer(*csm_results, State::kCommon, State::kShaderResource);
@@ -2027,15 +1712,13 @@ void D3D12RadeonRays::Impl::countRays(D3D12CommandList& commands, IBuffer& rays,
 	auto* native = commands.getD3D12CommandList();
 	native->SetComputeRootShaderResourceView(0, getAddress(rays) + uint64_t{first_ray} * rays.getDesc().stride);
 	native->SetComputeRootShaderResourceView(1, getAddress(hits) + uint64_t{first_ray} * hits.getDesc().stride);
-	const auto cache_address = cached ? getAddress(*compaction.indices) + uint64_t{ compact_offset } * sizeof(uint32_t) : getAddress(rays);
-	native->SetComputeRootShaderResourceView(2, cache_address);
 	native->SetComputeRootUnorderedAccessView(3, getAddress(*stats_buffer));
-	native->SetComputeRootShaderResourceView(5, getAddress(csm_results ? *csm_results : rays));
+	native->SetComputeRootShaderResourceView(2, getAddress(csm_results ? *csm_results : rays));
 
 	commands.bufferUavBarrier(*stats_buffer);
 	const auto row = static_cast<uint32_t>(stage);
-	const uint32_t constants[] = { count, row, closest_hit ? 1u : 0u, cached ? 1u : 0u, csm_results ? 1u : 0u };
-	commands.setComputeRoot32BitConstants(4, 5, constants);
+	const uint32_t constants[] = { count, row, closest_hit ? 1u : 0u, csm_results ? 1u : 0u };
+	commands.setComputeRoot32BitConstants(4, 4, constants);
 	commands.dispatch((count + 1023) / 1024, 1, 1);
 	active_stats->stats.stages[row].submitted += count;
 
@@ -2044,10 +1727,6 @@ void D3D12RadeonRays::Impl::countRays(D3D12CommandList& commands, IBuffer& rays,
 	if (csm_results)
 	{
 		commands.transitionBuffer(*csm_results, State::kShaderResource, State::kCommon);
-	}
-	if (cached)
-	{
-		commands.transitionBuffer(*compaction.indices, State::kShaderResource, State::kCommon);
 	}
 }
 
@@ -2224,21 +1903,22 @@ bool D3D12RadeonRays::copyGeometry(ICommandList& commands, IBuffer& source, size
 	return true;
 }
 
-bool D3D12RadeonRays::buildWideBvh(ICommandList& commands, IBuffer& geometry, uint32_t triangle_count, uint32_t leaf_triangles)
+IBuffer* D3D12RadeonRays::buildWideBvh(ICommandList& commands, IBuffer& geometry, uint32_t triangle_count, uint32_t leaf_triangles)
 {
 	if (impl_->registered_scenes.contains(&geometry) || impl_->wide_scenes.contains(&geometry))
 	{
-		return false;
+		return nullptr;
 	}
 	auto& native = static_cast<D3D12CommandList&>(commands);
 	native.restoreDescriptorHeap();
 	auto wide = D3D12WideBvh::create(impl_->device, native, geometry, triangle_count, leaf_triangles);
 	if (!wide)
 	{
-		return false;
+		return nullptr;
 	}
-	impl_->wide_scenes.emplace(&geometry, std::move(wide));
-	return true;
+	auto* nodes = &wide->getNodes();
+	impl_->wide_scenes.emplace(nodes, std::move(wide));
+	return nodes;
 }
 
 bool D3D12RadeonRays::supportsInstancing() const
@@ -2246,7 +1926,7 @@ bool D3D12RadeonRays::supportsInstancing() const
 	return impl_->scene_build_sizes && impl_->build_scene;
 }
 
-bool D3D12RadeonRays::canBuildSharedScene(size_t instance_count, uint32_t max_triangles_per_blas, bool shared_wide)
+bool D3D12RadeonRays::canBuildSharedScene(size_t instance_count, uint32_t max_triangles_per_blas)
 {
 	if (instance_count == 0 || instance_count > kMaxAlternateEntries || max_triangles_per_blas == 0)
 	{
@@ -2254,7 +1934,7 @@ bool D3D12RadeonRays::canBuildSharedScene(size_t instance_count, uint32_t max_tr
 	}
 	// Direct wide references reserve two high bits for tags and stack sentinels.
 	const uint32_t instance_bits = std::bit_width(static_cast<uint32_t>(instance_count) - 1);
-	return !shared_wide || getWideNodeBits(max_triangles_per_blas) + instance_bits <= kSharedAddressBits;
+	return getWideNodeBits(max_triangles_per_blas) + instance_bits <= kSharedAddressBits;
 }
 
 bool D3D12RadeonRays::getSceneBuildSizes(uint32_t instance_count, size_t& result, size_t& scratch) const
@@ -2276,10 +1956,10 @@ bool D3D12RadeonRays::getSceneBuildSizes(uint32_t instance_count, size_t& result
 }
 
 bool D3D12RadeonRays::buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances, IBuffer& result,
-	IBuffer& scratch, IBuffer& hit_remap, IBuffer* primitive_remap, uint32_t first_world_instance, bool shared_wide)
+	IBuffer& scratch, IBuffer& hit_remap, IBuffer* primitive_remap, uint32_t first_world_instance)
 {
 	const bool shared_blas = first_world_instance != UINT32_MAX;
-	if (!supportsInstancing() || instances.empty() || instances.size() > UINT32_MAX || (shared_wide && !shared_blas) ||
+	if (!supportsInstancing() || instances.empty() || instances.size() > UINT32_MAX ||
 		impl_->registered_scenes.contains(&result) || impl_->wide_scenes.contains(&result))
 	{
 		return false;
@@ -2295,13 +1975,13 @@ bool D3D12RadeonRays::buildScene(ICommandList& commands, std::span<const RadeonR
 	if (shared_blas)
 	{
 		const size_t min_size = getSceneTransformOffset(count) + size_t{ count } * 2 * kRadeonTransformStride;
-		if (result.getDesc().size < min_size || !planSharedScene(instances, first_world_instance, shared_wide, plan))
+		if (result.getDesc().size < min_size || !planSharedScene(instances, first_world_instance, plan))
 		{
 			LOG_WARNING("Radeon Rays", "Invalid shared BLAS layout or unsupported instance address range.");
 			return false;
 		}
-		if ((shared_wide && !impl_->prepareWideBuildPipelines()) ||
-			!impl_->prepareSharedTracePipelines(shared_wide, first_world_instance == 0, plan.shared_node_bits != 0))
+		if (!impl_->prepareWideBuildPipelines() ||
+			!impl_->prepareSharedTracePipelines(first_world_instance == 0))
 		{
 			return false;
 		}
@@ -2359,7 +2039,6 @@ bool D3D12RadeonRays::buildScene(ICommandList& commands, std::span<const RadeonR
 	}
 	registered.first_world_instance = first_world_instance;
 	registered.shared_blas = shared_blas;
-	registered.shared_wide = shared_wide;
 	registered.ready = !shared_blas || impl_->recordSharedScene(native_commands, *instances.front().geometry, registered, plan);
 	return registered.ready;
 }
@@ -2370,13 +2049,13 @@ bool D3D12RadeonRays::updateWideScene(ICommandList& commands, IBuffer& scene, st
 	auto& native = static_cast<D3D12CommandList&>(commands);
 	const auto entry = impl_->registered_scenes.find(&scene);
 	if (native.getType() != ECommandListType::kDirect ||
-		entry == impl_->registered_scenes.end() || !entry->second.ready || !entry->second.shared_wide ||
+		entry == impl_->registered_scenes.end() || !entry->second.ready || !entry->second.shared_blas ||
 		local_instances.empty() || local_instances.size() != entry->second.first_world_instance || remap.size() != local_instances.size())
 	{
 		return false;
 	}
 	const bool update_surfaces = surfaces && !surfaces->draws.empty();
-	if (update_surfaces && !impl_->prepareSurfaceUpdates(*surfaces, remap))
+	if (update_surfaces && !impl_->validateSurfaceUpdates(*surfaces, remap))
 	{
 		return false;
 	}
@@ -2418,13 +2097,9 @@ bool D3D12RadeonRays::updateWideScene(ICommandList& commands, IBuffer& scene, st
 	using State = EResourceState;
 	commands.transitionBuffer(*hierarchy.nodes, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(*hierarchy.wide_geometries, State::kCommon, State::kShaderResource);
-	const bool ready = impl_->refitWideRoots(native, hierarchy, registered.first_world_instance, getAddress(*upload.buffer) + upload.offset);
+	impl_->refitWideRoots(native, hierarchy, registered.first_world_instance, getAddress(*upload.buffer) + upload.offset);
 	commands.transitionBuffer(*hierarchy.nodes, State::kUnorderedAccess, State::kCommon);
 	commands.transitionBuffer(*hierarchy.wide_geometries, State::kShaderResource, State::kCommon);
-	if (!ready)
-	{
-		return false;
-	}
 
 	const auto copy = [&](IBuffer& buffer, size_t destination, size_t offset, size_t size)
 	{
@@ -2441,15 +2116,14 @@ bool D3D12RadeonRays::updateWideScene(ICommandList& commands, IBuffer& scene, st
 		impl_->updateSurfaces(native, *surfaces, roots, remap);
 	}
 	hierarchy.wide_roots = std::move(roots);
-	impl_->shadow_cache.batch = 0;
 	return true;
 }
 
 
 void D3D12RadeonRays::releaseScene(IBuffer& result)
 {
-	impl_->wide_scenes.erase(&result);
 	impl_->registered_scenes.erase(&result);
+	impl_->wide_scenes.erase(&result);
 }
 
 bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count,
@@ -2470,14 +2144,11 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 		return false;
 	}
 	IBuffer& scratch = *impl_->trace_scratch;
-	const bool cache_requested = impl_->reuse_shadow_visibility && !closest_hit;
 	const bool primary_trace = closest_hit && isPrimaryRayStage(stage) && (second_ray_count == 0 || isPrimaryRayStage(second_stage));
-	const bool sort_requested = primary_trace && impl_->sorting_mode != ERaySortingMode::kDisabled;
+	const bool sort_requested = primary_trace && impl_->sorting_mode == ERaySortingMode::kOriginDirection && impl_->sorting_bounds.isValid();
 	const bool sorted = sort_requested && impl_->reserveCompaction(ray_count) && impl_->reserveSorting();
-	const bool compact = sorted || ((impl_->compaction_mode == ERayCompactionMode::kAll || cache_requested ||
-		(impl_->compaction_mode == ERayCompactionMode::kPrimary && primary_trace) ||
-		(impl_->compaction_mode == ERayCompactionMode::kAnyHit && !closest_hit)) && impl_->reserveCompaction(ray_count));
-	const bool cached = compact && cache_requested && impl_->reserveShadowCache();
+	const bool compact_any_hit = !closest_hit && impl_->compaction_mode == ERayCompactionMode::kAnyHit;
+	const bool compact = sorted || (compact_any_hit && impl_->reserveCompaction(ray_count));
 	Impl::Buffers buffers{ *impl_ };
 	const auto scene = impl_->registered_scenes.find(&geometry);
 	if (scene != impl_->registered_scenes.end() && !scene->second.ready)
@@ -2494,19 +2165,13 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	if (scene != impl_->registered_scenes.end() && scene->second.shared_blas)
 	{
 		const bool world_only = scene->second.first_world_instance == 0;
-		if (scene->second.shared_wide)
-		{
-			impl_->tryCompactWideArena(native, *scene->second.hierarchy);
-		}
-		const bool direct = scene->second.hierarchy->shared_node_bits != 0;
-		shared_pipeline = scene->second.shared_wide ? impl_->prepareSharedWideTrace(closest_hit, compact, world_only, sample_traversal) :
-			impl_->prepareSharedTrace(closest_hit, compact, world_only, sample_traversal, direct);
+		impl_->tryCompactWideArena(native, *scene->second.hierarchy);
+		shared_pipeline = impl_->prepareSharedWideTrace(closest_hit, compact, world_only, sample_traversal);
 #ifndef BOREAL_DEPLOY
 		if (!shared_pipeline && sample_traversal)
 		{
 			sample_traversal = false;
-			shared_pipeline = scene->second.shared_wide ? impl_->prepareSharedWideTrace(closest_hit, compact, world_only, false) :
-				impl_->prepareSharedTrace(closest_hit, compact, world_only, false, direct);
+			shared_pipeline = impl_->prepareSharedWideTrace(closest_hit, compact, world_only, false);
 		}
 #endif
 		if (!shared_pipeline)
@@ -2541,7 +2206,7 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	}
 	else if (compact)
 	{
-		impl_->compactRays(native, geometry, rays, ray_count, ray_offset, cached);
+		impl_->compactRays(native, rays, ray_count, ray_offset);
 	}
 	commands.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
 	RRError result = RR_SUCCESS;
@@ -2556,21 +2221,11 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 		}
 		else if (shared_pipeline)
 		{
-			const char* trace_name = scene->second.shared_wide ? "Shared Compressed BLAS" : "Shared BLAS BVH";
-			PROFILE_GPU(commands, trace_name);
+			PROFILE_GPU(commands, "Shared Compressed BLAS");
 			IBuffer& trace_rays = compact ? *impl_->compaction.rays : rays;
 			IBuffer& trace_hits = compact ? *impl_->compaction.hits : hits;
-			if (scene->second.shared_wide)
-			{
-				impl_->dispatchSharedWideTrace(native, *shared_pipeline, scene->second, geometry, trace_rays, trace_hits, scratch,
-					compact ? impl_->compaction.count : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset, sample_traversal);
-			}
-			else
-			{
-				impl_->dispatchSharedTrace(native, *shared_pipeline, scene->second, geometry, trace_rays, trace_hits, scratch,
-					compact ? impl_->compaction.count : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
-					sample_traversal);
-			}
+			impl_->dispatchSharedWideTrace(native, *shared_pipeline, scene->second, geometry, trace_rays, trace_hits, scratch,
+				compact ? impl_->compaction.count : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset, sample_traversal);
 		}
 		else
 		{
@@ -2592,7 +2247,7 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	commands.transitionBuffer(scratch, State::kUnorderedAccess, State::kCommon);
 	if (compact)
 	{
-		impl_->scatterHits(native, rays, hits, ray_count, ray_offset, hit_offset, closest_hit, result == RR_SUCCESS, cached);
+		impl_->scatterHits(native, hits, ray_count, hit_offset, closest_hit, result == RR_SUCCESS);
 	}
 	if (result == RR_SUCCESS && closest_hit && scene != impl_->registered_scenes.end())
 	{
@@ -2602,18 +2257,17 @@ bool D3D12RadeonRays::trace(ICommandList& commands, IBuffer& geometry, IBuffer& 
 	if (result == RR_SUCCESS)
 	{
 		const uint32_t first_count = ray_count - second_ray_count;
-		impl_->countRays(native, rays, hits, first_count, closest_hit, stage, first_ray, cached, 0, csm_results);
-		impl_->countRays(native, rays, hits, second_ray_count, closest_hit, second_stage, first_ray + first_count, cached, first_count, nullptr);
+		impl_->countRays(native, rays, hits, first_count, closest_hit, stage, first_ray, csm_results);
+		impl_->countRays(native, rays, hits, second_ray_count, closest_hit, second_stage, first_ray + first_count, nullptr);
 	}
 #endif
 	return result == RR_SUCCESS;
 }
 
 
-void D3D12RadeonRays::setCompactionMode(ERayCompactionMode mode, bool reuse_shadow_visibility)
+void D3D12RadeonRays::setCompactionMode(ERayCompactionMode mode)
 {
 	impl_->compaction_mode = mode;
-	impl_->reuse_shadow_visibility = reuse_shadow_visibility;
 }
 
 
@@ -2635,7 +2289,6 @@ void D3D12RadeonRays::setSortingBounds(const math::AABB& bounds)
 
 void D3D12RadeonRays::recordSubmission(uint64_t fence)
 {
-	impl_->shadow_cache.batch = 0;
 #ifndef BOREAL_DEPLOY
 	for (auto& entry : impl_->wide_scenes)
 	{

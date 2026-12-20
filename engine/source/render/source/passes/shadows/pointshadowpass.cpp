@@ -50,39 +50,15 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 		return nullptr;
 	}
 
-	GraphicsPipelineDesc reflective_desc{};
-	reflective_desc.shader_state.shader_name = "gi/point_rsm_capture";
-	reflective_desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
-	reflective_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 32);
-	reflective_desc.output_merger_state.depth_stencil.format = kPointShadowMapFormat;
-	configureStaticMeshMaterialPipeline(reflective_desc);
-	reflective_desc.output_merger_state.addRenderTarget(kPointRsmReflectanceFormat);
-	reflective_desc.output_merger_state.addRenderTarget(kPointRsmNormalFormat);
-	StaticMeshPipelines reflective_pipelines;
-	StaticMeshPipelines reflective_foliage_pipelines;
-	if (!createStaticMeshPipelines(pipeline_state_manager, reflective_desc, reflective_pipelines))
-	{
-		return nullptr;
-	}
-	reflective_desc.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
-	reflective_desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, kMeshMaterialTextureCount + 1 } });
-	if (!createStaticMeshPipelines(pipeline_state_manager, reflective_desc, reflective_foliage_pipelines))
-	{
-		return nullptr;
-	}
-
-	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines, reflective_pipelines,
-		reflective_foliage_pipelines));
+	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines));
 }
 
 
 PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order,
-	const StaticMeshDrawList& draws, uint32_t shadow_budget, uint32_t reflective_budget, const ShadowDrawBatchView& batch)
+	const StaticMeshDrawList& draws, uint32_t shadow_budget, const ShadowDrawBatchView& batch)
 {
 	PointShadowOutput output;
 	const uint32_t map_limit = std::min(shadow_budget, scene::kMaxPointShadowMaps);
-	const uint32_t reflective_limit = std::min(reflective_budget, kMaxPointRsmLights);
 #ifndef BOREAL_DEPLOY
 	if (map_limit == 0)
 	{
@@ -138,14 +114,6 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 		{
 			commands->transitionTexture(*shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		}
-		const uint32_t reflective_slot = output.reflective_map_count;
-		const ReflectiveTargets* targets = reflective_slot < reflective_limit && initReflectiveTargets(reflective_slot)
-			? &reflective_targets_[reflective_slot] : nullptr;
-		if (targets)
-		{
-			commands->transitionTexture(*targets->color, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-			commands->transitionTexture(*targets->normal, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		}
 		commands->setFullscreenViewport(*shadow_map);
 		const math::Matrix4x4 projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, near_plane, light.radius);
 		for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
@@ -154,27 +122,10 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			const math::Matrix4x4 view = math::lookAtLH(light.position, light.position + face.direction, face.up);
 			const math::Matrix4x4 view_projection = projection * view;
 			commands->clearDepthStencil(*shadow_map, 1.0f, 0, face_index);
-			if (targets)
-			{
-				commands->setRenderTargets({ targets->color, targets->normal }, shadow_map, face_index);
-				commands->clearRenderTarget(*targets->color, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
-				commands->clearRenderTarget(*targets->normal, 0.0f, 0.0f, 0.0f, 0.0f, face_index);
-				drawStaticMeshGBuffer(*commands, draws, view_projection, reflective_pipelines_, reflective_foliage_pipelines_,
-					{ view_projection, 0, 0 });
-			}
-			else
-			{
-				commands->setDepthStencil(*shadow_map, face_index);
-				drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
-			}
+			commands->setDepthStencil(*shadow_map, face_index);
+			drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
 		}
 		commands->transitionTexture(*shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-		if (targets)
-		{
-			commands->transitionTexture(*targets->color, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-			commands->transitionTexture(*targets->normal, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-			output.reflective_maps[output.reflective_map_count++] = { &light, shadow_map, targets->color, targets->normal, near_plane };
-		}
 		output.maps[light_count++] = { &light, shadow_map, near_plane };
 	}
 	if (commands)
@@ -184,9 +135,6 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 		output.status = ERenderPassStatus::kScheduled;
 #endif
 	}
-	// Preserve the selected lights' sampling order when camera motion only swaps their distances.
-	std::sort(output.reflective_maps.begin(), output.reflective_maps.begin() + output.reflective_map_count,
-		[](const PointReflectiveShadowMap& a, const PointReflectiveShadowMap& b) { return a.light < b.light; });
 	return output;
 }
 
@@ -211,53 +159,12 @@ PointShadowPass::~PointShadowPass()
 			resources.releaseTexture(*shadow_map);
 		}
 	}
-	for (const ReflectiveTargets& targets : reflective_targets_)
-	{
-		if (targets.color)
-		{
-			resources.releaseTexture(*targets.color);
-			resources.releaseTexture(*targets.normal);
-		}
-	}
 }
 
 
-PointShadowPass::PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-	const StaticMeshPipelines& reflective_pipelines, const StaticMeshPipelines& reflective_foliage_pipelines)
+PointShadowPass::PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)
-	, reflective_pipelines_(reflective_pipelines)
-	, reflective_foliage_pipelines_(reflective_foliage_pipelines)
 {}
-
-
-bool PointShadowPass::initReflectiveTargets(uint32_t slot)
-{
-	ReflectiveTargets& capture = reflective_targets_[slot];
-	if (capture.color)
-	{
-		return true;
-	}
-
-	FrameTargetResize targets(render_device_.getResourceManager());
-	ITexture::Desc desc = {};
-	desc.width = kPointShadowMapSize;
-	desc.height = kPointShadowMapSize;
-	desc.cube = true;
-	desc.render_target = true;
-	desc.format = kPointRsmReflectanceFormat;
-	targets.allocate(capture.color, desc, "PointRsmReflectance");
-	desc.format = kPointRsmNormalFormat;
-	targets.allocate(capture.normal, desc, "PointRsmNormal");
-	if (!targets.apply())
-	{
-		LOG_ERROR("PointShadow", "Failed to allocate the reflective shadow cubemaps.");
-		return false;
-	}
-	SET_RENDER_OBJECT_DEBUG_NAME(*capture.color, "PointRsmReflectance {}", slot);
-	SET_RENDER_OBJECT_DEBUG_NAME(*capture.normal, "PointRsmNormal {}", slot);
-	return true;
-}
-
 
 }  // namespace render

@@ -2,7 +2,6 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
-#include "gi/diffuseskybrixelizer.hpp"
 #include "gi/diffuseskyradeonrays.hpp"
 #include "gi/radeonraysscene.hpp"
 #include "pointlightcullingpass.hpp"
@@ -47,7 +46,6 @@ constexpr uint32_t kSkyIrradianceRegister = kLightingTextureCount + kLightingBuf
 constexpr uint32_t kPointShadowSlotsPerWord = 4;
 constexpr uint32_t kPointShadowSlotBits = 8;
 constexpr uint32_t kPointShadowSlotWords = scene::kMaxPointLights / kPointShadowSlotsPerWord;
-constexpr uint32_t kPointShadowRsmFlag = 1u << (kPointShadowSlotBits - 1);
 
 struct DirectionalLightConstants
 {
@@ -96,7 +94,7 @@ static_assert(offsetof(LightingConstants, point_shadow_slots) == 112 + scene::kM
 static_assert(offsetof(LightingConstants, point_shadow_source_radii) ==
 	offsetof(LightingConstants, point_shadow_slots) + kPointShadowSlotWords * sizeof(uint32_t) + 16);
 static_assert(kPointShadowSlotWords % 4 == 0 && scene::kMaxPointLights % kPointShadowSlotsPerWord == 0);
-static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < kPointShadowRsmFlag);
+static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < (1u << kPointShadowSlotBits));
 
 IBuffer* createStructuredUploadBuffer(GpuResourceManager& resources, size_t size, uint32_t stride)
 {
@@ -143,17 +141,8 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	IPipelineState* reflection_ssgi_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
 	ASSERT_MSG_RETURN_NULL(reflection_ssgi_pipeline_state, "Failed to create the deferred lighting reflection and SSGI pipeline");
 
-	ssgi_desc.shader_state.addDefine(L"SSGI_RSM_SOURCE", L"1");
-	ssgi_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState* hybrid_pipeline_state = pipeline_state_manager.createPipelineState(ssgi_desc);
-	lighting_desc.shader_state.addDefine(L"SSGI_RSM_SOURCE", L"1");
-	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState* reflection_hybrid_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
-	ASSERT_MSG_RETURN_NULL(hybrid_pipeline_state && reflection_hybrid_pipeline_state, "Failed to create the deferred hybrid lighting pipelines");
-
 	std::unique_ptr<DeferredLightingPass> pass(new DeferredLightingPass(render_device,
-		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state,
-			*hybrid_pipeline_state, *reflection_hybrid_pipeline_state }));
+		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state }));
 	IBuffer::Desc buffer_desc = {};
 	buffer_desc.size = kLightingBufferSize;
 	buffer_desc.usage = EBufferUsage::kConstant;
@@ -218,21 +207,6 @@ void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetRe
 	targets.allocate(specular_ibl_, desc, "SsrSpecularIbl");
 	targets.allocate(specular_response_, desc, "SsrSpecularResponse");
 	targets.allocate(ssgi_source_lighting_, desc, "SsgiSourceLighting");
-	if (rsm_source_lighting_)
-	{
-		allocateRsmSourceLighting(width, height, targets);
-	}
-}
-
-
-void DeferredLightingPass::allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets)
-{
-	ITexture::Desc desc = {};
-	desc.width = width;
-	desc.height = height;
-	desc.format = kSceneLightingFormat;
-	desc.render_target = true;
-	targets.allocate(rsm_source_lighting_, desc, "SsgiRsmSourceLighting");
 }
 
 
@@ -244,7 +218,6 @@ DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& came
 {
 	const uint32_t width = depth.getWidth();
 	const uint32_t height = depth.getHeight();
-	const bool use_brixelizer = passes.diffuse_ibl_sky_method == EDiffuseSkyVisibilityMethod::kBrixelizer;
 	if (!sky_irradiance_ || sky_irradiance_->getWidth() != width || sky_irradiance_->getHeight() != height)
 	{
 		FrameTargetResize targets(render_device_.getResourceManager());
@@ -263,26 +236,6 @@ DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& came
 		{
 			return {};
 		}
-	}
-
-	if (use_brixelizer)
-	{
-		const uint32_t ray_count = std::clamp(passes.diffuse_ibl_sky_rays_per_pixel, 1u, kMaxBrixelizerSkyRayCount);
-		if (!sky_brixelizer_initialized_)
-		{
-			sky_brixelizer_ = DiffuseSkyBrixelizer::create(render_device_);
-			sky_brixelizer_initialized_ = true;
-		}
-		const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
-		const float distance = std::clamp(passes.diffuse_ibl_sky_trace_distance, 1.0f, kMaxBrixelizerSkyDistance);
-		const bool traced = sky_brixelizer_ && sky_brixelizer_->execute(draws, geometry_version, inverse_view_projection,
-			camera.getPosition(), depth, normal, geometric_normal, radiance, *sky_irradiance_, ray_count, distance);
-		if (!traced && !sky_brixelizer_fallback_reported_)
-		{
-			LOG_WARNING("Diffuse IBL", "Brixelizer sky visibility is unavailable for this frame. Using unoccluded sky irradiance.");
-		}
-		sky_brixelizer_fallback_reported_ = !traced;
-		return { traced ? sky_irradiance_ : nullptr };
 	}
 
 	if (ray_scene && !sky_radeon_rays_initialized_)
@@ -368,12 +321,7 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			{
 				const uint32_t slot = static_cast<uint32_t>(shadow - inputs.point_shadow_maps.begin());
 				const uint32_t shift = (light_index % kPointShadowSlotsPerWord) * kPointShadowSlotBits;
-				// Zero means no shadow map. The high bit marks the lights captured for RSM this frame.
-				uint32_t packed_slot = slot + 1;
-				if (std::find(inputs.rsm_light_indices.begin(), inputs.rsm_light_indices.end(), light_index) != inputs.rsm_light_indices.end())
-				{
-					packed_slot |= kPointShadowRsmFlag;
-				}
+				const uint32_t packed_slot = slot + 1;
 				constants.point_shadow_slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
 			}
 		}
@@ -462,21 +410,11 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	{
 		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	}
-	const bool output_rsm_source = output_ssgi_source && !inputs.rsm_light_indices.empty();
-	if (output_rsm_source)
-	{
-		command_list.transitionTexture(*rsm_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	}
 	if (output_specular)
 	{
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		if (output_rsm_source)
-		{
-			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_, rsm_source_lighting_ });
-			command_list.setPipelineState(pipelines_.reflection_hybrid);
-		}
-		else if (output_ssgi_source)
+		if (output_ssgi_source)
 		{
 			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_ });
 			command_list.setPipelineState(pipelines_.reflection_ssgi);
@@ -486,11 +424,6 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
 			command_list.setPipelineState(pipelines_.reflection);
 		}
-	}
-	else if (output_rsm_source)
-	{
-		command_list.setRenderTargets({ &lighting_target, ssgi_source_lighting_, rsm_source_lighting_ });
-		command_list.setPipelineState(pipelines_.lighting_hybrid);
 	}
 	else if (output_ssgi_source)
 	{
@@ -528,10 +461,6 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 	descriptors.back() = DescriptorResource::bufferCBV(&lighting_buffer);
 	command_list.setDescriptorSet(0, descriptors);
 	command_list.draw(3, 0);
-	if (output_rsm_source)
-	{
-		command_list.transitionTexture(*rsm_source_lighting_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	}
 	if (output_specular)
 	{
 		command_list.transitionTexture(*specular_ibl_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
@@ -552,10 +481,6 @@ void DeferredLightingPass::recordSubmission(FenceValue fence)
 	if (sky_radeon_rays_)
 	{
 		sky_radeon_rays_->recordSubmission(fence);
-	}
-	if (sky_brixelizer_)
-	{
-		sky_brixelizer_->recordSubmission(fence);
 	}
 #ifndef BOREAL_DEPLOY
 	if (point_light_culling_pass_)

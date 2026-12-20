@@ -29,7 +29,6 @@ class NrdDenoiser final
 public:
 	enum class History { kReset, kContinue, kResponsive };
 
-	static std::unique_ptr<NrdDenoiser> create(IRenderDevice& device, ESoftwareGiDenoiser denoiser);
 	static std::unique_ptr<NrdDenoiser> createForPixelGi(IRenderDevice& device, ESoftwareGiDenoiser denoiser);
 	static std::unique_ptr<NrdDenoiser> createForSoftwareSpecular(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForXeGtao(IRenderDevice& device);
@@ -39,12 +38,12 @@ public:
 		IBuffer& radiance, ITexture& surface, uint32_t sample_count, History history,
 		const SoftwareGiLights& previous, const SoftwareGiLights& current, bool specular_anti_aliasing = false);
 	ITexture* execute(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
-		const ITexture& radiance, uint32_t gather_divisor, bool use_history);
+		const ITexture& radiance, bool use_history);
 	~NrdDenoiser();
 
 private:
 	struct Impl;
-	enum class EInput { kDiffuseLighting, kPixelGi, kSoftwareSpecular, kXeGtao, kSky };
+	enum class EInput { kPixelGi, kSoftwareSpecular, kXeGtao, kSky };
 	static std::unique_ptr<NrdDenoiser> create(IRenderDevice& device, ESoftwareGiDenoiser denoiser, EInput input);
 	explicit NrdDenoiser(std::unique_ptr<Impl> impl);
 

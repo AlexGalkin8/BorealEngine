@@ -30,44 +30,9 @@ namespace render {
 
 namespace {
 
-constexpr uint32_t kGridSize = 6;
-constexpr uint32_t kProbeCount = kGridSize * kGridSize * kGridSize;
 constexpr size_t kRayStride = 32;
 constexpr uint32_t kHitStride = 16;
 constexpr uint32_t kAnyHitStride = sizeof(uint32_t);
-constexpr size_t kProbeStride = 6 * (16 + 8);
-
-struct ProbeRay
-{
-	math::Vector3 origin;
-	float min_distance;
-	math::Vector3 direction;
-	float max_distance;
-};
-
-static_assert(sizeof(ProbeRay) == kRayStride);
-
-struct ResolveConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	math::Vector3 grid_origin;
-	uint32_t show_probes;
-	math::Vector3 grid_step;
-};
-
-struct ProbeViewConstants
-{
-	math::Matrix4x4 view_projection;
-	math::Vector3 grid_origin;
-	float marker_size;
-	math::Vector3 grid_step;
-	float inverse_width;
-	float inverse_height;
-};
-
-static_assert(sizeof(ResolveConstants) == 23 * sizeof(uint32_t));
-static_assert(sizeof(ProbeViewConstants) == 25 * sizeof(uint32_t));
-
 void transition(ICommandList& commands, std::initializer_list<IBuffer*> buffers, EResourceState from, EResourceState to)
 {
 	for (IBuffer* buffer : buffers)
@@ -175,25 +140,6 @@ SkyBounceCache::~SkyBounceCache()
 }
 
 
-struct SoftwareGiPass::ProbeState : SoftwareGiBuffers
-{
-	using SoftwareGiBuffers::SoftwareGiBuffers;
-
-	uint64_t version = 0;
-	IBuffer* rays = nullptr;
-	IBuffer* hits = nullptr;
-	IBuffer* shadow_rays = nullptr;
-	IBuffer* shadow_hits = nullptr;
-	IBuffer* sun_shadow_hits = nullptr;
-	IBuffer* probes = nullptr;
-	SoftwareGiLights lights{};
-	uint32_t rays_per_probe = 0;
-	uint64_t fence = 0;
-	bool used = false;
-	bool probes_valid = false;
-};
-
-
 struct SoftwareGiPass::PrimaryBuffers : SoftwareGiBuffers
 {
 	using SoftwareGiBuffers::SoftwareGiBuffers;
@@ -207,46 +153,20 @@ struct SoftwareGiPass::PrimaryBuffers : SoftwareGiBuffers
 std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IPipelineStateManager& pipeline_states,
 	const ITexture& white_texture, RadeonRaysScene& ray_scene)
 {
-	ComputePipelineDesc update{};
-	update.shader_state.shader_name = "gi/software_gi_update";
-	update.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 8 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
-	update.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SoftwareGiLightingConstants) / sizeof(uint32_t));
-	update.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
-	IPipelineState* reduce = pipeline_states.createPipelineState(update);
-
-	ComputePipelineDesc shadow{};
-	shadow.shader_state.shader_name = update.shader_state.shader_name;
-	shadow.shader_state.addDefine(L"SOFTWARE_GI_SHADOW_RAYS", L"1");
-	shadow.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
-	shadow.resource_layout_state[1] = update.resource_layout_state[1];
-	IPipelineState* shadow_rays = pipeline_states.createPipelineState(shadow);
-
 	GraphicsPipelineDesc resolve{};
-	resolve.shader_state.shader_name = "gi/software_gi_resolve";
-	resolve.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
-	resolve.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ResolveConstants) / sizeof(uint32_t));
 	resolve.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	resolve.output_merger_state.depth_stencil.depth_enable = false;
 	resolve.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState* resolve_state = pipeline_states.createPipelineState(resolve);
-	GraphicsPipelineDesc probe_view = resolve;
-	probe_view.shader_state.shader_name = "gi/software_gi_probe_view";
-	probe_view.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 2 } });
-	probe_view.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ProbeViewConstants) / sizeof(uint32_t));
-	IPipelineState* probe_view_state = pipeline_states.createPipelineState(probe_view);
 	resolve.shader_state.shader_name = "gi/ssgi_composite";
-	resolve.resource_layout_state = {};
 	resolve.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	resolve.output_merger_state.render_targets[0].blend = EBlendMode::kAdditiveRgb;
 	IPipelineState* composite = pipeline_states.createPipelineState(resolve);
-	if (!shadow_rays || !reduce || !resolve_state || !composite || !probe_view_state)
+	if (!composite)
 	{
 		return nullptr;
 	}
 	return std::unique_ptr<SoftwareGiPass>(
-		new SoftwareGiPass(device, white_texture, ray_scene, *shadow_rays, *reduce, *resolve_state, *composite, *probe_view_state));
+		new SoftwareGiPass(device, white_texture, ray_scene, *composite));
 }
 
 
@@ -289,7 +209,7 @@ bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_
 }
 
 
-bool SoftwareGiPass::prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_probe, bool trace_pixels)
+bool SoftwareGiPass::prepareDiffuse()
 {
 	PROFILE_CPU("Software GI");
 	const auto& mesh = ray_scene_.geometry();
@@ -298,94 +218,25 @@ bool SoftwareGiPass::prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_p
 	{
 		return false;
 	}
-	if (probe_state_ && probe_state_->version != mesh.version)
+	if (!pixel_trace_initialized_)
 	{
-		retired_probes_.push_back(std::move(probe_state_));
+		pixel_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_);
+		pixel_trace_initialized_ = true;
 	}
-	if (trace_pixels)
-	{
-		if (!pixel_trace_initialized_)
-		{
-			pixel_trace_ = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_);
-			pixel_trace_initialized_ = true;
-		}
-		return pixel_trace_ != nullptr;
-	}
-	if (std::ranges::find(kSoftwareGiRayBudgets, rays_per_probe) == std::end(kSoftwareGiRayBudgets))
-	{
-		rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
-	}
-	const bool probes_ready = probe_state_ && probe_state_->rays_per_probe == rays_per_probe;
-	return (probes_ready || traceProbes(rays_per_probe)) && updateProbes(lights);
+	return pixel_trace_ != nullptr;
 }
 
 
 const ITexture* SoftwareGiPass::resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target,
-	bool show_probes, const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
+	const SoftwareGiLights& pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
 	const SharedPrimaryRays& primary)
 {
 	if (!ensureOutput(indirect_, receivers.depth, "SoftwareGiIndirect"))
 	{
 		return nullptr;
 	}
-	const uint32_t width = indirect_->getWidth();
-	const uint32_t height = indirect_->getHeight();
-
-	if (pixel_lights)
-	{
-		return resolvePixels(*pixel_trace_, camera, receivers, *indirect_, sky.isolate ? SoftwareGiLights{} : *pixel_lights,
-			sky, settings, primary, composite_target);
-	}
-
-	const auto& mesh = ray_scene_.geometry();
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Software GI resolve");
-	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
-	const math::Vector3 origin = mesh.bounds.min + step * 0.5f;
-	const ResolveConstants constants{ camera.buildInverseViewProjection(camera.getPosition()), origin, show_probes ? 1u : 0u, step };
-	commands.transitionTexture(receivers.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	commands.transitionTexture(*indirect_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	transition(commands, { probe_state_->probes }, EResourceState::kCommon, EResourceState::kShaderResource);
-	commands.setPipelineState(resolve_pipeline_);
-	commands.setRenderTarget(*indirect_);
-	commands.setFullscreenViewport(*indirect_);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::textureSRV(&receivers.normal),
-		DescriptorResource::textureSRV(&receivers.base_color), DescriptorResource::textureSRV(&receivers.material),
-		DescriptorResource::textureSRV(&receivers.emissive), DescriptorResource::textureSRV(&receivers.specular),
-		DescriptorResource::bufferSRV(probe_state_->probes) });
-	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-	{
-		PROFILE_GPU(commands, "Interpolate probes");
-		commands.clearRenderTarget(*indirect_, 0.0f, 0.0f, 0.0f, 0.0f);
-		commands.draw(3, 0);
-	}
-	if (show_probes && !commands.hasDescriptorBindingFailure())
-	{
-		PROFILE_GPU(commands, "Draw probe markers");
-		const ProbeViewConstants marker_constants{ camera.getViewProjectionMatrix(), origin, 13.0f, step,
-			1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
-		commands.setPipelineState(probe_view_pipeline_);
-		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::bufferSRV(probe_state_->probes) });
-		commands.setGraphicsRoot32BitConstants(1, sizeof(marker_constants) / sizeof(uint32_t), &marker_constants);
-		commands.drawInstanced(6, kProbeCount, 0, 0);
-	}
-	const bool resolved = !commands.hasDescriptorBindingFailure();
-	transition(commands, { probe_state_->probes }, EResourceState::kShaderResource, EResourceState::kCommon);
-	commands.transitionTexture(*indirect_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	commands.transitionTexture(receivers.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	if (resolved && composite_target)
-	{
-		commands.transitionTexture(*composite_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		commands.setPipelineState(composite_pipeline_);
-		commands.setRenderTarget(*composite_target);
-		commands.setFullscreenViewport(*composite_target);
-		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(indirect_) });
-		commands.draw(3, 0);
-		commands.transitionTexture(*composite_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	}
-	device_.submitCommandList(commands);
-	probe_state_->used = true;
-	used_this_frame_ = true;
-	return resolved ? indirect_ : nullptr;
+	return resolvePixels(*pixel_trace_, camera, receivers, *indirect_, sky.isolate ? SoftwareGiLights{} : pixel_lights,
+		sky, settings, primary, composite_target);
 }
 
 
@@ -515,14 +366,14 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 }
 
 
-void SoftwareGiPass::preparePairedSecondary(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
+void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
 	const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, SharedPrimaryRays& diffuse, SharedPrimaryRays& specular)
 {
 	const bool reproject = settings.software_gi_reproject_hits && diffuse.screen_hits && receivers.diffuse_screen_source && receivers.geometric_normal;
 	const bool cache = settings.software_gi_hit_lighting_cache && settings.software_gi_diffuse_bounces == 1 &&
 		(specular_sky == diffuse_sky) && !diffuse_sky.isolate && (settings.software_gi_merge_sky_bounces || !diffuse_sky.active());
-	if (!diffuse || !specular || (!settings.pair_gi_specular_bounces && !settings.pair_gi_specular_shadows) ||
-		reproject || cache)
+	const bool pair_sun = lights.sun_shadows && !settings.software_gi_sun_csm;
+	if (!diffuse || !specular || diffuse_sky.isolate || reproject || cache || (!lights.point_shadows && !pair_sun))
 	{
 		return;
 	}
@@ -543,19 +394,24 @@ void SoftwareGiPass::preparePairedSecondary(const SoftwareGiReceivers& receivers
 	const auto geometry = getTraceGeometry();
 	lights.sun_trace_distance = geometry.distance;
 	const uint32_t total = diffuse_count + specular_count;
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse + Specular/Paired Secondary");
+	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse + Specular/Paired Shadows");
 	using State = EResourceState;
 	const auto pair = [&](std::unique_ptr<PrimaryBuffers>& storage, SharedRayRange& diffuse_output, SharedRayRange& specular_output,
-		bool closest, ERayTraceStage diffuse_stage, ERayTraceStage specular_stage, const char* ray_name, const char* hit_name,
-		[[maybe_unused]] const char* label, const auto& generate)
+		bool sun, ERayTraceStage diffuse_stage, ERayTraceStage specular_stage, const char* ray_name, const char* hit_name,
+		[[maybe_unused]] const char* label)
 	{
-		if (!prepareTraceBuffers(storage, total, closest, ray_name, hit_name))
+		if (!prepareTraceBuffers(storage, total, false, ray_name, hit_name))
 		{
 			return;
 		}
 		const SharedRayRange a{ storage->rays, storage->hits, 0, diffuse_count };
 		const SharedRayRange b{ storage->rays, storage->hits, diffuse_count, specular_count };
-		if (!generate(*pixel_trace_, diffuse, a, diffuse_sky) || !generate(*specular_trace_, specular, b, specular_sky))
+		const auto generate = [&](SoftwareGiPixelTrace& trace, const SharedPrimaryRays& primary, const SharedRayRange& output)
+		{
+			const SharedRayRange input{ primary.rays, primary.hits, primary.first_ray, output.ray_count };
+			return trace.generateShadowRays(commands, geometry, lights, input, output, sun);
+		};
+		if (!generate(*pixel_trace_, diffuse, a) || !generate(*specular_trace_, specular, b))
 		{
 			return;
 		}
@@ -563,7 +419,7 @@ void SoftwareGiPass::preparePairedSecondary(const SoftwareGiReceivers& receivers
 		const auto resources = { storage->rays, storage->hits, &geometry.bvh };
 		transition(commands, resources, State::kCommon, State::kUnorderedAccess);
 		const bool traced = ray_scene_.tracer().trace(commands, geometry.bvh, *storage->rays, *storage->hits, total,
-			closest, diffuse_stage, specular_count, 0, specular_stage);
+			false, diffuse_stage, specular_count, 0, specular_stage);
 		transition(commands, resources, State::kUnorderedAccess, State::kCommon);
 		if (traced)
 		{
@@ -571,38 +427,15 @@ void SoftwareGiPass::preparePairedSecondary(const SoftwareGiReceivers& receivers
 			specular_output = b;
 		}
 	};
-	const bool terminal_sky_cache = settings.software_gi_sky_bounce_cache &&
-		(specular_sky.active() || (diffuse_sky.active() && settings.software_gi_merge_sky_bounces && settings.software_gi_diffuse_bounces == 1));
-	if (settings.pair_gi_specular_bounces && !terminal_sky_cache)
+	if (pair_sun)
 	{
-		pair(paired_bounce_buffers_, diffuse.bounce, specular.bounce, true, ERayTraceStage::kGiBounce, ERayTraceStage::kSpecularBounce,
-			"PairedBounceRays", "PairedBounceHits", "Trace paired diffuse bounces",
-			[&](SoftwareGiPixelTrace& trace, const SharedPrimaryRays& primary, const SharedRayRange& output, const SoftwareGiSky& sky)
-			{
-				return trace.prepareFirstBounce(commands, receivers, geometry, sky.isolate ? SoftwareGiLights{} : lights, sky, settings,
-					primary, output, last_use_, getSkyBounceCache(sky, settings));
-			});
+		pair(paired_sun_buffers_, diffuse.sun, specular.sun, true, ERayTraceStage::kGiSun, ERayTraceStage::kSpecularSun,
+			"PairedSunRays", "PairedSunHits", "Trace paired sun shadows");
 	}
-	if (settings.pair_gi_specular_shadows && !diffuse_sky.isolate)
+	if (lights.point_shadows)
 	{
-		const auto generate = [&](bool sun)
-		{
-			return [&, sun](SoftwareGiPixelTrace& trace, const SharedPrimaryRays& primary, const SharedRayRange& output, const SoftwareGiSky&)
-			{
-				const SharedRayRange input{ primary.rays, primary.hits, primary.first_ray, output.ray_count };
-				return trace.generateShadowRays(commands, geometry, lights, input, output, sun);
-			};
-		};
-		if (lights.sun_shadows && !settings.software_gi_sun_csm)
-		{
-			pair(paired_sun_buffers_, diffuse.sun, specular.sun, false, ERayTraceStage::kGiSun, ERayTraceStage::kSpecularSun,
-				"PairedSunRays", "PairedSunHits", "Trace paired sun shadows", generate(true));
-		}
-		if (lights.point_shadows)
-		{
-			pair(paired_point_buffers_, diffuse.point, specular.point, false, ERayTraceStage::kGiPoint, ERayTraceStage::kSpecularPoint,
-				"PairedPointRays", "PairedPointHits", "Trace paired point shadows", generate(false));
-		}
+		pair(paired_point_buffers_, diffuse.point, specular.point, false, ERayTraceStage::kGiPoint, ERayTraceStage::kSpecularPoint,
+			"PairedPointRays", "PairedPointHits", "Trace paired point shadows");
 	}
 	device_.submitCommandList(commands);
 	used_this_frame_ = true;
@@ -704,32 +537,12 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 	}
 	if (fence != 0)
 	{
-		const auto mark_use = [fence](ProbeState& probes)
-		{
-			if (probes.used)
-			{
-				probes.fence = fence;
-				probes.used = false;
-			}
-		};
-		if (probe_state_)
-		{
-			mark_use(*probe_state_);
-		}
-		for (const auto& probes : retired_probes_)
-		{
-			mark_use(*probes);
-		}
 		if (used_this_frame_)
 		{
 			last_use_ = fence;
 			used_this_frame_ = false;
 		}
 	}
-	std::erase_if(retired_probes_, [this](const auto& probes)
-	{
-		return !probes->used && (probes->fence == 0 || device_.isDirectQueueComplete(probes->fence));
-	});
 }
 
 
@@ -751,164 +564,12 @@ SoftwareGiPass::~SoftwareGiPass()
 
 
 SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene,
-	IPipelineState& shadow_rays,
-	IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view)
+	IPipelineState& composite)
 	: device_(device)
 	, white_texture_(white_texture)
 	, ray_scene_(ray_scene)
-	, shadow_rays_pipeline_(shadow_rays)
-	, reduce_pipeline_(reduce)
-	, resolve_pipeline_(resolve)
 	, composite_pipeline_(composite)
-	, probe_view_pipeline_(probe_view)
 {
 }
-
-
-bool SoftwareGiPass::traceProbes(uint32_t rays_per_probe)
-{
-	PROFILE_CPU("Software GI probe rays");
-	const auto& mesh = ray_scene_.geometry();
-	auto next = std::make_unique<ProbeState>(device_.getResourceManager());
-	next->version = mesh.version;
-	next->rays_per_probe = rays_per_probe;
-	const math::Vector3 step = mesh.bounds.size() * (1.0f / kGridSize);
-	const math::Vector3 grid_origin = mesh.bounds.min + step * 0.5f;
-	const uint32_t ray_count = kProbeCount * rays_per_probe;
-	std::vector<ProbeRay> rays;
-	rays.reserve(ray_count);
-	for (uint32_t probe = 0; probe < kProbeCount; ++probe)
-	{
-		const math::Vector3 grid_index{ float(probe % kGridSize), float(probe / kGridSize % kGridSize), float(probe / (kGridSize * kGridSize)) };
-		const math::Vector3 origin = grid_origin + math::Vector3{ step.x * grid_index.x, step.y * grid_index.y, step.z * grid_index.z };
-		const float rotation = std::fmod(float(probe) * 2.39996323f, 6.28318531f);
-		for (uint32_t i = 0; i < rays_per_probe; ++i)
-		{
-			const float y = 1.0f - 2.0f * (float(i) + 0.5f) / rays_per_probe;
-			const float radial = std::sqrt(1.0f - y * y);
-			const float angle = rotation + float(i) * 2.39996323f;
-			const math::Vector3 direction{ std::cos(angle) * radial, y, std::sin(angle) * radial };
-			rays.push_back({ origin, 0.006f, direction, mesh.trace_distance });
-		}
-	}
-
-	constexpr auto structured = EBufferUsage::kStructured;
-	constexpr auto uav = EBufferUsage::kUnorderedAccess;
-	next->rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiRays");
-	next->hits = next->allocate(size_t{ ray_count } * kHitStride, kHitStride, structured | uav, "SoftwareGiHits");
-	next->shadow_rays = next->allocate(ray_count * kRayStride, kRayStride, structured | uav, "SoftwareGiShadowRays");
-	next->shadow_hits = next->allocate(size_t{ ray_count } * kAnyHitStride, kAnyHitStride, structured | uav, "SoftwareGiShadowHits");
-	next->sun_shadow_hits = next->allocate(size_t{ ray_count } * kAnyHitStride, kAnyHitStride, structured | uav, "SoftwareGiSunShadowHits");
-	next->probes = next->allocate(kProbeCount * kProbeStride, kProbeStride, structured | uav, "SoftwareGiProbes");
-	if (!next->rays || !next->hits || !next->shadow_rays || !next->shadow_hits || !next->sun_shadow_hits || !next->probes)
-	{
-		return false;
-	}
-
-	ICommandList& trace = device_.acquireCommandList(ECommandListType::kDirect, "Software GI closest hits");
-	bool traced = false;
-	if (trace.uploadBuffer(*next->rays, rays.data(), rays.size() * sizeof(ProbeRay)))
-	{
-		transition(trace, { next->rays }, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
-		transition(trace, { mesh.bvh, next->hits }, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *next->rays, *next->hits, ray_count, true, ERayTraceStage::kProbePrimary);
-		transition(trace, { mesh.bvh, next->rays, next->hits }, EResourceState::kUnorderedAccess, EResourceState::kCommon);
-	}
-	device_.submitCommandList(trace);
-	next->used = true;
-	used_this_frame_ = true;
-	if (!traced)
-	{
-		retired_probes_.push_back(std::move(next));
-		return false;
-	}
-
-	if (probe_state_)
-	{
-		retired_probes_.push_back(std::move(probe_state_));
-	}
-	probe_state_ = std::move(next);
-	LOG_INFO("Software GI", "Traced {} probes with {} rays each.", kProbeCount, rays_per_probe);
-	return true;
-}
-
-
-bool SoftwareGiPass::updateProbes(SoftwareGiLights lights)
-{
-	auto& geometry = *probe_state_;
-	const auto& mesh = ray_scene_.geometry();
-	const uint32_t ray_count = kProbeCount * geometry.rays_per_probe;
-	lights.sun_trace_distance = mesh.trace_distance;
-	if (geometry.probes_valid && lights == geometry.lights)
-	{
-		return true;
-	}
-	geometry.used = true;
-	used_this_frame_ = true;
-	const auto inputs = { geometry.rays, geometry.hits, mesh.vertices };
-	const auto surface_inputs = { mesh.triangles, geometry.shadow_hits, geometry.sun_shadow_hits, mesh.materials, mesh.surface_vertices };
-	const auto update = [&](IPipelineState& pipeline, IBuffer& output, bool shadow_pass, bool trace_sun)
-	{
-		const SoftwareGiLightingConstants constants{ lights, geometry.rays_per_probe, ray_count, trace_sun ? 1u : 0u };
-		const char* label = shadow_pass ? "Software GI shadow rays" : "Software GI probe lighting";
-		ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, label);
-		transition(commands, inputs, EResourceState::kCommon, EResourceState::kShaderResource);
-		transition(commands, { &output }, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		commands.setPipelineState(pipeline);
-		if (shadow_pass)
-		{
-			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(geometry.rays), DescriptorResource::bufferSRV(geometry.hits),
-				DescriptorResource::bufferSRV(mesh.vertices), DescriptorResource::bufferUAV(&output) });
-		}
-		else
-		{
-			transition(commands, surface_inputs, EResourceState::kCommon, EResourceState::kShaderResource);
-			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(geometry.rays), DescriptorResource::bufferSRV(geometry.hits),
-				DescriptorResource::bufferSRV(mesh.vertices), DescriptorResource::bufferSRV(mesh.triangles),
-				DescriptorResource::bufferSRV(geometry.shadow_hits), DescriptorResource::bufferSRV(geometry.sun_shadow_hits),
-				DescriptorResource::bufferSRV(mesh.materials), DescriptorResource::bufferSRV(mesh.surface_vertices),
-				DescriptorResource::bufferUAV(&output) });
-			commands.setDescriptorSet(2, mesh.textures);
-		}
-		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-		commands.dispatch(shadow_pass ? (ray_count + 63) / 64 : (kProbeCount + 31) / 32, 1, 1);
-		const bool recorded = !commands.hasDescriptorBindingFailure();
-		if (!shadow_pass)
-		{
-			transition(commands, surface_inputs, EResourceState::kShaderResource, EResourceState::kCommon);
-		}
-		transition(commands, { &output }, EResourceState::kUnorderedAccess, EResourceState::kCommon);
-		transition(commands, inputs, EResourceState::kShaderResource, EResourceState::kCommon);
-		device_.submitCommandList(commands);
-		return recorded;
-	};
-
-	const auto trace_shadows = [&](IBuffer& hits, bool trace_sun)
-	{
-		if (!update(shadow_rays_pipeline_, *geometry.shadow_rays, true, trace_sun))
-		{
-			return false;
-		}
-		ICommandList& trace = device_.acquireCommandList(ECommandListType::kDirect, "Software GI shadow hits");
-		const auto trace_buffers = { mesh.bvh, geometry.shadow_rays, &hits };
-		transition(trace, trace_buffers, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-		const auto stage = trace_sun ? ERayTraceStage::kProbeSun : ERayTraceStage::kProbePoint;
-		const bool traced = ray_scene_.tracer().trace(trace, *mesh.bvh, *geometry.shadow_rays, hits, ray_count, false, stage);
-		transition(trace, trace_buffers, EResourceState::kUnorderedAccess, EResourceState::kCommon);
-		device_.submitCommandList(trace);
-		return traced;
-	};
-	geometry.probes_valid = false;
-	if ((lights.point_shadows && !trace_shadows(*geometry.shadow_hits, false)) ||
-		(lights.sun_shadows && !trace_shadows(*geometry.sun_shadow_hits, true)))
-	{
-		return false;
-	}
-
-	geometry.probes_valid = update(reduce_pipeline_, *geometry.probes, false, false);
-	geometry.lights = lights;
-	return geometry.probes_valid;
-}
-
 
 }  // namespace render

@@ -24,12 +24,5 @@ struct SharedBlasInstance
 };
 
 static const uint kRadeonLeaf = 0xffffffff;
-// A tagged reference carries the instance and BLAS-local node index in one stack word.
-static const uint kSharedBlasReference = 0x80000000;
-
-uint encodeSharedBlasReference(uint instance, uint node, uint node_bits)
-{
-    return kSharedBlasReference | (instance << node_bits) | node;
-}
 
 #endif

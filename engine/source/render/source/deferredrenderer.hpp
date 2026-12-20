@@ -23,7 +23,6 @@ class IAmbientOcclusionPass;
 class DirectionalShadowPass;
 class PointShadowPass;
 class GpuMeshCullingPass;
-class PointReflectiveShadowMapPass;
 class PostprocessPass;
 class DeferredLightingPass;
 class IGlobalIlluminationPass;
@@ -93,7 +92,6 @@ private:
 	ShadowDrawBatch shadow_draw_batch_;
 	std::unique_ptr<DirectionalShadowPass> directional_shadow_pass_;
 	std::unique_ptr<PointShadowPass> point_shadow_pass_;
-	std::unique_ptr<PointReflectiveShadowMapPass> point_rsm_pass_;
 	std::unique_ptr<IAmbientOcclusionPass> ambient_occlusion_pass_;
 	std::unique_ptr<RadeonRaysScene> radeon_rays_scene_;
 	bool radeon_rays_scene_initialized_ = false;

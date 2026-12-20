@@ -185,6 +185,7 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				draw.actor_index = actor_index < scene_actor_count ? actor_index : StaticMeshDraw::kNoActor;
 				draw.node_index = slot.model_node_index;
 #endif
+				draw.movable = static_mesh_actor->getEffectiveMobility(slot.model_node_index) == scene::EMobility::kMovable;
 				draw.mirrored = hasMirroredWinding(draw.world);
 				draw.transform_frame = frame_index;
 				const size_t cache_index = first_slot + slot_index;

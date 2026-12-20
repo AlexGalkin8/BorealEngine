@@ -4,16 +4,14 @@
 cbuffer RaySortingConstants : register(b0)
 {
     uint gRayCount;
-    uint gSortingMode;
     uint gBucketCount;
-    uint gPadding0;
+    uint2 gPadding0;
     float3 gBoundsMin;
     float gPadding1;
     float3 gInvBoundsSize;
     float gPadding2;
 }
 
-static const uint kDirectionOnly = 1;
 static const uint kPrefixThreads = 256;
 static const uint kMaxBucketsPerThread = 32;
 
@@ -84,14 +82,10 @@ uint mortonCell(uint3 cell)
 
 uint rayBucket(SoftwareGiRay ray)
 {
-    const uint direction_size = gSortingMode == kDirectionOnly ? 8u : 4u;
+    const uint direction_size = 4u;
     const float2 encoded = dot(abs(ray.direction), 1.0) > 1e-8 ? encodeOctahedralNormal(ray.direction) : 0.0;
     const uint2 direction = min(uint2(saturate(encoded * 0.5 + 0.5) * direction_size), direction_size - 1);
     const uint direction_bucket = direction.y * direction_size + direction.x;
-    if (gSortingMode == kDirectionOnly)
-    {
-        return direction_bucket;
-    }
     // Three Morton bits per axis order an 8 x 8 x 8 grid over the BVH bounds.
     const uint3 cell = min(uint3(saturate((ray.origin - gBoundsMin) * gInvBoundsSize) * 8.0), 7u);
     return mortonCell(cell) * 16 + direction_bucket;

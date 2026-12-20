@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <PropertyGroup>
-    <BorealBrixelizerRoot Condition="'$(BorealBrixelizerRoot)' == ''">$(MSBuildThisFileDirectory)build\brixelizer</BorealBrixelizerRoot>
-    <BorealBrixelizerRuntime>$(BorealBrixelizerRoot)\boreal-brixelizer.dll</BorealBrixelizerRuntime>
-    <BorealUseBrixelizer Condition="'$(BorealUseBrixelizer)' == ''">true</BorealUseBrixelizer>
-    <BorealBrixelizerEnabled Condition="'$(Platform)' == 'x64' And '$(Configuration)' != 'Deploy' And '$(BorealUseBrixelizer)' == 'true'">true</BorealBrixelizerEnabled>
-  </PropertyGroup>
-</Project>

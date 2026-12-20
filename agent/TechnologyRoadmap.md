@@ -31,8 +31,8 @@ proposals from the baseline.
 | Occlusion | [Hi-Z occlusion culling](tasks/046-hiz-occlusion-culling.md) has a current-frame implementation. | Compare opaque submission with and without culling. Include hierarchy construction and draw preparation in the measured cost. |
 | When a compatible SDK and driver are available | [D3D12 Tier 1 Work Lists](tasks/042-d3d12-work-lists.md) | Compare G-buffer submission and coverage with `ExecuteIndirect` in `intel_sponza` and `many_lights`. Extend to CSM and depth-only cubemap shadows after the first comparison. |
 | When pass composition needs it | Incremental render graph | Show a concrete recurring problem in toggles, resource lifetime, transitions or pass ordering. Compare the same reference frame throughout migration. |
-| Next for indirect lighting | [Stable software GI](tasks/040-cornell-gi-comparison.md#software-gi-milestone) | Compare Hybrid SSGI/RSM and software probes or pixel rays at 1080p in motion. Record the BVH mode and include build, traversal and filtering costs. |
-| Next GI implementation | [Brixelizer GI diffuse prototype](tasks/045-brixelizer-gi.md) | Separate the existing sky visibility integration from diffuse GI. Verify adapter support and measure SDF updates, GI cost, memory and quality against Hybrid SSGI/RSM and Radeon Rays Software GI. |
+| Next for indirect lighting | [Stable software GI](tasks/040-cornell-gi-comparison.md#software-gi-milestone) | Compare SSGI, Software GI Pixel Rays and SSGI + Software GI at 1080p in motion. Record the BVH mode and include build, traversal and filtering costs. |
+| Next GI implementation | [Brixelizer GI diffuse prototype](tasks/045-brixelizer-gi.md) | Treat this as a separate prototype. The runtime sky path uses Radeon Rays. Verify adapter support and measure SDF updates, GI cost, memory and quality against SSGI + Software GI and standalone Pixel Rays. |
 | Parallel GI research | [Experimental Capsaicin renderer](tasks/048-capsaicin-renderer.md) | Establish an upstream GI-1.2 and path-traced reference, then evaluate an optional renderer implementation for repeatable comparisons. |
 | After the software GI milestone | DXR prototype and [ReSTIR GI](tasks/040-cornell-gi-comparison.md#restir-gi-plan) | Validate hardware visibility, establish a one-bounce DXR baseline, and measure the gain from temporal and spatial resampling. |
 | After ReSTIR GI | [SHaRC in DeferredRenderer](tasks/049-sharc-radiance-cache.md) | Compare cached and uncached multi-bounce lighting, then evaluate the combined ReSTIR GI and SHaRC path. |
@@ -52,7 +52,7 @@ history, optional features and diagnostics when they have a consumer. Measure
 memory and scheduling pressure before aliasing or async compute.
 
 **GI.** Establish stable diffuse GI using the software rendering path before
-starting DXR. Use Hybrid SSGI/RSM as the starting point and Cycles as the
+starting DXR. Use SSGI + Software GI as the starting point and Cycles as the
 image-quality reference. Compare the existing software probe and pixel
 paths on off-screen lighting before changing the cache. ReSTIR GI is the next hardware GI target after
 the software milestone. [Task 040](tasks/040-cornell-gi-comparison.md#software-gi-milestone)

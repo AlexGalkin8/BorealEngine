@@ -28,11 +28,6 @@ namespace {
 
 using State = EResourceState;
 
-bool isSharedBvh(ERayTracingBvhMode mode)
-{
-	return mode == ERayTracingBvhMode::kSpatialSharedWide || mode == ERayTracingBvhMode::kSpatialSharedBlas;
-}
-
 bool isValidInstanceTransform(const math::Matrix4x4& world)
 {
 	const math::Vector3 x{ world.m00, world.m10, world.m20 };
@@ -100,9 +95,6 @@ struct SpatialCluster
 {
 	uint32_t first_primitive;
 	uint32_t primitive_count;
-	IBuffer* result = nullptr;
-	size_t result_offset = 0;
-	size_t result_size = 0;
 };
 
 void partitionSpatialTriangles(std::span<SpatialTriangle> triangles, std::span<const math::Vector3> vertices,
@@ -246,12 +238,9 @@ struct RadeonRaysScene::Buffers
 {
 	struct CachedBlas
 	{
-		IBuffer* result = nullptr;
 		uint64_t vertex_id = 0;
 		uint64_t index_id = 0;
 		std::vector<uint32_t> indices;
-		size_t result_offset = 0;
-		size_t result_size = 0;
 
 		bool matches(const RenderMesh& mesh, const std::vector<uint32_t>& current_indices) const
 		{
@@ -316,8 +305,6 @@ struct RadeonRaysScene::Buffers
 	std::vector<RadeonRaysInstanceHitRemap> local_remap;
 	std::vector<uint32_t> surface_offsets;
 	std::shared_ptr<SpatialData> spatial;
-	std::shared_ptr<Buffers> arena_storage;
-	IBuffer* arena = nullptr;
 };
 
 std::unique_ptr<RadeonRaysScene> RadeonRaysScene::create(IRenderDevice& device)
@@ -380,7 +367,7 @@ bool RadeonRaysScene::prepare(std::span<const StaticMeshDraw> draws, uint64_t ve
 		return false;
 	}
 	empty_geometry_ = false;
-	const bool instanced = isSharedBvh(requested_mode_);
+	const bool instanced = requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide;
 	const bool build_bvh = !geometry_.bvh || source_changed ||
 		requested_mode_ != previous_requested_mode_ ||
 		(instanced && requested_cluster_triangles_ != previous_cluster_triangles_) ||
@@ -590,8 +577,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode)
 {
 	PROFILE_CPU("Prepare Radeon Rays scene");
-	const bool shared_wide = mode == ERayTracingBvhMode::kSpatialSharedWide;
-	const bool instanced = build_bvh && isSharedBvh(mode);
+	const bool instanced = build_bvh && mode == ERayTracingBvhMode::kSpatialSharedWide;
 	const bool compressed_wide = mode == ERayTracingBvhMode::kCompressedWide4;
 	std::unordered_map<const RenderMesh*, size_t> instance_counts;
 	std::unordered_set<uint64_t> moving_meshes;
@@ -604,7 +590,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 			{
 				++instance_counts[&draw.mesh];
 			}
-			if (build_bvh && draw.mesh.vertex_buffer)
+			if (build_bvh && !draw.movable && draw.mesh.vertex_buffer)
 			{
 				const uint64_t id = draw.mesh.vertex_buffer->getID();
 				if (moving_meshes_.contains(id) || (draw.motion.has_history && draw.previous_world != draw.world))
@@ -635,15 +621,10 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	struct BlasBuild
 	{
 		const RenderMesh* mesh = nullptr;
-		size_t spatial_cluster = 0;
 		std::vector<math::Vector3> positions;
 		std::vector<uint32_t> indices;
-		IBuffer* result = nullptr;
-		bool cached = false;
 		size_t result_offset = 0;
 		size_t result_size = 0;
-		IBuffer* copy_source = nullptr;
-		size_t copy_offset = 0;
 	};
 	std::vector<BlasBuild> blas_builds;
 	std::unordered_map<const RenderMesh*, size_t> mesh_blas;
@@ -684,8 +665,8 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		const auto mesh_indices = getRayTracingIndices(draw.mesh, lod);
 		const uint64_t vertex_id = draw.mesh.vertex_buffer ? draw.mesh.vertex_buffer->getID() : 0;
 		const uint64_t index_id = draw.mesh.index_buffer ? draw.mesh.index_buffer->getID() : 0;
-		// Repeated meshes and meshes observed changing transform retain their local-space BLAS.
-		const bool mesh_instance = instanced && (instance_counts.at(&draw.mesh) > 1 || moving_meshes.contains(vertex_id));
+		// Retain local geometry before the first movement. Unmarked meshes can still be promoted on demand.
+		const bool mesh_instance = instanced && (draw.movable || instance_counts.at(&draw.mesh) > 1 || moving_meshes.contains(vertex_id));
 		const uint32_t first_triangle = static_cast<uint32_t>(vertices.size() / 3);
 		std::vector<uint32_t> local_indices;
 		if (mesh_instance)
@@ -779,7 +760,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		{
 			bounds.expand(draw_bounds);
 		}
-		if (shared_wide)
+		if (instanced)
 		{
 			const uint32_t instance = local_indices.empty() ? UINT32_MAX : static_cast<uint32_t>(instances.size());
 			wide_draws.push_back({ &draw.mesh, vertex_id, index_id, draw.world, draw_bounds, draw.mirrored, instance });
@@ -800,10 +781,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 			}
 			instances.push_back({ nullptr, draw.world });
 			instance_blas.push_back(entry->second);
-			if (shared_wide)
-			{
-				wide_instances.push_back(&draw.mesh);
-			}
+			wide_instances.push_back(&draw.mesh);
 			hit_remap.push_back({ first_triangle, static_cast<uint32_t>(vertices.size() / 3) - first_triangle, draw.mirrored ? 1u : 0u });
 		}
 		else if (instanced && vertices.size() / 3 > first_triangle)
@@ -834,14 +812,13 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	surface->surface_offsets = std::move(surface_offsets);
 	constexpr auto structured = EBufferUsage::kStructured;
 	constexpr auto uav = EBufferUsage::kUnorderedAccess;
-	bool reuse_spatial = false;
 	std::vector<uint32_t> spatial_primitive_ids;
 	const auto previous = bvh_buffers_ ? bvh_buffers_->spatial : nullptr;
 	const bool same_partition = instanced && previous_requested_mode_ == mode && geometry_lod_ == lod &&
 		previous_cluster_triangles_ == requested_cluster_triangles_ && (previous ? previous->draws == spatial_draws : spatial_draws.empty()) &&
 		std::ranges::all_of(spatial_draws, [](const SpatialDraw& draw) { return draw.vertex_id && draw.index_id; });
 	// Compacted node offsets belong to the original BLAS order. Only replace the local transforms and their primitive mapping.
-	const bool reuse_wide = shared_wide && same_partition && !instances.empty() && bvh_buffers_ && bvh_buffers_->registered_bvh &&
+	const bool reuse_wide = same_partition && !instances.empty() && bvh_buffers_ && bvh_buffers_->registered_bvh &&
 		bvh_buffers_->wide_instances == wide_instances && std::ranges::all_of(blas_builds, [this](const BlasBuild& blas)
 		{
 			const auto cached = bvh_buffers_->mesh_blas.find(blas.mesh);
@@ -850,36 +827,28 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	if (!reuse_wide && !spatial_draws.empty())
 	{
 		PROFILE_CPU("Partition static ray tracing geometry");
-		reuse_spatial = !shared_wide && same_partition && previous && bvh_buffers_->arena;
-		if (reuse_spatial)
+		hierarchy->spatial = std::make_shared<Buffers::SpatialData>();
+		auto& data = *hierarchy->spatial;
+		data.storage = std::make_shared<Buffers>(resources);
+		data.draws = std::move(spatial_draws);
+		std::vector<SpatialTriangle> spatial_triangles;
+		const size_t static_triangle_count = std::accumulate(data.draws.begin(), data.draws.end(), size_t{ 0 },
+			[](size_t sum, const SpatialDraw& draw) { return sum + draw.triangle_count; });
+		spatial_triangles.reserve(static_triangle_count);
+		for (const SpatialDraw& draw : data.draws)
 		{
-			hierarchy->spatial = std::make_shared<Buffers::SpatialData>(*previous);
+			for (uint32_t index = draw.first_triangle; index < draw.first_triangle + draw.triangle_count; ++index)
+			{
+				const size_t vertex = size_t{ index } * 3;
+				const math::Vector3 center = vertices[vertex] / 3.0f + vertices[vertex + 1] / 3.0f + vertices[vertex + 2] / 3.0f;
+				spatial_triangles.push_back({ center, index });
+			}
 		}
-		else
+		partitionSpatialTriangles(spatial_triangles, vertices, 0, requested_cluster_triangles_, data.clusters);
+		spatial_primitive_ids.reserve(spatial_triangles.size());
+		for (const SpatialTriangle& triangle : spatial_triangles)
 		{
-			hierarchy->spatial = std::make_shared<Buffers::SpatialData>();
-			auto& data = *hierarchy->spatial;
-			data.storage = std::make_shared<Buffers>(resources);
-			data.draws = std::move(spatial_draws);
-			std::vector<SpatialTriangle> spatial_triangles;
-			const size_t static_triangle_count = std::accumulate(data.draws.begin(), data.draws.end(), size_t{ 0 },
-				[](size_t sum, const SpatialDraw& draw) { return sum + draw.triangle_count; });
-			spatial_triangles.reserve(static_triangle_count);
-			for (const SpatialDraw& draw : data.draws)
-			{
-				for (uint32_t index = draw.first_triangle; index < draw.first_triangle + draw.triangle_count; ++index)
-				{
-					const size_t vertex = size_t{ index } * 3;
-					const math::Vector3 center = vertices[vertex] / 3.0f + vertices[vertex + 1] / 3.0f + vertices[vertex + 2] / 3.0f;
-					spatial_triangles.push_back({ center, index });
-				}
-			}
-			partitionSpatialTriangles(spatial_triangles, vertices, 0, requested_cluster_triangles_, data.clusters);
-			spatial_primitive_ids.reserve(spatial_triangles.size());
-			for (const SpatialTriangle& triangle : spatial_triangles)
-			{
-				spatial_primitive_ids.push_back(triangle.index);
-			}
+			spatial_primitive_ids.push_back(triangle.index);
 		}
 	}
 	if (instanced && !reuse_wide)
@@ -899,7 +868,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 				max_triangles = std::max(max_triangles, cluster.primitive_count);
 			}
 		}
-		if (!D3D12RadeonRays::canBuildSharedScene(instance_count, max_triangles, shared_wide))
+		if (!D3D12RadeonRays::canBuildSharedScene(instance_count, max_triangles))
 		{
 			LOG_WARNING("Radeon Rays", "Shared BVH layout cannot represent {} instances with up to {} triangles per BLAS.",
 				instance_count, max_triangles);
@@ -909,35 +878,23 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	if (hierarchy->spatial)
 	{
 		Buffers::SpatialData& data = *hierarchy->spatial;
-		if (!reuse_spatial)
+		data.primitive_remap = data.storage->allocate(spatial_primitive_ids.size() * sizeof(uint32_t), sizeof(uint32_t),
+			structured, "RadeonSpatialPrimitiveRemap");
+		if (!data.primitive_remap)
 		{
-			data.primitive_remap = data.storage->allocate(spatial_primitive_ids.size() * sizeof(uint32_t), sizeof(uint32_t),
-				structured, "RadeonSpatialPrimitiveRemap");
-			if (!data.primitive_remap)
-			{
-				return false;
-			}
+			return false;
 		}
-		for (size_t i = 0; i < data.clusters.size(); ++i)
+		for (const SpatialCluster& cluster : data.clusters)
 		{
-			const SpatialCluster& cluster = data.clusters[i];
 			auto& blas = blas_builds.emplace_back();
-			blas.spatial_cluster = i;
-			blas.result = cluster.result;
-			blas.result_offset = cluster.result_offset;
-			blas.result_size = cluster.result_size;
-			blas.cached = reuse_spatial;
-			if (!reuse_spatial)
+			blas.positions.reserve(size_t{ cluster.primitive_count } * 3);
+			for (uint32_t j = 0; j < cluster.primitive_count; ++j)
 			{
-				blas.positions.reserve(size_t{ cluster.primitive_count } * 3);
-				for (uint32_t j = 0; j < cluster.primitive_count; ++j)
-				{
-					const size_t vertex = size_t{ spatial_primitive_ids[cluster.first_primitive + j] } * 3;
-					blas.positions.insert(blas.positions.end(), vertices.begin() + vertex, vertices.begin() + vertex + 3);
-				}
-				blas.indices.resize(blas.positions.size());
-				std::iota(blas.indices.begin(), blas.indices.end(), 0u);
+				const size_t vertex = size_t{ spatial_primitive_ids[cluster.first_primitive + j] } * 3;
+				blas.positions.insert(blas.positions.end(), vertices.begin() + vertex, vertices.begin() + vertex + 3);
 			}
+			blas.indices.resize(blas.positions.size());
+			std::iota(blas.indices.begin(), blas.indices.end(), 0u);
 			instances.push_back({ nullptr, math::Matrix4x4::identity() });
 			instance_blas.push_back(blas_builds.size() - 1);
 			hit_remap.push_back({ cluster.first_primitive, cluster.primitive_count, 0, 1 });
@@ -979,7 +936,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	IBuffer* remap_buffer = nullptr;
 	IBuffer* blas_vertices = nullptr;
 	IBuffer* blas_indices = nullptr;
-	size_t reused_blas = 0;
+	IBuffer* binary_arena = nullptr;
 	std::vector<uint32_t> indices;
 	if (instanced && !reuse_wide)
 	{
@@ -997,27 +954,8 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		size_t max_indices = 0;
 		for (auto& blas : blas_builds)
 		{
-			if (blas.cached)
-			{
-				++reused_blas;
-				continue;
-			}
 			if (blas.mesh)
 			{
-				if (!shared_wide && previous_requested_mode_ == ERayTracingBvhMode::kSpatialSharedBlas &&
-					bvh_buffers_ && bvh_buffers_->arena && lod == geometry_lod_)
-				{
-					const auto cached = bvh_buffers_->mesh_blas.find(blas.mesh);
-					if (cached != bvh_buffers_->mesh_blas.end() && cached->second.matches(*blas.mesh, blas.indices))
-					{
-						blas.result = cached->second.result;
-						blas.result_offset = cached->second.result_offset;
-						blas.result_size = cached->second.result_size;
-						blas.cached = true;
-						++reused_blas;
-						continue;
-					}
-				}
 				const auto& mesh_vertices = blas.mesh->source_geometry->vertices;
 				blas.positions.reserve(mesh_vertices.size());
 				for (const auto& vertex : mesh_vertices)
@@ -1041,10 +979,6 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		}
 		for (auto& blas : blas_builds)
 		{
-			if (blas.cached)
-			{
-				continue;
-			}
 			size_t blas_result_size = 0;
 			size_t blas_scratch_size = 0;
 			if (!tracer_->getBuildSizes(*blas_vertices, *blas_indices,
@@ -1056,73 +990,33 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 			blas.result_size = blas_result_size;
 			scratch_size = std::max(scratch_size, blas_scratch_size);
 		}
-		// The shared arena owns all binary BLAS ranges.
+		size_t total_bytes = 0;
+		for (auto& blas : blas_builds)
 		{
-			const size_t previous_count = bvh_buffers_ ? bvh_buffers_->mesh_blas.size() +
-				(bvh_buffers_->spatial ? bvh_buffers_->spatial->clusters.size() : 0) : 0;
-			const bool reuse_arena = bvh_buffers_ && bvh_buffers_->arena && previous_count == blas_builds.size() &&
-				std::ranges::all_of(blas_builds, [this](const BlasBuild& blas)
-				{
-					return blas.cached && blas.result == bvh_buffers_->arena;
-				});
-			if (reuse_arena)
+			// The SDK receives byte offsets into the backing resource.
+			constexpr size_t kBlasAlignment = 256;
+			total_bytes = (total_bytes + kBlasAlignment - 1) & ~(kBlasAlignment - 1);
+			blas.result_offset = total_bytes;
+			total_bytes += blas.result_size;
+		}
+		// The compressed build consumes this arena once; fence-retire it with the build inputs.
+		binary_arena = temporary->allocate(total_bytes, 64, structured | uav, "RadeonTemporaryBinaryBLAS");
+		if (!binary_arena)
+		{
+			return false;
+		}
+		for (auto& blas : blas_builds)
+		{
+			if (blas.mesh)
 			{
-				hierarchy->arena_storage = bvh_buffers_->arena_storage;
-				hierarchy->arena = bvh_buffers_->arena;
-			}
-			else
-			{
-				size_t total_bytes = 0;
-				for (auto& blas : blas_builds)
-				{
-					// The SDK receives byte offsets into the backing resource.
-					constexpr size_t kBlasAlignment = 256;
-					total_bytes = (total_bytes + kBlasAlignment - 1) & ~(kBlasAlignment - 1);
-					if (blas.cached)
-					{
-						blas.copy_source = blas.result;
-						blas.copy_offset = blas.result_offset;
-					}
-					blas.result_offset = total_bytes;
-					total_bytes += blas.result_size;
-				}
-				if (shared_wide)
-				{
-					// The compressed build consumes this arena once; fence-retire it with the build inputs.
-					hierarchy->arena = temporary->allocate(total_bytes, 64, structured | uav, "RadeonTemporaryBinaryBLAS");
-				}
-				else
-				{
-					hierarchy->arena_storage = std::make_shared<Buffers>(resources);
-					hierarchy->arena = hierarchy->arena_storage->allocate(total_bytes, 64, structured | uav, "RadeonSharedBLAS");
-				}
-				if (!hierarchy->arena)
-				{
-					return false;
-				}
-			}
-			for (auto& blas : blas_builds)
-			{
-				blas.result = hierarchy->arena;
-				if (blas.mesh)
-				{
-					const uint64_t vertex_id = blas.mesh->vertex_buffer ? blas.mesh->vertex_buffer->getID() : 0;
-					const uint64_t index_id = blas.mesh->index_buffer ? blas.mesh->index_buffer->getID() : 0;
-					hierarchy->mesh_blas.emplace(blas.mesh, Buffers::CachedBlas{ shared_wide ? nullptr : blas.result,
-						vertex_id, index_id, blas.indices, blas.result_offset, blas.result_size });
-				}
-				else if (!shared_wide)
-				{
-					auto& cluster = hierarchy->spatial->clusters[blas.spatial_cluster];
-					cluster.result = blas.result;
-					cluster.result_offset = blas.result_offset;
-					cluster.result_size = blas.result_size;
-				}
+				const uint64_t vertex_id = blas.mesh->vertex_buffer ? blas.mesh->vertex_buffer->getID() : 0;
+				const uint64_t index_id = blas.mesh->index_buffer ? blas.mesh->index_buffer->getID() : 0;
+				hierarchy->mesh_blas.emplace(blas.mesh, Buffers::CachedBlas{ vertex_id, index_id, blas.indices });
 			}
 		}
 		for (size_t i = 0; i < instances.size(); ++i)
 		{
-			instances[i].geometry = blas_builds[instance_blas[i]].result;
+			instances[i].geometry = binary_arena;
 			instances[i].geometry_offset = blas_builds[instance_blas[i]].result_offset;
 			instances[i].triangle_count = hit_remap[i].triangle_count;
 		}
@@ -1172,53 +1066,17 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	}
 	else if (ready && instanced)
 	{
-		if (hierarchy->spatial && !reuse_spatial)
+		if (hierarchy->spatial)
 		{
 			ready = upload(*hierarchy->spatial->primitive_remap, spatial_primitive_ids);
 		}
 		commands.transitionBuffer(*scratch, State::kCommon, State::kUnorderedAccess);
-		const bool new_arena = !bvh_buffers_ || hierarchy->arena != bvh_buffers_->arena;
-		if (new_arena)
-		{
-			std::unordered_set<IBuffer*> copy_sources;
-			for (const auto& blas : blas_builds)
-			{
-				if (blas.copy_source && copy_sources.insert(blas.copy_source).second)
-				{
-					commands.transitionBuffer(*blas.copy_source, State::kCommon, State::kCopySrc);
-				}
-			}
-			if (!copy_sources.empty())
-			{
-				commands.transitionBuffer(*hierarchy->arena, State::kCommon, State::kCopyDest);
-				for (const auto& blas : blas_builds)
-				{
-					if (blas.copy_source)
-					{
-						ready = tracer_->copyGeometry(commands, *blas.copy_source, blas.copy_offset, *hierarchy->arena,
-							blas.result_offset, blas.result_size) && ready;
-					}
-				}
-				commands.transitionBuffer(*hierarchy->arena, State::kCopyDest, State::kUnorderedAccess);
-				for (IBuffer* source : copy_sources)
-				{
-					commands.transitionBuffer(*source, State::kCopySrc, State::kCommon);
-				}
-			}
-			else
-			{
-				commands.transitionBuffer(*hierarchy->arena, State::kCommon, State::kUnorderedAccess);
-			}
-		}
+		commands.transitionBuffer(*binary_arena, State::kCommon, State::kUnorderedAccess);
 		for (auto& blas : blas_builds)
 		{
 			if (!ready)
 			{
 				break;
-			}
-			if (blas.cached)
-			{
-				continue;
 			}
 			ready = upload(*blas_vertices, blas.positions, State::kUnorderedAccess) && upload(*blas_indices, blas.indices, State::kUnorderedAccess);
 			if (!ready)
@@ -1226,8 +1084,8 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 				break;
 			}
 			ready = tracer_->build(commands, *blas_vertices, *blas_indices, static_cast<uint32_t>(blas.positions.size()),
-				static_cast<uint32_t>(blas.indices.size() / 3), *blas.result, *scratch, blas.result_offset);
-			commands.bufferUavBarrier(*blas.result);
+				static_cast<uint32_t>(blas.indices.size() / 3), *binary_arena, *scratch, blas.result_offset);
+			commands.bufferUavBarrier(*binary_arena);
 			commands.transitionBuffer(*blas_vertices, State::kUnorderedAccess, State::kCommon);
 			commands.transitionBuffer(*blas_indices, State::kUnorderedAccess, State::kCommon);
 			if (!ready)
@@ -1235,7 +1093,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 				break;
 			}
 		}
-		commands.transitionBuffer(*hierarchy->arena, new_arena ? State::kUnorderedAccess : State::kCommon, State::kShaderResource);
+		commands.transitionBuffer(*binary_arena, State::kUnorderedAccess, State::kShaderResource);
 		if (ready && upload(*remap_buffer, hit_remap))
 		{
 			commands.transitionBuffer(*next.bvh, State::kCommon, State::kUnorderedAccess);
@@ -1245,18 +1103,14 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 			const uint32_t first_world_instance = static_cast<uint32_t>(instances.size() -
 				(hierarchy->spatial ? hierarchy->spatial->clusters.size() : 0));
 			ready = tracer_->buildScene(commands, instances, *next.bvh, *scratch, *remap_buffer, primitive_remap,
-				first_world_instance, shared_wide);
+				first_world_instance);
 			commands.transitionBuffer(*next.bvh, State::kUnorderedAccess, State::kCommon);
 		}
 		else
 		{
 			ready = false;
 		}
-		commands.transitionBuffer(*hierarchy->arena, State::kShaderResource, State::kCommon);
-		if (shared_wide)
-		{
-			hierarchy->arena = nullptr;
-		}
+		commands.transitionBuffer(*binary_arena, State::kShaderResource, State::kCommon);
 		commands.transitionBuffer(*scratch, State::kUnorderedAccess, State::kCommon);
 	}
 	else if (ready && build_bvh)
@@ -1264,13 +1118,18 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		ready = upload(*index_buffer, indices, State::kUnorderedAccess);
 		if (ready)
 		{
-			commands.transitionBuffer(*next.bvh, State::kCommon, State::kUnorderedAccess);
+			IBuffer* binary = next.bvh;
+			commands.transitionBuffer(*binary, State::kCommon, State::kUnorderedAccess);
 			commands.transitionBuffer(*scratch, State::kCommon, State::kUnorderedAccess);
-			ready = tracer_->build(commands, *world_vertices, *index_buffer, vertex_count, vertex_count / 3, *next.bvh, *scratch);
+			ready = tracer_->build(commands, *world_vertices, *index_buffer, vertex_count, vertex_count / 3, *binary, *scratch);
 			if (ready && compressed_wide)
 			{
-				if (tracer_->buildWideBvh(commands, *next.bvh, vertex_count / 3, requested_leaf_triangles_))
+				if (auto* nodes = tracer_->buildWideBvh(commands, *binary, vertex_count / 3, requested_leaf_triangles_))
 				{
+					// Retire the conversion input with the build fence. The tracer owns the packed nodes and triangles.
+					temporary->buffers.push_back(binary);
+					std::erase(hierarchy->buffers, binary);
+					next.bvh = nodes;
 					hierarchy->tracer = tracer_.get();
 					hierarchy->registered_bvh = next.bvh;
 				}
@@ -1279,7 +1138,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 					LOG_WARNING("Radeon Rays", "Compressed BVH4 conversion unavailable. Using flat BVH.");
 				}
 			}
-			for (IBuffer* buffer : { world_vertices, index_buffer, next.bvh, scratch })
+			for (IBuffer* buffer : { world_vertices, index_buffer, binary, scratch })
 			{
 				commands.transitionBuffer(*buffer, State::kUnorderedAccess, State::kCommon);
 			}
@@ -1313,7 +1172,7 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		bvh_buffers_ = std::move(hierarchy);
 		moving_meshes_ = std::move(moving_meshes);
 		const size_t cluster_count = bvh_buffers_->spatial ? bvh_buffers_->spatial->clusters.size() : 0;
-		const char* hierarchy_name = shared_wide ? "compressed wide BLAS/TLAS" : instanced ? "shared BLAS/TLAS" : "flat BVH";
+		const char* hierarchy_name = instanced ? "compressed wide BLAS/TLAS" : "flat BVH";
 		if (!instanced && bvh_buffers_->registered_bvh)
 		{
 			hierarchy_name = "Compressed BVH4";
@@ -1324,7 +1183,10 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 		stats.mode = !instanced && !bvh_buffers_->registered_bvh ? ERayTracingBvhMode::kFlat : mode;
 		stats.geometry_lod = static_cast<uint32_t>(lod);
 		stats.triangles = vertex_count / 3;
-		stats.binary_memory = tracer_->getBufferMemory(*next.bvh);
+		if (stats.mode != ERayTracingBvhMode::kCompressedWide4)
+		{
+			stats.binary_memory = tracer_->getBufferMemory(*next.bvh);
+		}
 		stats.build_scratch = tracer_->getBufferMemory(*scratch);
 		if (instanced)
 		{
@@ -1333,37 +1195,23 @@ bool RadeonRaysScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 			stats.tlas_nodes = uint64_t{ stats.instance_count } * 2 - 1;
 			stats.binary_nodes = stats.tlas_nodes;
 			stats.binary_leaves = stats.instance_count;
-			for (const auto& blas : blas_builds)
-			{
-				const uint64_t leaves = blas.mesh ? blas.indices.size() / 3 :
-					bvh_buffers_->spatial->clusters[blas.spatial_cluster].primitive_count;
-				if (!shared_wide)
-				{
-					stats.binary_nodes += leaves * 2 - 1;
-					stats.binary_leaves += leaves;
-				}
-			}
-			if (!shared_wide)
-			{
-				stats.binary_memory += tracer_->getBufferMemory(*bvh_buffers_->arena);
-			}
 			stats.remap_memory = tracer_->getBufferMemory(*remap_buffer);
 			if (bvh_buffers_->spatial && bvh_buffers_->spatial->primitive_remap)
 			{
 				stats.remap_memory += tracer_->getBufferMemory(*bvh_buffers_->spatial->primitive_remap);
 			}
 		}
-		else
+		else if (stats.mode == ERayTracingBvhMode::kFlat)
 		{
 			stats.binary_nodes = uint64_t{ stats.triangles } * 2 - 1;
 			stats.binary_leaves = stats.triangles;
 		}
 		bvh_stats_ = stats;
 #endif
-		LOG_INFO("Radeon Rays", "Built shared {} for revision {} at LOD{} with {} triangles ({} BLAS, {} clusters, {} reused, {} instances).",
-			hierarchy_name, version, static_cast<uint32_t>(lod), vertex_count / 3, blas_builds.size(), cluster_count, reused_blas, instances.size());
+		LOG_INFO("Radeon Rays", "Built {} for revision {} at LOD{} with {} triangles ({} BLAS, {} clusters, {} instances).",
+			hierarchy_name, version, static_cast<uint32_t>(lod), vertex_count / 3, blas_builds.size(), cluster_count, instances.size());
 	}
-	if (shared_wide)
+	if (instanced)
 	{
 		bvh_buffers_->wide_draws = std::move(wide_draws);
 		hit_remap.resize(bvh_buffers_->wide_instances.size());

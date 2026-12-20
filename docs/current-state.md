@@ -14,7 +14,7 @@ See the [documentation index](README.md) for instructions and the
 | Runtime | [Scene loading and reset](level-transitions.md), background import and texture preparation, batched GPU uploads, fence-gated activation and an RmlUi level menu in Showcase. |
 | Samples | [Showcase](running-showcase.md) starts in Intel Sponza in development. Its standard Deploy package starts in `motion_vectors`. [Terrain](../samples/borealterrain/README.md) starts in `terrain_test` and supports deformation and checkpoints. |
 | Frame | [Deferred PBR](rendering.md), depth prepass, GPU culling and Hi-Z occlusion, directional cascades, tiled point lights and cubemap shadows, forward translucency and HDR postprocessing. |
-| Indirect lighting | [Diffuse and specular paths](rendering.md#indirect-diffuse-and-reflections) include SSGI, RSM, SSR and optional Radeon Rays software tracing. NRD denoisers require an installed build. Brixelizer provides diffuse sky visibility in development builds. |
+| Indirect lighting | [Diffuse and specular paths](rendering.md#indirect-diffuse-and-reflections) include SSGI, SSR and optional Radeon Rays software tracing. NRD denoisers require an installed build. |
 | Exposure and AA | Manual EV by default, optional histogram metering with temporal eye adaptation, motion vectors, TAA and FXAA. |
 | Diagnostics | [Pass map, frame inspection, profiler and Tracy](tools.md), [PIX and RenderDoc](gpu-capture-tools.md), GPU counters and [resource checks](../engine/tests/render/README.md). |
 

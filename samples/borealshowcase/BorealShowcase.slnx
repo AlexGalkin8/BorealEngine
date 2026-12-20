@@ -62,23 +62,14 @@
     <File Path="../../engine/shaders/bvh.hlsli" />
   </Folder>
   <Folder Name="/shaders/gi/">
-    <File Path="../../engine/shaders/gi/point_rsm_capture.hlsl" />
-    <File Path="../../engine/shaders/gi/point_rsm_samples.hlsl" />
     <File Path="../../engine/shaders/gi/diffuse_sky_visibility.hlsl" />
-    <File Path="../../engine/shaders/gi/diffuse_sky_brixelizer.hlsl" />
-    <File Path="../../engine/shaders/gi/point_rsm_gather.hlsl" />
-    <File Path="../../engine/shaders/gi/point_rsm_resolve.hlsl" />
-    <File Path="../../engine/shaders/gi/rsm_bvh.hlsli" />
-    <File Path="../../engine/shaders/gi/rsm_bvh_refit.hlsl" />
     <File Path="../../engine/shaders/gi/screen_space_global_illumination.hlsl" />
     <File Path="../../engine/shaders/gi/ssgi_filter.hlsl" />
     <File Path="../../engine/shaders/gi/ssgi_material.hlsli" />
     <File Path="../../engine/shaders/gi/ssgi_composite.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_common.hlsli" />
-    <File Path="../../engine/shaders/gi/software_gi_probe_view.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_pixel_history.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_pixel_resolve.hlsl" />
-    <File Path="../../engine/shaders/gi/software_gi_resolve.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_update.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>

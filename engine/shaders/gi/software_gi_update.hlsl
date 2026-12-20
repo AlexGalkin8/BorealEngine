@@ -58,8 +58,6 @@ RWStructuredBuffer<float4> gRadiance : register(u0);
 #include "environment_sampling.hlsli"
 Texture2D<float4> gPathEnvironment : register(t1, space2);
 RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
-#else
-RWStructuredBuffer<SoftwareGiProbe> gProbes : register(u0);
 #endif
 #endif
 
@@ -82,7 +80,7 @@ cbuffer SoftwareGiLight : register(b0)
     uint gSunShadows;
     float3 gSunGain;
     float gSunTraceDistance;
-    uint gRaysPerProbe;
+    uint gLightingPadding;
     uint gRayCount;
     uint gTraceSun;
     uint gBounceIndex;
@@ -101,7 +99,6 @@ cbuffer SoftwareGiLight : register(b0)
     float gSkyIntensity;
     uint gMergeSky;
     uint gTerminalBounce;
-    uint gTerminalAnyHit;
 #endif
 }
 #endif
@@ -298,7 +295,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         path = gBouncePaths[index];
     }
     const SoftwareGiRay ray = gRays[index];
-    if (gTerminalAnyHit != 0)
+    if (gTerminalBounce != 0)
     {
         // The final segment uses an any-hit query, stored in the sun visibility buffer before it is reused for lighting.
         if (ray.max_t > 0.0 && gSunOccluded[index] == kSoftwareGiMiss)
@@ -314,7 +311,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         // A cosine-weighted continuation samples the environment with the throughput of the preceding surfaces.
         path.radiance += path.throughput * gSkyIntensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
     }
-    else if (gTerminalBounce == 0 && ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    else if (ray.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
     {
         float3 position, geometric_normal, ab, ac;
         getSoftwareGiHitSurface(gVertices, hit, position, geometric_normal, ab, ac);
@@ -509,63 +506,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         signal += gRadiance[pixel_index];
     }
     gRadiance[pixel_index] = signal;
-}
-#else
-[numthreads(32, 1, 1)]
-void computeShader(uint3 id : SV_DispatchThreadID)
-{
-    const uint probe_count = kSoftwareGiGridSize * kSoftwareGiGridSize * kSoftwareGiGridSize;
-    if (id.x >= probe_count)
-    {
-        return;
-    }
-
-    SoftwareGiProbe probe = (SoftwareGiProbe)0;
-    float weights[6] = (float[6])0;
-    uint front_hits = 0;
-    uint back_hits = 0;
-    for (uint sample_index = 0; sample_index < gRaysPerProbe; ++sample_index)
-    {
-        const uint index = id.x * gRaysPerProbe + sample_index;
-        const SoftwareGiRay ray = gRays[index];
-        const SoftwareGiHit hit = gHits[index];
-        float distance = ray.max_t;
-        float3 radiance = 0.0;
-        if (hit.instance != kSoftwareGiMiss)
-        {
-            float3 position, normal, ab, ac;
-            getSoftwareGiHitSurface(gVertices, hit, position, normal, ab, ac);
-            distance = length(position - ray.origin);
-            const bool front_face = dot(normal, ray.direction) < 0.0;
-            front_hits += front_face ? 1 : 0;
-            back_hits += front_face ? 0 : 1;
-            if (front_face)
-            {
-                const float3 irradiance = evaluateHitIrradiance(index, position, normal, normal);
-                const float log_footprint = getHitMaterialLogFootprint(distance, dot(normal, ray.direction), kDiffuseMaterialConeSpread);
-                radiance = any(irradiance > 0.0) ? getHitDiffuseReflectance(hit, ab, ac, log_footprint) * (irradiance / kPi) : 0.0;
-            }
-        }
-        const float3 weight = abs(ray.direction);
-        const uint3 lobe = getSoftwareGiLobes(ray.direction);
-        [unroll]
-        for (uint axis = 0; axis < 3; ++axis)
-        {
-            probe.irradiance[lobe[axis]].rgb += radiance * weight[axis];
-            probe.distance_moments[lobe[axis]] += float2(distance, distance * distance) * weight[axis];
-            weights[lobe[axis]] += weight[axis];
-        }
-    }
-    // A probe enclosed by a solid sees mostly back faces and must not contribute to nearby receivers.
-    const float valid = back_hits <= max(front_hits, gRaysPerProbe / 4) ? 1.0 : 0.0;
-    [unroll]
-    for (uint lobe = 0; lobe < 6; ++lobe)
-    {
-        const float inverse_weight = rcp(max(weights[lobe], 1e-4));
-        probe.irradiance[lobe] = float4(probe.irradiance[lobe].rgb * inverse_weight, valid);
-        probe.distance_moments[lobe] *= inverse_weight;
-    }
-    gProbes[id.x] = probe;
 }
 #endif
 #endif

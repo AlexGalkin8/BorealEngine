@@ -8,15 +8,12 @@ namespace render {
 enum class ERayCompactionMode : uint32_t
 {
 	kDisabled,
-	kAnyHit,
-	kAll,
-	kPrimary
+	kAnyHit
 };
 
 enum class ERaySortingMode : uint32_t
 {
 	kDisabled,
-	kDirection,
 	kOriginDirection
 };
 
@@ -31,7 +28,6 @@ enum class ERayTracingBvhMode : uint32_t
 {
 	kFlat = 0,
 	kCompressedWide4,
-	kSpatialSharedBlas,
 	kSpatialSharedWide
 };
 

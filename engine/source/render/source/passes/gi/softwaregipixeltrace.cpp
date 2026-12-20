@@ -68,10 +68,9 @@ struct BounceLightingConstants
 	float sky_intensity;
 	uint32_t merge_sky;
 	uint32_t terminal_bounce;
-	uint32_t terminal_any_hit;
 };
 
-static_assert(sizeof(BounceLightingConstants) == 24 * sizeof(uint32_t));
+static_assert(sizeof(BounceLightingConstants) == 23 * sizeof(uint32_t));
 
 struct BounceRayConstants
 {
@@ -487,46 +486,6 @@ bool SoftwareGiPixelTrace::preparePrimary(ICommandList& commands, const scene::C
 }
 
 
-bool SoftwareGiPixelTrace::generateBounceRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry,
-	const SharedRayRange& input, const SharedRayRange& output, uint32_t pixel_count, uint32_t sample_offset, uint32_t bounce)
-{
-	PROFILE_GPU(commands, "Generate paired bounce rays");
-	const auto inputs = { input.rays, input.hits, &geometry.vertices, &geometry.triangles, &geometry.materials, &geometry.surface_vertices };
-	transition(commands, inputs, State::kCommon, State::kShaderResource);
-	transition(commands, { output.rays }, State::kCommon, State::kUnorderedAccess);
-	commands.setPipelineState(generate_bounce_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(input.rays, input.first_ray, input.ray_count),
-		DescriptorResource::bufferSRV(input.hits, input.first_ray, input.ray_count), DescriptorResource::bufferSRV(&geometry.vertices),
-		DescriptorResource::bufferSRV(&geometry.triangles), DescriptorResource::bufferSRV(&geometry.materials),
-		DescriptorResource::bufferSRV(&geometry.surface_vertices), DescriptorResource::bufferUAV(output.rays, output.first_ray, output.ray_count) });
-	const BounceRayConstants constants{ pixel_count, input.ray_count, sample_offset, bounce };
-	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-	commands.dispatch((input.ray_count + 63) / 64, 1, 1);
-	transition(commands, { output.rays }, State::kUnorderedAccess, State::kCommon);
-	transition(commands, inputs, State::kShaderResource, State::kCommon);
-	return !commands.hasDescriptorBindingFailure();
-}
-
-
-bool SoftwareGiPixelTrace::prepareFirstBounce(ICommandList& commands, const SoftwareGiReceivers& receivers,
-	const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
-	const SharedPrimaryRays& primary, const SharedRayRange& output, uint64_t previous_fence, SkyBounceCache* sky_cache)
-{
-	const auto frame = prepareFrame(receivers, lights, sky, settings, primary, previous_fence, sky_cache);
-	if (frame.pixel_count == 0 || (frame.bounce_count == 1 && !frame.merge_sky_bounces))
-	{
-		return false;
-	}
-	const uint32_t count = frame.pixel_count * std::min(frame.rays_per_batch, primary.ray_count / frame.pixel_count);
-	if (count != output.ray_count)
-	{
-		return false;
-	}
-	const SharedRayRange input{ primary.rays, primary.hits, primary.first_ray, count };
-	return generateBounceRays(commands, geometry, input, output, frame.pixel_count, sample_offset_, 1);
-}
-
-
 bool SoftwareGiPixelTrace::generateShadowRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry,
 	const SoftwareGiLights& lights, const SharedRayRange& input, const SharedRayRange& output, bool sun)
 {
@@ -621,19 +580,11 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 	bool use_hit_cache = false;
 	const auto ray_srv = [&](IBuffer& rays)
 	{
-		if (&rays == active_primary.bounce.rays)
-		{
-			return DescriptorResource::bufferSRV(&rays, active_primary.bounce.first_ray, active_primary.bounce.ray_count);
-		}
 		return &rays == active_primary.rays ? DescriptorResource::bufferSRV(&rays, active_primary.first_ray, active_primary.ray_count)
 			: DescriptorResource::bufferSRV(&rays);
 	};
 	const auto hit_srv = [&](IBuffer& hits)
 	{
-		if (&hits == active_primary.bounce.hits)
-		{
-			return DescriptorResource::bufferSRV(&hits, active_primary.bounce.first_ray, active_primary.bounce.ray_count);
-		}
 		return &hits == active_primary.hits ? DescriptorResource::bufferSRV(&hits, active_primary.first_ray, active_primary.ray_count)
 			: DescriptorResource::bufferSRV(&hits);
 	};
@@ -923,10 +874,6 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 		}
 		if (shared_batch && first_sample == 0)
 		{
-			if (primary.bounce.ray_count == ray_count)
-			{
-				active_primary.bounce = primary.bounce;
-			}
 			if (primary.sun.ray_count == ray_count)
 			{
 				active_primary.sun = primary.sun;
@@ -995,23 +942,21 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 			for (uint32_t bounce = 1; bounce <= segment_count; ++bounce)
 			{
 				const uint32_t slot = (bounce - 1) % 2;
-				const bool prepared = bounce == 1 && active_primary.bounce;
 				const bool terminal_bounce = bounce == bounce_count;
-				if (terminal_bounce && use_sky_cache && !prepared && sky_cache->beginBatch(commands, *sky.environment, true))
+				if (terminal_bounce && use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, true))
 				{
 					return trace_sky_at_hit(ray_count, *incoming_rays, *incoming_hits, bounce, true);
 				}
-				IBuffer& next_rays = prepared ? *active_primary.bounce.rays : *buffers.bounce_rays[slot];
-				IBuffer& next_hits = prepared ? *active_primary.bounce.hits : *buffers.bounce_hits[slot];
+				IBuffer& next_rays = *buffers.bounce_rays[slot];
+				IBuffer& next_hits = *buffers.bounce_hits[slot];
 				const BounceRayConstants ray_constants{ pixel_count, ray_count, frame.sample_offset, bounce };
 				// The terminal segment contributes only environment radiance on a miss. No hit attributes are needed.
-				const bool terminal_any_hit = terminal_bounce && !prepared;
-				IBuffer& trace_hits = terminal_any_hit ? *buffers.sun_shadow_hits : next_hits;
+				IBuffer& trace_hits = terminal_bounce ? *buffers.sun_shadow_hits : next_hits;
 				const BounceLightingConstants light_constants{ { lights, 0u, ray_count, 0u, bounce }, sky_intensity,
-					merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u, terminal_any_hit ? 1u : 0u };
-				if ((!prepared && (!record_shading(generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
-						*incoming_hits, LightingPass::kGenerateBounce) ||
-					!trace(commands, geometry.bvh, next_rays, trace_hits, ray_count, !terminal_any_hit, stage))) ||
+					merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u };
+				if (!record_shading(generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
+					*incoming_hits, LightingPass::kGenerateBounce) ||
+					!trace(commands, geometry.bvh, next_rays, trace_hits, ray_count, !terminal_bounce, stage) ||
 					(separate_sky && !trace_sky_at_hit(ray_count, next_rays, next_hits, bounce)) ||
 					(!terminal_bounce && lights.sun_shadows && !trace_shadows(next_rays, next_hits, *buffers.sun_shadow_hits, true)) ||
 					!record_shading(shade_bounce_, "Shade bounce hits", *buffers.bounce_paths, ray_count, light_constants, next_rays,

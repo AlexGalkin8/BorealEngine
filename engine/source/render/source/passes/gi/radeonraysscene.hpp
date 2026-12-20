@@ -38,7 +38,6 @@ struct SharedPrimaryRays
 	uint32_t first_ray = 0;
 	uint32_t ray_count = 0;
 	bool from_sky = false;
-	SharedRayRange bounce;
 	SharedRayRange sun;
 	SharedRayRange point;
 	IBuffer* screen_hits = nullptr;

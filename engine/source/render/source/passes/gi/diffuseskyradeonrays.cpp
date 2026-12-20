@@ -170,7 +170,7 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 		adaptive_ = AdaptiveRaySampling::create(device_, false);
 	}
 	const bool use_adaptive = wants_adaptive && adaptive_ && adaptive_->prepare(width, height, last_use_);
-	const uint32_t jitter_rays = use_nrd || (passes.software_gi && passes.software_gi_trace_pixels) ? 1u : 0u;
+	const uint32_t jitter_rays = use_nrd || passes.software_gi ? 1u : 0u;
 	const SkyHistoryFrame current_frame{
 		geometry.version, radiance.getID(), motion_frame.frame_index, rays_per_pixel, trace_distance, jitter_rays, width, height,
 		screen_distance, use_screen_trace && depth_pyramid != nullptr, use_adaptive ? adaptive_block_size : 1u
@@ -283,7 +283,7 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 	{
 		PROFILE_GPU(commands, "Filter sky irradiance with NRD RELAX");
 		denoised = nrd_->execute(commands, camera, { depth, normal, geometric_normal, motion },
-			trace_target, 1u, reuse_history);
+			trace_target, reuse_history);
 		if (denoised && !resample)
 		{
 			commands.setPipelineState(*resolve_nrd_);

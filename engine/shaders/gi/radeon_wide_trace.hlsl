@@ -4,14 +4,12 @@
 cbuffer WideTraceConstants : register(b0)
 {
     uint gRayCount;
+    uint gTriangleCount;
 }
 
-StructuredBuffer<RadeonBvhNode> gBinaryNodes : register(t0);
+StructuredBuffer<RadeonWideTriangle> gTriangles : register(t0);
 StructuredBuffer<RadeonCompressedWideNode> gCompressedNodes : register(t1);
 StructuredBuffer<uint> gAddresses : register(t2);
-#ifdef WIDE_LEAF_CLUSTERS
-StructuredBuffer<RadeonWideTriangle> gTriangles : register(t3);
-#endif
 RWStructuredBuffer<uint> gActiveRayCount : register(u0);
 RWStructuredBuffer<SoftwareGiRay> gRays : register(u1);
 #ifdef RAY_TRACE_ANY
@@ -24,7 +22,7 @@ static const uint kStackWords = 64;
 #ifdef WIDE_PRUNE_PENDING
 // A closest-hit entry stores the node address and the original entry distance.
 // Use the existing 64-word global scratch allocation for 32 spilled pairs.
-// The binary fallback handles unusually deep pending stacks.
+// The packed triangle fallback also covers unusually deep pending stacks.
 RWStructuredBuffer<uint2> gStack : register(u3);
 static const uint kLocalStackSize = 8;
 static const uint kGlobalStackSize = kStackWords / 2;
@@ -107,52 +105,21 @@ uint popPending(uint ray_index, uint local_index, float closest_t, float entry_b
 #endif
 }
 
-// Recover from a full wide stack or a compressed grid that cannot represent its
-// bounds conservatively. Retain the closest hit while traversing the binary tree.
-void traceBinaryStackless(float3 origin, float3 direction, RadeonRaySlabs slabs, float min_t,
-    inout float max_t, inout float2 uv, inout uint primitive)
+// A full pending stack must not drop intersections. Preserve the closest hit
+// and scan packed leaves only on overflow, without retaining the build input.
+void tracePackedFallback(float3 origin, float3 direction, float min_t, inout float max_t, inout float2 uv, inout uint primitive)
 {
-    uint index = 0;
-    uint previous = kWideInvalid;
-    while (index != kWideInvalid)
+    [loop]
+    for (uint i = 0; i < gTriangleCount; ++i)
     {
-        const uint left_child = gBinaryNodes[index].left_child;
-        const uint parent = index == 0 ? kWideInvalid : gBinaryNodes[index].unused0;
-        uint next = parent;
-        if (previous == parent && left_child == kRadeonLeaf)
+        const RadeonWideTriangle leaf = gTriangles[i];
+        if (intersectTriangle(asfloat(leaf.v0_primitive.xyz), leaf.v1, leaf.v2, direction, origin, min_t, max_t, uv))
         {
-            if (intersectTriangle(gBinaryNodes[index].left_min_or_v0, gBinaryNodes[index].left_max_or_v1,
-                gBinaryNodes[index].right_min_or_v2, direction, origin, min_t, max_t, uv))
-            {
-                primitive = gBinaryNodes[index].right_child;
+            primitive = leaf.v0_primitive.w;
 #ifdef RAY_TRACE_ANY
-                return;
+            return;
 #endif
-            }
         }
-        else if (left_child != kRadeonLeaf)
-        {
-            if (previous == parent)
-            {
-                const float2 left = intersectBounds(origin, slabs, gBinaryNodes[index].left_min_or_v0,
-                    gBinaryNodes[index].left_max_or_v1, min_t, max_t);
-                if (left.x <= left.y)
-                {
-                    next = left_child;
-                }
-            }
-            if (next == parent && (previous == parent || previous == left_child))
-            {
-                const float2 right = intersectBounds(origin, slabs, gBinaryNodes[index].right_min_or_v2,
-                    gBinaryNodes[index].right_max_or_v3, min_t, max_t);
-                if (right.x <= right.y)
-                {
-                    next = gBinaryNodes[index].right_child;
-                }
-            }
-        }
-        previous = index;
-        index = next;
     }
 }
 
@@ -201,7 +168,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     uint stack_size = 0;
     uint address = kWideInvalid;
     bool assigned = false;
-    bool fallback_to_binary = false;
+    bool stack_overflow = false;
     const float entry_bias = 0.0;
     const uint root_address = gAddresses[0];
     static const uint kTraversalSteps = 16;
@@ -219,7 +186,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
             gLocalHits[local_id.x] = uint3(0, 0, kWideInvalid);
             stack_size = 0;
             address = max_t > 0.0 ? root_address : kWideInvalid;
-            fallback_to_binary = false;
+            stack_overflow = false;
             assigned = true;
         }
         next_ray = min(next_ray + available_lanes, wave_end);
@@ -246,7 +213,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     uint primitive = kWideInvalid;
     uint stack_size = 0;
     uint address = max_t > 0.0 ? gAddresses[0] : kWideInvalid;
-    bool fallback_to_binary = false;
+    bool stack_overflow = false;
     while (address != kWideInvalid)
 #endif
     {
@@ -256,10 +223,9 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
 #if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
             float2 uv = 0.0;
 #endif
-#ifdef WIDE_LEAF_CLUSTERS
             const uint base = (address & ~kWideClusterTag) >> kWideCountBits;
-            const uint count = (address & kWideCountMask) + 1;
-            // Consecutive triangle records replace visits to individual binary leaf nodes.
+            // A singleton leaf needs one fetch and no dynamic triangle loop.
+            const uint count = WIDE_LEAF_CLUSTERS == 1 ? 1u : (address & kWideCountMask) + 1;
             for (uint slot = 0; slot < count; ++slot)
             {
                 const RadeonWideTriangle packed_triangle = gTriangles[base + slot];
@@ -282,31 +248,12 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 break;
             }
 #endif
-#else
-            const RadeonBvhNode node = gBinaryNodes[address & ~kWideLeafBit];
-            if (intersectTriangle(node, ray.direction, ray.origin, ray.min_t, max_t, uv))
-            {
-#if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
-                gLocalHits[local_id.x] = uint3(asuint(uv), node.right_child);
-#else
-                primitive = node.right_child;
-#endif
-#ifdef RAY_TRACE_ANY
-                break;
-#endif
-            }
-#endif
         }
         else
         {
             const uint base = address >> kWideCountBits;
             const uint count = (address & kWideCountMask) + 1;
             const RadeonCompressedWideNode node = gCompressedNodes[base];
-            if (node.scale_yz_addresses_xy.z == kWideInvalid)
-            {
-                fallback_to_binary = true;
-                break;
-            }
             uint nearest = kWideInvalid;
             float nearest_t = asfloat(0x7f800000);
             // Follow the nearest child immediately and defer the remaining intersections.
@@ -316,7 +263,9 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 if (slot < count)
                 {
                     const RadeonWideChild child = decodeCompressedChild(node, slot);
-                    const float2 interval = intersectBounds(ray.origin, slabs, child.bounds_min, child.bounds_max, ray.min_t, max_t);
+                    // Negative scale marks an unrepresentable grid. Visit every child conservatively.
+                    const float2 interval = asfloat(node.origin_scale_x.w) < 0.0 ? float2(ray.min_t, max_t) :
+                        intersectBounds(ray.origin, slabs, child.bounds_min, child.bounds_max, ray.min_t, max_t);
                     if (interval.x <= interval.y)
                     {
                         uint pending = child.address;
@@ -332,7 +281,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                         {
                             if (stack_size == kStackCapacity)
                             {
-                                fallback_to_binary = true;
+                                stack_overflow = true;
                                 break;
                             }
                             pushPending(pending, pending_t, ray_index, local_id.x, stack_size);
@@ -340,7 +289,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     }
                 }
             }
-            if (fallback_to_binary)
+            if (stack_overflow)
             {
                 break;
             }
@@ -357,14 +306,14 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
         }
     }
 #if defined(WIDE_CLOSEST_RAYS_PER_LANE) && !defined(WIDE_PRUNE_PENDING)
-            if (fallback_to_binary || address == kWideInvalid)
+            if (stack_overflow || address == kWideInvalid)
             {
                 const uint3 saved_hit = gLocalHits[local_id.x];
                 float2 uv = asfloat(saved_hit.xy);
                 uint primitive = saved_hit.z;
-                if (fallback_to_binary)
+                if (stack_overflow)
                 {
-                    traceBinaryStackless(ray.origin, ray.direction, slabs, ray.min_t, max_t, uv, primitive);
+                    tracePackedFallback(ray.origin, ray.direction, ray.min_t, max_t, uv, primitive);
                     address = kWideInvalid;
                 }
                 SoftwareGiHit hit;
@@ -377,9 +326,9 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
         }
     }
 #else
-    if (fallback_to_binary)
+    if (stack_overflow)
     {
-        traceBinaryStackless(ray.origin, ray.direction, slabs, ray.min_t, max_t, uv, primitive);
+        tracePackedFallback(ray.origin, ray.direction, ray.min_t, max_t, uv, primitive);
     }
 #ifdef RAY_TRACE_ANY
     gHits[ray_index] = primitive;

@@ -2,7 +2,6 @@
 #ifdef NRD_SKY_INPUT
 #include "normal_encoding.hlsli"
 #endif
-#include "gi/point_rsm_coordinates.hlsli"
 #ifdef NRD_XEGTAO_INPUT
 #include "xegtao/XeGTAOTypes.hlsli"
 #endif
@@ -17,7 +16,7 @@ Texture2D<float2> gMaterial : register(t2);
 Texture2D<float2> gMotion : register(t3);
 #if defined(NRD_XEGTAO_INPUT)
 Texture2D<uint> gWorkingVisibility : register(t4);
-#elif defined(NRD_RSM_INPUT) || defined(NRD_SKY_INPUT)
+#elif defined(NRD_SKY_INPUT)
 Texture2D<float4> gRadiance : register(t4);
 #else
 StructuredBuffer<float4> gRadiance : register(t4);
@@ -30,7 +29,7 @@ RWTexture2D<float4> gNrdRadiance : register(u0);
 RWTexture2D<float4> gNrdNormalRoughness : register(u1);
 RWTexture2D<float2> gNrdMotion : register(u2);
 RWTexture2D<float> gNrdViewZ : register(u3);
-#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
+#if !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
 RWTexture2D<float4> gResolveSurface : register(u4);
 RWTexture2D<float> gConfidence : register(u5);
 #endif
@@ -42,7 +41,7 @@ cbuffer NrdDenoiserInput : register(b0)
     float gNear;
     float gFar;
     uint gReblur;
-    uint gGatherDivisor;
+    uint gInputPadding;
     uint gSpecularAntiAliasing;
     float4x4 gInverseViewProjection;
     float4 gOldLight;
@@ -80,10 +79,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     // The sky signal has no representative surface hit distance.
     const float4 signal = float4(gRadiance.Load(int3(id.xy, 0)).rgb, 1.0);
     const float roughness = 1.0;
-#elif defined(NRD_RSM_INPUT)
-    // Match the receiver used by Point RSM Gather for each low-resolution pixel.
-    const uint2 receiver = getRsmReceiverPixel(id.xy, gTraceSize, uint2(width, height), gGatherDivisor);
-    const float4 signal = gRadiance.Load(int3(id.xy, 0));
 #else
     const uint2 receiver = getTraceReceiverPixel(id.xy, gTraceSize, uint2(width, height));
     const float4 signal = gRadiance[id.y * gTraceSize.x + id.x] / float(gSampleCount);
@@ -121,7 +116,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     gNrdNormalRoughness[id.xy] = packNrdNormalRoughness(normal, roughness);
     gNrdMotion[id.xy] = valid ? gMotion.Load(pixel) : 0.0;
     gNrdViewZ[id.xy] = view_z;
-#if !defined(NRD_RSM_INPUT) && !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
+#if !defined(NRD_XEGTAO_INPUT) && !defined(NRD_SKY_INPUT)
     if (gEditStrength > 0.0)
     {
         const float3 p = reconstructWorldPosition(float2(receiver) + 0.5, depth, float2(width, height), gInverseViewProjection);

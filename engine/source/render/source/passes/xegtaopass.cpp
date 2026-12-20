@@ -206,7 +206,7 @@ public:
 		{
 			recorded_nrd_ = true;
 			nrd_output = nrd_->execute(commands, camera, { inputs.depth, inputs.world_normal, inputs.material, inputs.motion },
-				*raw_term_, 1, continue_history);
+				*raw_term_, continue_history);
 		}
 		if (nrd_output)
 		{

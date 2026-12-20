@@ -56,6 +56,7 @@ struct StaticMeshDraw
 	size_t actor_index = kNoActor;
 	uint32_t node_index = UINT32_MAX;
 #endif
+	bool movable = false;
 };
 
 math::Vector3 getViewDepthAxis(const math::Matrix4x4& view);

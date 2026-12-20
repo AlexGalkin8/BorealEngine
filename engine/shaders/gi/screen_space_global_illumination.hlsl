@@ -15,9 +15,6 @@ Texture2D<float2> gGeometricNormal : register(t5);
 Texture2D<float4> gEmissive : register(t6);
 Texture2D<float4> gSpecular : register(t7);
 Texture2D<float> gDepthPyramid : register(t8);
-#ifdef SSGI_RSM_SOURCE
-Texture2D<float4> gRsmSourceLighting : register(t9);
-#endif
 
 cbuffer GlobalIlluminationConstants : register(b0)
 {
@@ -56,10 +53,6 @@ bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, 
             if (any(hit_pixel != receiver_pixel) &&
                 dot(decodeOctahedralNormal(gGeometricNormal.Load(coordinates)), ray_direction) < 0.0)
             {
-#ifdef SSGI_RSM_SOURCE
-                const float2 edge_distance = min(hit.uv, 1.0 - hit.uv);
-                confidence = smoothstep(0.0, kConfidenceEdgeFade, min(edge_distance.x, edge_distance.y));
-#endif
                 hit_coordinates = coordinates;
                 return true;
             }
@@ -87,11 +80,6 @@ bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, 
                 if (any(hit_pixel != receiver_pixel) &&
                     dot(decodeOctahedralNormal(gGeometricNormal.Load(coordinates)), ray_direction) < 0.0)
                 {
-#ifdef SSGI_RSM_SOURCE
-                    // Fade valid hits near the viewport boundary before they can disappear.
-                    const float2 edge_distance = min(hit.uv, 1.0 - hit.uv);
-                    confidence = smoothstep(0.0, kConfidenceEdgeFade, min(edge_distance.x, edge_distance.y));
-#endif
                     hit_coordinates = coordinates;
                     return true;
                 }
@@ -135,9 +123,6 @@ float3 sampleSsgiDirection(uint ray_index, float inverse_ray_count, float rotati
 struct TraceOutput
 {
     float4 lighting : SV_Target0;
-#ifdef SSGI_RSM_SOURCE
-    float4 rsm_lighting : SV_Target1;
-#endif
 };
 
 TraceOutput pixelShader(float4 position : SV_POSITION)
@@ -182,9 +167,6 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
 
     float3 incoming_lighting = 0.0;
     float confidence_sum = 0.0;
-#ifdef SSGI_RSM_SOURCE
-    float3 rsm_incoming_lighting = 0.0;
-#endif
     for (uint ray_index = 0; ray_index < gRayCount; ++ray_index)
     {
         const float3 ray_direction = sampleSsgiDirection(ray_index, inverse_ray_count, rotation, elevation_offset, tangent, bitangent, world_normal);
@@ -198,9 +180,6 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
                 // Read both lighting contributions at the same depth-tested hit.
                 incoming_lighting += gSsgiSourceLighting.Load(hit_coordinates).rgb;
                 confidence_sum += confidence;
-#ifdef SSGI_RSM_SOURCE
-                rsm_incoming_lighting += gRsmSourceLighting.Load(hit_coordinates).rgb;
-#endif
             }
         }
     }
@@ -211,8 +190,5 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
     const float coverage = 1.0 + confidence_sum * inverse_ray_count;
     TraceOutput output;
     output.lighting = float4(incoming_lighting * inverse_ray_count, coverage);
-#ifdef SSGI_RSM_SOURCE
-    output.rsm_lighting = float4(rsm_incoming_lighting * inverse_ray_count, coverage);
-#endif
     return output;
 }

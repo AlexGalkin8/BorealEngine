@@ -41,7 +41,6 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="..\..\nrd.props" />
-  <Import Project="..\..\brixelizer.props" />
   <Import Project="..\..\winpixeventruntime.props" Condition="'$(Configuration)' != 'Deploy'" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
@@ -141,14 +140,10 @@
     <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\shadows\pointshadowpass.hpp" />
-    <ClInclude Include="source\passes\gi\pointreflectiveshadowmappass.hpp" />
-    <ClInclude Include="source\passes\gi\pointrsmvisibility.hpp" />
     <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp" />
     <ClInclude Include="source\passes\gi\diffusescreentrace.hpp" />
     <ClInclude Include="source\passes\gi\adaptiveraysampling.hpp" />
     <ClInclude Include="source\passes\gi\hitlightingcache.hpp" />
-    <ClInclude Include="source\passes\gi\diffuseskybrixelizer.hpp" />
-    <ClInclude Include="source\passes\gi\rsmvisibilitygeometry.hpp" />
     <ClInclude Include="source\passes\ambientocclusionpass.hpp" />
     <ClInclude Include="source\passes\gpucullingpass.hpp" />
     <ClInclude Include="source\passes\gpumeshcullingpass.hpp" />
@@ -212,17 +207,10 @@
     <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\shadows\pointshadowpass.cpp" />
-    <ClCompile Include="source\passes\gi\pointreflectiveshadowmappass.cpp" />
-    <ClCompile Include="source\passes\gi\pointrsmvisibility.cpp" />
     <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp" />
     <ClCompile Include="source\passes\gi\diffusescreentrace.cpp" />
     <ClCompile Include="source\passes\gi\adaptiveraysampling.cpp" />
     <ClCompile Include="source\passes\gi\hitlightingcache.cpp" />
-    <ClCompile Include="source\passes\gi\diffuseskybrixelizer.cpp">
-      <AdditionalIncludeDirectories Condition="'$(BorealBrixelizerEnabled)' == 'true'">$(BorealBrixelizerRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions Condition="'$(BorealBrixelizerEnabled)' == 'true'">BOREAL_BRIXELIZER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="source\passes\gi\rsmvisibilitygeometry.cpp" />
     <ClCompile Include="source\passes\ambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\computeambientocclusionpass.cpp" />
     <ClCompile Include="source\passes\rasterambientocclusionpass.cpp" />
@@ -288,7 +276,6 @@
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="..\..\third_party\rmlui\rmlui.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Import Project="..\..\brixelizer.targets" />
   <Target Name="EnsureWinPixEventRuntimePackage" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' != 'Deploy'">
     <Error Condition="!Exists('$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime\pix3.h')"
       Text="Restore the WinPixEventRuntime NuGet package before building BorealEngine." />

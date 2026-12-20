@@ -15,6 +15,9 @@
     <ClInclude Include="source\debugmenu.h">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\lightingquality.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\profiling\cpumap.hpp">
       <Filter>source\profiling</Filter>
     </ClInclude>

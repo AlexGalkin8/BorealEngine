@@ -33,7 +33,6 @@ class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 class PointLightCullingPass;
-class DiffuseSkyBrixelizer;
 enum class EDebugRenderView : uint32_t;
 enum class ELightingModel : uint32_t;
 struct RenderPassSettings;
@@ -67,7 +66,6 @@ struct DeferredLightingInputs
 	const ITexture* specular_radiance;
 	const ITexture* specular_brdf_lut;
 	const PointShadowMaps& point_shadow_maps;
-	std::span<const uint32_t> rsm_light_indices;
 };
 
 
@@ -79,7 +77,6 @@ public:
 	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
 	const ITexture& getSpecularResponse() const { return *specular_response_; }
 	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
-	const ITexture* getRsmSourceLighting() const { return rsm_source_lighting_; }
 #ifndef BOREAL_DEPLOY
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const;
 	ERenderPassStatus getPointLightCullingStatus() const { return point_light_culling_status_; }
@@ -88,7 +85,6 @@ public:
 #endif
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	void allocateRsmSourceLighting(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	DiffuseSkyResult traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
 		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws,
 		uint64_t geometry_version, uint64_t mesh_snapshot, const ITexture& motion, const MeshMotionFrame& motion_frame,
@@ -107,8 +103,6 @@ private:
 		IPipelineState& lighting_ssgi;
 		IPipelineState& reflection;
 		IPipelineState& reflection_ssgi;
-		IPipelineState& lighting_hybrid;
-		IPipelineState& reflection_hybrid;
 	};
 
 	DeferredLightingPass(IRenderDevice& render_device, const PipelineStates& pipelines);
@@ -135,14 +129,10 @@ private:
 	ITexture* specular_ibl_ = nullptr;
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
-	ITexture* rsm_source_lighting_ = nullptr;
 	ITexture* sky_irradiance_ = nullptr;
 	std::unique_ptr<DiffuseSkyRadeonRays> sky_radeon_rays_;
-	std::unique_ptr<DiffuseSkyBrixelizer> sky_brixelizer_;
 	bool sky_radeon_rays_initialized_ = false;
 	bool sky_radeon_rays_fallback_reported_ = false;
-	bool sky_brixelizer_initialized_ = false;
-	bool sky_brixelizer_fallback_reported_ = false;
 #ifndef BOREAL_DEPLOY
 	ERenderPassStatus point_light_culling_status_ = ERenderPassStatus::kPending;
 	ERenderPassStatus point_light_sort_status_ = ERenderPassStatus::kPending;

@@ -610,13 +610,15 @@ RadeonCompactWideNode compressNode(RadeonWideChild children[kWideWidth], uint co
 RadeonCompressedWideNode compressNode(RadeonWideChild children[kWideWidth], uint count)
 {
     RadeonCompressedWideNode result = (RadeonCompressedWideNode)0;
-    result.scale_yz_addresses_xy.z = kWideInvalid;
     float3 origin, scale;
     uint3 packed_min, packed_max;
     if (!quantizeWideBounds(children, count, origin, scale, packed_min, packed_max))
     {
-        // The original flat-wide traversal can recover from the binary hierarchy.
-        return result;
+        // Keep child addresses intact. A negative scale tells traversal to skip this node's bounds test.
+        origin = 0.0;
+        scale = -1.0;
+        packed_min = 0;
+        packed_max = 0;
     }
     uint4 addresses = kWideInvalid;
     for (uint slot = 0; slot < count; ++slot)

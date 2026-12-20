@@ -196,14 +196,11 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kFlat;
 	}
-	else if (bvh_mode == "spatial_shared_wide" || bvh_mode == "spatial_shared_wide_sbvh")
-	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedWide;
-	}
-	else if (bvh_mode == "spatial_shared_blas" || bvh_mode == "spatial_alternate_roots" || bvh_mode == "spatial_clusters" ||
+	else if (bvh_mode == "spatial_shared_wide" || bvh_mode == "spatial_shared_wide_sbvh" ||
+		bvh_mode == "spatial_shared_blas" || bvh_mode == "spatial_alternate_roots" || bvh_mode == "spatial_clusters" ||
 		bvh_mode == "mesh_instances" || (bvh_mode.empty() && instanced_bvh))
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedBlas;
+		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedWide;
 	}
 	else if (bvh_mode == "compressed_bvh4" || bvh_mode == "bvh4" || bvh_mode == "bvh8")
 	{
@@ -284,9 +281,7 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	extractBoolValue(text, "software_gi_merge_sky_bounces", settings->render_settings.passes.software_gi_merge_sky_bounces);
 	extractBoolValue(text, "software_gi_sun_csm", settings->render_settings.passes.software_gi_sun_csm);
 	extractBoolValue(text, "pair_gi_specular_primary_rays", settings->render_settings.passes.pair_gi_specular_primary_rays);
-	extractBoolValue(text, "pair_gi_specular_bounces", settings->render_settings.passes.pair_gi_specular_bounces);
 	extractBoolValue(text, "pair_gi_specular_shadows", settings->render_settings.passes.pair_gi_specular_shadows);
-	extractBoolValue(text, "reuse_shadow_visibility", settings->render_settings.passes.reuse_shadow_visibility);
 	const auto ray_compaction = extractStringValue(text, "ray_compaction");
 	if (ray_compaction == "off" || ray_compaction == "disabled")
 	{
@@ -296,20 +291,8 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAnyHit;
 	}
-	else if (ray_compaction == "all")
-	{
-		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAll;
-	}
-	else if (ray_compaction == "primary")
-	{
-		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kPrimary;
-	}
 	const auto ray_sorting = extractStringValue(text, "ray_sorting");
-	if (ray_sorting == "direction")
-	{
-		settings->render_settings.passes.ray_sorting = render::ERaySortingMode::kDirection;
-	}
-	else if (ray_sorting == "origin_direction")
+	if (ray_sorting == "origin_direction")
 	{
 		settings->render_settings.passes.ray_sorting = render::ERaySortingMode::kOriginDirection;
 	}

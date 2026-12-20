@@ -66,7 +66,7 @@ shadow maps and per-tile light masks. The **Lighting model** menu also offers
 Diffuse and Blinn-Phong.
 
 For diffuse image-based lighting (IBL), the renderer can trace sky visibility
-with Radeon Rays or the optional Brixelizer backend. When a traced sky texture
+with Radeon Rays. When a traced sky texture
 is available it already includes visibility. The environment irradiance
 fallback can use raster SSAO, compute SSAO or XeGTAO. This explains why an
 enabled AO pass can have no consumer in the final view.
@@ -83,9 +83,7 @@ Open **Render → Passes → Indirect Diffuse** to choose a GI method. Its
 | Method | Where the indirect signal comes from |
 |---|---|
 | SSGI | Screen-space rays sample lighting from visible surfaces. |
-| RSM | Reflective shadow maps capture depth, reflectance and normals for selected point lights. This path requires point shadows and eligible captures. |
-| SSGI + RSM | The composite blends estimates for lights covered by both methods and retains the other SSGI contributions. |
-| Software GI | Radeon Rays traces scene geometry from probes or screen pixels. The software light inputs include the sun and the first active point light. |
+| Software GI | Radeon Rays traces scene geometry from screen pixels. The software light inputs include the sun and the first active point light. |
 | SSGI + Software GI | Pixel GI uses screen tracing with a software fallback for the single diffuse bounce with sky bounce enabled. |
 
 The shared Radeon Rays scene uses opaque mesh instances with source
@@ -105,8 +103,29 @@ weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 See [sample settings](../samples/borealshowcase/data/settings.json),
 [GI selection](../engine/source/engine/source/debugmenu.cpp),
 [software tracing](../engine/source/render/source/passes/gi/softwaregipixeltrace.cpp),
-[hybrid diffuse composition](../engine/shaders/gi/ssgi_composite.hlsl) and
+[SSGI composition](../engine/shaders/gi/ssgi_composite.hlsl) and
 [reflection composition](../engine/shaders/ssr_composite.hlsl).
+
+## Lighting quality
+
+Use **Render > Lighting quality** for a global preset. **Simple** in a pass
+window changes only that pass. **Advanced** exposes individual controls.
+Switching views preserves values. **Custom** means the controlled fields
+no longer match a [preset](../engine/source/engine/source/lightingquality.hpp).
+
+| Budget | Low | Medium | High |
+|---|---|---|---|
+| Software diffuse and specular | Half width and height | Adaptive 2x2 | Full |
+| SSGI, rays per pixel | 4 | 8 | 16 |
+| Linear SSR, steps | 32 | 64 | 128 |
+| XeGTAO | Low | Medium | High |
+| Raster or compute SSAO, samples | 8 | 16 | 32 |
+| Point shadow filter | Unfiltered | PCF | PCSS |
+
+Pixel GI presets use one ray per receiver and one diffuse bounce. Presets
+target the configured methods, including disabled passes. They preserve
+enable flags, denoisers, BVH, directional light, exposure and postprocessing.
+FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab.
 
 ## Postprocessing and inspection
 
@@ -145,8 +164,15 @@ with each comparison.
 |---|---|---|
 | Flat BVH | `flat` | None |
 | Compressed BVH4 | `compressed_bvh4` | `ray_tracing_leaf_triangles` accepts 1, 2, 4 or 8. |
-| Shared BLAS/TLAS | `spatial_shared_blas` | `ray_tracing_cluster_triangles` defaults to 524288. |
-| Compressed Wide BLAS/TLAS | `spatial_shared_wide` | Same cluster budget as Shared BLAS/TLAS. |
+| Compressed Wide BLAS/TLAS | `spatial_shared_wide` | `ray_tracing_cluster_triangles` defaults to 524288. |
+
+Compressed BVH4 converts the binary build into wide nodes and packed
+triangle records (40 bytes per triangle, including the primitive ID).
+The binary tree remains alive until the build fence completes. Conversion
+failure keeps the flat tree as the active hierarchy. The BVH memory panel
+reports the active representation, so peak memory during conversion can
+exceed the displayed total. A grid that cannot encode conservative bounds
+visits all children. Stack overflow falls back to scanning packed triangles.
 
 A separate geometry revision tracks mesh-list rebuilds and transform changes
 that affect ray-traceable meshes. With a stable spatial partition, instance
@@ -154,6 +180,20 @@ order, geometry buffers, filtered indices, LOD and cluster budget, the
 compressed shared path can reuse bottom-level structures (BLAS) and update
 the top-level structure (TLAS) for a transform edit. Moving a formerly
 static mesh can change the partition and require a full build.
+
+In **Details > Mobility**, mark a mesh actor or an imported model node
+**Movable** before its first build to keep its geometry in local BLAS.
+The setting applies to the entire subtree. Children retain their own
+settings when the parent returns to **Static**. Existing levels default
+to **Static**, which still allows movement and automatic promotion.
+Changing mobility while rendering invalidates the partition and can cause
+a rebuild. Save the level so that the next load prepares movers up front.
+
+Each model entry accepts "mobility" ("static" or "movable") and an optional
+"movable_nodes" array of objects with a zero-based "index". In C++ call
+StaticMeshActor::setMobility(scene::EMobility::kMovable) for the actor or
+pass the model node index as the second argument for a subtree. Flat BVH
+and Compressed BVH4 still rebuild on transform changes.
 
 See the [settings loader](../engine/source/engine/source/settings.cpp),
 [renderer defaults](../engine/include/engine/render/renderer.h) and

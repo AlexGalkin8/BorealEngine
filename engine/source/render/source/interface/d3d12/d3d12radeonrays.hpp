@@ -62,14 +62,14 @@ public:
 	bool build(ICommandList& commands, IBuffer& vertices, IBuffer& indices, uint32_t vertex_count, uint32_t triangle_count,
 		IBuffer& result, IBuffer& scratch, size_t result_offset = 0);
 	bool copyGeometry(ICommandList& commands, IBuffer& source, size_t source_offset, IBuffer& destination, size_t destination_offset, size_t size);
-	bool buildWideBvh(ICommandList& commands, IBuffer& geometry, uint32_t triangle_count, uint32_t leaf_triangles = 1);
+	// Returns the registered node buffer. Keep the input alive until conversion completes.
+	IBuffer* buildWideBvh(ICommandList& commands, IBuffer& geometry, uint32_t triangle_count, uint32_t leaf_triangles = 1);
 	bool supportsInstancing() const;
-	static bool canBuildSharedScene(size_t instance_count, uint32_t max_triangles_per_blas, bool shared_wide);
+	static bool canBuildSharedScene(size_t instance_count, uint32_t max_triangles_per_blas);
 	bool getSceneBuildSizes(uint32_t instance_count, size_t& result, size_t& scratch) const;
 	// Shared wide builds restructure the temporary binary arena in place. It must not back another scene.
 	bool buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances, IBuffer& result, IBuffer& scratch,
-		IBuffer& hit_remap, IBuffer* primitive_remap = nullptr, uint32_t first_world_instance = UINT32_MAX,
-		bool shared_wide = false);
+		IBuffer& hit_remap, IBuffer* primitive_remap = nullptr, uint32_t first_world_instance = UINT32_MAX);
 	// The local instances must reference the same BLAS in the same order as the current wide scene.
 	bool updateWideScene(ICommandList& commands, IBuffer& scene, std::span<const RadeonRaysInstance> local_instances,
 		std::span<const RadeonRaysInstanceHitRemap> remap, const RadeonRaysSurfaceUpdates* surfaces = nullptr);
@@ -78,7 +78,7 @@ public:
 	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count,
 		bool closest_hit, ERayTraceStage stage, uint32_t second_ray_count = 0, uint32_t first_ray = 0,
 		ERayTraceStage second_stage = ERayTraceStage::kSpecularPrimary, IBuffer* csm_results = nullptr);
-	void setCompactionMode(ERayCompactionMode mode, bool reuse_shadow_visibility);
+	void setCompactionMode(ERayCompactionMode mode);
 	void setSortingMode(ERaySortingMode mode);
 	void setPruneWidePending(bool enabled);
 	void setSortingBounds(const math::AABB& bounds);

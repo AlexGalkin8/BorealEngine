@@ -88,7 +88,7 @@ struct TestContext
 	std::vector<T> trace(IBuffer& geometry, IBuffer& rays, ERayCompactionMode compaction, ERaySortingMode sorting)
 	{
 		constexpr bool closest = std::is_same_v<T, Hit>;
-		tracer.setCompactionMode(compaction, false);
+		tracer.setCompactionMode(compaction);
 		tracer.setSortingMode(sorting);
 		std::vector<T> result(kRayCount + kRayOffset);
 		const size_t bytes = result.size() * sizeof(T);
@@ -315,27 +315,31 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 		Compaction compaction;
 		Sorting sorting;
 	};
-	const QueryMode queries[] = { { Compaction::kDisabled, Sorting::kDisabled }, { Compaction::kAll, Sorting::kDisabled },
-		{ Compaction::kAll, Sorting::kDirection } };
+	const QueryMode queries[] = { { Compaction::kDisabled, Sorting::kDisabled }, { Compaction::kAnyHit, Sorting::kDisabled },
+		{ Compaction::kAnyHit, Sorting::kOriginDirection } };
 	for (const uint32_t leaf_triangles : { 1u, 2u, 4u, 8u })
 	{
+		IBuffer& source = buildTestGeometry(test, positions);
 		ICommandList& convert = test.device.acquireCommandList(ECommandListType::kDirect, "Convert check BVH");
-		convert.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
-		if (!test.tracer.buildWideBvh(convert, geometry, triangle_count, leaf_triangles))
+		convert.transitionBuffer(source, State::kCommon, State::kUnorderedAccess);
+		auto* nodes = test.tracer.buildWideBvh(convert, source, triangle_count, leaf_triangles);
+		if (!nodes || nodes == &source)
 		{
 			throw std::runtime_error("Wide conversion failed");
 		}
-		convert.transitionBuffer(geometry, State::kUnorderedAccess, State::kCommon);
+		convert.transitionBuffer(source, State::kUnorderedAccess, State::kCommon);
 		test.flush(convert);
+		// The conversion fence has completed. Every traversal below must be independent of the source.
+		test.device.getResourceManager().releaseBuffer(source);
 		for (bool prune : { false, true })
 		{
 			test.tracer.setPruneWidePending(prune);
 			for (const QueryMode query : queries)
 			{
-				compareClosest(expected_closest, test.trace<Hit>(geometry, ray_buffer, query.compaction, query.sorting));
+				compareClosest(expected_closest, test.trace<Hit>(*nodes, ray_buffer, query.compaction, query.sorting));
 				if (query.sorting == Sorting::kDisabled)
 				{
-					compareAny(expected_any, test.trace<uint32_t>(geometry, ray_buffer, query.compaction, query.sorting));
+					compareAny(expected_any, test.trace<uint32_t>(*nodes, ray_buffer, query.compaction, query.sorting));
 				}
 			}
 			std::printf("Compressed BVH4 (leaf budget %u) passed %u triangles (direct, compacted and sorted rays, pruning %s).\n",
@@ -344,8 +348,7 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 		test.tracer.setPruneWidePending(false);
 #ifndef BOREAL_DEPLOY
 		BvhStats stats{};
-		stats.binary_memory = test.tracer.getBufferMemory(geometry);
-		test.tracer.fillBvhStats(geometry, stats);
+		test.tracer.fillBvhStats(*nodes, stats);
 		if (!stats.wide_nodes || !stats.wide_leaves || !stats.wide_records ||
 			*stats.wide_records > stats.wide_record_capacity)
 		{
@@ -355,12 +358,12 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 		const auto total_memory = stats.getTotalMemory();
 		if (*stats.wide_leaves < min_leaves || *stats.wide_leaves > triangle_count ||
 			*stats.wide_records != *stats.wide_nodes || total_memory.allocated_bytes < total_memory.buffer_bytes ||
-			stats.wide_memory.buffer_bytes == 0 || stats.binary_memory.buffer_bytes != geometry.getDesc().size)
+			stats.wide_memory.buffer_bytes < uint64_t{ triangle_count } * 40 || stats.binary_memory.buffer_bytes != 0)
 		{
 			throw std::runtime_error("Invalid BVH node counts or memory accounting");
 		}
 #endif
-		test.tracer.releaseScene(geometry);
+		test.tracer.releaseScene(*nodes);
 	}
 	compareClosest(expected_closest, test.trace<Hit>(geometry, ray_buffer, Compaction::kDisabled, Sorting::kDisabled));
 }
@@ -368,7 +371,6 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 enum class ESceneKind
 {
 	kNative,
-	kShared,
 	kSharedWide
 };
 
@@ -424,7 +426,7 @@ IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> i
 		commands.transitionBuffer(source, State::kCommon, State::kShaderResource);
 	}
 	const uint32_t first_world = kind == ESceneKind::kNative ? UINT32_MAX : first_world_instance;
-	if (!test.tracer.buildScene(commands, instances, tlas, temp, map, nullptr, first_world, kind == ESceneKind::kSharedWide))
+	if (!test.tracer.buildScene(commands, instances, tlas, temp, map, nullptr, first_world))
 	{
 		throw std::runtime_error("TLAS build failed");
 	}
@@ -460,16 +462,13 @@ void checkSingleTriangle(TestContext& test, const std::vector<std::array<float, 
 			throw std::runtime_error("Native traversal missed a known single-triangle intersection");
 		}
 	}
-	for (const ESceneKind kind : { ESceneKind::kShared, ESceneKind::kSharedWide })
+	IBuffer& scene = buildTestScene(test, instances, ESceneKind::kSharedWide, first_world);
+	for (const C compaction : { C::kDisabled, C::kAnyHit })
 	{
-		IBuffer& scene = buildTestScene(test, instances, kind, first_world);
-		for (const C compaction : { C::kDisabled, C::kAll })
-		{
-			compareClosest(closest, test.trace<Hit>(scene, ray_buffer, compaction, S::kDisabled));
-			compareAny(any, test.trace<uint32_t>(scene, ray_buffer, compaction, S::kDisabled));
-		}
-		test.tracer.releaseScene(scene);
+		compareClosest(closest, test.trace<Hit>(scene, ray_buffer, compaction, S::kDisabled));
+		compareAny(any, test.trace<uint32_t>(scene, ray_buffer, compaction, S::kDisabled));
 	}
+	test.tracer.releaseScene(scene);
 }
 
 void checkConservativeBounds(TestContext& test)
@@ -494,7 +493,7 @@ void checkConservativeBounds(TestContext& test)
 		{ { -1, 0.25f, -1.2f }, 0.001f, { 0.70710678f, 0, 0.70710678f }, 10.0f }
 	};
 	checkSingleTriangle(test, { { kOffset, 0, 0 }, { kOffset + 0.375f, 0, 0 }, { kOffset, 1, 0 } }, translation, translated_rays);
-	std::puts("Shared binary and wide BVHs preserved near-parallel edge hits and translated instance bounds.");
+	std::puts("Shared wide BVHs preserved near-parallel edge hits and translated instance bounds.");
 }
 
 void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t triangle_count = 32)
@@ -588,26 +587,19 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 		const auto native_inputs = std::span{ instances }.subspan(mixed ? 0 : 1);
 		const auto shared_inputs = std::span{ shared_instances }.subspan(mixed ? 0 : 1);
 		IBuffer& baseline = buildTestScene(test, native_inputs, ESceneKind::kNative, first_world, mixed);
-		IBuffer& shared = buildTestScene(test, shared_inputs, ESceneKind::kShared, first_world, mixed);
 		IBuffer& wide_shared = buildTestScene(test, shared_inputs, ESceneKind::kSharedWide, first_world, mixed);
 		const auto closest = test.trace<Hit>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
 		const auto any = test.trace<uint32_t>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
-		for (const auto compaction : { C::kDisabled, C::kAll })
+		for (const auto compaction : { C::kDisabled, C::kAnyHit })
 		{
-			compareClosest(closest, test.trace<Hit>(shared, ray_buffer, compaction, S::kDisabled));
-			compareAny(any, test.trace<uint32_t>(shared, ray_buffer, compaction, S::kDisabled));
 			compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, compaction, S::kDisabled));
 			compareAny(any, test.trace<uint32_t>(wide_shared, ray_buffer, compaction, S::kDisabled));
 		}
 		if (!mixed)
 		{
-			IBuffer& single_shared = buildTestScene(test, shared_inputs.first(1), ESceneKind::kShared, first_world);
-			compareClosest(closest, test.trace<Hit>(single_shared, ray_buffer, C::kDisabled, S::kDisabled));
-			compareAny(any, test.trace<uint32_t>(single_shared, ray_buffer, C::kAll, S::kDisabled));
-			test.tracer.releaseScene(single_shared);
 			IBuffer& single_wide = buildTestScene(test, shared_inputs.first(1), ESceneKind::kSharedWide, first_world);
 			compareClosest(closest, test.trace<Hit>(single_wide, ray_buffer, C::kDisabled, S::kDisabled));
-			compareAny(any, test.trace<uint32_t>(single_wide, ray_buffer, C::kAll, S::kDisabled));
+			compareAny(any, test.trace<uint32_t>(single_wide, ray_buffer, C::kAnyHit, S::kDisabled));
 			test.tracer.releaseScene(single_wide);
 		}
 #ifndef BOREAL_DEPLOY
@@ -622,28 +614,26 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 		{
 			throw std::runtime_error("Shared compressed BLAS arena was not compacted");
 		}
-		BvhStats shared_stats{};
-		test.tracer.fillBvhStats(shared, shared_stats);
-		if (shared_stats.alternate_tlas_memory.allocated_bytes == 0 ||
-			(triangle_count > 1 && (shared_stats.alternate_roots <= (mixed ? 3u : 2u) ||
-				shared_stats.alternate_tlas_nodes != shared_stats.alternate_roots - 1)))
+		if (wide_stats.alternate_tlas_memory.allocated_bytes == 0 ||
+			(triangle_count > 1 && (wide_stats.alternate_roots <= (mixed ? 3u : 2u) ||
+				wide_stats.alternate_tlas_nodes != wide_stats.alternate_roots - 1)))
 		{
 			throw std::runtime_error("Shared BLAS traversal failed to build alternate roots");
 		}
 		test.tracer.beginStats(true, 1, true);
-		test.tracer.setCompactionMode(C::kDisabled, false);
+		test.tracer.setCompactionMode(C::kDisabled);
 		IBuffer& sampled_hits = test.allocate(rays.size() * sizeof(Hit), sizeof(Hit), kStructuredUav);
 		ICommandList& sample = test.device.acquireCommandList(ECommandListType::kDirect, "Sample alternate-root visits");
-		for (IBuffer* buffer : { &shared, &ray_buffer, &sampled_hits })
+		for (IBuffer* buffer : { &wide_shared, &ray_buffer, &sampled_hits })
 		{
 			sample.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
-		if (!test.tracer.trace(sample, shared, ray_buffer, sampled_hits, kRayCount, true, ERayTraceStage::kGiPrimary, 0, kRayOffset))
+		if (!test.tracer.trace(sample, wide_shared, ray_buffer, sampled_hits, kRayCount, true, ERayTraceStage::kGiPrimary, 0, kRayOffset))
 		{
 			throw std::runtime_error("Sampled alternate-root trace failed");
 		}
 		sample.transitionBuffer(ray_buffer, State::kUnorderedAccess, State::kCommon);
-		sample.transitionBuffer(shared, State::kUnorderedAccess, State::kCommon);
+		sample.transitionBuffer(wide_shared, State::kUnorderedAccess, State::kCommon);
 		test.device.submitCommandList(sample);
 		test.tracer.finishStats();
 		const auto sample_fence = test.device.executeCommandLists(ECommandListType::kDirect);
@@ -659,10 +649,9 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 		test.tracer.beginStats(false, 0);
 #endif
 		test.tracer.releaseScene(wide_shared);
-		test.tracer.releaseScene(shared);
 		test.tracer.releaseScene(baseline);
 	}
-	std::puts("Shared binary and compressed wide BLAS ranges passed world-only and mirrored mixed instances.");
+	std::puts("Compressed wide BLAS ranges passed world-only and mirrored mixed instances.");
 }
 
 
@@ -735,7 +724,7 @@ void checkMergedLeafBounds(TestContext& test)
 	checkGeometry(test, positions, rays, expected);
 }
 
-void checkWideTransformUpdates(IRenderDevice& device)
+void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 {
 	auto scene = RadeonRaysScene::create(device);
 	if (!scene)
@@ -769,7 +758,9 @@ void checkWideTransformUpdates(IRenderDevice& device)
 	make_mesh(static_mesh, static_data, 10.0f, kStaticCount);
 	const math::Matrix4x4 identity = math::Matrix4x4::identity();
 	StaticMeshDraw draws[] = { { local_mesh, identity, {}, identity }, { static_mesh, identity, {} } };
-	draws[0].motion.has_history = 1;
+	// A declared mover must reuse its BLAS even without previous-frame motion.
+	draws[0].movable = movable;
+	draws[0].motion.has_history = movable ? 0u : 1u;
 
 	std::vector<Ray> rays(kRayCount + kRayOffset);
 	for (uint32_t i = 0; i < 3 + kStaticCount; ++i)
@@ -1040,18 +1031,15 @@ void checkEmptyScene(IRenderDevice& device)
 void checkSharedSceneLimits()
 {
 	// A shared wide address has 30 bits for the instance, BLAS-local index and three count bits.
-	if (!D3D12RadeonRays::canBuildSharedScene(256, 262145, true) || D3D12RadeonRays::canBuildSharedScene(257, 262145, true) ||
-		!D3D12RadeonRays::canBuildSharedScene(257, 262144, true) || !D3D12RadeonRays::canBuildSharedScene(257, 262145, false))
+	if (!D3D12RadeonRays::canBuildSharedScene(256, 262145) || D3D12RadeonRays::canBuildSharedScene(257, 262145) ||
+		!D3D12RadeonRays::canBuildSharedScene(257, 262144))
 	{
 		throw std::runtime_error("Shared BLAS address budget check failed");
 	}
-	for (const bool wide : { false, true })
+	if (D3D12RadeonRays::canBuildSharedScene(0, 1) || D3D12RadeonRays::canBuildSharedScene(1, 0) ||
+		!D3D12RadeonRays::canBuildSharedScene(2048, 1) || D3D12RadeonRays::canBuildSharedScene(2049, 1))
 	{
-		if (D3D12RadeonRays::canBuildSharedScene(0, 1, wide) || D3D12RadeonRays::canBuildSharedScene(1, 0, wide) ||
-			!D3D12RadeonRays::canBuildSharedScene(2048, 1, wide) || D3D12RadeonRays::canBuildSharedScene(2049, 1, wide))
-		{
-			throw std::runtime_error("Shared BLAS instance or triangle limit check failed");
-		}
+		throw std::runtime_error("Shared BLAS instance or triangle limit check failed");
 	}
 	std::puts("Shared BLAS address and instance limits passed.");
 }
@@ -1104,7 +1092,8 @@ try
 	// A singleton BLAS compacts to a triangle-only arena.
 	checkAlternateRoots(test, 0.0f, 1);
 	tracer.reset();
-	checkWideTransformUpdates(*device);
+	checkWideTransformUpdates(*device, false);
+	checkWideTransformUpdates(*device, true);
 	checkWideSurfaceUpdates(*device);
 	checkEmptyScene(*device);
 	size_t errors = 0;

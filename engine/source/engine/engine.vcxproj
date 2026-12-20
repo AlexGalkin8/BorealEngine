@@ -99,6 +99,7 @@
     <ClInclude Include="..\..\include\engine\engine.h" />
     <ClInclude Include="..\..\include\engine\viewporthost.h" />
     <ClInclude Include="source\debugmenu.h" />
+    <ClInclude Include="source\lightingquality.hpp" />
     <ClInclude Include="source\profiling\cpumap.hpp" />
     <ClInclude Include="source\profiling\engineprofiler.hpp" />
     <ClInclude Include="..\..\include\engine\commandlinehandler.h" />

@@ -20,7 +20,6 @@ enum class ERenderPass : uint8_t
 	kDeferredLighting,
 	kGlobalIllumination,
 	kSsgi,
-	kPointRsm,
 	kSoftwareGi,
 	kSky,
 	kSsr,
@@ -54,9 +53,7 @@ enum class ERenderPassStatus : uint8_t
 	kNeedsPointShadows,
 	kNeedsSpecularBrdf,
 	kUsingFxaa,
-	kUsingPointRsm,
 	kUsingSoftwareGi,
-	kNoCaptures,
 	kPreparationFailed,
 	kNoConsumers,
 	kNoInstances,
@@ -78,9 +75,6 @@ enum class EGlobalIlluminationMethod : uint8_t
 {
 	kNone,
 	kSsgi,
-	kRsm,
-	kSsgiWithRsm,
-	kSoftwareProbes,
 	kSoftwarePixels,
 	kSsgiWithSoftwareGi,
 };

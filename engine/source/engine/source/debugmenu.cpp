@@ -1,4 +1,5 @@
 #include "debugmenu.h"
+#include "lightingquality.hpp"
 
 #include <engine/core/utility/debugstats.h>
 #include <engine/core/utility/utility.h>
@@ -1661,7 +1662,6 @@ static constexpr PassControls kPasses[] = {
 	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, Pass::kDeferredLighting PASS_TIMING_PATH("DeferredLighting") },
 	{ "Indirect Diffuse", &RenderPassSettings::global_illumination, Pass::kGlobalIllumination },
 	{ "SSGI", &RenderPassSettings::screen_space_global_illumination, Pass::kSsgi },
-	{ "Point Light RSM", &RenderPassSettings::point_light_rsm, Pass::kPointRsm },
 	{ "Software GI", &RenderPassSettings::software_gi, Pass::kSoftwareGi },
 	{ "Sky", &RenderPassSettings::sky, Pass::kSky PASS_TIMING_PATH("Sky") },
 	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections, Pass::kSsr PASS_TIMING_PATH("Screen-space reflections") },
@@ -1689,7 +1689,7 @@ static bool drawPassEnabled(const char* label, const PassControls& pass, RenderP
 		return false;
 	}
 	if (pass.pass == Pass::kGlobalIllumination && settings.global_illumination &&
-		!settings.software_gi && !settings.screen_space_global_illumination && !settings.point_light_rsm)
+		!settings.software_gi && !settings.screen_space_global_illumination)
 	{
 		settings.screen_space_global_illumination = true;
 	}
@@ -1727,7 +1727,7 @@ constexpr PassMask passMask(Pass pass)
 	return PassMask{ 1 } << static_cast<unsigned>(pass);
 }
 
-constexpr PassMask kGiPasses = passMask(Pass::kSsgi) | passMask(Pass::kPointRsm) | passMask(Pass::kSoftwareGi);
+constexpr PassMask kGiPasses = passMask(Pass::kSsgi) | passMask(Pass::kSoftwareGi);
 
 static bool isGiPass(Pass pass)
 {
@@ -1736,7 +1736,7 @@ static bool isGiPass(Pass pass)
 
 using GiMethod = render::EGlobalIlluminationMethod;
 
-static constexpr std::array kGiMethods = { GiMethod::kSsgi, GiMethod::kRsm, GiMethod::kSsgiWithRsm, GiMethod::kSoftwareProbes,
+static constexpr std::array kGiMethods = { GiMethod::kSsgi,
 	GiMethod::kSoftwarePixels, GiMethod::kSsgiWithSoftwareGi };
 
 
@@ -1753,9 +1753,6 @@ static const char* getGiMethodLabel(GiMethod method, bool compact = false)
 	{
 	case kNone: return "Off";
 	case kSsgi: return "SSGI";
-	case kRsm: return "RSM";
-	case kSsgiWithRsm: return "SSGI + RSM";
-	case kSoftwareProbes: return compact ? "Probes" : "Software GI (Probes)";
 	case kSoftwarePixels: return compact ? "Pixel Rays" : "Software GI (Pixel Rays)";
 	case kSsgiWithSoftwareGi: return "SSGI + Software GI";
 	}
@@ -1768,9 +1765,6 @@ static PassMask getGiMethodPasses(GiMethod method)
 	switch (method)
 	{
 	case GiMethod::kSsgi: return passMask(Pass::kSsgi);
-	case GiMethod::kRsm: return passMask(Pass::kPointRsm);
-	case GiMethod::kSsgiWithRsm: return passMask(Pass::kSsgi) | passMask(Pass::kPointRsm);
-	case GiMethod::kSoftwareProbes:
 	case GiMethod::kSoftwarePixels:
 	case GiMethod::kSsgiWithSoftwareGi: return passMask(Pass::kSoftwareGi);
 	case GiMethod::kNone: return 0;
@@ -1783,13 +1777,7 @@ static GiMethod getConfiguredGiMethod(const RenderPassSettings& settings)
 {
 	if (settings.software_gi)
 	{
-		return settings.software_gi_trace_pixels
-			? (settings.software_gi_ssgi_fallback ? GiMethod::kSsgiWithSoftwareGi : GiMethod::kSoftwarePixels)
-			: GiMethod::kSoftwareProbes;
-	}
-	if (settings.point_light_rsm)
-	{
-		return settings.screen_space_global_illumination && settings.ssgi_rsm_hybrid ? GiMethod::kSsgiWithRsm : GiMethod::kRsm;
+		return settings.software_gi_ssgi_fallback ? GiMethod::kSsgiWithSoftwareGi : GiMethod::kSoftwarePixels;
 	}
 	return settings.screen_space_global_illumination ? GiMethod::kSsgi : GiMethod::kNone;
 }
@@ -1800,22 +1788,15 @@ static void setConfiguredGiMethod(render::IRenderer& renderer, RenderPassSetting
 	const PassMask passes = getGiMethodPasses(method);
 	settings.software_gi = (passes & passMask(Pass::kSoftwareGi)) != 0;
 	settings.screen_space_global_illumination = settings.software_gi || (passes & passMask(Pass::kSsgi)) != 0;
-	settings.point_light_rsm = (passes & passMask(Pass::kPointRsm)) != 0;
-	settings.ssgi_rsm_hybrid = method == GiMethod::kSsgiWithRsm;
 	settings.software_gi_ssgi_fallback = method == GiMethod::kSsgiWithSoftwareGi;
-	if (settings.software_gi)
-	{
-		settings.software_gi_trace_pixels = isSoftwarePixelGi(method);
-	}
 
 	const DebugView view = renderer.getRenderSettings().debug_view;
-	if (view == DebugView::kSsgiRaw || view == DebugView::kRsmGather || view == DebugView::kRsmIndirect ||
-		view == DebugView::kRsmHistoryLength || view == DebugView::kSoftwareGiProbes || view == DebugView::kSoftwareGiSkyBounce)
+	if (view == DebugView::kSsgiRaw || view == DebugView::kSoftwareGiSkyBounce)
 	{
 		renderer.setDebugView(DebugView::kIndirectOnly);
 	}
 	const Resource preview = renderer.getPassResourcePreview();
-	if (preview == Resource::kRsmIndirect || preview == Resource::kSsgiIndirect || preview == Resource::kSsgiRaw ||
+	if (preview == Resource::kSsgiIndirect || preview == Resource::kSsgiRaw ||
 		preview == Resource::kSsgiSource || preview == Resource::kSoftwareGiIndirect)
 	{
 		renderer.setDebugView(DebugView::kFinal);
@@ -1842,11 +1823,7 @@ static bool drawGiMethodPicker(const char* label, render::IRenderer& renderer, R
 			setConfiguredGiMethod(renderer, settings, method);
 			changed = true;
 		}
-		if (method == GiMethod::kSsgiWithRsm)
-		{
-			ImGui::SetItemTooltip("Uses RSM where screen-space rays have low coverage.");
-		}
-		else if (method == GiMethod::kSsgiWithSoftwareGi)
+		if (method == GiMethod::kSsgiWithSoftwareGi)
 		{
 			ImGui::SetItemTooltip("Trace diffuse rays in screen space first, then use Radeon Rays for misses. "
 				"Available with one bounce and Sky Bounce.");
@@ -1917,12 +1894,8 @@ static constexpr PassMapResourceEntry kPassMapResources[] = {
 	{ "Point shadow depth (first light)", std::nullopt },
 	{ "Ambient occlusion", DebugView::kAmbientOcclusion },
 	{ "Point light tile masks", std::nullopt, true },
-	{ "RSM capture depth (first light)", std::nullopt },
-	{ "RSM reflectance (first light)", std::nullopt },
-	{ "RSM normals (first light)", std::nullopt },
 	{ "SSGI source lighting", std::nullopt },
 	{ "Scene lighting HDR", DebugView::kLightingHDR },
-	{ "RSM indirect lighting", DebugView::kRsmIndirect },
 	{ "SSGI filtered lighting", std::nullopt },
 	{ "SSGI raw", DebugView::kSsgiRaw },
 	{ "Indirect Diffuse (surface lighting)", std::nullopt },
@@ -1972,7 +1945,6 @@ static constexpr PassMapNode kFrameMapNodes[] = {
 	{ Pass::kPointLightCulling, 1, 3 },
 	{ Pass::kDeferredLighting, 2, 4 },
 	{ Pass::kGlobalIllumination, 3, 0 },
-	{ Pass::kPointRsm, 3, 1 },
 	{ Pass::kSsgi, 3, 2 },
 	{ Pass::kSoftwareGi, 3, 3 },
 	{ Pass::kSky, 5, 4 },
@@ -2195,7 +2167,7 @@ static bool hasPassMapGpuTime(const PassMapGpuTiming& timing, float milliseconds
 static PassMapGpuTiming getGiGpuTiming(const render::RenderPassFrameStatus& statuses, const PassMapGpuTimings& timings)
 {
 	PassMapGpuTiming total;
-	for (Pass pass : { Pass::kPointRsm, Pass::kSsgi, Pass::kSoftwareGi })
+	for (Pass pass : { Pass::kSsgi, Pass::kSoftwareGi })
 	{
 		const PassMapGpuTiming& timing = timings[static_cast<size_t>(pass)];
 		if (!wasPassScheduled(statuses.get(pass)) || timing.frame < total.frame)
@@ -2262,9 +2234,7 @@ static const char* getPassStatusLabel(render::ERenderPassStatus state)
 	case kNeedsPointShadows: return "Needs point shadows";
 	case kNeedsSpecularBrdf: return "Needs specular BRDF";
 	case kUsingFxaa: return "FXAA selected";
-	case kUsingPointRsm: return "Point RSM selected";
 	case kUsingSoftwareGi: return "Software GI selected";
-	case kNoCaptures: return "No reflective captures";
 	case kPreparationFailed: return "Preparation failed";
 	case kNoConsumers: return "No consumers";
 	case kNoInstances: return "No instances";
@@ -2302,18 +2272,10 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	static constexpr const char* kSsr[] = {
 		"/Deferred renderer/Screen-space reflections", "/Deferred renderer/SSR depth hierarchy",
 	};
-	static constexpr const char* kRsm[] = {
-		"/Deferred renderer/Point light RSM", "/Deferred renderer/Prepare Point light RSM/Refit point RSM BVH",
-		"/Deferred renderer/Prepare Point light RSM/Upload point RSM BVH",
-	};
 	static constexpr const char* kSsgi[] = {
 		"/Deferred renderer/SSGI depth hierarchy",
 		"/Deferred renderer/Screen-space global illumination", "/Deferred renderer/Screen-space global illumination/SSGI filter",
-		"/Deferred renderer/SSGI composite", "/Deferred renderer/Hybrid GI composite",
-	};
-	static constexpr const char* kSoftwareGiProbes[] = {
-		"/Deferred renderer/Software GI resolve", "/Deferred renderer/Software GI build BVH", "/Deferred renderer/Software GI closest hits",
-		"/Deferred renderer/Software GI shadow hits",
+		"/Deferred renderer/SSGI composite",
 	};
 	static constexpr const char* kIndirectDiffusePixels[] = {
 		"/Deferred renderer/Indirect Diffuse/Depth hierarchy", "/Deferred renderer/Indirect Diffuse/Primary Rays",
@@ -2332,11 +2294,9 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	case Pass::kGpuMeshCulling: return kMeshCulling;
 	case Pass::kSsr: return kSsr;
 	case Pass::kGpuSorting: return kSorting;
-	case Pass::kPointRsm: return kRsm;
 	case Pass::kSsgi: return kSsgi;
 	case Pass::kSoftwareGi:
-		return frame.gi_method == GiMethod::kSoftwareProbes
-			? std::span<const char* const>(kSoftwareGiProbes) : std::span<const char* const>(kIndirectDiffusePixels);
+		return kIndirectDiffusePixels;
 	case Pass::kDeferredLighting:
 		// The shared primary traversal belongs to pixel GI when it consumes the hits, and to sky lighting otherwise.
 		return isSoftwarePixelGi(frame.gi_method)
@@ -3563,37 +3523,14 @@ static bool drawSampleCount(const char* label, uint32_t& count, std::span<const 
 }
 
 
-// Median GPU zone times over 24 steady frames in Sponza, with one ray per pixel and one diffuse bounce.
-// Each measurement changes one quality setting from the High / Full baseline.
-static constexpr float kRayTracingReferenceMs = 74.624f;
-
-static void drawRelativeGpuTime(const char* label, float time_ms, float reference_ms)
-{
-	const float ratio = time_ms / reference_ms;
-	ImGui::Text("%s  %+.1f%% GPU time (%.2fx speed)", label, 100.0f * (ratio - 1.0f), 1.0f / ratio);
-}
-
-static void drawRayTracingBenchmark(float ray_ms, const char* baseline_label)
-{
-	ImGui::Separator();
-	drawRelativeGpuTime("Indirect lighting", ray_ms, kRayTracingReferenceMs);
-	ImGui::TextDisabled("Relative to %s (Sponza / 1080p / SSR off)", baseline_label);
-	ImGui::TextDisabled("Measured on RTX 3070 Ti Laptop. Savings vary by scene.");
-}
-
-
 static bool drawRayTracingGeometryLod(RenderPassSettings& settings)
 {
 	constexpr std::array kLabels = { "High (LOD0)", "Medium (LOD1)", "Low (LOD2)" };
-	constexpr std::array kTriangles = { 3738846u, 1880795u, 958097u };
-	constexpr std::array kRayTracingMs = { kRayTracingReferenceMs, 74.733f, 70.532f };
 	const auto tooltip = [&](size_t index)
 	{
 		if (ImGui::BeginItemTooltip())
 		{
-			ImGui::Text("BVH triangles  %+.1f%% vs High",
-				100.0f * (static_cast<float>(kTriangles[index]) / kTriangles.front() - 1.0f));
-			drawRayTracingBenchmark(kRayTracingMs[index], "High (Full)");
+			ImGui::TextUnformatted(kLabels[index]);
 			ImGui::TextDisabled("Changing LOD rebuilds the shared BVH and resets history.");
 			ImGui::TextDisabled("Missing mesh LODs use finer geometry.");
 			ImGui::EndTooltip();
@@ -3642,82 +3579,76 @@ static const char* getRayTraceResolutionLabel(render::ESoftwareGiPixelResolution
 }
 
 
-static bool drawRayTraceQualityPreset(RenderPassSettings& settings)
+static bool drawLightingQuality(RenderPassSettings& settings, LightingQualityScope scope)
 {
-	using Resolution = render::ESoftwareGiPixelResolution;
-	struct Preset
-	{
-		const char* name;
-		Resolution diffuse;
-		Resolution specular;
-		float sponza_ms;
-		float village_ms;
-	};
-	// Combined indirect diffuse and reflections, median of 24 fixed-camera frames at 1080p.
-	constexpr Preset kPresets[] = {
-		{ "Full", Resolution::kFull, Resolution::kFull, 61.109f, 40.149f },
-		{ "Quality", Resolution::kFull, Resolution::kAdaptive, 57.797f, 39.516f },
-		{ "Balanced", Resolution::kAdaptive, Resolution::kAdaptive, 41.462f, 34.618f },
-		{ "Performance", Resolution::kAdaptive4x4, Resolution::kAdaptive, 40.734f, 35.069f },
-		{ "Half resolution", Resolution::kHalf, Resolution::kHalf, 0.0f, 0.0f },
-	};
-	const auto matches = [&](const Preset& preset)
-	{
-		return preset.diffuse == settings.software_gi_pixel_resolution && preset.specular == settings.software_specular_resolution;
-	};
-	const auto selected = std::find_if(std::begin(kPresets), std::end(kPresets), matches);
-	const auto tooltip = [&](const Preset& preset)
-	{
-		if (ImGui::BeginItemTooltip())
-		{
-			ImGui::Text("Diffuse  %s", getRayTraceResolutionLabel(preset.diffuse));
-			ImGui::Text("Specular %s", getRayTraceResolutionLabel(preset.specular));
-			ImGui::TextDisabled("Shared by Software GI and Software Specular.");
-			ImGui::Separator();
-			if (preset.diffuse == Resolution::kHalf)
-			{
-				ImGui::TextUnformatted("75% fewer trace pixels per pass than Full. Output resolution stays unchanged.");
-			}
-			else
-			{
-				drawRelativeGpuTime("Sponza", preset.sponza_ms, kPresets[0].sponza_ms);
-				drawRelativeGpuTime("Village Street", preset.village_ms, kPresets[0].village_ms);
-				ImGui::TextDisabled("GI + reflections, 1080p, one ray, one bounce, hybrid SSR.");
-				ImGui::TextDisabled("RTX 3070 Ti Laptop. Savings depend on the scene.");
-			}
-			ImGui::EndTooltip();
-		}
-	};
+	using Quality = ELightingQuality;
+	const auto selected = getLightingQuality(settings, scope);
+	constexpr const char* kLabels[] = { "Low", "Medium", "High", "Custom" };
 	bool changed = false;
-	if (ImGui::BeginCombo("Trace Quality", selected != std::end(kPresets) ? selected->name : "Custom"))
+	if (ImGui::BeginCombo("Lighting quality", kLabels[static_cast<int>(selected)]))
 	{
-		for (const auto& preset : kPresets)
+		for (auto quality : { Quality::kLow, Quality::kMedium, Quality::kHigh })
 		{
-			const bool is_selected = matches(preset);
-			if (ImGui::Selectable(preset.name, is_selected) && !is_selected)
+			const bool active = selected == quality;
+			if (ImGui::Selectable(kLabels[static_cast<int>(quality)], active) && !active)
 			{
-				settings.software_gi_pixel_resolution = preset.diffuse;
-				settings.software_specular_resolution = preset.specular;
+				applyLightingQuality(settings, scope, quality);
 				changed = true;
 			}
-			if (is_selected)
+			if (active)
 			{
 				ImGui::SetItemDefaultFocus();
 			}
-			tooltip(preset);
 		}
 		ImGui::EndCombo();
 	}
-	else if (selected != std::end(kPresets))
+	if (scope.all)
 	{
-		tooltip(*selected);
+		ImGui::TextDisabled("GI, reflections, AO and point shadows");
+		ImGui::TextDisabled("Methods and enabled passes stay unchanged.");
 	}
-	else
+	if (scope.all || scope.pass == Pass::kGlobalIllumination)
 	{
-		ImGui::SetItemTooltip("Choose a shared preset or adjust individual trace resolutions in Advanced.");
+		if (settings.software_gi)
+		{
+			ImGui::Text("Diffuse  %s  |  %u spp  |  %u bounces", getRayTraceResolutionLabel(settings.software_gi_pixel_resolution),
+				settings.software_gi_rays_per_pixel, settings.software_gi_diffuse_bounces);
+		}
+		else if (settings.screen_space_global_illumination)
+		{
+			ImGui::Text("SSGI  %u rays", settings.ssgi_ray_count);
+		}
 	}
-	ImGui::TextDisabled("Diffuse: %s  |  Specular: %s", getRayTraceResolutionLabel(settings.software_gi_pixel_resolution),
-		getRayTraceResolutionLabel(settings.software_specular_resolution));
+	if (scope.all || scope.pass == Pass::kSoftwareSpecular)
+	{
+		ImGui::Text("Specular  %s", getRayTraceResolutionLabel(settings.software_specular_resolution));
+	}
+	if ((scope.all || scope.pass == Pass::kSsr) && settings.ssr_trace_method == render::ESsgiTraceMethod::kLinear)
+	{
+		if (settings.ssr_step_count == render::kAutoSsrStepCount)
+		{
+			ImGui::TextUnformatted("SSR  Auto");
+		}
+		else
+		{
+			ImGui::Text("SSR  %u steps", settings.ssr_step_count);
+		}
+	}
+	if (scope.all || scope.pass == Pass::kSsao)
+	{
+		if (scope.ao == AoMethod::kXeGtao)
+		{
+			ImGui::Text("XeGTAO  %u / 4", settings.xegtao_quality + 1);
+		}
+		else
+		{
+			ImGui::Text("SSAO  %u samples", settings.ssao_sample_count);
+		}
+	}
+	if (scope.all || scope.pass == Pass::kPointShadows)
+	{
+		ImGui::Text("Point shadows  %s", !settings.point_shadow_filtering ? "Hard" : settings.point_shadow_pcss ? "PCSS" : "PCF");
+	}
 	return changed;
 }
 
@@ -3728,10 +3659,6 @@ static bool drawRayTraceResolution(render::IRenderer& renderer, render::ESoftwar
 	constexpr std::array kResolutions = { ESoftwareGiPixelResolution::kFull, ESoftwareGiPixelResolution::kHalf,
 		ESoftwareGiPixelResolution::kQuarter, ESoftwareGiPixelResolution::kAdaptive, ESoftwareGiPixelResolution::kAdaptive4x4,
 		ESoftwareGiPixelResolution::k1080p };
-	constexpr std::array kDiffuseMs = { 42.359f, 12.117f, 4.166f, 0.0f, 0.0f, 42.359f };
-	constexpr std::array kDiffuseTotalMs = { kRayTracingReferenceMs, 44.569f, 36.711f, 0.0f, 0.0f, kRayTracingReferenceMs };
-	constexpr std::array kSpecularMs = { 32.474f, 9.182f, 3.001f };
-	constexpr std::array kSpecularTotalMs = { kRayTracingReferenceMs, 51.874f, 44.729f };
 	const size_t count = allow_fixed ? kResolutions.size() : kResolutions.size() - 1;
 	const auto end = kResolutions.begin() + count;
 	const auto selected = std::find(kResolutions.begin(), end, value);
@@ -3769,16 +3696,6 @@ static bool drawRayTraceResolution(render::IRenderer& renderer, render::ESoftwar
 			}
 			const float difference = pixels[0] ? 100.0f * (static_cast<float>(pixels[index]) / pixels[0] - 1.0f) : 0.0f;
 			ImGui::Text("Trace pixels  %+.1f%% vs Full", difference);
-			if (allow_fixed)
-			{
-				drawRelativeGpuTime("Diffuse", kDiffuseMs[index], kDiffuseMs.front());
-				drawRayTracingBenchmark(kDiffuseTotalMs[index], "Full (LOD0)");
-			}
-			else
-			{
-				drawRelativeGpuTime("Specular", kSpecularMs[index], kSpecularMs.front());
-				drawRayTracingBenchmark(kSpecularTotalMs[index], "Full (LOD0)");
-			}
 			ImGui::TextDisabled(kResolutions[index] == ESoftwareGiPixelResolution::k1080p ?
 				"Fixed stays at 1920 x 1080 when the viewport resizes." : "Relative to render size, capped at 1920 x 1080.");
 			ImGui::TextDisabled("Changing trace size resets temporal history.");
@@ -3816,22 +3733,20 @@ static bool drawSharedRayTracingSettings(RenderPassSettings& settings, bool allo
 	ImGui::SeparatorText("Shared ray tracing");
 	int bvh_mode = static_cast<int>(settings.ray_tracing_bvh_mode);
 	bool changed = ImGui::Combo("Ray Tracing BVH", &bvh_mode,
-		"Flat BVH\0Compressed BVH4\0Shared BLAS/TLAS\0Compressed Wide BLAS/TLAS\0");
+		"Flat BVH\0Compressed BVH4\0Compressed Wide BLAS/TLAS\0");
 	if (changed)
 	{
 		settings.ray_tracing_bvh_mode = static_cast<render::ERayTracingBvhMode>(bvh_mode);
 	}
-	ImGui::SetItemTooltip("Shared BLAS/TLAS partitions static triangles and keeps movable meshes instanced. "
+	ImGui::SetItemTooltip("Compressed Wide BLAS/TLAS partitions static triangles and keeps movable meshes instanced. "
 		"Compressed BVH4 prioritizes tracing speed. Compressed Wide BLAS/TLAS minimizes hierarchy memory. "
 		"Changing the mode rebuilds the BVH and resets denoiser history.");
-	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedBlas ||
-		settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedWide)
+	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedWide)
 	{
 		changed |= drawSampleCount("Triangles per cluster (max)", settings.ray_tracing_cluster_triangles,
 			render::kRayTracingClusterTriangleCounts);
 		ImGui::SetItemTooltip("Maximum static triangles per spatial BLAS. Smaller clusters reduce bounds size but increase TLAS entries.");
-		ImGui::TextDisabled(settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kSpatialSharedWide ?
-			"Shared compressed BVH4 nodes and triangle leaves." : "Shared BLAS buffer with alternate TLAS roots.");
+		ImGui::TextDisabled("Shared compressed BVH4 nodes and triangle leaves.");
 	}
 	if (settings.ray_tracing_bvh_mode == render::ERayTracingBvhMode::kCompressedWide4)
 	{
@@ -3843,38 +3758,34 @@ static bool drawSharedRayTracingSettings(RenderPassSettings& settings, bool allo
 			"Uses the existing ray scratch buffer.");
 	}
 	int compaction = static_cast<int>(settings.ray_compaction);
-	if (ImGui::Combo("Ray Compaction", &compaction, "Off\0Any Hit\0All rays\0Primary rays\0"))
+	if (ImGui::Combo("Ray Compaction", &compaction, "Off\0Any Hit\0"))
 	{
 		settings.ray_compaction = static_cast<render::ERayCompactionMode>(compaction);
 		changed = true;
 	}
-	ImGui::SetItemTooltip("Pack active rays before Radeon Rays traversal and scatter hits back to the original slots.");
+	ImGui::SetItemTooltip("Pack active Any Hit rays before traversal and restore hit order. Primary sorting packs its own rays.");
 	int sorting = static_cast<int>(settings.ray_sorting);
-	if (ImGui::Combo("Primary Ray Sorting", &sorting, "Off\0Direction\0Origin + Direction\0"))
+	if (ImGui::Combo("Primary Ray Sorting", &sorting, "Off\0Origin + Direction\0"))
 	{
 		settings.ray_sorting = static_cast<render::ERaySortingMode>(sorting);
 		changed = true;
 	}
 	ImGui::SetItemTooltip("Group active diffuse and specular primary rays into coherent buckets before traversal, then restore hit order.");
-	changed |= ImGui::Checkbox("Reuse Shadow Visibility", &settings.reuse_shadow_visibility);
-	ImGui::SetItemTooltip("Reuse any-hit results for identical world-space rays within a frame. Enables shadow ray compaction.");
 	changed |= ImGui::Checkbox("Reuse Sun CSM", &settings.software_gi_sun_csm);
 	ImGui::SetItemTooltip("Reuse confirmed CSM blockers at diffuse and specular hits. Trace clear, uncovered, or ambiguous samples.");
 	if (allow_pairing)
 	{
 		changed |= ImGui::Checkbox("Pair GI and Specular Closest Hits", &settings.pair_gi_specular_primary_rays);
 		ImGui::SetItemTooltip("Batch diffuse and specular closest hits in one Radeon Rays dispatch. Requires a larger traversal scratch buffer.");
-		changed |= ImGui::Checkbox("Pair GI and Specular Bounces", &settings.pair_gi_specular_bounces);
-		ImGui::SetItemTooltip("Trace the first diffuse continuation of both paths in one closest-hit dispatch. Also pairs primary rays.");
 		changed |= ImGui::Checkbox("Pair GI and Specular Shadows", &settings.pair_gi_specular_shadows);
-		ImGui::SetItemTooltip("Batch GI and specular shadow rays to each shared light in one any-hit dispatch. Also pairs primary rays.");
+		ImGui::SetItemTooltip("Pair primary rays and eligible shadows. Skips shadows with hit caching or reprojection. Sun needs CSM reuse off.");
 	}
 	return changed;
 }
 
 
 static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer,
-	RenderPassSettings& settings, bool advanced)
+	RenderPassSettings& settings)
 {
 	bool changed = false;
 	if (pass.enabled == &RenderPassSettings::gpu_mesh_culling)
@@ -3969,52 +3880,10 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= ImGui::Checkbox("Diffuse Sky HDR", &settings.diffuse_ibl_sky_visibility);
 		if (settings.diffuse_ibl_sky_visibility)
 		{
-			using SkyVisibility = render::EDiffuseSkyVisibilityMethod;
-			const bool brixelizer = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer;
-			if (ImGui::BeginCombo("Diffuse Sky method", brixelizer ? "Brixelizer" : "Radeon Rays"))
-			{
-				if (ImGui::Selectable("Radeon Rays", !brixelizer))
-				{
-					settings.diffuse_ibl_sky_method = SkyVisibility::kRadeonRays;
-					changed = true;
-				}
-				const bool available = render::isBrixelizerSkyVisibilityAvailable();
-				if (ImGui::Selectable("Brixelizer", brixelizer, available ? 0 : ImGuiSelectableFlags_Disabled))
-				{
-					settings.diffuse_ibl_sky_method = SkyVisibility::kBrixelizer;
-					changed = true;
-				}
-				if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-				{
-					ImGui::SetTooltip("Build Debug or Release with BorealUseBrixelizer enabled to stage the runtime.");
-				}
-				ImGui::EndCombo();
-			}
-			constexpr uint32_t kBrixelizerRayCounts[] = { 1, 2, 4, render::kMaxBrixelizerSkyRayCount };
-			const bool use_brixelizer = settings.diffuse_ibl_sky_method == SkyVisibility::kBrixelizer;
-			if (use_brixelizer)
-			{
-				if (settings.diffuse_ibl_sky_rays_per_pixel > render::kMaxBrixelizerSkyRayCount)
-				{
-					settings.diffuse_ibl_sky_rays_per_pixel = render::kMaxBrixelizerSkyRayCount;
-					changed = true;
-				}
-				changed |= drawSampleCount("Sky rays per pixel", settings.diffuse_ibl_sky_rays_per_pixel, kBrixelizerRayCounts);
-				float distance = std::min(settings.diffuse_ibl_sky_trace_distance, render::kMaxBrixelizerSkyDistance);
-				if (ImGui::DragFloat("Sky trace distance", &distance, 1.0f, 1.0f,
-					render::kMaxBrixelizerSkyDistance, "%.0f m", ImGuiSliderFlags_AlwaysClamp))
-				{
-					settings.diffuse_ibl_sky_trace_distance = distance;
-					changed = true;
-				}
-			}
-			else
-			{
-				ImGui::TextDisabled("Uses Software GI trace resolution and rays per pixel.");
-				changed |= drawRayTracingGeometryLod(settings);
-				changed |= ImGui::Checkbox("NRD RELAX sky irradiance", &settings.diffuse_ibl_sky_nrd_relax);
-				ImGui::SetItemTooltip("Filter the directional HDR sky lighting used by Diffuse IBL.");
-			}
+			ImGui::TextDisabled("Uses Software GI trace resolution and rays per pixel.");
+			changed |= drawRayTracingGeometryLod(settings);
+			changed |= ImGui::Checkbox("NRD RELAX sky irradiance", &settings.diffuse_ibl_sky_nrd_relax);
+			ImGui::SetItemTooltip("Filter the directional HDR sky lighting used by Diffuse IBL.");
 			if (ImGui::Button("Preview Diffuse Sky HDR"))
 			{
 				renderer.setPassResourcePreview(Resource::kDiffuseSkyIrradiance);
@@ -4036,88 +3905,9 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		changed |= drawSsgiTraceMethod(settings);
 		changed |= ImGui::DragFloat("Max Trace Distance", &settings.ssgi_max_trace_distance, 0.1f,
 			render::kMinSsgiTraceDistance, render::getSsgiMaxTraceDistance(settings.ssgi_trace_method), "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-		if (advanced)
-		{
-			ImGui::SeparatorText("Sampling and history");
-			changed |= ImGui::Checkbox("Temporal accumulation", &settings.ssgi_temporal);
-			changed |= drawScreenSpaceNoisePattern(settings.ssgi_noise_pattern);
-		}
-	}
-	else if (pass.enabled == &RenderPassSettings::point_light_rsm)
-	{
-		ImGui::SeparatorText("Capture");
-		constexpr uint32_t kMinRsmLights = 1;
-		changed |= ImGui::SliderScalar("Max RSM lights", ImGuiDataType_U32, &settings.point_rsm_light_count, &kMinRsmLights,
-			&render::kMaxPointRsmLights, "%u", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SetItemTooltip("Uses the nearest shadow-casting point lights, within the point shadow cubemap budget.");
-		ImGui::SeparatorText("Gather");
-		if (advanced)
-		{
-			changed |= ImGui::Checkbox("Full-resolution reference", &settings.point_rsm_full_resolution);
-			ImGui::SetItemTooltip("Evaluates the entire sample pool of each captured light at full resolution.");
-			changed |= ImGui::Checkbox("Bounce visibility", &settings.point_rsm_visibility);
-			ImGui::SetItemTooltip("Checks whether opaque imported meshes block bounced light.");
-		}
-		else if (settings.point_rsm_full_resolution)
-		{
-			ImGui::TextDisabled("Full-resolution reference active");
-		}
-		if (settings.point_rsm_full_resolution && renderer.getRenderSettings().debug_view == render::EDebugRenderView::kRsmHistoryLength)
-		{
-			renderer.setDebugView(render::EDebugRenderView::kRsmIndirect);
-		}
-		ImGui::BeginDisabled(settings.point_rsm_full_resolution);
-		using render::EPointRsmResolution;
-		constexpr std::array kResolutions = { EPointRsmResolution::k1080p, EPointRsmResolution::kFull, EPointRsmResolution::kHalf,
-			EPointRsmResolution::kQuarter };
-		constexpr std::array kResolutionLabels = { "Fixed", "Full", "Half", "Quarter" };
-		const auto selected = std::find(kResolutions.begin(), kResolutions.end(), settings.point_rsm_resolution);
-		int resolution = selected == kResolutions.end() ? 0 : static_cast<int>(selected - kResolutions.begin());
-		const render::RenderSettings& render_settings = renderer.getRenderSettings();
-		char labels[kResolutions.size()][24];
-		const char* items[kResolutions.size()];
-		for (size_t index = 0; index < kResolutions.size(); ++index)
-		{
-			const auto [width, height] = render::getPointRsmGatherSize(render_settings.render_width, render_settings.render_height,
-				kResolutions[index]);
-			std::snprintf(labels[index], sizeof(labels[index]), "%u x %u (%s)", width, height, kResolutionLabels[index]);
-			items[index] = labels[index];
-		}
-		if (ImGui::Combo("Gather resolution", &resolution, items, static_cast<int>(kResolutions.size())))
-		{
-			settings.point_rsm_resolution = kResolutions[resolution];
-			changed = true;
-		}
-		ImGui::SetItemTooltip("Fixed keeps the Gather buffer at 1920 x 1080 when the viewport resizes.");
-		constexpr uint32_t kSamplesPerLight[] = { render::kMinPointRsmSamplesPerLight, 16, render::kMaxPointRsmSamplesPerLight };
-		changed |= drawSampleCount("Samples per light", settings.point_rsm_samples_per_light, kSamplesPerLight);
-		ImGui::SetItemTooltip("Gather samples per pixel for each captured light.");
-		ImGui::SeparatorText("Denoising");
-		int denoiser = settings.point_rsm_use_reblur ? 1 : 0;
-		if (ImGui::Combo("Denoiser", &denoiser, "Built-in\0NVIDIA NRD (REBLUR)\0"))
-		{
-			settings.point_rsm_use_reblur = denoiser == 1;
-			if (settings.point_rsm_use_reblur && renderer.getRenderSettings().debug_view == render::EDebugRenderView::kRsmHistoryLength)
-			{
-				renderer.setDebugView(render::EDebugRenderView::kRsmIndirect);
-			}
-			changed = true;
-		}
-		ImGui::SetItemTooltip("REBLUR accumulates its own history and gathers fresh samples at every pixel.");
-		if (advanced && !settings.point_rsm_use_reblur)
-		{
-			changed |= ImGui::Checkbox("Temporal accumulation", &settings.point_rsm_temporal);
-			ImGui::BeginDisabled(!settings.point_rsm_temporal);
-			int update_pattern = static_cast<int>(settings.point_rsm_update_pattern);
-			if (ImGui::Combo("Update pattern", &update_pattern, "Every pixel\0Checkerboard\0Tiles 64x16\0"))
-			{
-				settings.point_rsm_update_pattern = static_cast<render::EPointRsmUpdatePattern>(update_pattern);
-				changed = true;
-			}
-			ImGui::SetItemTooltip("Checkerboard and tiles reuse compatible history on alternating pixels or 64 x 16 blocks of the gather buffer.");
-			ImGui::EndDisabled();
-		}
-		ImGui::EndDisabled();
+		ImGui::SeparatorText("Sampling and history");
+		changed |= ImGui::Checkbox("Temporal accumulation", &settings.ssgi_temporal);
+		changed |= drawScreenSpaceNoisePattern(settings.ssgi_noise_pattern);
 	}
 	else if (pass.enabled == &RenderPassSettings::sky)
 	{
@@ -4156,15 +3946,8 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		}
 		ImGui::SetItemTooltip("Hybrid mode reuses SSR hits with at least 95%% confidence and traces the remaining reflections.");
 		changed |= drawRayTracingGeometryLod(settings);
-		if (advanced)
-		{
-			changed |= drawRayTraceResolution(renderer, settings.software_specular_resolution, false);
-			changed |= drawSharedRayTracingSettings(settings, settings.software_gi_trace_pixels);
-		}
-		else
-		{
-			changed |= drawRayTraceQualityPreset(settings);
-		}
+		changed |= drawRayTraceResolution(renderer, settings.software_specular_resolution, false);
+		changed |= drawSharedRayTracingSettings(settings, true);
 	}
 	else if (pass.enabled == &RenderPassSettings::taa)
 	{
@@ -4231,7 +4014,7 @@ static void drawGiFrameStatus(const render::RenderPassFrameStatus& frame, GiMeth
 	drawMethodFrameStatus(state, active, frame.gi_method == configured);
 
 	const PassMask missing = enabled ? getGiMethodPasses(configured) & ~getGiMethodPasses(frame.gi_method) : 0;
-	for (Pass pass : { Pass::kSsgi, Pass::kPointRsm, Pass::kSoftwareGi })
+	for (Pass pass : { Pass::kSsgi, Pass::kSoftwareGi })
 	{
 		const State pass_state = frame.get(pass);
 		if ((missing & passMask(pass)) != 0 && pass_state != state && pass_state != State::kDisabled && pass_state != State::kPending &&
@@ -4243,20 +4026,11 @@ static void drawGiFrameStatus(const render::RenderPassFrameStatus& frame, GiMeth
 }
 
 
-static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettings& settings, bool advanced)
+static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettings& settings)
 {
 	bool changed = drawRayTracingGeometryLod(settings);
-	if (!settings.software_gi_trace_pixels)
-	{
-		changed |= drawSampleCount("Rays per probe", settings.software_gi_rays_per_probe, render::kSoftwareGiRayBudgets);
-		if (advanced)
-		{
-			changed |= drawSharedRayTracingSettings(settings, false);
-		}
-		return changed;
-	}
 
-	changed |= advanced ? drawRayTraceResolution(renderer, settings.software_gi_pixel_resolution, true) : drawRayTraceQualityPreset(settings);
+	changed |= drawRayTraceResolution(renderer, settings.software_gi_pixel_resolution, true);
 	changed |= ImGui::SliderScalar("Rays per Pixel", ImGuiDataType_U32, &settings.software_gi_rays_per_pixel,
 		&render::kSoftwareGiMinRaysPerPixel, &render::kSoftwareGiMaxRaysPerPixel, "%u", ImGuiSliderFlags_AlwaysClamp);
 	ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame, shared by Software GI and Radeon Rays HDR sky.");
@@ -4283,56 +4057,34 @@ static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettin
 		changed = true;
 	}
 	ImGui::SetItemTooltip("NRD requires the optional SDK runtime. The built-in filter is used if NRD is unavailable.");
-	if (advanced)
-	{
-		changed |= drawSharedRayTracingSettings(settings, true);
-		ImGui::SeparatorText("Diffuse sky");
-		changed |= ImGui::Checkbox("Sky Bounce", &settings.software_gi_sky_bounce);
-		ImGui::SetItemTooltip("Include reflected HDR environment lighting at diffuse hits.");
-		changed |= ImGui::Checkbox("Merge Sky with Diffuse Bounces", &settings.software_gi_merge_sky_bounces);
-		ImGui::SetItemTooltip("Use the next closest-hit ray to sample either the sky or another surface. Changes reset diffuse GI history.");
-		changed |= ImGui::Checkbox("Sky Bounce Cache", &settings.software_gi_sky_bounce_cache);
-		ImGui::SetItemTooltip("Reuse same-frame sky irradiance at terminal or separate diffuse bounces. Sharp reflections retain individual rays.");
-		changed |= ImGui::Checkbox("Shared hit lighting cache", &settings.software_gi_hit_lighting_cache);
-		ImGui::SetItemTooltip("Reuse diffuse radiance for sufficiently wide reflection footprints (one diffuse bounce). Sharp reflections trace normally.");
-	}
+	changed |= drawSharedRayTracingSettings(settings, true);
+	ImGui::SeparatorText("Diffuse sky");
+	changed |= ImGui::Checkbox("Sky Bounce", &settings.software_gi_sky_bounce);
+	ImGui::SetItemTooltip("Include reflected HDR environment lighting at diffuse hits.");
+	changed |= ImGui::Checkbox("Merge Sky with Diffuse Bounces", &settings.software_gi_merge_sky_bounces);
+	ImGui::SetItemTooltip("Use the next closest-hit ray to sample either the sky or another surface. Changes reset diffuse GI history.");
+	changed |= ImGui::Checkbox("Sky Bounce Cache", &settings.software_gi_sky_bounce_cache);
+	ImGui::SetItemTooltip("Reuse same-frame sky irradiance at terminal or separate diffuse bounces. Sharp reflections retain individual rays.");
+	changed |= ImGui::Checkbox("Shared hit lighting cache", &settings.software_gi_hit_lighting_cache);
+	ImGui::SetItemTooltip("Reuse diffuse radiance for sufficiently wide reflection footprints (one diffuse bounce). Sharp reflections trace normally.");
 	return changed;
 }
 
 
-static bool drawGlobalIlluminationSettings(scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings, bool advanced)
+static bool drawGlobalIlluminationSettings(scene::Scene& scene, render::IRenderer& renderer, RenderPassSettings& settings)
 {
 	const GiMethod mode = getConfiguredGiMethod(settings);
 	switch (mode)
 	{
-	case GiMethod::kSsgi: return drawPassSettings(*findPassMapPass(Pass::kSsgi), scene, renderer, settings, advanced);
-	case GiMethod::kRsm: return drawPassSettings(*findPassMapPass(Pass::kPointRsm), scene, renderer, settings, advanced);
-	case GiMethod::kSoftwareProbes:
+	case GiMethod::kSsgi: return drawPassSettings(*findPassMapPass(Pass::kSsgi), scene, renderer, settings);
 	case GiMethod::kSoftwarePixels:
-	case GiMethod::kSsgiWithSoftwareGi: return drawSoftwareGiSettings(renderer, settings, advanced);
+	case GiMethod::kSsgiWithSoftwareGi: return drawSoftwareGiSettings(renderer, settings);
 	case GiMethod::kNone:
 		ImGui::TextDisabled("Select a GI mode to show its settings.");
 		return false;
-	case GiMethod::kSsgiWithRsm: break;
 	}
 
-	bool changed = false;
-	if (ImGui::BeginTabBar("Hybrid GI settings"))
-	{
-		for (Pass pass : { Pass::kSsgi, Pass::kPointRsm })
-		{
-			const PassControls& controls = *findPassMapPass(pass);
-			if (ImGui::BeginTabItem(pass == Pass::kSsgi ? "SSGI" : "RSM"))
-			{
-				ImGui::PushID(controls.name);
-				changed |= drawPassSettings(controls, scene, renderer, settings, advanced);
-				ImGui::PopID();
-				ImGui::EndTabItem();
-			}
-		}
-		ImGui::EndTabBar();
-	}
-	return changed;
+	return false;
 }
 
 
@@ -4348,10 +4100,6 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 		{ DebugView::kFinal, "Final" },
 		{ DebugView::kIndirectOnly, "Indirect Only" },
 		{ DebugView::kSsgiRaw, "SSGI Raw", passMask(Pass::kSsgi) },
-		{ DebugView::kRsmGather, "RSM Gather", passMask(Pass::kPointRsm) },
-		{ DebugView::kRsmIndirect, "RSM Indirect", passMask(Pass::kPointRsm) },
-		{ DebugView::kRsmHistoryLength, "RSM History Length", passMask(Pass::kPointRsm) },
-		{ DebugView::kSoftwareGiProbes, "Software GI Probes", passMask(Pass::kSoftwareGi) },
 		{ DebugView::kSoftwareGiSkyBounce, "Sky Bounce Only", passMask(Pass::kSoftwareGi) },
 	};
 	const DebugView current = renderer.getRenderSettings().debug_view;
@@ -4368,8 +4116,6 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 	for (const Preview& option : kPreviews)
 	{
 		if ((option.passes != 0 && (option.passes & passes) == 0) ||
-			(option.view == DebugView::kRsmHistoryLength && (settings.point_rsm_full_resolution || settings.point_rsm_use_reblur)) ||
-			(option.view == DebugView::kSoftwareGiProbes && method != GiMethod::kSoftwareProbes) ||
 			(option.view == DebugView::kSoftwareGiSkyBounce && !isSoftwarePixelGi(method)))
 		{
 			continue;
@@ -4506,12 +4252,6 @@ static std::span<const char* const> getPassProfilePaths(const PassControls& pass
 	static constexpr const char* kDeferredLighting[] = {
 		"/Deferred renderer/Indirect Diffuse/Primary Rays",
 		"/Deferred renderer/DeferredLighting",
-		"/Deferred renderer/Diffuse IBL sky Brixelizer",
-		"/Deferred renderer/Brixelizer sky SDF update",
-	};
-	static constexpr const char* kSoftwareProbes[] = {
-		"/Deferred renderer/Software GI closest hits", "/Deferred renderer/Software GI shadow rays",
-		"/Deferred renderer/Software GI shadow hits", "/Deferred renderer/Software GI probe lighting", "/Deferred renderer/Software GI resolve",
 	};
 	static constexpr const char* kTranslucency[] = { "/Deferred renderer/Forward translucency" };
 	const auto& frame = renderer.getPassFrameStatus();
@@ -4520,12 +4260,6 @@ static std::span<const char* const> getPassProfilePaths(const PassControls& pass
 	case Pass::kGpuMeshCulling: return kMeshCulling;
 	case Pass::kDeferredLighting:
 		return std::span<const char* const>(kDeferredLighting).subspan(isSoftwarePixelGi(frame.gi_method) ? 1 : 0);
-	case Pass::kSoftwareGi:
-		if (frame.gi_method == GiMethod::kSoftwareProbes)
-		{
-			return kSoftwareProbes;
-		}
-		break;
 	case Pass::kForwardTranslucency: return kTranslucency;
 	default: break;
 	}
@@ -4628,7 +4362,7 @@ static void drawPassProfile(const PassControls& pass, const render::IRenderer& r
 	{
 		const PassMask executed = getGiMethodPasses(frame.gi_method);
 		std::vector<const char*> paths;
-		for (Pass method : { Pass::kSsgi, Pass::kPointRsm, Pass::kSoftwareGi })
+		for (Pass method : { Pass::kSsgi, Pass::kSoftwareGi })
 		{
 			if ((executed & passMask(method)) != 0)
 			{
@@ -4659,7 +4393,7 @@ static void drawBvhStats(render::IRenderer& renderer)
 		ImGui::TextDisabled("Waiting for the shared Radeon Rays BVH.");
 		return;
 	}
-	constexpr std::array names = { "Flat BVH", "Compressed BVH4", "Shared BLAS/TLAS", "Compressed Wide BLAS/TLAS" };
+	constexpr std::array names = { "Flat BVH", "Compressed BVH4", "Compressed Wide BLAS/TLAS" };
 	const auto mode = static_cast<size_t>(stats->mode);
 	ImGui::Text("%s | LOD%u", names[mode], stats->geometry_lod);
 	ImGui::TextDisabled("Revision %llu", static_cast<unsigned long long>(stats->revision));
@@ -4779,19 +4513,18 @@ static void drawGiRayStats(render::IRenderer& renderer)
 	static constexpr std::array labels{
 		"Diffuse / Primary (shared)", "Diffuse / Primary (GI)", "Diffuse / Bounce", "Diffuse / Sky bounce",
 		"Diffuse / Sun shadow", "Diffuse / Point shadow", "Specular / Primary", "Specular / Bounce", "Specular / Sun shadow",
-		"Specular / Point shadow", "Probes / Primary", "Probes / Sun", "Probes / Point light"
+		"Specular / Point shadow"
 	};
 	static_assert(labels.size() == static_cast<size_t>(render::ERayTraceStage::kCount));
 
 	ImGui::TextDisabled("Radeon Rays | Frame %llu", static_cast<unsigned long long>(stats->frame));
-	if (!ImGui::BeginTable("Radeon Rays counters", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+	if (!ImGui::BeginTable("Radeon Rays counters", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
 	{
 		return;
 	}
 	ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableSetupColumn("Sent", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
 	ImGui::TableSetupColumn("Valid", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
-	ImGui::TableSetupColumn("Traced", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
 	ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000000000").x);
 	ImGui::TableSetupColumn("Valid %", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("100.0%").x);
 	ImGui::TableHeadersRow();
@@ -4809,8 +4542,6 @@ static void drawGiRayStats(render::IRenderer& renderer)
 		ImGui::Text("%u", stage.submitted);
 		ImGui::TableNextColumn();
 		ImGui::Text("%u", stage.valid);
-		ImGui::TableNextColumn();
-		ImGui::Text("%u", stage.traced);
 		ImGui::TableNextColumn();
 		ImGui::Text("%u", stage.valid - stage.hits);
 		ImGui::TableNextColumn();
@@ -4889,7 +4620,8 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 		{
 			if (ImGui::BeginTabItem("Settings"))
 			{
-				if (gi_group || specular_pass)
+				const bool has_quality = gi_group || specular_pass || ao_pass || pass.pass == Pass::kSsr || pass.pass == Pass::kPointShadows;
+				if (has_quality)
 				{
 					bool advanced = advanced_settings;
 					if (drawProfileButton("Simple", !advanced))
@@ -4908,9 +4640,24 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 					}
 					ImGui::Spacing();
 				}
-				if (gi_group)
+				if (has_quality && !advanced_settings)
 				{
-					changed |= drawGlobalIlluminationSettings(scene, renderer, settings, advanced_settings);
+					if (gi_group && getConfiguredGiMethod(settings) == GiMethod::kNone)
+					{
+						ImGui::TextDisabled("Choose a GI method first.");
+					}
+					else if (pass.pass == Pass::kSsr && settings.ssr_trace_method != render::ESsgiTraceMethod::kLinear)
+					{
+						ImGui::TextDisabled("FidelityFX SSSR uses adaptive traversal. See Advanced for trace distance.");
+					}
+					else
+					{
+						changed |= drawLightingQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion });
+					}
+				}
+				else if (gi_group)
+				{
+					changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
 				}
 				else if (ao_pass)
 				{
@@ -4918,7 +4665,7 @@ static void drawPassWindow(const PassControls& pass, scene::Scene& scene, render
 				}
 				else
 				{
-					changed |= drawPassSettings(pass, scene, renderer, settings, !specular_pass || advanced_settings);
+					changed |= drawPassSettings(pass, scene, renderer, settings);
 				}
 				ImGui::EndTabItem();
 			}
@@ -5660,6 +5407,15 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		}
 		if (ImGui::BeginMenu("Render"))
 		{
+			if (ImGui::BeginMenu("Lighting quality"))
+			{
+				RenderPassSettings settings = renderer.getRenderSettings().passes;
+				if (drawLightingQuality(settings, { Pass::kGlobalIllumination, renderer.getRenderSettings().ambient_occlusion, true }))
+				{
+					renderer.setPassSettings(settings);
+				}
+				ImGui::EndMenu();
+			}
 			if (ImGui::BeginMenu("Lights"))
 			{
 				directional_light_.drawMenuItem("Directional Light");

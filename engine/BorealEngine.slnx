@@ -116,15 +116,7 @@
     <File Path="shaders/frame_preview.hlsl" />
   </Folder>
   <Folder Name="/shaders/gi/">
-    <File Path="shaders/gi/point_rsm_capture.hlsl" />
-    <File Path="shaders/gi/point_rsm_samples.hlsl" />
     <File Path="shaders/gi/diffuse_sky_visibility.hlsl" />
-    <File Path="shaders/gi/diffuse_sky_brixelizer.hlsl" />
-    <File Path="shaders/gi/point_rsm_gather.hlsl" />
-    <File Path="shaders/gi/point_rsm_coordinates.hlsli" />
-    <File Path="shaders/gi/point_rsm_resolve.hlsl" />
-    <File Path="shaders/gi/rsm_bvh.hlsli" />
-    <File Path="shaders/gi/rsm_bvh_refit.hlsl" />
     <File Path="shaders/gi/screen_space_global_illumination.hlsl" />
     <File Path="shaders/gi/diffuse_screen_trace.hlsl" />
     <File Path="shaders/gi/diffuse_hit_reprojection.hlsl" />
@@ -132,7 +124,6 @@
     <File Path="shaders/gi/adaptive_ray_sampling.hlsl" />
     <File Path="shaders/gi/ray_sorting.hlsl" />
     <File Path="shaders/gi/ray_scene_hits.hlsl" />
-    <File Path="shaders/gi/radeon_scene_trace.hlsl" />
     <File Path="shaders/gi/radeon_bvh_layout.hlsli" />
     <File Path="shaders/gi/radeon_intersections.hlsli" />
     <File Path="shaders/gi/radeon_wide_bvh.hlsli" />
@@ -151,12 +142,10 @@
     <File Path="shaders/gi/software_gi_sky.hlsl" />
     <File Path="shaders/gi/ray_trace_stats.hlsl" />
     <File Path="shaders/gi/diffuse_sky_sampling.hlsli" />
-    <File Path="shaders/gi/software_gi_probe_view.hlsl" />
     <File Path="shaders/gi/software_gi_pixel_history.hlsl" />
     <File Path="shaders/gi/nrd_denoiser_input.hlsl" />
     <File Path="shaders/gi/specular_denoising.hlsli" />
     <File Path="shaders/gi/software_gi_pixel_resolve.hlsl" />
-    <File Path="shaders/gi/software_gi_resolve.hlsl" />
     <File Path="shaders/gi/software_gi_update.hlsl" />
     <File Path="shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>

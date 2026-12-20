@@ -29,8 +29,6 @@ struct GlobalIlluminationInputs
 	const ITexture& emissive;
 	const ITexture& specular;
 	const ITexture& motion_vectors;
-	const ITexture* rsm_source_lighting;
-	std::span<const uint32_t> rsm_light_indices;
 	const ITexture* depth_pyramid = nullptr;
 };
 
@@ -42,13 +40,11 @@ public:
 
 	virtual const ITexture& getOutput(bool raw) const = 0;
 	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
-	virtual void allocateHybridTargets(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
 	virtual void invalidateHistory() = 0;
 	virtual void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
 		const RenderPassSettings& passes, ELightingModel lighting_model) = 0;
 	virtual void clearOutput(bool raw) const = 0;
-	virtual void composite(ITexture& lighting_target, const ITexture* rsm_lighting, const ITexture* rsm_source_lighting,
-		bool indirect_only) const = 0;
+	virtual void composite(ITexture& lighting_target) const = 0;
 };
 
 }  // namespace render

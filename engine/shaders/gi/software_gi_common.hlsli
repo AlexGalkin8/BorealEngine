@@ -4,7 +4,6 @@
 #include "hemisphere_sampling.hlsli"
 #include "shader_constants.hlsli"
 
-static const uint kSoftwareGiGridSize = 6;
 static const float kSoftwareGiRayBias = 0.006;
 static const float kSoftwareSpecularSsrMinConfidence = 0.95;
 static const uint kSoftwareGiMiss = 0xffffffff;
@@ -127,33 +126,6 @@ float3 getSoftwareGiHitShadingNormal(StructuredBuffer<SoftwareGiSurfaceTriangle>
     const float3 world_normal = local_normal.x * material.normal_x + local_normal.y * material.normal_y +
         local_normal.z * material.normal_z;
     return correctSoftwareGiShadingNormal(world_normal, geometric_normal);
-}
-
-struct SoftwareGiProbe
-{
-    float4 irradiance[6];
-    float2 distance_moments[6];
-};
-
-uint getSoftwareGiProbeIndex(uint3 cell)
-{
-    return cell.x + kSoftwareGiGridSize * (cell.y + kSoftwareGiGridSize * cell.z);
-}
-
-uint3 getSoftwareGiProbeCell(uint index)
-{
-    return uint3(index % kSoftwareGiGridSize, index / kSoftwareGiGridSize % kSoftwareGiGridSize,
-        index / (kSoftwareGiGridSize * kSoftwareGiGridSize));
-}
-
-float3 softwareGiDominantDirectionWeights(float3 direction)
-{
-    return direction * direction;
-}
-
-uint3 getSoftwareGiLobes(float3 direction)
-{
-    return uint3(direction.x < 0.0 ? 1 : 0, direction.y < 0.0 ? 3 : 2, direction.z < 0.0 ? 5 : 4);
 }
 
 #endif

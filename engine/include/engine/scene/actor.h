@@ -14,6 +14,7 @@
 #include <typeinfo>
 #include <utility>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace scene {
@@ -185,6 +186,13 @@ protected:
 };
 
 
+enum class EMobility
+{
+	kStatic,
+	kMovable
+};
+
+
 class StaticMeshActor : public Actor
 {
 public:
@@ -308,9 +316,63 @@ public:
 			imported_node_transforms_.push_back(node.local_transform);
 		}
 		model_node_transform_overrides_.clear();
+		movable_nodes_.clear();
 		uses_model_node_transforms_ = use_transforms;
 		markMeshChanged();
 	}
+	EMobility getMobility(uint32_t node = asset::ModelNode::kNoParent) const
+	{
+		if (node == asset::ModelNode::kNoParent)
+		{
+			return mobility_;
+		}
+		return movable_nodes_.contains(node) ? EMobility::kMovable : EMobility::kStatic;
+	}
+
+	EMobility getEffectiveMobility(uint32_t node) const
+	{
+		// Moving a parent changes every descendant's world transform.
+		if (mobility_ == EMobility::kMovable || movable_nodes_.empty())
+		{
+			return mobility_;
+		}
+		for (; node < model_nodes_.size(); node = model_nodes_[node].parent_index)
+		{
+			if (movable_nodes_.contains(node))
+			{
+				return EMobility::kMovable;
+			}
+		}
+		return EMobility::kStatic;
+	}
+
+	const std::set<uint32_t>& getMovableNodes() const { return movable_nodes_; }
+
+	void setMobility(EMobility mobility, uint32_t node = asset::ModelNode::kNoParent)
+	{
+		if (getMobility(node) == mobility)
+		{
+			return;
+		}
+		if (node == asset::ModelNode::kNoParent)
+		{
+			mobility_ = mobility;
+		}
+		else if (node >= model_nodes_.size())
+		{
+			return;
+		}
+		else if (mobility == EMobility::kMovable)
+		{
+			movable_nodes_.insert(node);
+		}
+		else
+		{
+			movable_nodes_.erase(node);
+		}
+		markMeshChanged();
+	}
+
 	bool isVisible() const { return visible_; }
 	void setVisible(bool visible)
 	{
@@ -372,6 +434,8 @@ protected:
 		}
 		actor.setTransform(getTransform());
 		actor.visible_ = visible_;
+		actor.mobility_ = mobility_;
+		actor.movable_nodes_ = movable_nodes_;
 		actor.model_nodes_ = model_nodes_;
 		actor.imported_node_transforms_ = imported_node_transforms_;
 		actor.model_node_transform_overrides_ = model_node_transform_overrides_;
@@ -439,6 +503,8 @@ private:
 	std::vector<asset::ModelNode> model_nodes_;
 	std::vector<math::Matrix4x4> imported_node_transforms_;
 	std::map<uint32_t, ModelNodeTransformOverride> model_node_transform_overrides_;
+	EMobility mobility_ = EMobility::kStatic;
+	std::set<uint32_t> movable_nodes_;
 	bool uses_model_node_transforms_ = false;
 	MeshRendererComponent* mesh_renderer_component_ = nullptr;
 	size_t source_model_index_ = kNoSourceModelIndex;

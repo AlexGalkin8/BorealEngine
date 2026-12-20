@@ -3751,6 +3751,35 @@ void EditorWorkspace::selectActor(const std::shared_ptr<scene::StaticMeshActor>&
 
 void EditorWorkspace::drawDetails(scene::StaticMeshActor& actor)
 {
+	const uint32_t node_index = selected_node_index_;
+	const bool inherited = node_index != asset::ModelNode::kNoParent &&
+		actor.getEffectiveMobility(actor.getModelNodes()[node_index].parent_index) == scene::EMobility::kMovable;
+	const scene::EMobility previous = actor.getMobility(node_index);
+	int mobility = inherited || previous == scene::EMobility::kMovable ? 1 : 0;
+	ImGui::BeginDisabled(inherited);
+	if (ImGui::Combo("Mobility", &mobility, "Static\0Movable\0"))
+	{
+		const auto target = selection_.lock();
+		const auto next = mobility == 1 ? scene::EMobility::kMovable : scene::EMobility::kStatic;
+		if (target)
+		{
+			target->setMobility(next, node_index);
+			recordEdit("Change Mobility",
+				[target, previous, node_index](scene::Scene&) { target->setMobility(previous, node_index); },
+				[target, next, node_index](scene::Scene&) { target->setMobility(next, node_index); });
+		}
+	}
+	ImGui::EndDisabled();
+	if (inherited)
+	{
+		ImGui::TextDisabled("Movable inherited from parent");
+	}
+	else
+	{
+		ImGui::SetItemTooltip("Movable prepares local BLAS for this object and its children in Compressed Wide BLAS/TLAS. "
+			"Changing mobility rebuilds the hierarchy.");
+	}
+
 	if (selected_node_index_ != asset::ModelNode::kNoParent)
 	{
 		const asset::ModelNode& node = actor.getModelNodes()[selected_node_index_];

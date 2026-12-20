@@ -56,7 +56,6 @@ static const uint kLightingPBR = 2;
 // Match LightingConstants flags in deferredlightingpass.cpp.
 static const uint kSpecularAntiAliasing = 1u;
 static const uint kPointShadowStrengthShift = 8;
-static const uint kPointShadowRsmFlag = 0x80u;
 static const uint kIsolateLighting = 2u;
 static const uint kUnfilteredPointShadows = 4u;
 static const uint kDiffuseSkyIrradiance = 16u;
@@ -326,12 +325,11 @@ float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir
 }
 
 float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response,
-    out float3 ssgi_source, out float4 rsm_source)
+    out float3 ssgi_source)
 {
     specular_ibl = 0.0;
     specular_response = 0.0;
     ssgi_source = 0.0;
-    rsm_source = 0.0;
     const int3 pixel_position = int3(int2(position.xy), 0);
     const float4 albedo = gAlbedo.Load(pixel_position);
     const float4 normal_data = gWorldNormal.Load(pixel_position);
@@ -459,7 +457,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             {
                 const uint packed_slots = gPointShadowSlots[index / 16][(index / 4) % 4];
                 packed_slot = packed_slots >> ((index % 4) * 8);
-                shadow_index = (packed_slot & (kPointShadowRsmFlag - 1u)) - 1u;
+                shadow_index = packed_slot - 1u;
             }
             if (shadow_index < kMaxPointShadowMaps)
             {
@@ -471,16 +469,6 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             }
 
             const float attenuation = cutoff * cutoff / max(distance_squared, 0.01);
-#ifdef SSGI_RSM_SOURCE
-            // Only captured lights share coverage with RSM. Alpha stores their unshadowed diffuse estimate for the receiver.
-            const bool has_rsm_capture = (packed_slot & kPointShadowRsmFlag) != 0;
-            if (has_rsm_capture)
-            {
-                const float cosine = saturate(dot(unit_normal, light_dir));
-                const float3 unshadowed_diffuse = diffuse_color * light.light_gain * (attenuation * cosine / kPi);
-                rsm_source.a += dot(max(unshadowed_diffuse, 0.0), kLinearRec709LuminanceWeights);
-            }
-#endif
             if (visibility == 0.0)
             {
                 continue;
@@ -489,13 +477,6 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             float3 diffuse;
             lighting += evaluateLightResponse(lighting_model, unit_normal, view_dir, light_dir, albedo.rgb, diffuse_color, material.r, f0,
                 light.light_gain * (visibility * attenuation), diffuse);
-#ifdef SSGI_RSM_SOURCE
-            if (has_rsm_capture)
-            {
-                rsm_source.rgb += diffuse;
-                continue;
-            }
-#endif
             ssgi_source += diffuse;
         }
     }
@@ -513,14 +494,8 @@ struct LightingOutput
 #ifdef SSGI_SOURCE
 #ifdef SSR_COMPOSITION
     float4 ssgi_source : SV_Target3;
-#ifdef SSGI_RSM_SOURCE
-    float4 rsm_source : SV_Target4;
-#endif
 #else
     float4 ssgi_source : SV_Target1;
-#ifdef SSGI_RSM_SOURCE
-    float4 rsm_source : SV_Target2;
-#endif
 #endif
 #endif
 };
@@ -528,18 +503,14 @@ struct LightingOutput
 LightingOutput pixelShader(float4 position : SV_POSITION)
 {
     float3 specular_ibl, specular_response, ssgi_source;
-    float4 rsm_source;
     LightingOutput output;
-    output.lighting = shadeDeferred(position, gLightingModel, specular_ibl, specular_response, ssgi_source, rsm_source);
+    output.lighting = shadeDeferred(position, gLightingModel, specular_ibl, specular_response, ssgi_source);
 #ifdef SSR_COMPOSITION
     output.specular_ibl = float4(specular_ibl, 0.0);
     output.specular_response = float4(specular_response, 0.0);
 #endif
 #ifdef SSGI_SOURCE
     output.ssgi_source = float4(ssgi_source, 0.0);
-#endif
-#ifdef SSGI_RSM_SOURCE
-    output.rsm_source = rsm_source;
 #endif
     return output;
 }

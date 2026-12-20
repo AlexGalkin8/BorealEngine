@@ -3440,3 +3440,221 @@ Isolated differences remain. Local timings, matched frames, and the
 comparison viewer are in engine/build/checks/bvh-surface-cache/results/
 under compgate and compreset. The settings smoke test covered Showcase
 and seven overrides.
+
+### Ray tracing settings audit after GI cleanup
+
+Release at 1920x1080, fixed scene cameras, 0 EV, full Software GI and
+Software Specular with SSR fallback, one diffuse ray and one bounce,
+High geometry, Compressed Wide BLAS/TLAS, Sun CSM reuse. The baseline
+uses Any Hit compaction, no sorting, both lighting caches and no pairing.
+Each row changes one setting. After 24 initial frames, reset motion
+history for each case, warm up for 10 frames and record 14 frames.
+Repeat in reverse order. Values are median Direct queue GPU work in ms
+across 28 frames, excluding presentation and output readback.
+
+| Change | Intel Sponza | Village Street |
+| --- | ---: | ---: |
+| Baseline | 53.25 | 39.06 |
+| No compaction | 54.78 | 40.03 |
+| Primary compaction only | 54.78 | 40.94 |
+| All rays compacted | 53.42 | 39.68 |
+| Direction sorting | 54.52 | 40.22 |
+| Origin + Direction sorting | 51.38 | 39.63 |
+| Pair primary rays | 52.96 | 38.82 |
+| Reuse Shadow Visibility | 55.05 | 40.71 |
+| Disable Sky Bounce Cache | 56.09 | 41.63 |
+| Disable Hit Lighting Cache | 54.13 | 39.90 |
+| Baseline repeat | 53.16 | 39.02 |
+
+Remove primary-only and all-ray compaction and direction-only sorting.
+All-ray compaction is close to a tie on Sponza and loses on Village.
+Keep spatial sorting optional. It compacts its own primary rays and
+requires valid scene bounds. Keep defaults unchanged. Legacy settings
+for the retired modes fall through to the configured defaults.
+
+Mean absolute luma differences for these variants stayed below 0.24
+on an 8-bit scale. The repeated baseline itself differed by 0.157
+and 0.102 respectively. These static samples cannot validate motion.
+Pairing secondary rays needs a separate test with multiple bounces,
+and shadow reuse needs a workload with active point lights.
+Local run data lives under engine/build/checks/bvh-surface-cache/results/rtaudit.
+
+### Reuse Shadow Visibility decision
+
+Tested the many_lights scene with 96 point lights using the same Release
+1080p configuration as the ray tracing audit. Alternated the order of
+five off/on pairs. Each block had 10 warmup and 14 measured frames.
+Ray counters ran in a separate pair to avoid timing their overhead.
+
+| Reuse Shadow Visibility | Direct GPU median | P95 |
+| --- | ---: | ---: |
+| Off | 13.989 ms | 14.171 ms |
+| On | 14.390 ms | 14.531 ms |
+
+The cache lost in all five pairs. In the sampled cache-on frame,
+all 65,527 active diffuse point shadow rays and all 7,825 active
+specular point shadow rays were traced. No duplicate was eliminated.
+Remove exact shadow-ray reuse and its three buffers (44 MiB of logical
+capacity when allocated). Keep Any Hit compaction and Sun CSM reuse.
+Traced now duplicates Valid, so the ray table only needs Valid.
+Local results are under engine/build/checks/bvh-surface-cache/results/shadowab.
+
+### GI and specular ray pairing audit
+
+Release, RTX 3070 Ti Laptop, 1920x1080, 0 EV, fixed cameras, Software GI
+and Software Specular at Full, SSR fallback, one diffuse ray per pixel,
+Any Hit compaction, no sorting, Compressed Wide BLAS/TLAS. Four pairs
+in alternating order per comparison. Each block warmed for 10 frames
+and recorded 14 frames. Values are median Direct queue GPU work in ms
+over 56 frames per setting. Compare off and on within each row only.
+
+| Scene | Pairing switched | Off | On |
+| --- | --- | ---: | ---: |
+| Intel Sponza | Primary | 52.764 | 52.746 |
+| Village Street | Primary | 40.118 | 39.736 |
+| many_lights | Primary | 13.940 | 13.964 |
+| Intel Sponza | Bounce | 77.679 | 82.485 |
+| Village Street | Bounce | 53.516 | 55.012 |
+| Intel Sponza | Shadow (sun) | 62.810 | 61.500 |
+| Village Street | Shadow (sun) | 41.730 | 41.535 |
+| many_lights | Shadow (point) | 13.440 | 13.352 |
+
+Primary ran with the normal lighting caches. Secondary comparisons
+kept Primary paired on both sides. Bounce used two diffuse bounces
+with Sky Bounce Cache off. Shadow used one bounce with Hit Lighting
+Cache off, and disabled Sun CSM reuse for the sun tests. GPU zones
+confirmed paired primary generation and the respective secondary
+traversals. The many_lights scene did not exercise sky bounces.
+
+A second Village run gave 38.991 / 38.808 for Primary, 52.587 / 55.501
+for Bounce and 41.721 / 41.738 for Shadow. Keep Primary and Shadow
+optional. Remove Bounce. It lost every pair, and the combined
+closest-hit dispatch forced the terminal specular segment to fetch
+hit attributes when an any-hit visibility query suffices. Static
+off/on mean absolute luma differences were below 0.17 on a 0-255 scale.
+Local data is under engine/build/checks/bvh-surface-cache/results/
+in pairab and pairrepeat.
+
+### Four-mode BVH audit after ray pairing cleanup
+
+Release x64, RTX 3070 Ti Laptop, 1920x1080, fixed default camera per
+scene, 0 EV, High geometry (LOD0), Full Software GI and Software Specular,
+SSR fallback, one diffuse ray and one bounce. Any Hit compaction, Sun CSM
+reuse and both lighting caches enabled, pairing and sorting disabled.
+Two runs with different mode orders and a reverse sweep in each run.
+Each block discarded 24 frames and measured 36, for 144 frames per mode
+per scene. Checked the active mode and stable allocations after each block.
+
+| Scene | Mode | GPU ms | P95 ms | Traversal ms | BVH MiB | Build scratch MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| intel_sponza | Flat BVH | 60.98 | 62.19 | 37.05 | 456.44 | 85.81 |
+| intel_sponza | Compressed BVH4 | 44.87 | 46.61 | 20.51 | 623.00 | 85.81 |
+| intel_sponza | Shared BLAS/TLAS | 55.51 | 56.44 | 31.09 | 471.00 | 12.00 |
+| intel_sponza | Compressed Wide BLAS/TLAS | 53.48 | 54.33 | 29.06 | 196.94 | 12.00 |
+| village_street | Flat BVH | 39.08 | 40.78 | 19.91 | 114.69 | 21.62 |
+| village_street | Compressed BVH4 | 34.57 | 35.23 | 15.35 | 156.62 | 21.62 |
+| village_street | Shared BLAS/TLAS | 37.55 | 39.40 | 18.08 | 118.56 | 10.88 |
+| village_street | Compressed Wide BLAS/TLAS | 39.19 | 41.07 | 19.95 | 49.94 | 10.88 |
+
+GPU time is median Direct queue work without presentation, readback or
+hierarchy build. Traversal is the median sum of six BVH traversal zones
+per frame. BVH memory uses D3D12 allocation sizes for the active hierarchy,
+alternate TLAS and remaps. Build scratch is separate and excludes other
+temporary allocations. These figures exclude scene materials, shading
+attributes, ray buffers and traversal scratch. They do not measure peak VRAM.
+
+Compressed BVH4 keeps the flat hierarchy (456.44 / 114.69 MiB) plus
+compressed data (166.56 / 41.94 MiB). Investigate whether the binary
+source can be released after conversion while preserving failure handling.
+Keep compressed wide BLAS/TLAS as the low-memory default with transform
+updates. Keep Flat as the SDK fallback and reference. The binary shared
+mode is the first removal candidate. It beats shared wide on Village
+but loses to BVH4 on both static scenes and costs more memory than
+shared wide. Check repeated instances and moving objects before deleting
+its dedicated path. Do not remove shared TLAS infrastructure.
+
+Raw timings and luma captures are in engine/build/checks/bvh-surface-cache/
+results/bvhaudit4 and results/bvhverify4. Only static views were tested.
+
+### Retire the binary BVH after BVH4 conversion
+
+Use the four-mode audit settings and mode orders above, 144 recorded
+frames per scene and mode. Compare bvhaudit4 and bvhverify4 against
+wideclean. Discard the initial widesingle run because the unmodified
+flat control drifted from 64 to 368 ms on Sponza. The final Village run
+also slowed in the last block across all modes. Small timing differences
+cannot be attributed entirely to traversal changes.
+
+| Scene | GPU ms before / after | P95 ms | Traversal ms | Resident BVH allocation MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | 44.87 / 45.22 | 46.61 / 46.58 | 20.51 / 20.90 | 623.00 / 309.25 |
+| Village Street | 34.57 / 35.09 | 35.23 / 38.97 | 15.35 / 15.79 | 156.625 / 77.8125 |
+
+The input tree is temporary after successful conversion. Singleton leaves
+previously read the input directly and now require 40 bytes per triangle.
+Peak build memory can increase while both representations coexist.
+The compressed traversal skips culling for unrepresentable bounds and
+scans packed triangles on stack overflow. The latter is a slow safety path.
+The Release wide BVH check released each source before traversal and passed
+with zero D3D12 validation errors and warnings for budgets 1, 2, 4 and 8.
+Mean absolute 8-bit luma deltas against the four corresponding static
+frames stayed below 0.012 on Sponza and 0.031 on Village.
+
+### Four-mode BVH motion audit
+
+Release, RTX 3070 Ti Laptop, 1920x1080, fixed camera, 0 EV, LOD0.
+Each scene and mode started in a separate process with eight static frames.
+Move node 125 (master_material, 27 instances) in Intel Sponza or node 253
+(terre_0, one instance) in Village Street by +1 through +7 cm on local X
+relative to the original position, repeating five times. Verify mode and
+revision after each edit. Synchronize between frames. First edit is a
+single observation. Median and P95 cover edits 8 through 35.
+
+CPU includes scene preparation and transform recording. GPU includes the
+scene BVH build or compressed wide TLAS update with surface updates.
+Count only parent zones, excluding ray traversal and frame synchronization.
+Times are in ms. Memory is steady BVH allocation, excluding build scratch.
+
+| Scene | Mode | First CPU | First GPU | Median CPU | Median GPU | P95 CPU | P95 GPU | MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| intel_sponza | Flat BVH | 353.14 | 53.00 | 348.234 | 52.945 | 407.922 | 56.205 | 456.44 |
+| intel_sponza | Compressed BVH4 | 371.61 | 54.94 | 389.385 | 55.088 | 431.966 | 59.029 | 309.25 |
+| intel_sponza | Shared BLAS/TLAS | 1651.29 | 86.29 | 327.189 | 26.000 | 380.641 | 28.371 | 471.00 |
+| intel_sponza | Compressed Wide BLAS/TLAS | 2081.16 | 213.61 | 0.137 | 0.167 | 0.232 | 0.170 | 197.12 |
+| village_street | Flat BVH | 119.26 | 17.12 | 126.287 | 17.994 | 176.883 | 18.667 | 114.69 |
+| village_street | Compressed BVH4 | 142.36 | 17.63 | 144.507 | 19.636 | 170.942 | 21.155 | 77.81 |
+| village_street | Shared BLAS/TLAS | 579.56 | 23.43 | 132.240 | 9.037 | 161.271 | 9.246 | 118.56 |
+| village_street | Compressed Wide BLAS/TLAS | 851.32 | 29.45 | 0.085 | 0.042 | 0.206 | 0.044 | 49.94 |
+
+Compressed wide promoted previously static geometry on the first edit.
+Static partitioning alone took 669.90 / 99.50 ms on CPU. The second CPU
+update still took 137.68 / 55.74 ms, dropping below 0.2 ms on edit three.
+Subsequent refits reused all 39 / 4 BLAS. Binary shared reused BLAS but
+still ran scene preparation. Against Flat, mean absolute 8-bit luma error
+on edits 29 and 35 stayed below 0.016 / 0.105 for all modes.
+
+Keep compressed wide for movement, BVH4 for static scenes and Flat for
+fallback and validation. Retire the dedicated binary shared traversal
+after checking repeated instances. Preserve the shared infrastructure.
+Consider separating known movable instances at initial build to avoid
+the first-edit partition cost. This test covers rigid translations only.
+
+### Mobility and first transform update
+
+Repeat the motion audit above for Compressed Wide BLAS/TLAS with temporary
+level copies marking only node 125 (Sponza) or 253 (Village) as Movable.
+Keep the parent actor Static. Check that cloning preserves the node flag
+and that marking the parent Movable covers an unmarked node. All 35 edits
+per scene refit the TLAS. The first edit reused 39 / 4 BLAS respectively.
+
+| Scene | First CPU ms, original / Movable / prewarmed Movable | First GPU ms, original / prewarmed | Median CPU / GPU ms, edits 8-35 | First frame wall ms, original / prewarmed |
+| --- | ---: | ---: | ---: | ---: |
+| Intel Sponza | 2081.16 / 74.09 / 0.214 | 213.615 / 0.164 | 0.114 / 0.163 | 2401.62 / 58.34 |
+| Village Street | 851.32 / 39.82 / 0.154 | 29.447 / 0.042 | 0.080 / 0.041 | 923.57 / 44.18 |
+
+The original values come from the preceding audit. Each first edit is one
+observation. Preparing the refit and surface update pipelines during shared
+scene construction shifts their creation cost to loading. The measurement
+does not include loading or changing mobility at runtime. Against the original
+compressed wide output, mean absolute 8-bit luma differences on edits 29 and
+35 were below 0.017 on Sponza and 0.104 on Village.

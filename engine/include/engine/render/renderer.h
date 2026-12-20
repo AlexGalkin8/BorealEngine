@@ -61,10 +61,6 @@ enum class EDebugRenderView : uint32_t
 	kShadowVisibility = 13,
 	kIndirectOnly = 14,
 	kSsgiRaw = 15,
-	kRsmGather = 16,
-	kRsmIndirect = 17,
-	kRsmHistoryLength = 18,
-	kSoftwareGiProbes = 19,
 	kSoftwareGiSkyBounce = 20,
 	kReflectionSources = 21,
 	kSoftwareSpecularContribution = 22,
@@ -94,11 +90,7 @@ inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "Direct Only", EDebugRenderView::kDirectOnly },
 	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
 	{ "SSGI raw", EDebugRenderView::kSsgiRaw },
-	{ "RSM Gather", EDebugRenderView::kRsmGather },
-	{ "RSM History Length", EDebugRenderView::kRsmHistoryLength },
-	{ "RSM Indirect", EDebugRenderView::kRsmIndirect },
 	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
-	{ "Software GI Probes", EDebugRenderView::kSoftwareGiProbes },
 	{ "Software GI Sky Bounce", EDebugRenderView::kSoftwareGiSkyBounce },
 	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
@@ -137,16 +129,6 @@ enum class EAmbientOcclusion
 	kXeGtao,
 };
 
-enum class EDiffuseSkyVisibilityMethod
-{
-	kRadeonRays,
-	kBrixelizer,
-};
-
-inline constexpr uint32_t kMaxBrixelizerSkyRayCount = 8;
-inline constexpr float kMaxBrixelizerSkyDistance = 200.0f;
-bool isBrixelizerSkyVisibilityAvailable();
-
 enum class EXeGtaoDenoise : uint32_t
 {
 	kOff = 0,
@@ -172,21 +154,6 @@ enum class EScreenSpaceNoisePattern : uint32_t
 {
 	kIgn = 0,
 	kBlueNoise2D = 1,
-};
-
-enum class EPointRsmResolution : uint32_t
-{
-	k1080p = 0,
-	kFull = 1,
-	kHalf = 2,
-	kQuarter = 4,
-};
-
-enum class EPointRsmUpdatePattern : uint32_t
-{
-	kFull = 0,
-	kCheckerboard = 1,
-	kTiles64x16 = 2,
 };
 
 enum class ETaaImplementation
@@ -224,27 +191,6 @@ constexpr float getSsgiMaxTraceDistance(ESsgiTraceMethod method)
 	return method == ESsgiTraceMethod::kFidelityFxSssr ? kMaxSsgiHierarchicalTraceDistance : kMaxSsgiTraceDistance;
 }
 inline constexpr uint32_t kMaxPointShadowStrengthPercent = 100;
-inline constexpr uint32_t kMinPointRsmSamplesPerLight = 8;
-inline constexpr uint32_t kDefaultPointRsmSamplesPerLight = 16;
-inline constexpr uint32_t kMaxPointRsmSamplesPerLight = 32;
-inline constexpr uint32_t kMaxPointRsmLights = 8;
-inline constexpr uint32_t kDefaultPointRsmLightCount = 2;
-
-constexpr std::array<uint32_t, 2> getPointRsmGatherSize(uint32_t width, uint32_t height, EPointRsmResolution resolution)
-{
-	if (resolution == EPointRsmResolution::k1080p)
-	{
-		return { 1920, 1080 };
-	}
-	const uint32_t divisor = static_cast<uint32_t>(resolution);
-	return { (width + divisor - 1) / divisor, (height + divisor - 1) / divisor };
-}
-
-constexpr uint32_t getPointRsmSamplesPerLight(uint32_t requested)
-{
-	return std::bit_floor(std::clamp(requested, kMinPointRsmSamplesPerLight, kMaxPointRsmSamplesPerLight));
-}
-
 inline constexpr uint32_t kAutoSsrStepCount = 0;
 inline constexpr uint32_t kMinSsrStepCount = 16;
 inline constexpr uint32_t kDefaultSsrStepCount = 128;
@@ -258,8 +204,6 @@ inline constexpr float kMaxExposureAdaptationRate = 10.0f;
 inline constexpr float kDefaultExposureBrightenRate = 1.0f;
 inline constexpr float kDefaultExposureDarkenRate = 3.0f;
 
-inline constexpr uint32_t kSoftwareGiDefaultRaysPerProbe = 96;
-inline constexpr uint32_t kSoftwareGiRayBudgets[] = { kSoftwareGiDefaultRaysPerProbe, 192, 384 };
 inline constexpr uint32_t kSoftwareGiMinRaysPerPixel = 1;
 inline constexpr uint32_t kSoftwareGiMaxRaysPerPixel = 16;
 inline constexpr uint32_t kSoftwareGiMinDiffuseBounces = 1;
@@ -320,7 +264,6 @@ struct RenderPassSettings
 	bool global_illumination = true;
 	bool screen_space_global_illumination = true;
 	bool software_gi = true;
-	bool software_gi_trace_pixels = true;
 	bool software_gi_ssgi_fallback = false;
 	bool software_gi_reproject_hits = false;
 	bool software_gi_hit_lighting_cache = true;
@@ -329,7 +272,6 @@ struct RenderPassSettings
 	bool software_gi_sun_csm = true;
 	bool software_gi_sky_bounce_cache = true;
 	bool pair_gi_specular_primary_rays = false;
-	bool pair_gi_specular_bounces = false;
 	bool pair_gi_specular_shadows = false;
 	ERayCompactionMode ray_compaction = ERayCompactionMode::kAnyHit;
 	ERaySortingMode ray_sorting = ERaySortingMode::kDisabled;
@@ -338,24 +280,13 @@ struct RenderPassSettings
 	uint32_t ray_tracing_cluster_triangles = kDefaultRayTracingClusterTriangles;
 	uint32_t ray_tracing_leaf_triangles = 1;
 	bool ray_tracing_prune_pending = false;
-	bool reuse_shadow_visibility = false;
-	uint32_t software_gi_rays_per_probe = kSoftwareGiDefaultRaysPerProbe;
 	uint32_t software_gi_rays_per_pixel = kSoftwareGiMinRaysPerPixel;
 	uint32_t software_gi_diffuse_bounces = 1;
 	ESoftwareGiPixelResolution software_gi_pixel_resolution = ESoftwareGiPixelResolution::kFull;
 	ESoftwareGiDenoiser software_gi_pixel_denoiser = ESoftwareGiDenoiser::kReblur;
-	bool point_light_rsm = true;
-	bool point_rsm_full_resolution = false;
-	bool point_rsm_visibility = true;
-	bool point_rsm_use_reblur = true;
-	bool point_rsm_temporal = true;
-	EPointRsmResolution point_rsm_resolution = EPointRsmResolution::k1080p;
-	EPointRsmUpdatePattern point_rsm_update_pattern = EPointRsmUpdatePattern::kFull;
 	bool specular_anti_aliasing = true;
 	bool diffuse_ibl_sky_visibility = true;
-	EDiffuseSkyVisibilityMethod diffuse_ibl_sky_method = EDiffuseSkyVisibilityMethod::kRadeonRays;
 	bool diffuse_ibl_sky_nrd_relax = true;
-	uint32_t diffuse_ibl_sky_rays_per_pixel = 4;
 	float diffuse_ibl_sky_trace_distance = 200.0f;
 	bool tiled_point_lights = true;
 	bool sky = true;
@@ -378,8 +309,6 @@ struct RenderPassSettings
 	uint32_t point_shadow_strength_percent = kMaxPointShadowStrengthPercent;
 	bool point_shadow_filtering = true;
 	bool point_shadow_pcss = true;
-	uint32_t point_rsm_samples_per_light = kDefaultPointRsmSamplesPerLight;
-	uint32_t point_rsm_light_count = kDefaultPointRsmLightCount;
 	float ssao_radius = 0.22f;
 	float ssao_power = 2.3f;
 	uint32_t ssao_sample_count = kMaxSsaoSampleCount;
@@ -391,7 +320,6 @@ struct RenderPassSettings
 	EScreenSpaceNoisePattern ssgi_noise_pattern = EScreenSpaceNoisePattern::kIgn;
 	ESsgiTraceMethod ssgi_trace_method = ESsgiTraceMethod::kLinear;
 	bool ssgi_temporal = true;
-	bool ssgi_rsm_hybrid = true;
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
 	float ssgi_max_trace_distance = kDefaultSsgiTraceDistance;
 	EScreenSpaceNoisePattern ssr_noise_pattern = EScreenSpaceNoisePattern::kIgn;

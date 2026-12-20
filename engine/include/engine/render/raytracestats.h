@@ -21,9 +21,6 @@ enum class ERayTraceStage : uint32_t
 	kSpecularBounce,
 	kSpecularSun,
 	kSpecularPoint,
-	kProbePrimary,
-	kProbeSun,
-	kProbePoint,
 	kCount
 };
 
@@ -32,7 +29,6 @@ struct RayTraceCounts
 	uint32_t submitted = 0;
 	uint32_t valid = 0;
 	uint32_t hits = 0;
-	uint32_t traced = 0;
 	uint32_t csm_resolved = 0;
 };
 

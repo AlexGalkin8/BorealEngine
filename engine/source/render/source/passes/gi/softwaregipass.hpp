@@ -84,7 +84,7 @@ struct SoftwareGiSky
 struct SoftwareGiLightingConstants
 {
 	SoftwareGiLights lights;
-	uint32_t rays_per_probe = 0;
+	uint32_t padding = 0;
 	uint32_t ray_count = 0;
 	uint32_t trace_sun = 0;
 	uint32_t bounce_index = 0;
@@ -130,14 +130,14 @@ public:
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
 	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot, ERayTracingGeometryLod lod);
-	bool prepareDiffuse(SoftwareGiLights lights, uint32_t rays_per_probe, bool trace_pixels);
-	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target, bool show_probes,
-		const SoftwareGiLights* pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);
+	bool prepareDiffuse();
+	const ITexture* resolve(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture* composite_target,
+		const SoftwareGiLights& pixel_lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);
 	const ITexture* resolveSpecular(const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary);
 	PairedPrimaryRays preparePairedPrimary(const scene::Camera& camera, const SoftwareGiReceivers& receivers, SoftwareGiLights lights,
 		const SoftwareGiSky& diffuse_sky, const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, bool share_with_sky);
-	void preparePairedSecondary(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
+	void preparePairedShadows(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
 		const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, SharedPrimaryRays& diffuse, SharedPrimaryRays& specular);
 	void invalidatePixelHistory();
 	void invalidateSpecularHistory();
@@ -147,10 +147,8 @@ public:
 	~SoftwareGiPass();
 
 private:
-	struct ProbeState;
 	struct PrimaryBuffers;
-	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& shadow_rays,
-		IPipelineState& reduce, IPipelineState& resolve, IPipelineState& composite, IPipelineState& probe_view);
+	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& composite);
 
 	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
 	bool prepareSpecular();
@@ -161,8 +159,6 @@ private:
 	const ITexture* resolvePixels(SoftwareGiPixelTrace& trace, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		ITexture& output, SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
 		const SharedPrimaryRays& primary, ITexture* composite_target);
-	bool traceProbes(uint32_t rays_per_probe);
-	bool updateProbes(SoftwareGiLights lights);
 
 private:
 	IRenderDevice& device_;
@@ -177,18 +173,11 @@ private:
 	uint64_t cached_hit_geometry_version_ = 0;
 	bool hit_lighting_cache_ready_ = false;
 	std::unique_ptr<PrimaryBuffers> primary_buffers_;
-	std::unique_ptr<PrimaryBuffers> paired_bounce_buffers_;
 	std::unique_ptr<PrimaryBuffers> paired_sun_buffers_;
 	std::unique_ptr<PrimaryBuffers> paired_point_buffers_;
 	bool pixel_trace_initialized_ = false;
 	bool specular_trace_initialized_ = false;
-	IPipelineState& shadow_rays_pipeline_;
-	IPipelineState& reduce_pipeline_;
-	IPipelineState& resolve_pipeline_;
 	IPipelineState& composite_pipeline_;
-	IPipelineState& probe_view_pipeline_;
-	std::unique_ptr<ProbeState> probe_state_;
-	std::vector<std::unique_ptr<ProbeState>> retired_probes_;
 	ITexture* indirect_ = nullptr;
 	ITexture* specular_ = nullptr;
 	uint64_t last_use_ = 0;

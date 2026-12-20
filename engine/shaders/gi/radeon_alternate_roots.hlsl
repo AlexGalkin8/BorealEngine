@@ -1,7 +1,5 @@
 #include "gi/radeon_bvh_layout.hlsli"
-#ifdef SHARED_WIDE_ROOTS
 #include "gi/radeon_wide_bvh.hlsli"
-#endif
 
 // Rebuild the top hierarchy from bounded BLAS subtrees. Every selected subtree
 // references the same shared BLAS storage and retains its original hit identity.
@@ -11,9 +9,7 @@ cbuffer AlternateRootConstants : register(b0)
     uint gFirstWorldInstance;
     uint gRootsPerBlas;
     uint gEntryCapacity;
-#ifdef SHARED_DIRECT_ROOTS
     uint gSharedNodeBits;
-#endif
 }
 
 struct Entry
@@ -35,12 +31,8 @@ StructuredBuffer<SharedBlasInstance> gInstances : register(t0);
 RWStructuredBuffer<RadeonBvhNode> gNodes : register(u0);
 RWStructuredBuffer<Entry> gEntries : register(u1);
 RWStructuredBuffer<uint> gCounts : register(u2);
-#ifdef SHARED_WIDE_ROOTS
 StructuredBuffer<RadeonCompactWideNode> gWideNodes : register(t2);
 StructuredBuffer<RadeonSharedWideGeometry> gWideGeometries : register(t3);
-#else
-StructuredBuffer<RadeonBvhNode> gSharedBlas : register(t2);
-#endif
 
 static const uint kMaxRootsPerBlas = 16;
 static const uint kBins = 8;
@@ -56,19 +48,12 @@ Entry makeEntry(uint node, float3 bounds_min, float3 bounds_max, uint instance =
     return entry;
 }
 
-#ifdef SHARED_WIDE_ROOTS
 RadeonCompactWideNode getWideBlasNode(Entry entry)
 {
     // Compaction relocates node ranges while the original BLAS bounds and local root stay valid.
     const uint node_base = gInstances[entry.instance].padding.x;
     return gWideNodes[node_base + (entry.node >> kWideCountBits)];
 }
-#else
-RadeonBvhNode getBlasNode(Entry entry)
-{
-    return gSharedBlas[gInstances[entry.instance].node_offset + entry.node];
-}
-#endif
 
 float2 transformBoundsAxis(float3 bounds_min, float3 bounds_max, float4 row)
 {
@@ -85,25 +70,9 @@ float2 transformBoundsAxis(float3 bounds_min, float3 bounds_max, float4 row)
 
 Entry getRootEntry(uint node_index)
 {
-#ifdef SHARED_WIDE_ROOTS
     const uint instance = node_index;
     const RadeonSharedWideGeometry geometry = gWideGeometries[gInstances[instance].node_offset];
     Entry entry = makeEntry(geometry.root_address, geometry.bounds_min, geometry.bounds_max, instance);
-#else
-    const RadeonBvhNode node = gSharedBlas[gInstances[node_index].node_offset];
-    const uint instance = node_index;
-    node_index = 0;
-    Entry entry;
-    if (node.left_child == kRadeonLeaf)
-    {
-        entry = makeEntry(node_index, min(node.left_min_or_v0, min(node.left_max_or_v1, node.right_min_or_v2)),
-            max(node.left_min_or_v0, max(node.left_max_or_v1, node.right_min_or_v2)), instance);
-    }
-    else
-    {
-        entry = makeEntry(node_index, min(node.left_min_or_v0, node.right_min_or_v2), max(node.left_max_or_v1, node.right_max_or_v3), instance);
-    }
-#endif
     if (instance < gFirstWorldInstance)
     {
         const SharedBlasInstance transform = gInstances[instance];
@@ -138,14 +107,9 @@ void appendRoots(Entry root, inout uint entry_count)
             for (uint i = 0; i < count; ++i)
             {
                 const float size = area(frontier[i].bounds_min, frontier[i].bounds_max);
-#ifdef SHARED_WIDE_ROOTS
                 const uint children = (frontier[i].node & kWideCountMask) + 1;
                 const bool can_split = !isWideCluster(frontier[i].node) && count + children - 1 <= gRootsPerBlas &&
                     !isUnboundedWideNode(getWideBlasNode(frontier[i]));
-#else
-                const RadeonBvhNode node = getBlasNode(frontier[i]);
-                const bool can_split = node.left_child != kRadeonLeaf;
-#endif
                 if (can_split && size > largest)
                 {
                     selected = i;
@@ -157,7 +121,6 @@ void appendRoots(Entry root, inout uint entry_count)
                 break;
             }
             const uint instance = frontier[selected].instance;
-#ifdef SHARED_WIDE_ROOTS
             const uint children = (frontier[selected].node & kWideCountMask) + 1;
             const RadeonCompactWideNode node = getWideBlasNode(frontier[selected]);
             for (uint i = 0; i < children; ++i)
@@ -173,11 +136,6 @@ void appendRoots(Entry root, inout uint entry_count)
                     frontier[count++] = entry;
                 }
             }
-#else
-            const RadeonBvhNode node = getBlasNode(frontier[selected]);
-            frontier[selected] = makeEntry(node.left_child, node.left_min_or_v0, node.left_max_or_v1, instance);
-            frontier[count++] = makeEntry(node.right_child, node.right_min_or_v2, node.right_max_or_v3, instance);
-#endif
         }
     }
     if (entry_count + count > gEntryCapacity)
@@ -286,25 +244,10 @@ uint partitionEntries(uint first, uint count)
     return split - first;
 }
 
-#ifdef SHARED_DIRECT_ROOTS
 uint entryReference(Entry entry)
 {
-#ifdef SHARED_WIDE_ROOTS
     return encodeSharedWideReference(entry.instance, entry.node, gSharedNodeBits);
-#else
-    return encodeSharedBlasReference(entry.instance, entry.node, gSharedNodeBits);
-#endif
 }
-#else
-void writeInstanceLeaf(uint destination, Entry entry)
-{
-    RadeonBvhNode leaf = (RadeonBvhNode)0;
-    leaf.left_child = kRadeonLeaf;
-    leaf.right_child = entry.instance;
-    leaf.unused0 = entry.node;
-    gNodes[destination] = leaf;
-}
-#endif
 
 #ifdef SHARED_WIDE_REFIT
 void refitChild(uint address, inout float3 bounds_min, inout float3 bounds_max)
@@ -377,16 +320,12 @@ void computeShader()
     if (entry_count == 1)
     {
         const Entry entry = gEntries[0];
-#ifndef SHARED_DIRECT_ROOTS
-        writeInstanceLeaf(root, entry);
-#else
         RadeonBvhNode node = (RadeonBvhNode)0;
         node.left_child = entryReference(entry);
         node.right_child = kRadeonLeaf;
         node.left_min_or_v0 = node.right_min_or_v2 = entry.bounds_min;
         node.left_max_or_v1 = node.right_max_or_v3 = entry.bounds_max;
         gNodes[root] = node;
-#endif
     }
     else
     {
@@ -406,12 +345,7 @@ void computeShader()
             RadeonBvhNode node = (RadeonBvhNode)0;
             if (split == 1)
             {
-#ifdef SHARED_DIRECT_ROOTS
                 node.left_child = entryReference(gEntries[task.first]);
-#else
-                node.left_child = next_node++;
-                writeInstanceLeaf(node.left_child, gEntries[task.first]);
-#endif
             }
             else
             {
@@ -421,12 +355,7 @@ void computeShader()
             }
             if (right_count == 1)
             {
-#ifdef SHARED_DIRECT_ROOTS
                 node.right_child = entryReference(gEntries[task.first + split]);
-#else
-                node.right_child = next_node++;
-                writeInstanceLeaf(node.right_child, gEntries[task.first + split]);
-#endif
             }
             else
             {
@@ -442,12 +371,8 @@ void computeShader()
         }
     }
     gCounts[0] = entry_count;
-#ifndef SHARED_DIRECT_ROOTS
-    gCounts[1] = next_node - root - entry_count;
-#else
     // Persist the actual node count in the root for transform-only updates.
     gNodes[root].unused0 = next_node;
     gCounts[1] = next_node - root;
-#endif
 }
 #endif

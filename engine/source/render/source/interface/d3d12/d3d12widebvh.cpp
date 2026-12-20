@@ -37,9 +37,8 @@ size_t getTracePipelineIndex(bool closest_hit, bool indirect)
 
 }  // namespace
 
-D3D12WideBvh::D3D12WideBvh(GpuResourceManager& resources, IBuffer& binary)
+D3D12WideBvh::D3D12WideBvh(GpuResourceManager& resources)
 	: resources_(resources)
-	, binary_(binary)
 {
 }
 
@@ -63,8 +62,7 @@ D3D12WideBvh::~D3D12WideBvh()
 std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3D12CommandList& commands,
 	IBuffer& binary, uint32_t triangle_count, uint32_t leaf_triangles)
 {
-	const bool cluster_leaves = leaf_triangles != 1;
-	if (triangle_count == 0 || (cluster_leaves && leaf_triangles != 2 && leaf_triangles != 4 && leaf_triangles != 8))
+	if (triangle_count == 0 || (leaf_triangles != 1 && leaf_triangles != 2 && leaf_triangles != 4 && leaf_triangles != 8))
 	{
 		return nullptr;
 	}
@@ -75,9 +73,9 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 		return nullptr;
 	}
 	auto& resources = device.getResourceManager();
-	auto result = std::unique_ptr<D3D12WideBvh>(new D3D12WideBvh(resources, binary));
+	auto result = std::unique_ptr<D3D12WideBvh>(new D3D12WideBvh(resources));
 	auto& pipeline_state_manager = device.getPipelineStateManager();
-	const wchar_t* leaf_define = leaf_triangles == 2 ? L"2" : leaf_triangles == 4 ? L"4" : L"8";
+	const auto leaf_define = std::to_wstring(leaf_triangles);
 	ComputePipelineDesc build_desc{};
 	build_desc.shader_state.shader_name = "gi/radeon_wide_build";
 #ifndef BOREAL_DEPLOY
@@ -89,11 +87,8 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	{
 		build_desc.resource_layout_state[slot + 2] = RootParameter::makeUAVDescriptor(slot);
 	}
-	if (cluster_leaves)
-	{
-		build_desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
-		build_desc.resource_layout_state[5] = RootParameter::makeUAVDescriptor(3);
-	}
+	build_desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
+	build_desc.resource_layout_state[5] = RootParameter::makeUAVDescriptor(3);
 	IPipelineState* allocate_pipeline = pipeline_state_manager.createPipelineState(build_desc);
 	build_desc.shader_state.addDefine(L"WIDE_EMIT", L"1");
 	IPipelineState* emit_pipeline = pipeline_state_manager.createPipelineState(build_desc);
@@ -107,6 +102,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 		{
 			ComputePipelineDesc desc{};
 			desc.shader_state.shader_name = "gi/radeon_wide_trace";
+			desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
 			if (closest_hit)
 			{
 				desc.shader_state.addDefine(L"WIDE_CLOSEST_RAYS_PER_LANE", std::to_wstring(kCompressedClosestRaysPerLane));
@@ -119,7 +115,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			{
 				desc.shader_state.addDefine(L"RAY_TRACE_INDIRECT", L"1");
 			}
-			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 1);
+			desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 2);
 			for (uint32_t slot = 0; slot < 3; ++slot)
 			{
 				desc.resource_layout_state[slot + 1] = RootParameter::makeSRVDescriptor(slot);
@@ -127,11 +123,6 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			for (uint32_t slot = 0; slot < 4; ++slot)
 			{
 				desc.resource_layout_state[slot + 4] = RootParameter::makeUAVDescriptor(slot);
-			}
-			if (cluster_leaves)
-			{
-				desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
-				desc.resource_layout_state[8] = RootParameter::makeSRVDescriptor(3);
 			}
 			IPipelineState* pipeline = pipeline_state_manager.createPipelineState(desc);
 			if (!pipeline)
@@ -162,30 +153,24 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	const size_t child_bytes = static_cast<size_t>(std::max(uint64_t{ 1 }, child_capacity)) * child_stride;
 	const size_t address_bytes = size_t{ std::max(1u, internal_count) } * sizeof(uint32_t);
 	// Maximal leaf clusters and singleton leaves partition the source triangles.
-	const size_t triangle_bytes = cluster_leaves ? size_t{ triangle_count } * kPackedTriangleStride : 0;
+	const size_t triangle_bytes = size_t{ triangle_count } * kPackedTriangleStride;
 #ifdef BOREAL_DEPLOY
-	const size_t counter_bytes = (cluster_leaves ? 2u : 1u) * sizeof(uint32_t);
+	const size_t counter_bytes = 2 * sizeof(uint32_t);
 #else
 	const size_t counter_bytes = 3 * sizeof(uint32_t);
 #endif
 	result->children_ = resources.createBuffer({ child_bytes, 0, child_stride, usage });
 	result->addresses_ = resources.createBuffer({ address_bytes, 0, sizeof(uint32_t), usage });
 	result->counter_ = resources.createBuffer({ counter_bytes, 0, sizeof(uint32_t), usage });
-	if (cluster_leaves)
-	{
-		result->triangles_ = resources.createBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage });
-	}
-	if (!result->children_ || !result->addresses_ || !result->counter_ || (cluster_leaves && !result->triangles_))
+	result->triangles_ = resources.createBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage });
+	if (!result->children_ || !result->addresses_ || !result->counter_ || !result->triangles_)
 	{
 		return nullptr;
 	}
 	SET_RENDER_OBJECT_DEBUG_NAME(*result->children_, "RadeonCompressedWideNodes");
 	SET_RENDER_OBJECT_DEBUG_NAME(*result->addresses_, "RadeonWideAddresses");
 	SET_RENDER_OBJECT_DEBUG_NAME(*result->counter_, "RadeonWideChildCounter");
-	if (result->triangles_)
-	{
-		SET_RENDER_OBJECT_DEBUG_NAME(*result->triangles_, "RadeonWideLeafTriangles");
-	}
+	SET_RENDER_OBJECT_DEBUG_NAME(*result->triangles_, "RadeonWideLeafTriangles");
 #ifndef BOREAL_DEPLOY
 	for (const IBuffer* buffer : { result->children_, result->addresses_, result->counter_, result->triangles_ })
 	{
@@ -213,22 +198,16 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	commands.transitionBuffer(*result->addresses_, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(*result->children_, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(*result->counter_, State::kShaderResource, State::kUnorderedAccess);
-	if (result->triangles_)
-	{
-		commands.transitionBuffer(*result->triangles_, State::kCommon, State::kUnorderedAccess);
-	}
+	commands.transitionBuffer(*result->triangles_, State::kCommon, State::kUnorderedAccess);
 	auto* native = commands.getD3D12CommandList();
-	const auto dispatch_nodes = [&](IPipelineState& pipeline, bool allocate)
+	const auto dispatch_nodes = [&](IPipelineState& pipeline)
 	{
 		commands.setPipelineState(pipeline);
 		native->SetComputeRootShaderResourceView(1, getAddress(binary));
 		native->SetComputeRootUnorderedAccessView(2, getAddress(*result->addresses_));
 		native->SetComputeRootUnorderedAccessView(3, getAddress(*result->children_));
 		native->SetComputeRootUnorderedAccessView(4, getAddress(*result->counter_));
-		if (result->triangles_)
-		{
-			native->SetComputeRootUnorderedAccessView(5, getAddress(*result->triangles_));
-		}
+		native->SetComputeRootUnorderedAccessView(5, getAddress(*result->triangles_));
 		constexpr uint32_t kMaxNodes = kBuildGroupSize * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 		const uint32_t dispatch_count = std::max(1u, internal_count);
 		for (uint32_t first = 0; first < dispatch_count;)
@@ -238,15 +217,12 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			commands.setComputeRoot32BitConstants(0, 2, constants);
 			commands.dispatch((count + kBuildGroupSize - 1) / kBuildGroupSize, 1, 1);
 			first += count;
-			if (allocate || cluster_leaves)
-			{
-				commands.bufferUavBarrier(*result->counter_);
-			}
+			commands.bufferUavBarrier(*result->counter_);
 		}
 	};
-	dispatch_nodes(*allocate_pipeline, true);
+	dispatch_nodes(*allocate_pipeline);
 	commands.bufferUavBarrier(*result->addresses_);
-	dispatch_nodes(*emit_pipeline, false);
+	dispatch_nodes(*emit_pipeline);
 #ifndef BOREAL_DEPLOY
 	if (result->stats_readback_)
 	{
@@ -261,18 +237,12 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	}
 	commands.transitionBuffer(*result->children_, State::kUnorderedAccess, State::kCommon);
 	commands.transitionBuffer(*result->addresses_, State::kUnorderedAccess, State::kCommon);
-	if (result->triangles_)
-	{
-		commands.transitionBuffer(*result->triangles_, State::kUnorderedAccess, State::kCommon);
-	}
+	commands.transitionBuffer(*result->triangles_, State::kUnorderedAccess, State::kCommon);
 	commands.transitionBuffer(binary, State::kShaderResource, State::kUnorderedAccess);
 	LOG_INFO("Radeon Rays", "{} allocated {} MiB ({} bytes) for nodes and addresses.", result->getName(),
 		(child_bytes + address_bytes) / (1024 * 1024), child_bytes + address_bytes);
-	if (cluster_leaves)
-	{
-		LOG_INFO("Radeon Rays", "Leaf clusters of up to {} triangles reserved {} MiB ({} bytes).", leaf_triangles,
-			triangle_bytes / (1024 * 1024), triangle_bytes);
-	}
+	LOG_INFO("Radeon Rays", "Leaf clusters of up to {} triangles reserved {} MiB ({} bytes).", leaf_triangles,
+		triangle_bytes / (1024 * 1024), triangle_bytes);
 	return result;
 }
 
@@ -318,13 +288,9 @@ void D3D12WideBvh::trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hit
 	uint32_t ray_count, size_t ray_offset, size_t hit_offset, bool closest_hit, bool prune_pending)
 {
 	using State = EResourceState;
-	commands.transitionBuffer(binary_, State::kUnorderedAccess, State::kShaderResource);
-	commands.transitionBuffer(*children_, State::kCommon, State::kShaderResource);
+	commands.transitionBuffer(*children_, State::kUnorderedAccess, State::kShaderResource);
 	commands.transitionBuffer(*addresses_, State::kCommon, State::kShaderResource);
-	if (triangles_)
-	{
-		commands.transitionBuffer(*triangles_, State::kCommon, State::kShaderResource);
-	}
+	commands.transitionBuffer(*triangles_, State::kCommon, State::kShaderResource);
 	const bool indirect = active_count != nullptr;
 	IPipelineState* pipeline = trace_pipelines_[getTracePipelineIndex(closest_hit, indirect)];
 	const bool use_pruning = closest_hit && prune_pending && prune_pipelines_[indirect ? 1 : 0];
@@ -334,18 +300,15 @@ void D3D12WideBvh::trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hit
 	}
 	commands.setPipelineState(*pipeline);
 	auto* native = commands.getD3D12CommandList();
-	commands.setComputeRoot32BitConstants(0, 1, &ray_count);
-	native->SetComputeRootShaderResourceView(1, getAddress(binary_));
+	const uint32_t constants[] = { ray_count, static_cast<uint32_t>(triangles_->getDesc().size / kPackedTriangleStride) };
+	commands.setComputeRoot32BitConstants(0, 2, constants);
+	native->SetComputeRootShaderResourceView(1, getAddress(*triangles_));
 	native->SetComputeRootShaderResourceView(2, getAddress(*children_));
 	native->SetComputeRootShaderResourceView(3, getAddress(*addresses_));
 	native->SetComputeRootUnorderedAccessView(4, getAddress(active_count ? *active_count : scratch));
 	native->SetComputeRootUnorderedAccessView(5, getAddress(rays) + ray_offset);
 	native->SetComputeRootUnorderedAccessView(6, getAddress(hits) + hit_offset);
 	native->SetComputeRootUnorderedAccessView(7, getAddress(scratch));
-	if (triangles_)
-	{
-		native->SetComputeRootShaderResourceView(8, getAddress(*triangles_));
-	}
 	uint32_t rays_per_group = kCompressedTraceGroupSize;
 	if (closest_hit && !use_pruning)
 	{
@@ -355,12 +318,8 @@ void D3D12WideBvh::trace(D3D12CommandList& commands, IBuffer& rays, IBuffer& hit
 	commands.bufferUavBarrier(hits);
 	commands.bufferUavBarrier(scratch);
 	commands.transitionBuffer(*addresses_, State::kShaderResource, State::kCommon);
-	commands.transitionBuffer(*children_, State::kShaderResource, State::kCommon);
-	if (triangles_)
-	{
-		commands.transitionBuffer(*triangles_, State::kShaderResource, State::kCommon);
-	}
-	commands.transitionBuffer(binary_, State::kShaderResource, State::kUnorderedAccess);
+	commands.transitionBuffer(*children_, State::kShaderResource, State::kUnorderedAccess);
+	commands.transitionBuffer(*triangles_, State::kShaderResource, State::kCommon);
 }
 
 }  // namespace render

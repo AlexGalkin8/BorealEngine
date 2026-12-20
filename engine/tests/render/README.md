@@ -67,7 +67,7 @@ It also validates the wide-build node counts, leaf budget and GPU memory
 accounting after the readback fence completes.
 
 The shared BLAS fixture checks instance limits and the packed address budget
-before creating the device. It compares both Shared BLAS/TLAS and Compressed
+before creating the device. It compares Compressed
 Wide BLAS/TLAS against the native SDK scene. It builds distinct geometry at zero
 and nonzero offsets in one resource, exercises world-space and mirrored
 local-space instances, single-instance scenes, alternate roots, sampled

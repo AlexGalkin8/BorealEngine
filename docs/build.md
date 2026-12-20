@@ -65,7 +65,6 @@ set this automatically. The [scene guide](scenes.md) explains path resolution.
 | Assimp | The core project runs [build_assimp.ps1](../scripts/build_assimp.ps1) when the selected bundled install is incomplete. Deploy uses the Release libraries. Pass `/p:BorealUseAssimp=false` to select TinyGLTF for glTF/GLB import. |
 | RmlUi and FreeType | The [RmlUi target](../engine/third_party/rmlui/rmlui.targets) builds the pinned libraries with CMake. Deploy uses their Release configuration. |
 | WinPixEventRuntime | The development build uses the NuGet package under `engine/packages`. Use the restore flags above for a clean checkout. |
-| Brixelizer | Debug and Release automatically [restore and build](../engine/brixelizer.targets) the runtime for diffuse sky visibility. Use `/p:BorealUseBrixelizer=false` to omit it. Deploy excludes this path. |
 
 To prepare both Assimp configurations ahead of time, run
 `.\scripts\build_assimp.ps1`. The script also accepts `-Configuration Debug`

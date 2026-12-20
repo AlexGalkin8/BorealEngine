@@ -204,6 +204,12 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		entry.erase("import_directional_light");
 		const math::Transform& transform = instance.getTransform();
 		entry["actor_name"] = instance.getName();
+		entry["mobility"] = instance.getMobility() == scene::EMobility::kMovable ? "movable" : "static";
+		entry.erase("movable_nodes");
+		for (uint32_t node : instance.getMovableNodes())
+		{
+			entry["movable_nodes"].push_back({ { "index", node } });
+		}
 		entry["position"] = writeVector(transform.position);
 		entry["rotation_euler_degrees"] = writeVector(translateRotationToEulerDegrees(transform.rotation.toMatrix4x4()));
 		entry["scale"] = writeVector(transform.scale);

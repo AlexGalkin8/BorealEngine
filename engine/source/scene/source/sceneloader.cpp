@@ -38,6 +38,8 @@ struct SceneModelEntry
 	std::string model_path;
 	std::string actor_name;
 	std::map<uint32_t, ModelNodeTransformOverride> node_transforms;
+	EMobility mobility = EMobility::kStatic;
+	std::vector<uint32_t> movable_nodes;
 	size_t source_index = StaticMeshActor::kNoSourceModelIndex;
 	bool use_gltf_node_transforms = false;
 	math::Vector3 position = math::Vector3(0.0f, 0.0f, 0.0f);
@@ -414,6 +416,19 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 		entry.model_path = extractStringValue(model_object, "path");
 		entry.actor_name = extractStringValue(model_object, "actor_name");
 		entry.source_index = index;
+		if (extractStringValue(model_object, "mobility") == "movable")
+		{
+			entry.mobility = EMobility::kMovable;
+		}
+		for (const auto& node : extractObjectsArray(model_object, "movable_nodes"))
+		{
+			float node_index = 0.0f;
+			if (extractNumberValue(node, "index", node_index) && node_index >= 0.0f && node_index < 4294967296.0f &&
+				std::floor(node_index) == node_index)
+			{
+				entry.movable_nodes.push_back(static_cast<uint32_t>(node_index));
+			}
+		}
 		entry.use_gltf_node_transforms = extractStringValue(model_object, "node_transforms") == "gltf";
 
 		std::vector<std::string> node_objects = extractObjectsArray(model_object, "node_positions");
@@ -492,6 +507,11 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	const bool use_node_transforms = (entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) &&
 		!loaded_model.mesh_instances.empty();
 	actor->setModelNodes(loaded_model.nodes, use_node_transforms);
+	actor->setMobility(entry.mobility);
+	for (uint32_t node : entry.movable_nodes)
+	{
+		actor->setMobility(EMobility::kMovable, node);
+	}
 
 	std::vector<scene::MeshSlot> mesh_slots;
 

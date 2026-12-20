@@ -46,9 +46,6 @@ public:
 	bool preparePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence, SkyBounceCache* sky_cache);
-	bool prepareFirstBounce(ICommandList& commands, const SoftwareGiReceivers& receivers, const SoftwareGiTraceGeometry& geometry,
-		const SoftwareGiLights& lights, const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary,
-		const SharedRayRange& output, uint64_t previous_fence, SkyBounceCache* sky_cache);
 	bool generateShadowRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights,
 		const SharedRayRange& input, const SharedRayRange& output, bool sun);
 	void invalidateHistory();
@@ -96,8 +93,6 @@ private:
 	bool generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		const RenderPassSettings& settings, SharedPrimaryRays& output, float distance, uint32_t sample_offset, uint32_t sample_count,
 		uint64_t previous_fence, bool allow_adaptive = true);
-	bool generateBounceRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry, const SharedRayRange& input,
-		const SharedRayRange& output, uint32_t pixel_count, uint32_t sample_offset, uint32_t bounce);
 	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest, ERayTraceStage stage,
 		IBuffer* csm_results = nullptr);
 
