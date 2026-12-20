@@ -31,6 +31,7 @@ class PostprocessPass;
 class DeferredLightingPass;
 class IGlobalIlluminationPass;
 class SoftwareGiPass;
+struct SoftwareGiReceivers;
 class RadeonRaysScene;
 class ScreenSpaceReflectionsPass;
 class ScreenSpaceDepthPyramid;
@@ -74,6 +75,24 @@ public:
 
 private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
+
+	struct FrameContext;
+	void beginFrame(const FrameContext& frame);
+	void prepareScene(FrameContext& frame);
+	void updateMeshDraws(FrameContext& frame, FenceValue upload_fence);
+	void renderGeometry(FrameContext& frame);
+	void prepareLighting(FrameContext& frame);
+	void renderShadows(FrameContext& frame);
+	bool traceReflections(const FrameContext& frame);
+	SoftwareGiReceivers prepareLightingInputs(FrameContext& frame);
+	void renderDeferredLighting(const FrameContext& frame);
+	void renderIndirectLighting(FrameContext& frame, const SoftwareGiReceivers& gi_receivers);
+	void renderSky(FrameContext& frame);
+	ITexture& renderReflections(FrameContext& frame, const SoftwareGiReceivers& gi_receivers);
+	void renderTranslucency(const FrameContext& frame, ITexture& scene_color_hdr);
+	void renderPostprocess(const FrameContext& frame, ITexture& scene_color_hdr, ITexture& output_target,
+		ERenderOutput output, float delta_seconds);
+	void endFrame(const FrameContext& frame);
 
 	bool initTextures();
 	void allocateResizableTextures(uint32_t width, uint32_t height, FrameTargetResize& targets);
