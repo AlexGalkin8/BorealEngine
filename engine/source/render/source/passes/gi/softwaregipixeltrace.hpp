@@ -56,6 +56,7 @@ public:
 
 private:
 	struct Buffers;
+	struct Execution;
 	struct TraceFrame
 	{
 		uint32_t pixel_count;

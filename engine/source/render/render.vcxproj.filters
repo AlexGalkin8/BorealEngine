@@ -171,6 +171,9 @@
     <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\gi\softwaregitraceinternal.hpp">
+      <Filter>source\passes\gi</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\gi\nrddenoiser.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
@@ -369,6 +372,15 @@
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwaregitracing.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwaregisky.cpp">
+      <Filter>source\passes\gi</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\softwaregiresolve.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\nrddenoiser.cpp">

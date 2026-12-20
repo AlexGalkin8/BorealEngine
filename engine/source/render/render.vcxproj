@@ -137,6 +137,7 @@
     <ClInclude Include="source\passes\gi\softwarerays.hpp" />
     <ClInclude Include="source\passes\gi\radeonraysscene.hpp" />
     <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp" />
+    <ClInclude Include="source\passes\gi\softwaregitraceinternal.hpp" />
     <ClInclude Include="source\passes\gi\nrddenoiser.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\screenspacedepthpyramid.hpp" />
@@ -202,6 +203,9 @@
     <ClCompile Include="source\passes\gi\softwarerays.cpp" />
     <ClCompile Include="source\passes\gi\radeonraysscene.cpp" />
     <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp" />
+    <ClCompile Include="source\passes\gi\softwaregitracing.cpp" />
+    <ClCompile Include="source\passes\gi\softwaregisky.cpp" />
+    <ClCompile Include="source\passes\gi\softwaregiresolve.cpp" />
     <ClCompile Include="source\passes\gi\nrddenoiser.cpp">
       <AdditionalIncludeDirectories Condition="'$(BorealUseNrd)' == 'true'">$(BorealNrdRoot)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(BorealUseNrd)' == 'true'">BOREAL_NRD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
