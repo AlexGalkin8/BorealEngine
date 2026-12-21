@@ -4,7 +4,7 @@
 #include "gbufferpass.hpp"
 #include "frameresources.hpp"
 #include "interface/texture.h"
-#include "passes/screenspacedepthpyramid.hpp"
+#include "passes/depthpyramids.hpp"
 
 #include <engine/render/rendersettings.h>
 #include <engine/scene/camera.h>
@@ -50,31 +50,19 @@ std::unique_ptr<Geometry> Geometry::create(IRenderDevice& device, IPipelineState
 	{
 		mesh_culling = GpuMeshCullingPass::create(device, pipelines);
 	}
-	return std::unique_ptr<Geometry>(new Geometry(device, std::move(depth), std::move(gbuffer), std::move(mesh_culling)));
+	return std::unique_ptr<Geometry>(new Geometry(std::move(depth), std::move(gbuffer), std::move(mesh_culling)));
 }
 
 
-Geometry::Geometry(IRenderDevice& device, std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
+Geometry::Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
 	std::unique_ptr<GpuMeshCullingPass> mesh_culling)
-	: device_(device)
-	, depth_(std::move(depth))
+	: depth_(std::move(depth))
 	, gbuffer_(std::move(gbuffer))
 	, mesh_culling_(std::move(mesh_culling))
 {}
 
 
 Geometry::~Geometry() = default;
-
-
-const ITexture* Geometry::buildOcclusionDepth(ITexture& depth)
-{
-	if (!occlusion_initialized_)
-	{
-		occlusion_depth_ = ScreenSpaceDepthPyramid::create(device_, true);
-		occlusion_initialized_ = true;
-	}
-	return occlusion_depth_ ? occlusion_depth_->execute(depth, "GPU occlusion depth hierarchy") : nullptr;
-}
 
 
 void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
@@ -121,7 +109,7 @@ void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
 	}
 	if (frame.gpuMeshes() && settings.depth_prepass && settings.gbuffer && settings.gpu_occlusion_culling)
 	{
-		if (const auto* hierarchy = buildOcclusionDepth(inputs.gbuffer.depth))
+		if (const auto* hierarchy = inputs.depth_pyramids.buildOcclusion(inputs.gbuffer.depth))
 		{
 			cull(hierarchy);
 		}
@@ -132,10 +120,6 @@ void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
 
 void Geometry::recordSubmission(FenceValue fence)
 {
-	if (occlusion_depth_)
-	{
-		occlusion_depth_->recordSubmission(fence);
-	}
 	if (mesh_culling_)
 	{
 		mesh_culling_->recordSubmission(fence);

@@ -14,7 +14,7 @@ namespace render {
 
 class DepthPrepass;
 class GBufferPass;
-class ScreenSpaceDepthPyramid;
+class DepthPyramids;
 struct GBufferTargets;
 struct GeometrySettings;
 
@@ -28,6 +28,7 @@ struct GeometryInputs
 	const TerrainMeshes& terrain;
 	const MeshMotionFrame& motion;
 	const ITexture& fallback_depth;
+	DepthPyramids& depth_pyramids;
 	size_t opaque_mesh_count;
 	uint64_t snapshot_version;
 	uint64_t instance_version;
@@ -61,17 +62,12 @@ public:
 #endif
 
 private:
-	Geometry(IRenderDevice& device, std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
+	Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
 		std::unique_ptr<GpuMeshCullingPass> mesh_culling);
 
-	const ITexture* buildOcclusionDepth(ITexture& depth);
-
-	IRenderDevice& device_;
 	std::unique_ptr<DepthPrepass> depth_;
 	std::unique_ptr<GBufferPass> gbuffer_;
 	std::unique_ptr<GpuMeshCullingPass> mesh_culling_;
-	std::unique_ptr<ScreenSpaceDepthPyramid> occlusion_depth_;
-	bool occlusion_initialized_ = false;
 };
 
 }  // namespace render

@@ -270,7 +270,7 @@
     <ClInclude Include="source\passes\lighting\specular\screenspacereflectionspass.hpp">
       <Filter>source\passes\lighting\specular</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\screenspacedepthpyramid.hpp">
+    <ClInclude Include="source\passes\depthpyramids.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\shadows\directionalshadowpass.hpp">
@@ -560,7 +560,7 @@
     <ClCompile Include="source\passes\lighting\specular\screenspacereflectionspass.cpp">
       <Filter>source\passes\lighting\specular</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\screenspacedepthpyramid.cpp">
+    <ClCompile Include="source\passes\depthpyramids.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\shadows\directionalshadowpass.cpp">

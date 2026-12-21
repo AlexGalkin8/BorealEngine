@@ -1,5 +1,6 @@
 #pragma once
 
+#include "passes/depthpyramids.hpp"
 #include "staticmeshdraw.hpp"
 #include "interface/common.h"
 
@@ -23,22 +24,21 @@ class DirectLighting;
 class DeferredLightingPass;
 class RayTracingScene;
 class IndirectSpecular;
-class ScreenSpaceDepthPyramid;
 
 
 // Passes own their state. The renderer controls execution order and supplies frame inputs.
 struct DeferredPasses final
 {
-	DeferredPasses();
+	explicit DeferredPasses(IRenderDevice& device);
 	~DeferredPasses();
 
 	bool initialize(IRenderDevice& device, IPipelineStateManager& pipeline_state_manager, const RenderSettings& settings);
-	ScreenSpaceDepthPyramid* getScreenDepthPyramid(IRenderDevice& device);
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateMotionHistory();
 	void recordSubmission(FenceValue fence);
 
 public:
+	DepthPyramids depth_pyramids;
 	std::unique_ptr<Geometry> geometry;
 	std::unique_ptr<Shadows> shadows;
 	std::unique_ptr<AmbientOcclusion> ao;
@@ -46,7 +46,6 @@ public:
 	std::unique_ptr<IndirectDiffuse> indirect_diffuse;
 	std::unique_ptr<DirectLighting> direct_lighting;
 	std::unique_ptr<DeferredLightingPass> lighting;
-	std::unique_ptr<ScreenSpaceDepthPyramid> screen_depth;
 	std::unique_ptr<ISkyPass> sky;
 	std::unique_ptr<IndirectSpecular> indirect_specular;
 	std::unique_ptr<ForwardTranslucencyPass> translucency;
@@ -58,9 +57,6 @@ public:
 private:
 	template<typename Visitor>
 	void forEach(Visitor visit);
-
-private:
-	bool screen_depth_initialized_ = false;
 };
 
 }  // namespace render

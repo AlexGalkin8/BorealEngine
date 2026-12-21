@@ -58,6 +58,15 @@ when instantiating the visitor.
 The renderer schedules draws explicitly. Visiting a pass never runs its
 draw or dispatch commands.
 
+## Depth pyramids
+
+[DepthPyramids](../engine/source/render/source/passes/depthpyramids.cpp) owns two
+lazy R32_FLOAT mip chains. Both use the same copy pipeline. Occlusion culling
+reduces prepass depth with max before the G-buffer. Hierarchical SSR and SSGI
+share one min reduction after the G-buffer. Linear traces skip that reduction
+when neither effect needs it. Each chain tracks its last submission separately
+so resizing one waits only for its own previous use.
+
 ## G-buffer contract
 
 The depth target uses `D32_FLOAT` with near depth 0 and far depth 1.

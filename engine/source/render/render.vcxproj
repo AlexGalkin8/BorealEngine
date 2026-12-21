@@ -162,7 +162,7 @@
     <ClInclude Include="source\passes\lighting\denoising\denoiser.hpp" />
     <ClInclude Include="source\passes\lighting\denoising\nrddenoiser.hpp" />
     <ClInclude Include="source\passes\lighting\specular\screenspacereflectionspass.hpp" />
-    <ClInclude Include="source\passes\screenspacedepthpyramid.hpp" />
+    <ClInclude Include="source\passes\depthpyramids.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\pointshadowpass.hpp" />
@@ -259,7 +259,7 @@
       <PreprocessorDefinitions Condition="'$(BorealUseNrd)' == 'true'">BOREAL_NRD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\specular\screenspacereflectionspass.cpp" />
-    <ClCompile Include="source\passes\screenspacedepthpyramid.cpp" />
+    <ClCompile Include="source\passes\depthpyramids.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\pointshadowpass.cpp" />

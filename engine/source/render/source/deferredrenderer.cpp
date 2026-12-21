@@ -19,7 +19,6 @@
 #include "passes/skypass.hpp"
 #include "passes/postprocess/postprocesspass.hpp"
 #include "raytracing/raytracingscene.hpp"
-#include "passes/screenspacedepthpyramid.hpp"
 
 #include "interface/raytracing.h"
 #include "interface/gpuresourcemanager.h"
@@ -105,7 +104,6 @@ struct DeferredRenderer::FrameContext
 	ShadowFrame shadows{};
 	bool draw_translucency = false;
 
-	const ITexture* screen_depth_pyramid = nullptr;
 	AmbientOcclusionFrame ao{};
 	const ITexture* sky_radiance = nullptr;
 };
@@ -332,6 +330,7 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 		.terrain = frame.terrain_draws,
 		.motion = frame.motion_frame,
 		.fallback_depth = resources_.white(),
+		.depth_pyramids = passes_.depth_pyramids,
 		.opaque_mesh_count = opaque_mesh_count_,
 		.snapshot_version = mesh_snapshot_version_,
 		.instance_version = mesh_instance_version_,
@@ -372,16 +371,7 @@ void DeferredRenderer::renderShadows(FrameContext& frame)
 
 SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 {
-	if (frame.paths.ssgi_hierarchy || frame.paths.ssr_hierarchy)
-	{
-		if (auto* pyramid = passes_.getScreenDepthPyramid(render_device_))
-		{
-			const char* name = frame.paths.ssgi_hierarchy ? (frame.paths.hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
-				: "SSR depth hierarchy";
-			frame.screen_depth_pyramid = pyramid->execute(frame.gbuffer.depth, name);
-		}
-	}
-
+	const auto depth = passes_.depth_pyramids.buildScreenSpace(frame.gbuffer.depth, frame.paths);
 	SoftwareGiReceivers gi_receivers{
 		frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.base_color, frame.gbuffer.material,
 		frame.gbuffer.emissive, frame.gbuffer.specular, frame.gbuffer.motion,
@@ -389,8 +379,8 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 		frame.passes.ray_tracing.sun_csm ? frame.shadows.sun : nullptr,
 	};
 	gi_receivers.diffuse_screen_source = frame.paths.hybrid_diffuse ? &passes_.lighting->getSsgiSourceLighting() : nullptr;
-	gi_receivers.depth_pyramid = frame.paths.ssgi_hierarchy ? frame.screen_depth_pyramid : nullptr;
-	passes_.indirect_specular->preparePrimary(frame.specular, gi_receivers, frame.screen_depth_pyramid);
+	gi_receivers.depth_pyramid = depth.ssgi;
+	passes_.indirect_specular->preparePrimary(frame.specular, gi_receivers, depth.ssr);
 	passes_.indirect_diffuse->preparePrimary(frame.diffuse, frame.paths, gi_receivers,
 		frame.paths.trace_sky_irradiance ? getRayTracingScene() : nullptr);
 	frame.ao = passes_.ao->execute(frame.camera, { frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.material, frame.gbuffer.motion },
@@ -764,6 +754,7 @@ DeferredRenderer::~DeferredRenderer()
 DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings)
 	: IRenderer(render_device, render_settings)
 	, resources_(render_device.getResourceManager())
+	, passes_(render_device)
 {}
 
 

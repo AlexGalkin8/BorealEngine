@@ -14,14 +14,15 @@
 #include "passes/skypass.hpp"
 #include "passes/postprocess/postprocesspass.hpp"
 #include "raytracing/raytracingscene.hpp"
-#include "passes/screenspacedepthpyramid.hpp"
 
 #include <engine/render/renderer.h>
 
 
 namespace render {
 
-DeferredPasses::DeferredPasses() = default;
+DeferredPasses::DeferredPasses(IRenderDevice& device)
+	: depth_pyramids(device)
+{}
 
 
 DeferredPasses::~DeferredPasses() = default;
@@ -92,33 +93,18 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 }
 
 
-ScreenSpaceDepthPyramid* DeferredPasses::getScreenDepthPyramid(IRenderDevice& device)
-{
-	if (!screen_depth_initialized_)
-	{
-		screen_depth = ScreenSpaceDepthPyramid::create(device);
-		screen_depth_initialized_ = true;
-	}
-	return screen_depth.get();
-}
-
-
 // Resolve lazily created passes at notification time.
 template<typename Visitor>
 void DeferredPasses::forEach(Visitor visit)
 {
-	const auto optional = [&](auto& pass)
-	{
-		if (pass)
-		{
-			visit(*pass);
-		}
-	};
-	optional(screen_depth);
+	visit(depth_pyramids);
 	visit(*geometry);
 	visit(*shadows);
 	visit(*ao);
-	optional(ray_scene);
+	if (ray_scene)
+	{
+		visit(*ray_scene);
+	}
 	visit(*indirect_diffuse);
 	visit(*direct_lighting);
 	visit(*lighting);
