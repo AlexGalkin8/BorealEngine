@@ -11,7 +11,7 @@ the resource itself.
 | Object | Owner and lifetime |
 |---|---|
 | CPU model data | The scene resource manager caches imported models. [RenderMeshCache](../engine/source/render/source/rendermeshcache.cpp) prepares and reuses their GPU data. |
-| Managed GPU buffer or texture | The [render device](../engine/include/engine/render/interface/renderdevice.h) owns a [GpuResourceManager](../engine/include/engine/render/interface/gpuresourcemanager.h). Successful creation returns a borrowed pointer. It stays valid until explicit release or manager destruction. |
+| Managed GPU buffer or texture | The [render device](../engine/include/engine/render/interface/renderdevice.h) owns a [GpuResourceManager](../engine/include/engine/render/interface/gpuresourcemanager.h). Raw creation returns a borrowed pointer. Owned creation returns a move-only handle that releases the entry on destruction. The manager must outlive the handle. |
 | Swap-chain back buffer | The [swap chain](../engine/include/engine/render/interface/swapchain.h) owns its back buffers separately. Reacquire the current buffer after resizing. |
 | Command list | A pool on the corresponding queue owns the list. The recording caller borrows it until submission. |
 | Descriptor table and upload allocation | The recording list tracks the table and the upload pages. Reuse depends on the queue fence for that submission. |
@@ -46,6 +46,56 @@ records the last direct submission that drew terrain or foliage. When a
 terrain vertex buffer or foliage instance buffer changes, the mesh cache
 keeps the old buffer with that fence. A later collection releases it once
 the direct queue has finished.
+
+## Shared model resources
+
+Each renderer keeps a [ResourceCache](../engine/source/render/source/resourcecache.hpp)
+across level changes. The model path identifies a resident model. A render
+`MeshHandle` points at one primitive and shares ownership of its model,
+including vertex and index buffers, CPU geometry, LODs and material handles.
+The scene mesh identifier remains independent of the GPU device.
+
+Material `TextureHandle` instances share a GPU texture across model files.
+The weak lookup uses dimensions, GPU format, byte count and hashes of the
+two halves of the prepared mip chain. A cache hit skips allocation and
+upload. Preparing the mip data can still cost CPU time. The cache assumes
+assets at a given path stay unchanged during the renderer lifetime.
+
+Each scene resource manager pins the models it prepares, including cache
+hits. Editor and play clones that share the manager also share the pins.
+Once the last scene using a manager goes away, the first subsequent frame
+submission stamps its models with a conservative direct-queue fence. This
+covers prior draws and level uploads even if activation was cancelled.
+A model can still have other scene owners, mesh handles or terrain bindings.
+
+At frame end, [RenderMeshCache](../engine/source/render/source/rendermeshcache.cpp)
+checks local usage against the DXGI process budget at most every 250 ms.
+At 90% or higher, [ResourceCache](../engine/source/render/source/resourcecache.cpp)
+selects the unreferenced model with the oldest retirement fence. It releases
+one model per check only if that fence has completed. Missing or zero budgets
+disable eviction. This soft threshold cannot limit the active working set
+or the peak during level uploads. Environment maps have a separate cache.
+
+Shared material textures remain alive until their last handle is dropped.
+A handle must never outlive its device. The renderer waits for the last
+direct submission, including a standalone level upload, before teardown.
+
+### Inspecting the cache
+
+Open Profile Stats > Advanced > Memory > Resource Cache. Counts and sizes
+refresh every 250 ms while the tab is open. Mark Baseline takes a fresh
+snapshot and adds size changes for geometry, textures and the total.
+
+Models count cached file entries, including terrain material files. Their
+size sums vertex and index buffer descriptions, including uploaded LODs.
+Textures count live unique mip chains by GPU format. The total describes
+GPU payload bytes only. Allocation alignment, driver overhead, CPU geometry,
+upload staging and environment textures are outside these numbers.
+
+Hits, loads and evicted model counts accumulate over the renderer lifetime.
+Reusing a model skips texture lookup, so a model hit does not add texture
+hits. Reusing a texture while preparing a different model adds a texture
+hit. Evicting a model releases only textures with no remaining handles.
 
 ## Uploads and level changes
 
@@ -89,6 +139,93 @@ guards draws or dispatches against using the incomplete binding. In a
 development build, compare the requested range with both free space and
 the largest contiguous range in the diagnostic. Open **Engine > Profile Stats > Advanced > Counters** to inspect descriptor usage and peaks. See
 [Profile Stats](tools.md#profile-stats) for the available counters.
+
+## Frame resource audit, 2026-12-21
+
+Measured on an RTX 3070 Ti Laptop GPU in D3D12 Release x64. The working tree
+included the FrameContext refactor on top of `f403d4e`. These measurements
+isolate renderer allocation and teardown. No scene was loaded or drawn.
+
+### Recreate test before scoped ownership
+
+Keep one device alive and create a 1920 x 1080 deferred renderer three times.
+Disable indirect diffuse, SSR, software specular, AO and postprocessing before
+creation. On the first iteration, alternate 960 x 540 and 1920 x 1080 three
+times. Wait for GPU completion before resize and teardown. Sample the local
+DXGI usage and current descriptor counts after every step. Wait at least
+320 ms between samples because the device caches memory statistics for 250 ms.
+
+| State | Local usage (MiB) | RTV | DSV | CPU CBV/SRV/UAV |
+|---|---:|---:|---:|---:|
+| Device only | 17.18 | 0 | 0 | 0 |
+| First renderer | 408.67 | 24 | 2 | 84 |
+| Each resize to 540p | 138.55 | 24 | 2 | 84 |
+| Each return to 1080p | 408.67 | 24 | 2 | 84 |
+| First destruction | 206.25 | 11 | 1 | 12 |
+| Second destruction | 395.25 | 22 | 2 | 24 |
+| Third destruction | 584.25 | 33 | 3 | 36 |
+
+Each additional destruction left 189 MiB and another 12 texture views in
+the CPU shader resource heap. Resizing returned to the same steady state.
+The test did not measure the transient peak while both sizes were allocated.
+
+A second run created each pass separately on one fresh device. For each pass,
+call `create`, stage a 1080p resize, apply it, sample, destroy the pass and
+sample again. The following deltas compare consecutive post-destruction
+samples, starting with the device-only sample.
+
+| Pass | Retained resources | Local delta (MiB) | RTV / DSV |
+|---|---|---:|---:|
+| [SSGI](../engine/source/render/source/passes/lighting/diffuse/screenspaceglobalilluminationpass.cpp) | Raw, two indirect colors, two surface histories | 84.38 | 5 / 0 |
+| [SSR](../engine/source/render/source/passes/lighting/specular/screenspacereflectionspass.cpp) | Hits and composite | 33.75 | 2 / 0 |
+| [Deferred lighting](../engine/source/render/source/passes/lighting/direct/deferredlightingpass.cpp) | Specular IBL, specular response, SSGI source | 50.62 | 3 / 0 |
+| [Directional shadows](../engine/source/render/source/passes/lighting/shadows/directionalshadowpass.cpp) | 2048 x 2048 atlas and visibility | 20.25 | 1 / 1 |
+
+Before the fix, resize released the previous generation but pass destruction
+left the last generation in the manager. This test provides no evidence of a
+per-frame leak.
+
+### Scoped ownership results
+
+SSGI, SSR, deferred lighting and directional shadows use `OwnedTexture`
+and `OwnedBuffer` for their managed allocations. The renderer waits for its
+last submitted frame before resizing or destroying frame resources. The
+handles release immediately and do not track GPU completion themselves.
+
+Repeating the recreate test returned to 17.25 MiB after each of the three
+destructions with zero live descriptors. The 1080p and 540p allocations
+were unchanged. Each isolated pass returned to 17.18 MiB with zero live
+descriptors. A failed resize with a non-square cubemap preserved the old
+target and released all staged textures, including a legacy raw slot.
+
+In a separate test, two successive scenes used the same renderer and
+`cornell_box.glb` path. Only the first submitted a GPU upload. This checks
+mesh reuse across scenes. It does not test CPU deduplication or texture
+sharing between different model files.
+
+### Priorities before a render graph
+
+1. Allocate optional targets on demand. Start with SSGI and SSR, then evaluate
+   the three auxiliary deferred outputs. Check actual consumers, including
+   hybrid traces, software reflections, debug views and Pass Map previews.
+   The 189 MiB teardown delta is not a prediction of runtime savings.
+   Keep history pairs separate while the previous frame is read. SSGI binds
+   history SRVs even with temporal accumulation disabled.
+2. Measure waits during live viewport resizing, AO or TAA replacement and
+   picking. The first three paths use device-wide waits. Picking submits
+   pending direct work and waits for its readback fence. Separate resize
+   latency from steady-frame time. Retire replaced offscreen resources on
+   their last-use fences before narrowing waits. Treat swap-chain resize
+   separately.
+3. Start barrier batching at the [G-buffer](../engine/source/render/source/passes/geometry/gbufferpass.cpp).
+   Seven color targets transition together before and after the draw phase.
+   The [D3D12 backend](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
+   emits one call per transition. Test two batches preserving all fourteen
+   transitions. Compare CPU recording time and GPU time, check the D3D12
+   debug layer and compare identical frames before expanding the change.
+4. Audit the mesh and environment caches separately with repeated scene
+   switches. Measure the peak while
+   both scenes are live and the steady state after budget-based eviction.
 
 ## Resize and shutdown
 
