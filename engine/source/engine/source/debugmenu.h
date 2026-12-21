@@ -2,6 +2,7 @@
 
 #include <engine/core/utility/profiler.h>
 #include "debug/passmap.hpp"
+#include "renderquality.hpp"
 
 #ifdef BOREAL_PROFILING
 #include "profiling/cpumap.hpp"
@@ -38,7 +39,7 @@ public:
 	DebugMenu(render::IRenderDevice& render_device, const std::vector<std::string>& scene_names,
 		const std::string& active_scene_name);
 
-	void configureGui(const std::string& settings_file_name);
+	void configureGui(const std::string& settings_file_name, render::IRenderer& renderer);
 	bool hasVisibleInterface() const;
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
@@ -115,6 +116,7 @@ private:
 	ImFont* profile_stats_font_ = nullptr;
 	ImFont* pass_map_title_font_ = nullptr;
 	std::string layout_ini_path_;
+	RenderQualityPreferences quality_preferences_;
 
 	bool pause_on_focus_lost_ = false;
 	bool visible_ = false;

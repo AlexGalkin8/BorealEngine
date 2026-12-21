@@ -29,7 +29,7 @@ void DebugMenu::WindowState::drawMenuItem(const char* label)
 }
 
 
-void DebugMenu::configureGui(const std::string& settings_file_name)
+void DebugMenu::configureGui(const std::string& settings_file_name, render::IRenderer& renderer)
 {
 	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
 	ImFontConfig config;
@@ -48,6 +48,9 @@ void DebugMenu::configureGui(const std::string& settings_file_name)
 	pass_map_title_font_ = atlas.AddFontDefault(&config);
 	render::ImGuiBackend::reserveFontScale(kPassMapMaximumZoom);
 	configureLayout(settings_file_name);
+	auto settings = renderer.getRenderSettings().passes;
+	quality_preferences_.restore(settings, renderer.getRenderSettings().ambient_occlusion);
+	renderer.setPassSettings(settings);
 }
 
 
@@ -145,11 +148,16 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 			ImGui::SetNextWindowFocus();
 		}
 #ifdef BOREAL_PROFILING
-		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings, frame.snapshot, detailed_timings_enabled_);
+		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings,
+			quality_preferences_, frame.snapshot, detailed_timings_enabled_);
 #else
-		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings);
+		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings, quality_preferences_);
 #endif
 		window.pinned &= window.open;
+	}
+	if (quality_preferences_.discardOverrides(render_settings.passes, render_settings.ambient_occlusion))
+	{
+		ImGui::MarkIniSettingsDirty();
 	}
 	drawProfileStats(render_settings, menu_height, frame);
 	if (imgui_metrics_.isVisible(visible_))
@@ -222,7 +230,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 			if (ImGui::BeginMenu("Render quality"))
 			{
 				RenderPassSettings settings = renderer.getRenderSettings().passes;
-				if (drawRenderQuality(settings, { Pass::kGlobalIllumination, renderer.getRenderSettings().ambient_occlusion, true }))
+				if (drawRenderQuality(settings, { Pass::kGlobalIllumination, render_settings.ambient_occlusion, true }, quality_preferences_))
 				{
 					renderer.setPassSettings(settings);
 				}

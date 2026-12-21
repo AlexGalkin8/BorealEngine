@@ -18,6 +18,7 @@
 namespace engine {
 
 static constexpr char kDebugLayoutSettingsType[] = "BorealDebug";
+static constexpr char kRenderQualityName[] = "Render Quality";
 static constexpr char kProfileModeSettingsName[] = "Profile Stats Mode";
 static constexpr char kPassMapSettingsName[] = "Pass Map View";
 
@@ -158,6 +159,10 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, const char* name) -> void*
 	{
 		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		if (std::string_view(name) == kRenderQualityName)
+		{
+			return &menu.quality_preferences_;
+		}
 		if (std::string_view(name) == kProfileModeSettingsName)
 		{
 			return menu.statistics_.get();
@@ -172,6 +177,11 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	{
 		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
 		const std::string_view line = text;
+		if (entry == &menu.quality_preferences_)
+		{
+			menu.quality_preferences_.read(line);
+			return;
+		}
 		if (entry == menu.statistics_.get())
 		{
 			if (line == "Advanced=0" || line == "Advanced=1")
@@ -202,6 +212,15 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, ImGuiTextBuffer* output)
 	{
 		const DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		output->appendf("[%s][%s]\n", kDebugLayoutSettingsType, kRenderQualityName);
+		for (const auto& entry : menu.quality_preferences_.entries)
+		{
+			if (entry.quality != ERenderQuality::kCustom)
+			{
+				output->appendf("%s=%s\n", entry.key, RenderQualityPreferences::kLabels[static_cast<size_t>(entry.quality)]);
+			}
+		}
+		output->append("\n");
 		const auto write_window = [output](const char* name, const WindowState& window)
 		{
 			output->appendf("[%s][%s]\nOpen=%d\nPinned=%d\n", kDebugLayoutSettingsType, name, window.open, window.open && window.pinned);

@@ -1,5 +1,9 @@
 #include "../../source/engine/source/renderquality.hpp"
 
+#ifndef BOREAL_DEPLOY
+#include "../../source/engine/source/debug/passcontrols.hpp"
+#endif
+
 #include <cstdio>
 
 
@@ -59,6 +63,67 @@ int main()
 			}
 		}
 	}
+	RenderQualityPreferences saved;
+	saved.remember(Pass::kGlobalIllumination, Quality::kLow, true);
+	saved.remember(Pass::kDepthPrepass, Quality::kMedium);
+	saved.remember(Pass::kPostprocess, Quality::kHigh);
+	render::RenderPassSettings restored;
+	saved.restore(restored, Ao::kXeGtao);
+	if (restored.geometry.lod_error_pixels != 2.0f || restored.postprocess.fxaa_search_steps != 8 ||
+		restored.indirect_diffuse.resolution != render::ESoftwareGiPixelResolution::kHalf)
+	{
+		return 6;
+	}
+	restored.geometry.lod_error_pixels = 1.5f;
+	if (!saved.discardOverrides(restored, Ao::kXeGtao) || saved.discardOverrides(restored, Ao::kXeGtao))
+	{
+		return 7;
+	}
+	restored.indirect_specular.ssr_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
+	if (saved.discardOverrides(restored, Ao::kXeGtao))
+	{
+		return 12;
+	}
+	saved.read("FXAA=Medium");
+	saved.read("Geometry=Invalid");
+	saved.read("FXAA=Unknown");
+	saved.restore(restored, Ao::kXeGtao);
+	if (restored.geometry.lod_error_pixels != 1.5f || restored.postprocess.fxaa_search_steps != 6)
+	{
+		return 8;
+	}
+#ifndef BOREAL_DEPLOY
+	for (const auto& controls : kPasses)
+	{
+		if (!controls.enabled)
+		{
+			continue;
+		}
+		render::RenderPassSettings defaults;
+		auto modified = defaults;
+		controls.enabled(modified) = !controls.enabled(defaults);
+		resetRenderPass(modified, controls.pass, -1.5f);
+		if (controls.enabled(modified) != controls.enabled(defaults))
+		{
+			return 9;
+		}
+	}
+	restored.indirect_diffuse.sky_visibility = false;
+	restored.ray_tracing.sun_csm = false;
+	resetRenderPass(restored, Pass::kGlobalIllumination, 1.0f);
+	if (restored.indirect_diffuse.sky_visibility || restored.ray_tracing.sun_csm ||
+		restored.indirect_diffuse.resolution != render::ESoftwareGiPixelResolution::kFull)
+	{
+		return 10;
+	}
+	restored.postprocess.taa = true;
+	resetRenderPass(restored, Pass::kFxaa, -1.5f);
+	resetRenderPass(restored, Pass::kExposure, -1.5f);
+	if (restored.postprocess.taa || !restored.postprocess.fxaa || restored.postprocess.exposure_ev != -1.5f)
+	{
+		return 11;
+	}
+#endif
 	std::puts("PASS render quality");
 	return 0;
 }

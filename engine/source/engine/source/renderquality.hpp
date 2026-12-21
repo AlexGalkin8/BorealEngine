@@ -2,6 +2,7 @@
 
 #include <engine/render/rendersettings.h>
 #include <engine/render/renderpassstatus.h>
+#include <string_view>
 
 namespace engine {
 
@@ -108,5 +109,105 @@ inline void applyRenderQuality(render::RenderPassSettings& settings, RenderQuali
 		visitRenderQuality(settings, scope, quality, [](auto& value, auto target) { value = target; });
 	}
 }
+
+// Store explicit selections only. A missing entry leaves project settings untouched.
+struct RenderQualityPreferences
+{
+	using Pass = render::ERenderPass;
+	using Quality = ERenderQuality;
+
+	struct Entry
+	{
+		Pass pass;
+		const char* key;
+		Quality quality = Quality::kCustom;
+	};
+
+	Entry entries[8] = {
+		{ Pass::kGBuffer, "Geometry" },
+		{ Pass::kDirectionalShadows, "DirectionalShadows" },
+		{ Pass::kPointShadows, "PointShadows" },
+		{ Pass::kSsao, "AmbientOcclusion" },
+		{ Pass::kGlobalIllumination, "IndirectDiffuse" },
+		{ Pass::kSsr, "SSR" },
+		{ Pass::kSoftwareSpecular, "IndirectSpecular" },
+		{ Pass::kFxaa, "FXAA" }
+	};
+
+	static constexpr const char* kLabels[] = { "Low", "Medium", "High", "Custom" };
+
+	void read(std::string_view line)
+	{
+		const auto separator = line.find('=');
+		if (separator == std::string_view::npos)
+		{
+			return;
+		}
+		for (auto& entry : entries)
+		{
+			if (line.substr(0, separator) == entry.key)
+			{
+				for (auto quality : { Quality::kLow, Quality::kMedium, Quality::kHigh })
+				{
+					if (line.substr(separator + 1) == kLabels[static_cast<size_t>(quality)])
+					{
+						entry.quality = quality;
+					}
+				}
+				return;
+			}
+		}
+	}
+
+	void remember(Pass pass, Quality quality, bool all = false)
+	{
+		if (pass == Pass::kDepthPrepass)
+		{
+			pass = Pass::kGBuffer;
+		}
+		if (pass == Pass::kPostprocess)
+		{
+			pass = Pass::kFxaa;
+		}
+		for (auto& entry : entries)
+		{
+			if (all || entry.pass == pass)
+			{
+				entry.quality = quality;
+			}
+		}
+	}
+
+	void restore(render::RenderPassSettings& settings, render::EAmbientOcclusion ao) const
+	{
+		for (const auto& entry : entries)
+		{
+			applyRenderQuality(settings, { entry.pass, ao }, entry.quality);
+		}
+	}
+
+	// Editing one budget in Advanced must not clear other saved presets.
+	bool discardOverrides(const render::RenderPassSettings& settings, render::EAmbientOcclusion ao)
+	{
+		bool changed = false;
+		for (auto& entry : entries)
+		{
+			if (entry.quality == Quality::kCustom)
+			{
+				continue;
+			}
+			// A temporarily inactive method has no applicable fields. Keep its saved budget.
+			visitRenderQuality(settings, { entry.pass, ao }, entry.quality, [&](auto value, auto expected)
+			{
+				if (value != expected)
+				{
+					entry.quality = Quality::kCustom;
+					changed = true;
+				}
+			});
+		}
+		return changed;
+	}
+};
 
 }  // namespace engine

@@ -1,7 +1,7 @@
 # Rendering a frame
 
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
-standalone sample, press **F1** and open **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Pass Map** to see which
+standalone sample, press **F1** and open **Render Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Pass Map** to see which
 passes ran, why others were skipped, and which textures they produced.
 This guide follows the source at `1204218`. The last section covers
 uncommitted changes in the working tree.
@@ -66,13 +66,13 @@ It clears all seven color targets even when G-buffer drawing is disabled.
 
 | Target | Format | Shader output |
 |---|---|---|
-| 0 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
-| 1 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
-| 2 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
-| 3 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
-| 4 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
-| 5 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and Р В Р’В Р В РІР‚В Р В Р вЂ Р Р†Р вЂљРЎв„ўР вЂ™Р’В¬Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›1 for unlit surfaces. |
-| 6 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
+| 0 Р В РІР‚в„ўР вЂ™Р’В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
+| 1 Р В РІР‚в„ўР вЂ™Р’В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
+| 2 Р В РІР‚в„ўР вЂ™Р’В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
+| 3 Р В РІР‚в„ўР вЂ™Р’В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
+| 4 Р В РІР‚в„ўР вЂ™Р’В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
+| 5 Р В РІР‚в„ўР вЂ™Р’В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and Р В Р вЂ Р Р†РІР‚С™Р’В¬Р Р†Р вЂљРІвЂћСћ1 for unlit surfaces. |
+| 6 Р В РІР‚в„ўР вЂ™Р’В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
 
 Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
 against the [mesh shader](../engine/shaders/gbuffer.hlsl) and
@@ -82,7 +82,7 @@ world position from pixel center, depth and the inverse view-projection matrix.
 
 ## Lighting and visibility
 
-The PBR path evaluates a CookР В Р’В Р В РІР‚В Р В Р’В Р Р†Р вЂљРЎв„ўР В Р вЂ Р В РІР‚С™Р РЋРЎв„ўTorrance BRDF with GGX, Smith masking and
+The PBR path evaluates a CookР В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™Torrance BRDF with GGX, Smith masking and
 Schlick Fresnel. For metallic-roughness materials, reflectance at normal
 incidence interpolates from 0.04 to the base color as metallic increases.
 Specular anti-aliasing uses the larger of material roughness and filtered
@@ -102,7 +102,7 @@ See the [BRDF](../engine/shaders/brdf.hlsli),
 
 ## Indirect diffuse and reflections
 
-Open **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Passes Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Indirect Diffuse** to choose a GI method. Its
+Open **Render Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Passes Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Indirect Diffuse** to choose a GI method. Its
 **Rays** tab reports per-stage counters for software tracing.
 
 | Method | Where the indirect signal comes from |
@@ -121,7 +121,7 @@ BorealShowcase enables both screen-space reflections (SSR) and software
 specular tracing with SSR fallback. In hybrid mode an early SSR hit with
 at least 95% confidence can skip a software ray. The composite adjusts the
 specular IBL already in the HDR image to account for the available reflection
-signal. In **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Debug view Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Reflection Sources**, red shows the SSR
+signal. In **Render Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Debug view Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Reflection Sources**, red shows the SSR
 weight, green the software contribution weight and blue the remaining IBL
 weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 
@@ -150,6 +150,17 @@ budget. Postprocess and FXAA share an edge search budget. **Advanced** exposes i
 Switching views preserves values. **Custom** means the controlled fields
 no longer match a [preset](../engine/source/engine/source/renderquality.hpp).
 
+The debug menu stores explicitly selected presets in the project's ImGui layout
+under %LOCALAPPDATA%/BorealEngine/DebugMenu. A global selection sets all budgets.
+A local selection replaces only its budget. Editing a controlled value removes
+that saved preset, so custom values revert to project settings on restart.
+Projects without saved presets use their own configuration.
+
+**Reset to Defaults** restores the pass controls and clears its saved preset.
+Exposure resets to the current scene's EV. Authored light settings stay intact.
+Use **Reset shared tracing** separately for the BVH, scheduling and caches
+shared by diffuse and specular tracing.
+
 | Budget | Low | Medium | High |
 |---|---|---|---|
 | Camera mesh LOD error | 4 px | 2 px | 1 px |
@@ -172,7 +183,7 @@ FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab
 
 ## Postprocessing and inspection
 
-**Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
+**Render Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
 motion to resolve HDR history before exposure. It requires the final view,
 G-buffer and postprocessing with FXAA off. Manual EV is the default. Optional
 [histogram metering](../engine/shaders/exposure_resolve.hlsl) computes a
@@ -185,7 +196,7 @@ The **HDR lighting (clipped SDR)** view clamps the HDR signal for display.
 
 Use **Direct Only**, **Diffuse IBL Only** and **Indirect Only** to isolate
 lighting. Debug views can change which passes run. Return to **Final** before
-comparing timings in **Engine Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Profile Stats** or taking a
+comparing timings in **Engine Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the

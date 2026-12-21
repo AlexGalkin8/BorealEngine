@@ -124,20 +124,22 @@ static const char* getRayTraceResolutionLabel(render::ESoftwareGiPixelResolution
 }
 
 
-bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope)
+bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope, RenderQualityPreferences& preferences)
 {
 	using Quality = ERenderQuality;
 	const auto selected = getRenderQuality(settings, scope);
-	constexpr const char* kLabels[] = { "Low", "Medium", "High", "Custom" };
+	constexpr auto& kLabels = RenderQualityPreferences::kLabels;
 	bool changed = false;
 	if (ImGui::BeginCombo("Render quality", kLabels[static_cast<int>(selected)]))
 	{
 		for (auto quality : { Quality::kLow, Quality::kMedium, Quality::kHigh })
 		{
 			const bool active = selected == quality;
-			if (ImGui::Selectable(kLabels[static_cast<int>(quality)], active) && !active)
+			if (ImGui::Selectable(kLabels[static_cast<int>(quality)], active))
 			{
 				applyRenderQuality(settings, scope, quality);
+				preferences.remember(scope.pass, quality, scope.all);
+				ImGui::MarkIniSettingsDirty();
 				changed = true;
 			}
 			if (active)
@@ -292,8 +294,13 @@ static bool drawRayTraceResolution(render::IRenderer& renderer, render::ESoftwar
 static bool drawSharedRayTracingSettings(RenderPassSettings& settings, bool allow_pairing)
 {
 	ImGui::SeparatorText("Shared ray tracing");
+	bool changed = ImGui::SmallButton("Reset shared tracing");
+	if (changed)
+	{
+		settings.ray_tracing = {};
+	}
 	int bvh_mode = static_cast<int>(settings.ray_tracing.bvh_mode);
-	bool changed = ImGui::Combo("Ray Tracing BVH", &bvh_mode,
+	changed |= ImGui::Combo("Ray Tracing BVH", &bvh_mode,
 		"Flat BVH\0Compressed BVH4\0Compressed Wide BLAS/TLAS\0");
 	if (changed)
 	{
@@ -826,7 +833,7 @@ static void drawReflectionPreview(render::IRenderer& renderer)
 
 
 void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, bool& is_open, bool& pinned,
-	bool& advanced_settings
+	bool& advanced_settings, RenderQualityPreferences& preferences
 #ifdef BOREAL_PROFILING
 	, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled
 #endif
@@ -852,6 +859,23 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 		}
 		RenderPassSettings settings = renderer.getRenderSettings().passes;
 		bool changed = drawPassEnabled("Enabled", pass, settings);
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Reset to Defaults"))
+		{
+			resetRenderPass(settings, pass.pass, scene.getExposureEv());
+			preferences.remember(pass.pass, ERenderQuality::kCustom);
+			if (ao_pass)
+			{
+				renderer.setAmbientOcclusion(render::RenderSettings{}.ambient_occlusion);
+			}
+			else if (pass.pass == Pass::kTaa)
+			{
+				renderer.setTaaImplementation(render::RenderSettings{}.taa_implementation);
+			}
+			ImGui::MarkIniSettingsDirty();
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Restore pass defaults. Scene lights and shared ray tracing settings are preserved.");
 		if (has_mode)
 		{
 			const auto& frame = renderer.getPassFrameStatus();
@@ -914,7 +938,7 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 					}
 					else
 					{
-						changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion });
+						changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion }, preferences);
 					}
 				}
 				else if (gi_group)

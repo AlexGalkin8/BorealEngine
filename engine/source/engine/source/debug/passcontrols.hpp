@@ -105,4 +105,102 @@ bool wasPassScheduled(render::ERenderPassStatus status);
 const char* getPassStatusLabel(render::ERenderPassStatus state);
 const PassControls* findPassMapPass(Pass pass);
 
+// Reset only the controls owned by this pass. Shared tracing settings and scene lights are independent.
+inline void resetRenderPass(render::RenderPassSettings& settings, render::ERenderPass pass, float scene_exposure_ev)
+{
+	using Pass = render::ERenderPass;
+	const render::RenderPassSettings defaults{};
+	auto& geometry = settings.geometry;
+	auto& diffuse = settings.indirect_diffuse;
+	auto& specular = settings.indirect_specular;
+	auto& post = settings.postprocess;
+	switch (pass)
+	{
+	case Pass::kGpuMeshCulling:
+		geometry.gpu_mesh_culling = defaults.geometry.gpu_mesh_culling;
+		geometry.gpu_occlusion_culling = defaults.geometry.gpu_occlusion_culling;
+		break;
+	case Pass::kGpuSorting: geometry.gpu_sorting = defaults.geometry.gpu_sorting; break;
+	case Pass::kDepthPrepass:
+		geometry.depth_prepass = defaults.geometry.depth_prepass;
+		geometry.lod_error_pixels = defaults.geometry.lod_error_pixels;
+		break;
+	case Pass::kGBuffer:
+		geometry.gbuffer = defaults.geometry.gbuffer;
+		geometry.lod_error_pixels = defaults.geometry.lod_error_pixels;
+		break;
+	case Pass::kDirectionalShadows:
+		settings.shadows.directional = defaults.shadows.directional;
+		settings.shadows.directional_filter_limit = defaults.shadows.directional_filter_limit;
+		break;
+	case Pass::kPointShadows:
+		settings.shadows.point = defaults.shadows.point;
+		settings.shadows.point_filtering = defaults.shadows.point_filtering;
+		settings.shadows.point_pcss = defaults.shadows.point_pcss;
+		settings.shadows.point_strength_percent = defaults.shadows.point_strength_percent;
+		break;
+	case Pass::kSsao: settings.ambient_occlusion = defaults.ambient_occlusion; break;
+	case Pass::kPointLightCulling: settings.direct.tiled_point_lights = defaults.direct.tiled_point_lights; break;
+	case Pass::kDeferredLighting:
+		settings.direct.enabled = defaults.direct.enabled;
+		specular.anti_aliasing = defaults.indirect_specular.anti_aliasing;
+		diffuse.sky_visibility = defaults.indirect_diffuse.sky_visibility;
+		diffuse.sky_nrd_relax = defaults.indirect_diffuse.sky_nrd_relax;
+		diffuse.sky_trace_distance = defaults.indirect_diffuse.sky_trace_distance;
+		break;
+	case Pass::kGlobalIllumination:
+	case Pass::kSsgi:
+	case Pass::kSoftwareGi:
+	{
+		const auto sky = diffuse;
+		diffuse = defaults.indirect_diffuse;
+		diffuse.sky_visibility = sky.sky_visibility;
+		diffuse.sky_nrd_relax = sky.sky_nrd_relax;
+		diffuse.sky_trace_distance = sky.sky_trace_distance;
+		break;
+	}
+	case Pass::kSky: geometry.sky = defaults.geometry.sky; break;
+	case Pass::kSsr:
+		specular.ssr = defaults.indirect_specular.ssr;
+		specular.ssr_noise_pattern = defaults.indirect_specular.ssr_noise_pattern;
+		specular.ssr_trace_method = defaults.indirect_specular.ssr_trace_method;
+		specular.ssr_step_count = defaults.indirect_specular.ssr_step_count;
+		specular.ssr_max_trace_distance = defaults.indirect_specular.ssr_max_trace_distance;
+		break;
+	case Pass::kSoftwareSpecular:
+		specular.software_specular = defaults.indirect_specular.software_specular;
+		specular.ssr_fallback = defaults.indirect_specular.ssr_fallback;
+		specular.resolution = defaults.indirect_specular.resolution;
+		break;
+	case Pass::kForwardTranslucency: geometry.forward_translucency = defaults.geometry.forward_translucency; break;
+	case Pass::kPostprocess:
+		post.enabled = defaults.postprocess.enabled;
+		post.fxaa_search_steps = defaults.postprocess.fxaa_search_steps;
+		break;
+	case Pass::kTaa:
+		post.taa = defaults.postprocess.taa;
+		post.taa_jitter = defaults.postprocess.taa_jitter;
+		post.taa_debug_view = defaults.postprocess.taa_debug_view;
+		break;
+	case Pass::kExposure:
+		post.exposure = defaults.postprocess.exposure;
+		post.auto_exposure = defaults.postprocess.auto_exposure;
+		post.exposure_ev = scene_exposure_ev;
+		post.exposure_brighten_rate = defaults.postprocess.exposure_brighten_rate;
+		post.exposure_darken_rate = defaults.postprocess.exposure_darken_rate;
+		break;
+	case Pass::kToneMapping: post.tone_mapping = defaults.postprocess.tone_mapping; break;
+	case Pass::kFxaa:
+		post.fxaa = defaults.postprocess.fxaa;
+		post.fxaa_search_steps = defaults.postprocess.fxaa_search_steps;
+		if (post.fxaa)
+		{
+			post.taa = false;
+		}
+		break;
+	case Pass::kReflectionComposite:
+	case Pass::kCount: break;
+	}
+}
+
 }  // namespace engine

@@ -23,6 +23,17 @@ if ($LASTEXITCODE -eq 0) { & "$env:TEMP\lightingplancheck.exe" }
 
 A nonzero exit code identifies the failed check in the source.
 
+## Render quality check
+
+Run the CPU check for preset round trips, shared pass budgets and preserved
+scene and camera settings. Release also checks per-pass resets. Use
+/DBOREAL_DEPLOY to check preset logic without Debug Menu controls.
+
+```powershell
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Fo"$env:TEMP\renderqualitycheck.obj" /Fe"$env:TEMP\renderqualitycheck.exe" engine\tests\render\renderqualitycheck.cpp
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\renderqualitycheck.exe" }
+```
+
 ## GPU resource manager smoke check
 
 Use **Debug | x64** for [gpuresourcemanager_smoke.cpp](gpuresourcemanager_smoke.cpp).

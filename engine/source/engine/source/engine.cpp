@@ -185,7 +185,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		}
 		else
 		{
-			engine->debug_menu_->configureGui(settings_file_name);
+			engine->debug_menu_->configureGui(settings_file_name, *engine->renderer_);
 		}
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
