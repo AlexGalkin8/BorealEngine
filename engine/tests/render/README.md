@@ -43,9 +43,9 @@ New-Item -ItemType Directory -Path engine/build/checks -Force | Out-Null
 cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include /Iengine/include/engine/render `
   engine/tests/render/gpuresourcemanager_smoke.cpp `
   /Fe:engine/build/checks/gpumanagercheck.exe /Fo:engine/build/checks/gpumanagercheck.obj /link `
-  /LIBPATH:engine/build/lib/render/x64/Debug /LIBPATH:engine/build/lib/core/x64/Debug /LIBPATH:engine/build/lib/platform/x64/Debug `
+  /LIBPATH:engine/build/lib/engine/x64/Debug `
   /LIBPATH:engine/packages/WinPixEventRuntime.1.0.240308001/bin/x64 `
-  render.lib core.lib platform.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib shell32.lib WinPixEventRuntime.lib `
+  engine.lib engine/build/assimp/install/debug/lib/Assimp.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib shell32.lib WinPixEventRuntime.lib `
   /PDB:engine/build/checks/gpumanagercheck.pdb
 ```
 
@@ -62,8 +62,12 @@ The check repeats device creation and destruction three times. It verifies manag
 pointer stability after resource storage grows, aligned upload suballocations
 while two command lists record concurrently, page growth, fence-gated reuse,
 and GPU copies from nonzero upload offsets. It also checks frame target replacement,
-rollback of a staged resize, fallback texture reuse and viewport picking target size. Nonzero exit means failure. It
-requires no window.
+rollback of a staged resize, fallback texture reuse and material texture sharing.
+The latter checks independent payloads, different GPU formats, changed lower
+mips and release after the last handle. A synthetic local memory budget
+exercises scene and handle retention, the 90% threshold, unavailable
+budgets, shared textures and retirement across two real queue submissions.
+Nonzero exit means failure. The check requires no window.
 
 ## Radeon Rays wide BVH check
 

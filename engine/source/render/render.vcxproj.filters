@@ -114,6 +114,9 @@
     <ClInclude Include="..\..\include\engine\render\raytracestats.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\resourcecachestats.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\raytracing.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -154,6 +157,9 @@
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\rendermeshcache.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\resourcecache.hpp">
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\staticmeshdraw.hpp">
@@ -459,6 +465,9 @@
       <Filter>source\passes</Filter>
     </ClCompile>
     <ClCompile Include="source\rendermeshcache.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\resourcecache.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\staticmeshdraw.cpp">

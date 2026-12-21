@@ -112,6 +112,7 @@
     <ClInclude Include="..\..\include\engine\render\renderpassstatus.h" />
     <ClInclude Include="..\..\include\engine\render\passmapresources.h" />
     <ClInclude Include="..\..\include\engine\render\raytracestats.h" />
+    <ClInclude Include="..\..\include\engine\render\resourcecachestats.h" />
     <ClInclude Include="..\..\include\engine\render\raytracing.h" />
     <ClInclude Include="source\deferredpasses.hpp" />
     <ClInclude Include="source\deferredrenderer.hpp" />
@@ -124,6 +125,7 @@
     <ClInclude Include="source\passes\skypass.hpp" />
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
+    <ClInclude Include="source\resourcecache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\shadowdrawbatch.hpp" />
     <ClInclude Include="source\pointlightorder.hpp" />
@@ -223,6 +225,7 @@
     <ClCompile Include="source\renderview.cpp" />
     <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
+    <ClCompile Include="source\resourcecache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />

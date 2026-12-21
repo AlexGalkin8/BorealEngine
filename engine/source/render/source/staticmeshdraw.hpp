@@ -1,5 +1,7 @@
 #pragma once
 
+#include "resourcecache.hpp"
+
 #include <engine/math/matrix.h>
 
 #include <array>
@@ -82,7 +84,7 @@ struct StaticMeshPipelines
 
 struct MeshWorldTransform
 {
-	const RenderMesh* mesh = nullptr;
+	MeshHandle mesh;
 	math::Matrix4x4 world;
 	size_t slot_index = 0;
 	uint32_t node_index = UINT32_MAX;

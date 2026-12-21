@@ -1,9 +1,12 @@
 #include "../../source/render/source/frameresources.hpp"
 #include "../../source/render/source/frametargetresize.hpp"
+#include "../../source/render/source/resourcecache.hpp"
 
 #include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/gpuresourcemanager.h>
+
+#include <engine/scene/resourcemanager.h>
 
 #include <array>
 #include <cstdio>
@@ -13,6 +16,112 @@
 namespace {
 
 using Payload = std::array<uint32_t, 4>;
+
+
+bool checkEviction(render::ResourceCache& cache, render::IRenderDevice& device, render::FenceValue fence, render::TextureHandle texture)
+{
+	using namespace render;
+
+	constexpr uint64_t mib = 1024 * 1024;
+	const VideoMemorySegment pressure{ 90 * mib, 100 * mib, true };
+	std::shared_ptr<scene::ResourceManager> a = scene::ResourceManager::create();
+	std::shared_ptr<scene::ResourceManager> b = scene::ResourceManager::create();
+	const std::weak_ptr<ITexture> observer = texture;
+	cache.addModel(a, "old", {}).textures.push_back({ texture, {} });
+	cache.addModel(a, "shared", {}).textures.push_back({ std::move(texture), {} });
+	if (!cache.pinModel(b, "shared"))
+	{
+		return false;
+	}
+	const auto before = cache.getStats();
+	if (before.models != 2 || before.model_hits != 1 || before.model_loads != 2 || before.textures != 1 || before.texture_bytes != 20)
+	{
+		return false;
+	}
+	auto held = cache.findModel("old");
+	a.reset();
+	cache.retireScenes(fence);
+	if (cache.trim(pressure, device))
+	{
+		return false;
+	}
+	held.reset();
+	if (cache.trim({}, device) || cache.trim({ 89 * mib, pressure.budget, true }, device) ||
+		cache.trim({ pressure.usage, 0, true }, device))
+	{
+		return false;
+	}
+
+	// Simulate the next submission before the direct queue has signalled it.
+	b.reset();
+	cache.retireScenes(fence + 1);
+	if (!cache.trim(pressure, device) || cache.findModel("old") || !cache.findModel("shared") || observer.expired() ||
+		cache.trim(pressure, device))
+	{
+		return false;
+	}
+	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Model retirement");
+	device.submitCommandList(commands);
+	const FenceValue next = device.executeCommandLists(ECommandListType::kDirect);
+	if (next <= fence)
+	{
+		return false;
+	}
+	device.waitForDirectQueue(next);
+	if (!cache.trim(pressure, device) || cache.findModel("shared") || !observer.expired())
+	{
+		return false;
+	}
+	const auto after = cache.getStats();
+	return after.models == 0 && after.evictions == 2 && after.textures == 0 && after.texture_bytes == 0;
+}
+
+
+bool checkResourceCache(render::IRenderDevice& device)
+{
+	using namespace render;
+
+	ResourceCache cache;
+	GpuResourceManager& manager = device.getResourceManager();
+	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Shared texture test");
+	asset::LoadedTextureData texture;
+	texture.width = 2;
+	texture.height = 2;
+	asset::MaterialTextureMips first_mips;
+	first_mips.pixels.resize(20, 42);
+	asset::MaterialTextureMips second_mips = first_mips;
+	TextureHandle first = cache.getOrCreateTexture(manager, texture, first_mips, true, commands);
+	TextureHandle second = cache.getOrCreateTexture(manager, texture, second_mips, true, commands);
+	TextureHandle linear = cache.getOrCreateTexture(manager, texture, second_mips, false, commands);
+	second_mips.pixels.back() = 43;
+	TextureHandle changed = cache.getOrCreateTexture(manager, texture, second_mips, true, commands);
+	device.submitCommandList(commands);
+	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence)
+	{
+		return false;
+	}
+	device.waitForDirectQueue(fence);
+	if (!first || !linear || !changed || first != second || first == linear || first == changed)
+	{
+		return false;
+	}
+
+	const auto stats = cache.getStats();
+	if (stats.textures != 3 || stats.texture_bytes != 60 || stats.texture_hits != 1 || stats.texture_uploads != 3)
+	{
+		return false;
+	}
+	const std::weak_ptr<ITexture> observer = first;
+	first.reset();
+	if (observer.expired())
+	{
+		return false;
+	}
+	second.reset();
+	linear.reset();
+	return observer.expired() && checkEviction(cache, device, fence, std::move(changed));
+}
 
 
 bool checkFrameResources(render::GpuResourceManager& manager)
@@ -175,6 +284,7 @@ int main()
 		if (first_buffer->getDesc().size != sizeof(Payload) || first_texture->getDesc().width != 1) return 5;
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
 		if (!checkFrameResources(manager)) return 7;
+		if (!checkResourceCache(*device)) return 8;
 		device.reset();
 		std::printf("PASS: resource lifetime and upload allocator checks; device teardown %d\n", iteration + 1);
 	}

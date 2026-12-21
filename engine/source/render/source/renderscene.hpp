@@ -53,6 +53,9 @@ public:
 	RenderScene& operator=(const RenderScene&) = delete;
 
 	FenceValue prepareResources(const scene::Scene& scene);
+#ifndef BOREAL_DEPLOY
+	ResourceCacheStats getResourceCacheStats() const { return mesh_cache_.getResourceCacheStats(); }
+#endif
 	bool hasModelResources(const std::string& path) const;
 	RenderSceneFrame prepare(const RenderSceneInputs& inputs);
 	void endFrame(const RenderSceneFrame& frame, bool gbuffer, FenceValue fence);

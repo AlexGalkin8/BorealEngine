@@ -275,6 +275,12 @@ std::optional<RayTraceStats> DeferredRenderer::getRayTraceStats() const
 }
 
 
+ResourceCacheStats DeferredRenderer::getResourceCacheStats() const
+{
+	return render_scene_->getResourceCacheStats();
+}
+
+
 std::optional<BvhStats> DeferredRenderer::getBvhStats() const
 {
 	return passes_.lighting->getBvhStats();

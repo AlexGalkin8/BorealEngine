@@ -33,6 +33,19 @@ class GpuResourceManager;
 
 namespace render {
 
+struct VideoMemorySegment
+{
+	uint64_t usage = 0;
+	uint64_t budget = 0;
+	bool available = false;
+};
+
+struct VideoMemoryStatistics
+{
+	VideoMemorySegment local;
+	VideoMemorySegment non_local;
+};
+
 #ifndef BOREAL_DEPLOY
 struct DescriptorHeapStatistics
 {
@@ -48,19 +61,6 @@ struct DescriptorStatistics
 	DescriptorHeapStatistics cpu_cbv_srv_uav;
 	DescriptorHeapStatistics shader_visible_cbv_srv_uav;
 	uint32_t largest_shader_visible_free_range = 0;
-};
-
-struct VideoMemorySegment
-{
-	uint64_t usage = 0;
-	uint64_t budget = 0;
-	bool available = false;
-};
-
-struct VideoMemoryStatistics
-{
-	VideoMemorySegment local;
-	VideoMemorySegment non_local;
 };
 
 struct GpuQueueWork
@@ -117,6 +117,7 @@ public:
 	virtual void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) = 0;
 
 	// GPU synchronization
+	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
 	virtual bool isDirectQueueComplete(FenceValue value) const = 0;
 	virtual void waitForDirectQueue(FenceValue value) = 0;
 	virtual void waitGpuIdle() = 0;
@@ -129,7 +130,6 @@ public:
 	// Call on the render owner between frames, with no command lists being recorded or awaiting submission.
 	virtual void reloadChangedShaders() = 0;
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
-	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
 	virtual uint64_t getAdapterIdentifier() const = 0;
 	virtual GpuWorkStatistics getGpuWorkStatistics() const = 0;
 	virtual void resetDescriptorPeaks() = 0;

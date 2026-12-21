@@ -476,6 +476,24 @@ void D3D12RenderDevice::collectMemoryStatistics()
 #endif
 
 
+VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
+{
+	const uint64_t now_ms = GetTickCount64();
+	if (now_ms >= next_video_memory_sample_ms_)
+	{
+		const auto query_segment = [this](DXGI_MEMORY_SEGMENT_GROUP group)
+		{
+			DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+			const HRESULT result = adapter_->QueryVideoMemoryInfo(0, group, &info);
+			return VideoMemorySegment{ info.CurrentUsage, info.Budget, SUCCEEDED(result) };
+		};
+		video_memory_statistics_ = { query_segment(DXGI_MEMORY_SEGMENT_GROUP_LOCAL), query_segment(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) };
+		next_video_memory_sample_ms_ = now_ms + 250;
+	}
+	return video_memory_statistics_;
+}
+
+
 #ifndef BOREAL_DEPLOY
 void D3D12RenderDevice::reloadChangedShaders()
 {
@@ -492,24 +510,6 @@ DescriptorStatistics D3D12RenderDevice::getDescriptorStatistics() const
 	statistics.shader_visible_cbv_srv_uav =
 		cbv_srv_uav_descriptor_heap_->getStatistics(statistics.largest_shader_visible_free_range);
 	return statistics;
-}
-
-
-VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
-{
-	const uint64_t now_ms = GetTickCount64();
-	if (now_ms >= next_video_memory_sample_ms_)
-	{
-		const auto query_segment = [this](DXGI_MEMORY_SEGMENT_GROUP group)
-		{
-			DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
-			const HRESULT result = adapter_->QueryVideoMemoryInfo(0, group, &info);
-			return VideoMemorySegment{ info.CurrentUsage, info.Budget, SUCCEEDED(result) };
-		};
-		video_memory_statistics_ = { query_segment(DXGI_MEMORY_SEGMENT_GROUP_LOCAL), query_segment(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) };
-		next_video_memory_sample_ms_ = now_ms + 250;
-	}
-	return video_memory_statistics_;
 }
 
 

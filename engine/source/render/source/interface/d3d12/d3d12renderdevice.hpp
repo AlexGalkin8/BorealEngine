@@ -47,10 +47,10 @@ public:
 	void collectGpuTimings() override;
 	void collectMemoryStatistics() override;
 #endif
+	VideoMemoryStatistics getVideoMemoryStatistics() override;
 #ifndef BOREAL_DEPLOY
 	void reloadChangedShaders() override;
 	DescriptorStatistics getDescriptorStatistics() const override;
-	VideoMemoryStatistics getVideoMemoryStatistics() override;
 	uint64_t getAdapterIdentifier() const override;
 	GpuWorkStatistics getGpuWorkStatistics() const override;
 	void resetDescriptorPeaks() override;
@@ -101,9 +101,9 @@ private:
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t last_memory_sample_ms_ = 0;
 #endif
-#ifndef BOREAL_DEPLOY
 	VideoMemoryStatistics video_memory_statistics_;
 	uint64_t next_video_memory_sample_ms_ = 0;
+#ifndef BOREAL_DEPLOY
 	std::atomic_bool collect_gpu_work_ = false;
 	// Each queue serializes its timestamp collection. The menu can read these counters concurrently.
 	std::array<std::atomic<uint64_t>, 3> gpu_work_microseconds_{};

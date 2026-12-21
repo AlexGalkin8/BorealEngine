@@ -175,7 +175,7 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 #endif
 			const RenderMeshCache::MeshResult result = mesh_cache.getOrCreate(slot.mesh);
 			draws.allocation_failed |= result.allocation_failed;
-			if (const RenderMesh* mesh = result.mesh)
+			if (const RenderMesh* mesh = result.mesh.get())
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, draws, "Base color texture is not initialized");
 				const bool translucent = mesh->alpha_mode == asset::EAlphaMode::kBlend;
@@ -190,11 +190,11 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				draw.mirrored = hasMirroredWinding(draw.world);
 				draw.transform_frame = frame_index;
 				const size_t cache_index = first_slot + slot_index;
-				current[cache_index] = { mesh, draw.world, slot_index, slot.model_node_index, draw_index, translucent };
+				current[cache_index] = { result.mesh, draw.world, slot_index, slot.model_node_index, draw_index, translucent };
 				if (!translucent && previous != previous_transforms.end() && cache_index < previous->second.size())
 				{
 					const MeshWorldTransform& previous_slot = previous->second[cache_index];
-					if (previous_slot.mesh == mesh && previous_slot.node_index == slot.model_node_index)
+					if (previous_slot.mesh == result.mesh && previous_slot.node_index == slot.model_node_index)
 					{
 						draw.previous_world = previous_slot.world;
 						draw.motion.has_history = 1;
@@ -272,7 +272,7 @@ void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor&
 	const math::Matrix4x4 model_transform = model.getTransform().toMatrix4x4();
 	for (const scene::MeshSlot& slot : model.getMeshRenderer().getMeshSlots())
 	{
-		const RenderMesh* mesh = mesh_cache.getOrCreate(slot.mesh).mesh;
+		const MeshHandle mesh = mesh_cache.getOrCreate(slot.mesh).mesh;
 		if (mesh && mesh->alpha_mode != asset::EAlphaMode::kBlend)
 		{
 			StaticMeshDraw& draw = draws.emplace_back(*mesh, model_transform * slot.local_transform, motion);

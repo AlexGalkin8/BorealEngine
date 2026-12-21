@@ -35,7 +35,7 @@ FenceValue RenderScene::prepareResources(const scene::Scene& scene)
 		PROFILE_CPU("Prepare static mesh resource references");
 		scene.prepareStaticMeshResources();
 	}
-	const FenceValue fence = mesh_cache_.prepareModels(scene.getResourceManager());
+	const FenceValue fence = mesh_cache_.prepareModels(scene);
 	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY
 	upload_timing_scope.finish();
@@ -71,7 +71,7 @@ RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 		inputs.scene.getResourceManager().prepareActorModels(*inputs.placement_preview);
 	}
 #endif
-	const FenceValue upload_fence = mesh_cache_.prepareModels(inputs.scene.getResourceManager());
+	const FenceValue upload_fence = mesh_cache_.prepareModels(inputs.scene);
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
 	prepare_timing_scope.finish();
@@ -219,6 +219,7 @@ void RenderScene::appendTerrainAndFoliage(const scene::Scene& scene, const Rende
 
 void RenderScene::endFrame(const RenderSceneFrame& frame, bool gbuffer, FenceValue fence)
 {
+	mesh_cache_.endFrame(fence);
 	if (!frame.terrain.meshes.empty() && fence != 0)
 	{
 		terrain_last_use_ = fence;

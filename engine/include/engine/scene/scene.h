@@ -140,6 +140,7 @@ public:
 	const std::string& getName() const { return name_; }
 	ResourceManager& getResourceManager() { return *resource_manager_; }
 	const ResourceManager& getResourceManager() const { return *resource_manager_; }
+	std::weak_ptr<const ResourceManager> getResourceManagerLifetime() const { return resource_manager_; }
 
 	Camera& getCamera();
 	const Camera& getCamera() const;

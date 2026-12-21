@@ -46,6 +46,7 @@ public:
 	std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const override;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
 	std::optional<RayTraceStats> getRayTraceStats() const override;
+	ResourceCacheStats getResourceCacheStats() const override;
 	std::optional<BvhStats> getBvhStats() const override;
 	const RenderPassFrameStatus& getPassFrameStatus() const override { return pass_map_.statuses; }
 	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_.resources; }
