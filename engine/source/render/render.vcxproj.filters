@@ -87,6 +87,9 @@
     <ClInclude Include="source\debug\passmapdiagnostics.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\passresourcepreview.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -192,13 +195,22 @@
     <ClInclude Include="source\passes\postprocess\postprocesspass.hpp">
       <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\postprocess\antialiasingpass.hpp">
+    <ClInclude Include="source\passes\postprocess\tonemappingpass.hpp">
+      <Filter>source\passes\postprocess</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\postprocess\postprocessinputs.hpp">
+      <Filter>source\passes\postprocess</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\postprocess\antialiasing.hpp">
+      <Filter>source\passes\postprocess</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\postprocess\fxaapass.hpp">
       <Filter>source\passes\postprocess</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\postprocess\taapass.hpp">
       <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\postprocess\exposurepass.hpp">
+    <ClInclude Include="source\passes\postprocess\exposure.hpp">
       <Filter>source\passes\postprocess</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
@@ -458,6 +470,12 @@
     <ClCompile Include="source\passes\postprocess\postprocesspass.cpp">
       <Filter>source\passes\postprocess</Filter>
     </ClCompile>
+    <ClCompile Include="source\passes\postprocess\tonemappingpass.cpp">
+      <Filter>source\passes\postprocess</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\postprocess\antialiasing.cpp">
+      <Filter>source\passes\postprocess</Filter>
+    </ClCompile>
     <ClCompile Include="source\passes\postprocess\fxaapass.cpp">
       <Filter>source\passes\postprocess</Filter>
     </ClCompile>
@@ -476,7 +494,7 @@
     <ClCompile Include="source\passes\gpumeshcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\postprocess\exposurepass.cpp">
+    <ClCompile Include="source\passes\postprocess\exposure.cpp">
       <Filter>source\passes\postprocess</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
@@ -573,6 +591,9 @@
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passmapdiagnostics.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\passresourcepreview.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\ui\rmluibackend.cpp">

@@ -1,4 +1,4 @@
-#include "exposurepass.hpp"
+#include "exposure.hpp"
 
 #include "frametargetresize.hpp"
 #include "interface/commandlist.h"
@@ -34,7 +34,7 @@ static_assert(sizeof(ExposureResolveConstants) == 4 * sizeof(uint32_t));
 }  // namespace
 
 
-std::unique_ptr<ExposurePass> ExposurePass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc desc = {};
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
@@ -68,12 +68,12 @@ std::unique_ptr<ExposurePass> ExposurePass::create(IRenderDevice& render_device,
 	targets.allocate(first_exposure, texture_desc, "ExposureHistoryA");
 	targets.allocate(second_exposure, texture_desc, "ExposureHistoryB");
 	ASSERT_MSG_RETURN_NULL(targets.apply(), "Failed to allocate exposure textures");
-	return std::unique_ptr<ExposurePass>(
-		new ExposurePass(render_device, *histogram_pipeline, *resolve_pipeline, *histogram, *first_exposure, *second_exposure));
+	return std::unique_ptr<Exposure>(
+		new Exposure(render_device, *histogram_pipeline, *resolve_pipeline, *histogram, *first_exposure, *second_exposure));
 }
 
 
-ExposurePass::~ExposurePass()
+Exposure::~Exposure()
 {
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	resources.releaseTexture(histogram_);
@@ -82,7 +82,37 @@ ExposurePass::~ExposurePass()
 }
 
 
-const ITexture& ExposurePass::execute(const ITexture& scene_color_hdr, float delta_seconds, float brighten_rate, float darken_rate)
+ExposureFrame Exposure::prepare(const ITexture& color_hdr, const PostprocessSettings& settings, EDebugRenderView debug_view,
+	bool taa_debug, float delta_seconds)
+{
+	const bool automatic = settings.enabled && settings.exposure && settings.auto_exposure && settings.tone_mapping;
+	if (!automatic)
+	{
+		invalidateHistory();
+	}
+
+	// Debug views pause adaptation without replacing the last valid measurement.
+	const bool expose_debug_lighting = debug_view == EDebugRenderView::kScreenSpaceReflectionColor ||
+		debug_view == EDebugRenderView::kSoftwareSpecularContribution ||
+		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
+		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
+		debug_view == EDebugRenderView::kSsgiRaw;
+	const bool final_color = settings.enabled && debug_view == EDebugRenderView::kFinal && !taa_debug;
+	ExposureFrame frame;
+	frame.debug_lighting = expose_debug_lighting;
+	if (settings.exposure && (final_color || expose_debug_lighting))
+	{
+		frame.multiplier = std::exp2(settings.exposure_ev);
+	}
+	if (automatic && final_color)
+	{
+		frame.adapted = &meter(color_hdr, delta_seconds, settings.exposure_brighten_rate, settings.exposure_darken_rate);
+	}
+	return frame;
+}
+
+
+const ITexture& Exposure::meter(const ITexture& scene_color_hdr, float delta_seconds, float brighten_rate, float darken_rate)
 {
 	PROFILE_CPU("Exposure");
 	ITexture& next_exposure = current_exposure_ == &first_exposure_ ? second_exposure_ : first_exposure_;
@@ -119,13 +149,13 @@ const ITexture& ExposurePass::execute(const ITexture& scene_color_hdr, float del
 }
 
 
-void ExposurePass::invalidateHistory()
+void Exposure::invalidateHistory()
 {
 	current_exposure_ = nullptr;
 }
 
 
-ExposurePass::ExposurePass(IRenderDevice& render_device, IPipelineState& histogram_pipeline, IPipelineState& resolve_pipeline,
+Exposure::Exposure(IRenderDevice& render_device, IPipelineState& histogram_pipeline, IPipelineState& resolve_pipeline,
 	ITexture& histogram, ITexture& first_exposure, ITexture& second_exposure)
 	: render_device_(render_device)
 	, histogram_pipeline_(histogram_pipeline)

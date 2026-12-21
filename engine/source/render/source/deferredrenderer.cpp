@@ -55,7 +55,12 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 	{
 		return nullptr;
 	}
-
+#ifndef BOREAL_DEPLOY
+	if (!deferred_renderer->pass_map_.initialize(render_device, deferred_renderer->pipeline_state_manager_))
+	{
+		return nullptr;
+	}
+#endif
 
 	if (!deferred_renderer->resizeFrameTargets(render_settings.render_width, render_settings.render_height))
 	{
@@ -200,7 +205,7 @@ void DeferredRenderer::prepareScene(FrameContext& frame)
 		used_taa_jitter_ = use_jitter;
 	}
 
-	frame.jitter_pixels = use_jitter ? passes_.postprocess->getTaaJitterPixels() : math::Vector2{};
+	frame.jitter_pixels = use_jitter ? passes_.postprocess->antiAliasing().getTaaJitterPixels() : math::Vector2{};
 	if (use_jitter)
 	{
 		frame.camera.setProjectionJitter({
@@ -548,7 +553,8 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		frame.camera.getFarPlane(),
 		frame.passes.isTaaActive(postprocess_view)
 	};
-	passes_.postprocess->execute(postprocess_inputs, output_target, postprocess_view, frame.passes.postprocess, output, delta_seconds);
+	[[maybe_unused]] const auto result = passes_.postprocess->execute(
+		postprocess_inputs, output_target, postprocess_view, frame.passes.postprocess, output, delta_seconds);
 
 #ifndef BOREAL_DEPLOY
 	pass_map_.record({
@@ -556,7 +562,7 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		.plan = frame.plan,
 		.paths = frame.paths,
 		.inputs = postprocess_inputs,
-		.postprocess = *passes_.postprocess,
+		.postprocess = result,
 		.direct_lighting = *passes_.direct_lighting,
 		.lighting = *passes_.lighting,
 		.indirect_diffuse = *passes_.indirect_diffuse,
@@ -665,7 +671,7 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 {
 	if (implementation != render_settings_.taa_implementation)
 	{
-		if (passes_.postprocess->setTaaImplementation(pipeline_state_manager_, implementation,
+		if (passes_.postprocess->antiAliasing().setTaaImplementation(pipeline_state_manager_, implementation,
 			render_settings_.render_width, render_settings_.render_height))
 		{
 			render_settings_.taa_implementation = implementation;
@@ -767,7 +773,7 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 	viewport_grid_spacing_ = show_world_grid ? spacing : 0.0f;
 	if (viewport_grid_spacing_ != previous_viewport_grid_spacing_)
 	{
-		passes_.postprocess->invalidateTaaHistory();
+		passes_.postprocess->antiAliasing().invalidateTaaHistory();
 		previous_viewport_grid_spacing_ = viewport_grid_spacing_;
 	}
 	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds);

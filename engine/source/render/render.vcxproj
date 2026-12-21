@@ -118,6 +118,7 @@
     <ClInclude Include="source\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
+    <ClInclude Include="source\debug\passresourcepreview.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />
     <ClInclude Include="source\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
@@ -138,9 +139,12 @@
     <ClInclude Include="source\deferredrenderformats.hpp" />
     <ClInclude Include="source\frametargetresize.hpp" />
     <ClInclude Include="source\passes\postprocess\postprocesspass.hpp" />
-    <ClInclude Include="source\passes\postprocess\antialiasingpass.hpp" />
+    <ClInclude Include="source\passes\postprocess\tonemappingpass.hpp" />
+    <ClInclude Include="source\passes\postprocess\postprocessinputs.hpp" />
+    <ClInclude Include="source\passes\postprocess\antialiasing.hpp" />
+    <ClInclude Include="source\passes\postprocess\fxaapass.hpp" />
     <ClInclude Include="source\passes\postprocess\taapass.hpp" />
-    <ClInclude Include="source\passes\postprocess\exposurepass.hpp" />
+    <ClInclude Include="source\passes\postprocess\exposure.hpp" />
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\globalilluminationpass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.hpp" />
@@ -224,13 +228,15 @@
     <ClCompile Include="source\passes\lighting\specular\indirectspecular.cpp" />
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp" />
     <ClCompile Include="source\passes\postprocess\postprocesspass.cpp" />
+    <ClCompile Include="source\passes\postprocess\tonemappingpass.cpp" />
+    <ClCompile Include="source\passes\postprocess\antialiasing.cpp" />
     <ClCompile Include="source\passes\postprocess\fxaapass.cpp" />
     <ClCompile Include="source\passes\postprocess\taapass.cpp" />
     <ClCompile Include="source\passes\postprocess\rastertaapass.cpp" />
     <ClCompile Include="source\passes\postprocess\computetaapass.cpp" />
     <ClCompile Include="source\passes\gpucullingpass.cpp" />
     <ClCompile Include="source\passes\gpumeshcullingpass.cpp" />
-    <ClCompile Include="source\passes\postprocess\exposurepass.cpp" />
+    <ClCompile Include="source\passes\postprocess\exposure.cpp" />
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\softwaregipass.cpp" />
@@ -271,6 +277,7 @@
     <ClCompile Include="source\imguibackend.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\viewportguides.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\passmapdiagnostics.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\passresourcepreview.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" Condition="'$(Configuration)' != 'Deploy'" />

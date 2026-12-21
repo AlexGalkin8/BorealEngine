@@ -161,7 +161,7 @@ void DeferredPasses::resize(uint32_t width, uint32_t height, FrameTargetResize& 
 void DeferredPasses::invalidateMotionHistory()
 {
 	// Exposure has its own reset policy and survives camera cuts.
-	postprocess->invalidateTaaHistory();
+	postprocess->antiAliasing().invalidateTaaHistory();
 	forEach([](auto& pass)
 	{
 		if constexpr (requires { pass.invalidateHistory(); })

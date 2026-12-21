@@ -8,7 +8,7 @@
 #include "passes/lighting/specular/indirectspecular.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
-#include "passes/postprocess/postprocesspass.hpp"
+#include "passes/postprocess/postprocessinputs.hpp"
 
 #include <engine/render/interface/buffer.h>
 #include <engine/render/interface/texture.h>
@@ -28,17 +28,22 @@ namespace {
 using Resource = EPassMapResource;
 using Pass = ERenderPass;
 using State = ERenderPassStatus;
+using PassMapTextures = std::array<const ITexture*, kPassMapResourceCount>;
 
 
-PostprocessPass::PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflection_color)
+PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflection_color)
 {
 	const auto& inputs = frame.inputs;
 	const auto& paths = frame.paths;
-	PostprocessPass::PassMapTextures textures = frame.postprocess.getPassMapTextures();
+	PassMapTextures textures{};
 	const auto add_texture = [&textures](Resource id, const ITexture* texture)
 	{
 		textures[static_cast<size_t>(id)] = texture;
 	};
+	add_texture(Resource::kPostprocessInput, &inputs.lighting_hdr);
+	add_texture(Resource::kTemporalColor, frame.postprocess.temporal_color);
+	add_texture(Resource::kAutoExposure, frame.postprocess.exposure.adapted);
+	add_texture(Resource::kToneMappedColor, frame.postprocess.tone_mapped_color);
 	add_texture(Resource::kDepth, &inputs.depth);
 	add_texture(Resource::kGBufferAlbedo, &inputs.albedo);
 	add_texture(Resource::kGBufferNormal, &inputs.world_normal);
@@ -66,7 +71,7 @@ PostprocessPass::PassMapTextures collectTextures(const PassMapFrameInputs& frame
 }
 
 
-void recordResources(PassMapResourceInfos& resources, const PassMapFrameInputs& frame, const PostprocessPass::PassMapTextures& textures)
+void recordResources(PassMapResourceInfos& resources, const PassMapFrameInputs& frame, const PassMapTextures& textures)
 {
 	for (size_t index = 0; index < textures.size(); ++index)
 	{
@@ -104,8 +109,8 @@ void recordResources(PassMapResourceInfos& resources, const PassMapFrameInputs& 
 }
 
 
-void previewTexture(const PassMapFrameInputs& frame, Resource preview_resource, const PostprocessPass::PassMapTextures& textures,
-	ITexture& output_target, ERenderOutput output)
+void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs& frame, Resource preview_resource,
+	const PassMapTextures& textures, ITexture& output_target, ERenderOutput output)
 {
 	const size_t index = static_cast<size_t>(preview_resource);
 	if (preview_resource == Resource::kNone || index >= textures.size() || !textures[index])
@@ -113,7 +118,7 @@ void previewTexture(const PassMapFrameInputs& frame, Resource preview_resource, 
 		return;
 	}
 	const ITexture& texture = *textures[index];
-	using Mode = PostprocessPass::PreviewMode;
+	using Mode = PassResourcePreview::Mode;
 	Mode mode = Mode::kHdr;
 	math::Vector2 depth_range{ frame.inputs.near_plane, frame.inputs.far_plane };
 	if (isDepthTextureFormat(texture.getDesc().format))
@@ -134,7 +139,55 @@ void previewTexture(const PassMapFrameInputs& frame, Resource preview_resource, 
 		mode = Mode::kLdr;
 	}
 	ITexture* depth_write_source = &texture == &frame.inputs.depth ? &frame.inputs.depth : nullptr;
-	frame.postprocess.previewResource(texture, output_target, output, mode, depth_range, depth_write_source);
+	preview.draw(texture, output_target, output, mode, depth_range, depth_write_source);
+}
+
+
+void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const PostprocessSettings& settings, const PostprocessResult& result)
+{
+	const bool use_taa = result.temporal_color != nullptr;
+	const bool debug_output = result.view != EDebugRenderView::kFinal;
+	const bool taa_output = use_taa && settings.taa_debug_view != ETaaDebugView::kOff;
+	State blocker = State::kScheduled;
+	if (!settings.enabled)
+	{
+		blocker = State::kNeedsPostprocess;
+	}
+	else if (debug_output)
+	{
+		blocker = State::kDebugView;
+	}
+	else if (taa_output)
+	{
+		blocker = State::kTaaDebugView;
+	}
+
+	statuses.set(Pass::kPostprocess, settings.enabled, debug_output ? State::kDebugView : State::kScheduled);
+	State taa_status = blocker;
+	if (use_taa)
+	{
+		taa_status = State::kScheduled;
+	}
+	else if (blocker == State::kScheduled)
+	{
+		taa_status = settings.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
+	}
+	statuses.set(Pass::kTaa, settings.taa, taa_status);
+
+	State exposure_status = blocker;
+	if (result.exposure.debug_lighting || (blocker == State::kScheduled && settings.tone_mapping))
+	{
+		exposure_status = result.exposure.adapted ? State::kScheduled : State::kManualExposure;
+	}
+	else if (blocker == State::kScheduled)
+	{
+		exposure_status = State::kNeedsToneMapping;
+	}
+	statuses.set(Pass::kExposure, settings.exposure, exposure_status);
+
+	statuses.set(Pass::kToneMapping, settings.tone_mapping, blocker);
+	const State fxaa_status = blocker == State::kScheduled && !settings.tone_mapping ? State::kNeedsToneMapping : blocker;
+	statuses.set(Pass::kFxaa, settings.fxaa, fxaa_status);
 }
 
 
@@ -264,15 +317,65 @@ void recordStatuses(RenderPassFrameStatus& statuses, const PassMapFrameInputs& f
 		(frame.draw_translucency ? State::kScheduled : State::kNoTranslucency);
 	statuses.set(Pass::kForwardTranslucency, passes.geometry.forward_translucency, translucency_status);
 
-	const RenderPassFrameStatus& postprocess_status = frame.postprocess.getFrameStatus();
-	for (size_t index = static_cast<size_t>(Pass::kPostprocess); index < kRenderPassCount; ++index)
+	recordPostprocessStatuses(statuses, passes.postprocess, frame.postprocess);
+}
+
+
+void recordPostprocessConnections(PassMapFrameGraph& graph, const RenderPassFrameStatus& statuses, Resource hdr_input, EDebugRenderView debug_view)
+{
+	using View = EDebugRenderView;
+	const auto scheduled = [&statuses](Pass pass) { return statuses.get(pass) == ERenderPassStatus::kScheduled; };
+	if (debug_view != View::kFinal)
 	{
-		statuses.statuses[index] = postprocess_status.statuses[index];
+		switch (debug_view)
+		{
+		case View::kAlbedo: hdr_input = Resource::kGBufferAlbedo; break;
+		case View::kWorldNormal: hdr_input = Resource::kGBufferNormal; break;
+		case View::kRoughness:
+		case View::kMetallic: hdr_input = Resource::kGBufferMaterial; break;
+		case View::kAmbientOcclusion: hdr_input = Resource::kSsao; break;
+		case View::kShadowVisibility: hdr_input = Resource::kShadowVisibility; break;
+		case View::kMotionVectors: hdr_input = Resource::kGBufferMotion; break;
+		case View::kScreenSpaceReflectionHits: hdr_input = Resource::kReflectionHits; break;
+		default: break;
+		}
+		graph.read(Pass::kPostprocess, { hdr_input });
+		return;
+	}
+
+	if (scheduled(Pass::kTaa))
+	{
+		graph.read(Pass::kTaa, { hdr_input, Resource::kDepth, Resource::kGBufferMotion });
+		graph.write(Pass::kTaa, { Resource::kTemporalColor });
+		hdr_input = Resource::kTemporalColor;
+	}
+	if (scheduled(Pass::kExposure))
+	{
+		graph.read(Pass::kExposure, { hdr_input });
+		graph.write(Pass::kExposure, { Resource::kAutoExposure });
+	}
+	if (scheduled(Pass::kToneMapping))
+	{
+		graph.read(Pass::kToneMapping, { hdr_input });
+		if (scheduled(Pass::kExposure))
+		{
+			graph.read(Pass::kToneMapping, { Resource::kAutoExposure });
+		}
+		graph.write(Pass::kToneMapping, { Resource::kToneMappedColor });
+		if (scheduled(Pass::kFxaa))
+		{
+			graph.read(Pass::kFxaa, { Resource::kToneMappedColor });
+		}
+	}
+	else if (!scheduled(Pass::kTaa))
+	{
+		graph.read(Pass::kPostprocess, { hdr_input });
 	}
 }
 
 
-void recordConnections(PassMapFrameGraph& graph, const PassMapFrameInputs& frame, Resource reflection_color)
+void recordConnections(PassMapFrameGraph& graph, const RenderPassFrameStatus& statuses, const PassMapFrameInputs& frame,
+	Resource reflection_color)
 {
 	const auto& passes = frame.settings.passes;
 	const auto& plan = frame.plan;
@@ -462,10 +565,17 @@ void recordConnections(PassMapFrameGraph& graph, const PassMapFrameInputs& frame
 	{
 		graph.read(Pass::kPostprocess, { Resource::kReflectionHits });
 	}
-	frame.postprocess.recordPassMapConnections(graph, scene_color, frame.settings.debug_view);
+	recordPostprocessConnections(graph, statuses, scene_color, frame.settings.debug_view);
 }
 
 }  // namespace
+
+
+bool PassMapDiagnostics::initialize(IRenderDevice& device, IPipelineStateManager& pipelines)
+{
+	preview_ = PassResourcePreview::create(device, pipelines);
+	return preview_ != nullptr;
+}
 
 
 void PassMapDiagnostics::record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ERenderOutput output)
@@ -474,9 +584,9 @@ void PassMapDiagnostics::record(const PassMapFrameInputs& frame, EPassMapResourc
 		(frame.plan.show_software_specular ? Resource::kSoftwareSpecularContribution : Resource::kOpaqueColor);
 	const auto textures = collectTextures(frame, reflection_color);
 	recordResources(resources, frame, textures);
-	previewTexture(frame, preview, textures, output_target, output);
+	previewTexture(*preview_, frame, preview, textures, output_target, output);
 	recordStatuses(statuses, frame);
-	recordConnections(graph, frame, reflection_color);
+	recordConnections(graph, statuses, frame, reflection_color);
 }
 
 }  // namespace render

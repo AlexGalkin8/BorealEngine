@@ -1,399 +1,104 @@
 #include "postprocesspass.hpp"
 
-#include "antialiasingpass.hpp"
-#include "frametargetresize.hpp"
 #include "interface/commandlist.h"
-#include "interface/renderdevice.h"
-#include "interface/texture.h"
-#include "pipelinestatemanager.hpp"
-#include "taapass.hpp"
+#include "tonemappingpass.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/renderer.h>
-#include <engine/render/debug/gpuprofiler.h>
 
-#include <cmath>
 #include <utility>
 
 
 namespace render {
 
-namespace {
-
-struct PostprocessConstants
-{
-	float exposure;
-	EDebugRenderView debug_view;
-	ETaaDebugView taa_debug_view;
-	uint32_t auto_exposure_enabled;
-};
-
-static_assert(sizeof(PostprocessConstants) == 4 * sizeof(uint32_t));
-
-#ifndef BOREAL_DEPLOY
-struct PassPreviewConstants
-{
-	math::Vector2 inverse_output_size;
-	math::Vector2 depth_range;
-	uint32_t mode;
-};
-
-static_assert(sizeof(PassPreviewConstants) == 5 * sizeof(uint32_t));
-#endif
-
-}  // namespace
-
-
 std::unique_ptr<PostprocessPass> PostprocessPass::create(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation)
 {
-	GraphicsPipelineDesc postprocess_desc = {};
-	postprocess_desc.shader_state.shader_name = "postprocess";
-	postprocess_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
-	postprocess_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PostprocessConstants) / sizeof(uint32_t));
-	postprocess_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
-	postprocess_desc.output_merger_state.depth_stencil.depth_enable = false;
-	postprocess_desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(postprocess_desc);
-	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the postprocess pipeline");
-
-	std::unique_ptr<ITaaPass> taa_pass = ITaaPass::create(render_device, pipeline_state_manager, implementation);
-	ASSERT_MSG_RETURN_NULL(taa_pass, "Failed to create the initial TAA pass");
-	std::unique_ptr<ExposurePass> exposure_pass = ExposurePass::create(render_device, pipeline_state_manager);
-	ASSERT_MSG_RETURN_NULL(exposure_pass, "Failed to initialize exposure metering");
-	std::unique_ptr<IAntiAliasingPass> fxaa_pass = IAntiAliasingPass::create<EAntiAliasingMethod::kFxaa>(render_device, pipeline_state_manager);
-	if (!fxaa_pass)
+	auto tone_mapping = ToneMappingPass::create(render_device, pipeline_state_manager);
+	if (!tone_mapping)
 	{
 		return nullptr;
 	}
-	auto pass = std::unique_ptr<PostprocessPass>(
-		new PostprocessPass(render_device, *pipeline_state, std::move(taa_pass), std::move(exposure_pass), std::move(fxaa_pass)));
-#ifndef BOREAL_DEPLOY
-	GraphicsPipelineDesc preview_desc = postprocess_desc;
-	preview_desc.shader_state.shader_name = "pass_resource_preview";
-	preview_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
-	preview_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PassPreviewConstants) / sizeof(uint32_t));
-	pass->preview_2d_ = pipeline_state_manager.createPipelineState(preview_desc);
-	preview_desc.shader_state.addDefine(L"CUBE_PREVIEW", L"1");
-	pass->preview_cube_ = pipeline_state_manager.createPipelineState(preview_desc);
-	if (!pass->preview_2d_ || !pass->preview_cube_)
+	std::unique_ptr<Exposure> exposure = Exposure::create(render_device, pipeline_state_manager);
+	ASSERT_MSG_RETURN_NULL(exposure, "Failed to initialize exposure metering");
+	auto anti_aliasing = AntiAliasing::create(render_device, pipeline_state_manager, implementation);
+	if (!anti_aliasing)
 	{
 		return nullptr;
 	}
-#endif
-	return pass;
-}
-
-
-math::Vector2 PostprocessPass::getTaaJitterPixels() const
-{
-	return taa_pass_->getJitterPixels();
+	return std::unique_ptr<PostprocessPass>(new PostprocessPass(std::move(tone_mapping), std::move(anti_aliasing), std::move(exposure)));
 }
 
 
 void PostprocessPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	taa_pass_->resize(width, height, targets);
-	fxaa_pass_->resize(width, height, targets);
-}
-
-
-bool PostprocessPass::setTaaImplementation(
-	IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height)
-{
-	std::unique_ptr<ITaaPass> replacement = ITaaPass::create(render_device_, pipeline_state_manager, implementation);
-	ASSERT_MSG_RETURN(replacement, false, "Failed to create the requested TAA pass");
-
-	FrameTargetResize targets(render_device_.getResourceManager());
-	replacement->resize(width, height, targets);
-	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
-
-	render_device_.waitGpuIdle();
-	taa_pass_ = std::move(replacement);
-	return true;
-}
-
-
-void PostprocessPass::invalidateTaaHistory()
-{
-	taa_pass_->invalidateHistory();
+	anti_aliasing_->resize(width, height, targets);
 }
 
 
 void PostprocessPass::invalidateExposureHistory()
 {
-	exposure_pass_->invalidateHistory();
+	exposure_->invalidateHistory();
 }
 
 
-void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const PostprocessSettings& settings,
-	ERenderOutput render_output, float delta_seconds)
+PostprocessResult PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view,
+	const PostprocessSettings& settings, ERenderOutput render_output, float delta_seconds)
 {
 	PROFILE_CPU("Postprocess");
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
-	const bool use_auto_exposure = settings.enabled && settings.exposure && settings.auto_exposure && settings.tone_mapping;
-	if (!use_auto_exposure)
-	{
-		invalidateExposureHistory();
-	}
-	const bool use_taa = inputs.use_taa;
-	if (!use_taa)
-	{
-		invalidateTaaHistory();
-	}
-	const bool expose_debug_lighting = debug_view == EDebugRenderView::kScreenSpaceReflectionColor ||
-		debug_view == EDebugRenderView::kSoftwareSpecularContribution ||
-		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
-		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
-		debug_view == EDebugRenderView::kSsgiRaw;
-	const bool use_fxaa = settings.fxaa && settings.tone_mapping;
-#ifndef BOREAL_DEPLOY
-	recordFrameStatus(settings, debug_view, use_taa, use_auto_exposure, use_fxaa, expose_debug_lighting);
-	pass_map_textures_.fill(nullptr);
-	const auto record_texture = [this](EPassMapResource resource, const ITexture* texture)
-	{
-		pass_map_textures_[static_cast<size_t>(resource)] = texture;
+	const AntiAliasingFrame aa = anti_aliasing_->prepare(inputs, settings, debug_view);
+	const ITexture& temporal_color_hdr = aa.temporal_color ? *aa.temporal_color : inputs.lighting_hdr;
+	const bool taa_debug = aa.temporal_color && settings.taa_debug_view != ETaaDebugView::kOff;
+	PostprocessResult result{
+		.view = debug_view,
+		.exposure = exposure_->prepare(temporal_color_hdr, settings, debug_view, taa_debug, delta_seconds),
+		.temporal_color = aa.temporal_color
 	};
-	record_texture(EPassMapResource::kPostprocessInput, &inputs.lighting_hdr);
-#endif
 	if (debug_view != EDebugRenderView::kFinal)
 	{
-		const float exposure = expose_debug_lighting && settings.exposure
-			? std::exp2(settings.exposure_ev) : 1.0f;
-		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff, output_state);
-		return;
+		tone_mapping_->execute(inputs, inputs.lighting_hdr, output, output_state,
+			{ .exposure = result.exposure.multiplier, .debug_view = debug_view, .resolve_only = true });
+		return result;
 	}
 	if (!settings.enabled)
 	{
-		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, output_state);
-		return;
+		tone_mapping_->execute(inputs, inputs.lighting_hdr, output, output_state,
+			{ .debug_view = EDebugRenderView::kLightingHDR, .resolve_only = true });
+		return result;
 	}
 
-	const ITexture& temporal_color_hdr = use_taa
-		? taa_pass_->execute({ inputs.lighting_hdr, inputs.depth, inputs.motion_vectors, inputs.jitter_pixels, inputs.near_plane, inputs.far_plane })
-		: inputs.lighting_hdr;
-#ifndef BOREAL_DEPLOY
-	record_texture(EPassMapResource::kTemporalColor, use_taa ? &temporal_color_hdr : nullptr);
-#endif
-	if (use_taa && settings.taa_debug_view != ETaaDebugView::kOff)
+	if (taa_debug)
 	{
-		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, settings.taa_debug_view, output_state, true);
-		return;
+		tone_mapping_->execute(inputs, temporal_color_hdr, output, output_state, { .taa_debug_view = settings.taa_debug_view });
+		return result;
 	}
 
-	const float exposure = settings.exposure ? std::exp2(settings.exposure_ev) : 1.0f;
-	const ITexture* auto_exposure = use_auto_exposure
-		? &exposure_pass_->execute(temporal_color_hdr, delta_seconds, settings.exposure_brighten_rate, settings.exposure_darken_rate) : nullptr;
-	ITexture& tone_mapped_output = use_fxaa ? fxaa_pass_->getInput() : output;
-#ifndef BOREAL_DEPLOY
-	record_texture(EPassMapResource::kAutoExposure, auto_exposure);
-	record_texture(EPassMapResource::kToneMappedColor, settings.tone_mapping ? &tone_mapped_output : nullptr);
-#endif
-	toneMap(inputs, temporal_color_hdr, exposure, tone_mapped_output,
-		settings.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff,
-		use_fxaa ? EResourceState::kShaderResource : output_state, true, auto_exposure);
-	if (use_fxaa)
+	ITexture& tone_mapped_output = aa.fxaa_input ? *aa.fxaa_input : output;
+	result.tone_mapped_color = settings.tone_mapping ? &tone_mapped_output : nullptr;
+	const ToneMappingParams params{
+		.exposure = result.exposure.multiplier,
+		.debug_view = settings.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR,
+		.auto_exposure = result.exposure.adapted
+	};
+	tone_mapping_->execute(inputs, temporal_color_hdr, tone_mapped_output, aa.fxaa_input ? EResourceState::kShaderResource : output_state, params);
+	if (aa.fxaa_input)
 	{
-		fxaa_pass_->execute(output, output_state, std::clamp(settings.fxaa_search_steps, 1u, 8u));
+		anti_aliasing_->resolveFxaa(output, output_state, settings.fxaa_search_steps);
 	}
+	return result;
 }
 
 
 PostprocessPass::~PostprocessPass() = default;
 
 
-PostprocessPass::PostprocessPass(IRenderDevice& render_device, IPipelineState& pipeline_state, std::unique_ptr<ITaaPass> taa_pass,
-	std::unique_ptr<ExposurePass> exposure_pass, std::unique_ptr<IAntiAliasingPass> fxaa_pass)
-	: render_device_(render_device)
-	, pipeline_state_(pipeline_state)
-	, taa_pass_(std::move(taa_pass))
-	, exposure_pass_(std::move(exposure_pass))
-	, fxaa_pass_(std::move(fxaa_pass))
+PostprocessPass::PostprocessPass(std::unique_ptr<ToneMappingPass> tone_mapping, std::unique_ptr<AntiAliasing> anti_aliasing,
+	std::unique_ptr<Exposure> exposure)
+	: tone_mapping_(std::move(tone_mapping))
+	, anti_aliasing_(std::move(anti_aliasing))
+	, exposure_(std::move(exposure))
 {}
-
-
-void PostprocessPass::toneMap(
-	const PostprocessInputs& inputs, const ITexture& color_hdr, float exposure, ITexture& output,
-	EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, bool postprocess_output,
-	const ITexture* auto_exposure) const
-{
-	const PostprocessConstants constants = { exposure, debug_view, taa_debug_view, auto_exposure != nullptr };
-	const bool show_shadow_map = debug_view == EDebugRenderView::kShadowMap && isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
-	const char* command_name = postprocess_output ? "Postprocess" : "Resolve output";
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, command_name);
-	if (show_shadow_map)
-	{
-		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	}
-	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
-	commands.setRenderTarget(output);
-	commands.setPipelineState(pipeline_state_);
-	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&color_hdr),
-		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
-		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
-		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors),
-		DescriptorResource::textureSRV(auto_exposure ? auto_exposure : &color_hdr),
-		DescriptorResource::textureSRV(&inputs.reflection_hits) });
-	commands.setGraphicsRoot32BitConstants(1, sizeof(PostprocessConstants) / sizeof(uint32_t), &constants);
-	if (debug_view == EDebugRenderView::kFinal && taa_debug_view == ETaaDebugView::kOff)
-	{
-		PROFILE_GPU(commands, "Tone mapping");
-		commands.draw(3, 0);
-	}
-	else
-	{
-		commands.draw(3, 0);
-	}
-	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
-	if (show_shadow_map)
-	{
-		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	}
-	render_device_.submitCommandList(commands);
-}
-
-
-#ifndef BOREAL_DEPLOY
-void PostprocessPass::recordPassMapConnections(PassMapFrameGraph& graph, EPassMapResource hdr_input, EDebugRenderView debug_view) const
-{
-	using Pass = ERenderPass;
-	using Resource = EPassMapResource;
-	using View = EDebugRenderView;
-	const auto scheduled = [this](Pass pass) { return frame_status_.get(pass) == ERenderPassStatus::kScheduled; };
-	if (debug_view != View::kFinal)
-	{
-		switch (debug_view)
-		{
-		case View::kAlbedo: hdr_input = Resource::kGBufferAlbedo; break;
-		case View::kWorldNormal: hdr_input = Resource::kGBufferNormal; break;
-		case View::kRoughness:
-		case View::kMetallic: hdr_input = Resource::kGBufferMaterial; break;
-		case View::kAmbientOcclusion: hdr_input = Resource::kSsao; break;
-		case View::kShadowVisibility: hdr_input = Resource::kShadowVisibility; break;
-		case View::kMotionVectors: hdr_input = Resource::kGBufferMotion; break;
-		case View::kScreenSpaceReflectionHits: hdr_input = Resource::kReflectionHits; break;
-		default: break;
-		}
-		graph.read(Pass::kPostprocess, { hdr_input });
-		return;
-	}
-
-	if (scheduled(Pass::kTaa))
-	{
-		graph.read(Pass::kTaa, { hdr_input, Resource::kDepth, Resource::kGBufferMotion });
-		graph.write(Pass::kTaa, { Resource::kTemporalColor });
-		hdr_input = Resource::kTemporalColor;
-	}
-	if (scheduled(Pass::kExposure))
-	{
-		graph.read(Pass::kExposure, { hdr_input });
-		graph.write(Pass::kExposure, { Resource::kAutoExposure });
-	}
-	if (scheduled(Pass::kToneMapping))
-	{
-		graph.read(Pass::kToneMapping, { hdr_input });
-		if (scheduled(Pass::kExposure))
-		{
-			graph.read(Pass::kToneMapping, { Resource::kAutoExposure });
-		}
-		graph.write(Pass::kToneMapping, { Resource::kToneMappedColor });
-		if (scheduled(Pass::kFxaa))
-		{
-			graph.read(Pass::kFxaa, { Resource::kToneMappedColor });
-		}
-	}
-	else if (!scheduled(Pass::kTaa))
-	{
-		graph.read(Pass::kPostprocess, { hdr_input });
-	}
-}
-
-
-void PostprocessPass::previewResource(const ITexture& texture, ITexture& output, ERenderOutput render_output, PreviewMode mode,
-	math::Vector2 depth_range, ITexture* depth_write_source)
-{
-	if (&texture == &output)
-	{
-		return;
-	}
-
-	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Pass resource preview");
-	if (depth_write_source)
-	{
-		commands.transitionTexture(*depth_write_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	}
-	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
-	commands.setRenderTarget(output);
-	commands.setFullscreenViewport(output);
-	commands.setPipelineState(texture.getDesc().cube ? *preview_cube_ : *preview_2d_);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&texture) });
-	const PassPreviewConstants constants = {
-		{ 1.0f / static_cast<float>(output.getWidth()), 1.0f / static_cast<float>(output.getHeight()) },
-		depth_range, static_cast<uint32_t>(mode)
-	};
-	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-	commands.draw(3, 0);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
-	if (depth_write_source)
-	{
-		commands.transitionTexture(*depth_write_source, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	}
-	render_device_.submitCommandList(commands);
-}
-
-
-void PostprocessPass::recordFrameStatus(const PostprocessSettings& settings, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
-	bool use_fxaa, bool expose_debug_lighting)
-{
-	using Pass = ERenderPass;
-	using State = ERenderPassStatus;
-	const bool debug_output = debug_view != EDebugRenderView::kFinal;
-	const bool taa_output = use_taa && settings.taa_debug_view != ETaaDebugView::kOff;
-	State blocker = State::kScheduled;
-	if (!settings.enabled)
-	{
-		blocker = State::kNeedsPostprocess;
-	}
-	else if (debug_output)
-	{
-		blocker = State::kDebugView;
-	}
-	else if (taa_output)
-	{
-		blocker = State::kTaaDebugView;
-	}
-
-	frame_status_.set(Pass::kPostprocess, settings.enabled, debug_output ? State::kDebugView : State::kScheduled);
-	State taa_status = blocker;
-	if (use_taa)
-	{
-		taa_status = State::kScheduled;
-	}
-	else if (blocker == State::kScheduled)
-	{
-		taa_status = settings.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
-	}
-	frame_status_.set(Pass::kTaa, settings.taa, taa_status);
-
-	State exposure_status = blocker;
-	if (expose_debug_lighting || (blocker == State::kScheduled && settings.tone_mapping))
-	{
-		exposure_status = !debug_output && use_auto_exposure ? State::kScheduled : State::kManualExposure;
-	}
-	else if (blocker == State::kScheduled)
-	{
-		exposure_status = State::kNeedsToneMapping;
-	}
-	frame_status_.set(Pass::kExposure, settings.exposure, exposure_status);
-
-	frame_status_.set(Pass::kToneMapping, settings.tone_mapping, blocker);
-	const State fxaa_status = blocker == State::kScheduled && !use_fxaa ? State::kNeedsToneMapping : blocker;
-	frame_status_.set(Pass::kFxaa, settings.fxaa, fxaa_status);
-}
-#endif
-
 
 }  // namespace render

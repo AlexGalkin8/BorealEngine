@@ -1,5 +1,7 @@
 #pragma once
 
+#include "passresourcepreview.hpp"
+
 #include <engine/render/passmapresources.h>
 #include <engine/render/renderpassstatus.h>
 
@@ -10,7 +12,7 @@ class DirectLighting;
 class DeferredLightingPass;
 class IndirectDiffuse;
 class ITexture;
-class PostprocessPass;
+struct PostprocessResult;
 enum class ERenderOutput;
 struct GpuMeshCullingOutput;
 struct AmbientOcclusionFrame;
@@ -28,7 +30,7 @@ struct PassMapFrameInputs
 	const LightingPlan& plan;
 	const LightingPaths& paths;
 	const PostprocessInputs& inputs;
-	PostprocessPass& postprocess;
+	const PostprocessResult& postprocess;
 	const DirectLighting& direct_lighting;
 	const DeferredLightingPass& lighting;
 	const IndirectDiffuse& indirect_diffuse;
@@ -61,7 +63,11 @@ struct PassMapDiagnostics
 	PassMapResourceInfos resources{};
 	PassMapFrameGraph graph;
 
+	bool initialize(IRenderDevice& device, IPipelineStateManager& pipelines);
 	void record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ERenderOutput output);
+
+private:
+	std::unique_ptr<PassResourcePreview> preview_;
 };
 
 }  // namespace render
