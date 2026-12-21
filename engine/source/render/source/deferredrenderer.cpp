@@ -187,6 +187,12 @@ FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 }
 
 
+std::shared_ptr<const scene::CpuAssetCache> DeferredRenderer::snapshotCpuAssets() const
+{
+	return render_scene_->snapshotCpuAssets();
+}
+
+
 bool DeferredRenderer::hasModelResources(const std::string& path) const
 {
 	return render_scene_->hasModelResources(path);

@@ -35,6 +35,7 @@ public:
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output,
 		float delta_seconds = 1.0f / 60.0f) override;
 	FenceValue prepareSceneResources(const scene::Scene& scene) override;
+	std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const override;
 	bool hasModelResources(const std::string& path) const override;
 	void setAmbientOcclusion(EAmbientOcclusion implementation) override;
 	void setTaaImplementation(ETaaImplementation implementation) override;

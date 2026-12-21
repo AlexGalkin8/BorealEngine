@@ -69,6 +69,7 @@ public:
 #ifndef BOREAL_DEPLOY
 	ResourceCacheStats getResourceCacheStats() const { return cache_.getStats(); }
 #endif
+	std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const { return cache_.snapshotCpuAssets(); }
 	bool hasFile(const std::string& path) const { return cache_.findModel(path) != nullptr; }
 	FenceValue prepareModels(const scene::Scene& scene);
 	void endFrame(FenceValue fence);

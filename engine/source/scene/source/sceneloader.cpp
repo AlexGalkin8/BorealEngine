@@ -813,7 +813,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	const nlohmann::json& document,
 	const std::string& data_root_path,
 	ResourceManager* external_resources,
-	platform::IInput* input)
+	platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache)
 {
 	std::string scene_name = extractStringValue(json_text, "name");
 	if (scene_name.empty())
@@ -822,6 +822,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	}
 
 	std::unique_ptr<Scene> scene = std::make_unique<Scene>(scene_name);
+	scene->getResourceManager().setCpuAssetCache(cache);
 	ResourceManager& resource_manager = external_resources ? *external_resources : scene->getResourceManager();
 
 	math::Vector3 camera_eye(0.0f, 0.0f, -2.0f);
@@ -1101,7 +1102,7 @@ std::vector<std::string> SceneLoader::listSceneNames(const std::string& data_roo
 
 
 static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const std::string& data_root_path,
-	ResourceManager* external_resources, platform::IInput* input)
+	ResourceManager* external_resources, platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache)
 {
 	const std::string scene_file_path = resolveSceneFilePath(scene_name, data_root_path);
 	if (scene_file_path.empty())
@@ -1134,7 +1135,7 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		}
 	}
 
-	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input);
+	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input, cache);
 #ifdef BOREAL_DEPLOY
 	if (scene)
 	{
@@ -1174,16 +1175,17 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 }
 
 
-std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, const std::string& data_root_path, platform::IInput* input)
+std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, const std::string& data_root_path,
+	platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache)
 {
-	return loadSceneFile(scene_name, data_root_path, nullptr, input);
+	return loadSceneFile(scene_name, data_root_path, nullptr, input, cache);
 }
 
 
 std::unique_ptr<Scene> SceneLoader::loadFromFile(const std::string& scene_name, ResourceManager& resource_manager,
 	const std::string& data_root_path, platform::IInput* input)
 {
-	return loadSceneFile(scene_name, data_root_path, &resource_manager, input);
+	return loadSceneFile(scene_name, data_root_path, &resource_manager, input, {});
 }
 
 

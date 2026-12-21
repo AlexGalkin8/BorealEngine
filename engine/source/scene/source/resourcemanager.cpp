@@ -19,6 +19,7 @@ static uint64_t makePrimitiveKey(uint32_t mesh_index, uint32_t primitive_index)
 class ResourceManager::Impl
 {
 public:
+	void setCpuAssetCache(std::weak_ptr<const CpuAssetCache> cache) { cache_ = std::move(cache); }
 	uint64_t getGeometryRevision() const { return geometry_revision_; }
 	const std::filesystem::path& getPackagedTextureRoot() const { return packaged_texture_root_; }
 	void setPackagedTextureRoot(std::filesystem::path root) { packaged_texture_root_ = std::move(root); }
@@ -44,6 +45,15 @@ public:
 			return *model->second.data;
 		}
 
+		if (const auto cache = cache_.lock())
+		{
+			const auto cached = cache->models.find(model_path);
+			if (cached != cache->models.end())
+			{
+				LOG_INFO("Scene", "CPU asset cache hit '{}'.", model_path);
+				return storeModel(model_path, cached->second, nullptr);
+			}
+		}
 		return storeModel(model_path, asset::loadModel(model_path, true));
 	}
 
@@ -88,7 +98,11 @@ public:
 			auto& [path, model] = *pending;
 			if (has_gpu_model(path))
 			{
-				model.data->textures = {};
+				if (model.pending)
+				{
+					model.pending->textures = {};
+					model.pending.reset();
+				}
 				model.mesh_lods = {};
 				continue;
 			}
@@ -96,7 +110,10 @@ public:
 			{
 				asset::prepareMeshLods(mesh, lods, mesh_lod_root);
 			});
-			uploads.emplace(path, ModelUpload{ model.data, std::move(model.data->textures), std::move(model.mesh_lods) });
+			// A cache snapshot normally pins the GPU entry. A different renderer still needs its own texture payload.
+			auto textures = model.pending ? std::move(model.pending->textures) : asset::loadModel(path, true).textures;
+			model.pending.reset();
+			uploads.emplace(path, ModelUpload{ model.data, std::move(textures), std::move(model.mesh_lods) });
 		}
 		pending_models_.clear();
 		return uploads;
@@ -112,11 +129,11 @@ public:
 		for (auto* pending : pending_models_)
 		{
 			auto& [path, imported] = *pending;
-			if (has_gpu_model(path))
+			if (has_gpu_model(path) || !imported.pending)
 			{
 				continue;
 			}
-			asset::LoadedModelData& model = *imported.data;
+			asset::LoadedModelData& model = *imported.pending;
 			prepareModelMeshLods(imported, [&](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
 			{
 				preparation.push_back(jobs.schedule("Prepare mesh LODs", [&mesh, &lods, mesh_lod_root]()
@@ -156,7 +173,9 @@ public:
 private:
 	struct ImportedModel
 	{
-		std::shared_ptr<asset::LoadedModelData> data;
+		std::shared_ptr<const asset::LoadedModelData> data;
+		// Only a fresh import owns mutable upload data. A cache hit never mutates shared geometry.
+		std::shared_ptr<asset::LoadedModelData> pending;
 		std::unordered_map<uint64_t, const asset::LoadedMeshData*> opaque_meshes;
 		std::vector<asset::MeshLods> mesh_lods;
 	};
@@ -195,7 +214,15 @@ private:
 
 	const asset::LoadedModelData& storeModel(const std::string& path, asset::LoadedModelData model)
 	{
-		ImportedModel imported{ std::make_shared<asset::LoadedModelData>(std::move(model)), {}, {} };
+		auto data = std::make_shared<asset::LoadedModelData>(std::move(model));
+		return storeModel(path, data, data);
+	}
+
+
+	const asset::LoadedModelData& storeModel(const std::string& path, std::shared_ptr<const asset::LoadedModelData> data,
+		std::shared_ptr<asset::LoadedModelData> pending)
+	{
+		ImportedModel imported{ std::move(data), std::move(pending), {}, {} };
 		for (const asset::LoadedPrimitiveData& primitive : imported.data->primitives)
 		{
 			const int32_t material = primitive.material_index;
@@ -218,6 +245,7 @@ private:
 	}
 
 private:
+	std::weak_ptr<const CpuAssetCache> cache_;
 	ImportedModels models_by_path_;
 	std::filesystem::path packaged_texture_root_;
 	uint64_t geometry_revision_ = 0;
@@ -273,6 +301,12 @@ bool ResourceManager::loadTerrainMaterial(const std::string& material_path)
 std::string ResourceManager::terrainMaterialResourceKey(const std::string& material_path)
 {
 	return "terrain material:" + material_path;
+}
+
+
+void ResourceManager::setCpuAssetCache(std::weak_ptr<const CpuAssetCache> cache)
+{
+	impl_->setCpuAssetCache(std::move(cache));
 }
 
 

@@ -5,6 +5,7 @@
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/interface/renderdevice.h>
+#include <engine/scene/resourcemanager.h>
 
 #include <algorithm>
 #include <bit>
@@ -38,6 +39,21 @@ ResourceCacheStats ResourceCache::getStats() const
 	return stats;
 }
 #endif
+
+
+std::shared_ptr<const scene::CpuAssetCache> ResourceCache::snapshotCpuAssets() const
+{
+	auto cache = std::make_shared<scene::CpuAssetCache>();
+	cache->models.reserve(models_.size());
+	for (const auto& [path, entry] : models_)
+	{
+		if (entry->model && !entry->model->primitives.empty())
+		{
+			cache->models.emplace(path, entry->model);
+		}
+	}
+	return cache;
+}
 
 
 bool ResourceCache::pinModel(const SceneOwner& owner, const std::string& path)
@@ -97,7 +113,12 @@ bool ResourceCache::trim(const VideoMemorySegment& memory, const IRenderDevice& 
 	for (auto it = models_.begin(); it != models_.end(); ++it)
 	{
 		const auto& model = it->second;
-		if (model.use_count() == 1 && model->last_use && (oldest == models_.end() || model->last_use < oldest->second->last_use))
+		// Level import holds CPU references until the new scene pins its GPU models.
+		if (model.use_count() != 1 || model->model.use_count() > 1 || !model->last_use)
+		{
+			continue;
+		}
+		if (oldest == models_.end() || model->last_use < oldest->second->last_use)
 		{
 			oldest = it;
 		}

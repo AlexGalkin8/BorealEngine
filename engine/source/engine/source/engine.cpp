@@ -43,11 +43,12 @@
 #include <utility>
 
 
-static std::unique_ptr<scene::Scene> loadSceneData(const std::string& scene_name, const std::string& data_root, platform::IInput& input)
+static std::unique_ptr<scene::Scene> loadSceneData(const std::string& scene_name, const std::string& data_root, platform::IInput& input,
+	const std::shared_ptr<const scene::CpuAssetCache>& cache = {})
 {
 	PROFILE_CPU("Import scene");
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-	std::unique_ptr<scene::Scene> scene = scene::SceneLoader::loadFromFile(scene_name, data_root, &input);
+	std::unique_ptr<scene::Scene> scene = scene::SceneLoader::loadFromFile(scene_name, data_root, &input, cache);
 	if (!scene)
 	{
 		LOG_ERROR("Scene", "Failed to load scene {}.", scene_name);
@@ -485,9 +486,11 @@ void Engine::updateSceneChange()
 		return;
 	}
 	loading_scene_name_ = scene_change_result_.scene_name;
-	scene_load_job_ = job_manager_->schedule("Load scene", [this, name = loading_scene_name_, data_root = settings_->engine_settings.data_root_path]()
+	// Snapshot on the render owner. The loading job never traverses the live renderer cache.
+	scene_load_job_ = job_manager_->schedule("Load scene",
+		[this, name = loading_scene_name_, data_root = settings_->engine_settings.data_root_path, cache = renderer_->snapshotCpuAssets()]()
 	{
-		loaded_scene_ = loadSceneData(name, data_root, *input_);
+		loaded_scene_ = loadSceneData(name, data_root, *input_, cache);
 	});
 	if (!scene_load_job_)
 	{

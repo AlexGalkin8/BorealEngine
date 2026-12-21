@@ -23,6 +23,7 @@ namespace scene {
 class Scene;
 class Camera;
 class StaticMeshActor;
+struct CpuAssetCache;
 }  // namespace scene
 
 namespace render {
@@ -94,6 +95,7 @@ public:
 
 	// Returns the graphics queue fence, or zero when no model resources need uploading.
 	virtual FenceValue prepareSceneResources(const scene::Scene& scene) = 0;
+	virtual std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const = 0;
 	virtual bool hasModelResources(const std::string& path) const = 0;
 	virtual void setAmbientOcclusion(EAmbientOcclusion implementation) = 0;
 	virtual void setTaaImplementation(ETaaImplementation implementation) = 0;

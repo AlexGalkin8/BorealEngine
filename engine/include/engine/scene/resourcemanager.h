@@ -17,6 +17,13 @@ namespace scene {
 class StaticMeshActor;
 struct MeshHandle;
 
+// Immutable for the duration of a level import. Entries borrow no renderer state.
+struct CpuAssetCache
+{
+	std::unordered_map<std::string, std::shared_ptr<const asset::LoadedModelData>> models;
+};
+
+
 class ResourceManager
 {
 public:
@@ -39,6 +46,7 @@ public:
 	void prepareActorModels(const StaticMeshActor& actor) const;
 	bool loadTerrainMaterial(const std::string& material_path);
 	static std::string terrainMaterialResourceKey(const std::string& material_path);
+	void setCpuAssetCache(std::weak_ptr<const CpuAssetCache> cache);
 	void setPackagedTextureRoot(std::filesystem::path root);
 
 	// Geometry stays shared after the texture upload payload is transferred to the renderer.

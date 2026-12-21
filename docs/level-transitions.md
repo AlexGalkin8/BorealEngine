@@ -32,7 +32,11 @@ name can still fail later if its file is missing. Poll
 The engine loads its startup scene synchronously. Later transitions follow
 these steps.
 
-1. A worker imports one scene at a time while the current scene stays active.
+1. The main thread snapshots the CPU models backing resident GPU entries.
+   A worker reads the destination scene while the current scene stays active.
+   On a matching model path it shares immutable geometry, materials and node
+   data. Actors, transforms, camera and lights are still built for the new
+   scene. A missing model goes through the regular importer.
 2. For models missing from the GPU cache, worker jobs prepare mesh levels of
    detail and material textures, including mip chains.
 3. The main thread creates resources and submits pending model uploads as a
@@ -44,6 +48,20 @@ these steps.
 
 Requesting the active name through `requestSceneChange` succeeds without a
 reload. A subsequent accepted change also supersedes a pending reset.
+
+### CPU asset lifetime
+
+The snapshot copies paths and shared references. It does not duplicate mesh
+streams or retain another texture upload payload. The worker never consults
+the live renderer cache. Models remain protected from budget eviction while
+the job holds the snapshot. Once it finishes, only models referenced by the
+loaded scene stay pinned through preparation and activation. Cancelled loads
+release their references when discarded.
+
+The lookup follows the renderer's exact path keys. It assumes model files
+remain unchanged during a run. A GPU cache eviction removes that model from
+future snapshots. Terrain material files and HDR environments have separate
+loading paths. Ray tracing acceleration structures are still scene-specific.
 
 ## Editor Play
 

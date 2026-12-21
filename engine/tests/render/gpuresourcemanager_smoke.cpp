@@ -18,6 +18,46 @@ namespace {
 using Payload = std::array<uint32_t, 4>;
 
 
+bool checkCpuAssetCache(const render::IRenderDevice& device, render::FenceValue completed)
+{
+	render::ResourceCache cache;
+	const render::VideoMemorySegment pressure{ 90ull << 20, 100ull << 20, true };
+	std::shared_ptr<scene::ResourceManager> first = scene::ResourceManager::create();
+	auto source = std::make_shared<asset::LoadedModelData>();
+	source->primitives.emplace_back();
+	const std::weak_ptr<const asset::LoadedModelData> observer = source;
+	cache.addModel(first, "shared.glb", {}).model = std::move(source);
+	first.reset();
+	cache.retireScenes(completed);
+
+	// Import runs on a worker. Keep the model available until the scene claims it on the render thread.
+	auto snapshot = cache.snapshotCpuAssets();
+	if (cache.trim(pressure, device))
+	{
+		return false;
+	}
+	std::shared_ptr<scene::ResourceManager> second = scene::ResourceManager::create();
+	second->setCpuAssetCache(snapshot);
+	const auto& reused = second->getOrLoadModel("second", "shared.glb");
+	snapshot.reset();
+	if (&reused != observer.lock().get() || cache.trim(pressure, device))
+	{
+		return false;
+	}
+	const auto pending = second->takePendingModelUploads([&](const std::string& path) { return cache.pinModel(second, path); });
+	if (!pending.empty() || cache.getStats().model_hits != 1)
+	{
+		return false;
+	}
+
+	second.reset();
+	cache.retireScenes(completed);
+	auto cancelled = cache.snapshotCpuAssets();
+	cancelled.reset();
+	return cache.trim(pressure, device) && observer.expired() && cache.snapshotCpuAssets()->models.empty();
+}
+
+
 bool checkEviction(render::ResourceCache& cache, render::IRenderDevice& device, render::FenceValue fence, render::TextureHandle texture)
 {
 	using namespace render;
@@ -120,7 +160,7 @@ bool checkResourceCache(render::IRenderDevice& device)
 	}
 	second.reset();
 	linear.reset();
-	return observer.expired() && checkEviction(cache, device, fence, std::move(changed));
+	return observer.expired() && checkEviction(cache, device, fence, std::move(changed)) && checkCpuAssetCache(device, fence);
 }
 
 

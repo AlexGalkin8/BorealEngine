@@ -19,7 +19,10 @@
 #include <vector>
 
 
-namespace scene { class ResourceManager; }
+namespace scene {
+class ResourceManager;
+struct CpuAssetCache;
+}  // namespace scene
 
 namespace render {
 
@@ -126,6 +129,7 @@ public:
 		return it == models_.end() ? nullptr : it->second;
 	}
 
+	std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const;
 	bool pinModel(const SceneOwner& owner, const std::string& path);
 	Model& addModel(const SceneOwner& owner, const std::string& path, Model model);
 #ifndef BOREAL_DEPLOY

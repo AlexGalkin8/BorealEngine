@@ -56,6 +56,7 @@ public:
 #ifndef BOREAL_DEPLOY
 	ResourceCacheStats getResourceCacheStats() const { return mesh_cache_.getResourceCacheStats(); }
 #endif
+	std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const { return mesh_cache_.snapshotCpuAssets(); }
 	bool hasModelResources(const std::string& path) const;
 	RenderSceneFrame prepare(const RenderSceneInputs& inputs);
 	void endFrame(const RenderSceneFrame& frame, bool gbuffer, FenceValue fence);

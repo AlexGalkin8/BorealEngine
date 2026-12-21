@@ -67,6 +67,8 @@ The latter checks independent payloads, different GPU formats, changed lower
 mips and release after the last handle. A synthetic local memory budget
 exercises scene and handle retention, the 90% threshold, unavailable
 budgets, shared textures and retirement across two real queue submissions.
+The CPU asset check shares a synthetic primitive across two managers,
+checks protection during import and verifies retirement after cancellation.
 Nonzero exit means failure. The check requires no window.
 
 ## Radeon Rays wide BVH check
