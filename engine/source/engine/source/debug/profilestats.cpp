@@ -263,16 +263,22 @@ public:
 		}
 	}
 
-	void drawAdvancedMemory(render::IRenderDevice& render_device, const std::string& scene_name)
+	void drawAdvancedMemory(render::IRenderDevice& render_device, const render::IRenderer& renderer, const std::string& scene_name)
 	{
 		const bool mark_baseline = drawProfileButton("Mark Baseline");
+		const auto now = std::chrono::steady_clock::now();
+		if (mark_baseline || now >= next_cache_sample_)
+		{
+			cache_stats_ = renderer.getResourceCacheStats();
+			next_cache_sample_ = now + std::chrono::milliseconds(250);
+		}
 		const render::VideoMemoryStatistics video_memory = render_device.getVideoMemoryStatistics();
 		std::vector<core::DebugStatSample> allocations = core::DebugStats::getSnapshot();
 		std::erase_if(allocations, [](const core::DebugStatSample& stat) { return stat.type != core::EDebugStatType::kMemory; });
 		if (mark_baseline)
 		{
 			process_memory_ = readProcessMemory(GetCurrentProcess());
-			memory_baseline_ = { process_memory_, video_memory, allocations, scene_name, true };
+			memory_baseline_ = { process_memory_, video_memory, cache_stats_, allocations, scene_name, true };
 		}
 		ImGui::SetItemTooltip("Save the displayed memory readings for comparison.");
 		if (memory_baseline_.marked)
@@ -323,6 +329,7 @@ public:
 			drawVideoMemory("Non-local", video_memory.non_local, memory_baseline_.video.non_local);
 			ImGui::EndTable();
 		}
+		drawResourceCache();
 		drawTrackedMemory(allocations);
 	}
 
@@ -356,6 +363,7 @@ private:
 	{
 		ProcessMemory process;
 		render::VideoMemoryStatistics video;
+		render::ResourceCacheStats cache;
 		std::vector<core::DebugStatSample> allocations;
 		std::string scene_name;
 		bool marked = false;
@@ -996,6 +1004,61 @@ private:
 		}
 	}
 
+	void drawResourceCache() const
+	{
+		ImGui::SeparatorText("Resource Cache");
+		ImGui::SetItemTooltip("GPU payload of cached models and unique material textures. Excludes allocation padding and driver overhead.");
+		const auto& cache = cache_stats_;
+		const auto& baseline = memory_baseline_.cache;
+		const bool marked = memory_baseline_.marked;
+		if (ImGui::BeginTable("Resource cache", marked ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+		{
+			ImGui::TableSetupColumn("Resource", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("Count");
+			ImGui::TableSetupColumn("Size (MiB)");
+			if (marked)
+			{
+				ImGui::TableSetupColumn("Change (MiB)");
+			}
+			ImGui::TableSetupColumn("Hits");
+			ImGui::TableSetupColumn("Loads");
+			ImGui::TableHeadersRow();
+			const auto row = [marked](const char* label, uint64_t count, uint64_t bytes, uint64_t previous, uint64_t hits, uint64_t loads)
+			{
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(label);
+				ImGui::TableNextColumn();
+				ImGui::Text("%llu", count);
+				ImGui::TableNextColumn();
+				drawMemorySize(bytes, true);
+				if (marked)
+				{
+					ImGui::TableNextColumn();
+					drawMemoryChange(static_cast<double>(bytes), static_cast<double>(previous), true);
+				}
+				ImGui::TableNextColumn();
+				ImGui::Text("%llu", hits);
+				ImGui::TableNextColumn();
+				ImGui::Text("%llu", loads);
+			};
+			row("Models", cache.models, cache.geometry_bytes, baseline.geometry_bytes, cache.model_hits, cache.model_loads);
+			row("Textures", cache.textures, cache.texture_bytes, baseline.texture_bytes, cache.texture_hits, cache.texture_uploads);
+			ImGui::EndTable();
+		}
+		ImGui::Text("Total %.2f MiB", (cache.geometry_bytes + cache.texture_bytes) / kBytesPerMiB);
+		if (marked)
+		{
+			ImGui::SameLine();
+			drawMemoryChange(static_cast<double>(cache.geometry_bytes + cache.texture_bytes),
+				static_cast<double>(baseline.geometry_bytes + baseline.texture_bytes), true);
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("  Evicted models: %llu", cache.evictions);
+		ImGui::SetItemTooltip("Hits, loads and evictions accumulate over the renderer lifetime. Model hits skip texture lookups.");
+	}
+
+
 	void drawTrackedMemory(const std::vector<core::DebugStatSample>& allocations) const
 	{
 		ImGui::SeparatorText("CPU allocations for GPU resources");
@@ -1170,6 +1233,8 @@ private:
 	uint64_t previous_frame_count_ = 0;
 	ProcessMemory process_memory_;
 	MemoryBaseline memory_baseline_;
+	render::ResourceCacheStats cache_stats_;
+	std::chrono::steady_clock::time_point next_cache_sample_{};
 	uint64_t physical_memory_ = 0;
 	double cpu_usage_ = -1.0;
 	double gpu_usage_ = -1.0;
@@ -1333,7 +1398,7 @@ void DebugMenu::setProfileAdvanced(bool advanced)
 }
 
 
-void DebugMenu::drawProfileStats(const render::RenderSettings& render_settings, float menu_height, [[maybe_unused]] DebugFrameTimings& frame)
+void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_height, [[maybe_unused]] DebugFrameTimings& frame)
 {
 	if (isShowingProfileStats())
 	{
@@ -1359,6 +1424,7 @@ void DebugMenu::drawProfileStats(const render::RenderSettings& render_settings, 
 			}
 			else
 			{
+				const auto& render_settings = renderer.getRenderSettings();
 				statistics_->drawAdvancedSummary(render_settings.render_width, render_settings.render_height);
 				ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.15f, 0.17f, 0.18f, 1.0f));
 				ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.26f, 0.37f, 0.36f, 1.0f));
@@ -1379,7 +1445,7 @@ void DebugMenu::drawProfileStats(const render::RenderSettings& render_settings, 
 					{
 						if (ImGui::BeginChild("Memory details"))
 						{
-							statistics_->drawAdvancedMemory(render_device_, active_scene_name_);
+							statistics_->drawAdvancedMemory(render_device_, renderer, active_scene_name_);
 						}
 						ImGui::EndChild();
 						ImGui::EndTabItem();

@@ -159,7 +159,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	{
 		ImGui::MarkIniSettingsDirty();
 	}
-	drawProfileStats(render_settings, menu_height, frame);
+	drawProfileStats(renderer, menu_height, frame);
 	if (imgui_metrics_.isVisible(visible_))
 	{
 		const DebugWindowTitleStyle title_style;

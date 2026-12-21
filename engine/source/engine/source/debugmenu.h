@@ -99,7 +99,7 @@ private:
 
 private:
 	void drawLightControls(scene::Scene& scene);
-	void drawProfileStats(const render::RenderSettings& render_settings, float menu_height, DebugFrameTimings& frame);
+	void drawProfileStats(const render::IRenderer& renderer, float menu_height, DebugFrameTimings& frame);
 	bool isProfileAdvanced() const;
 	void setProfileAdvanced(bool advanced);
 	void configureLayout(const std::string& settings_file_name);
