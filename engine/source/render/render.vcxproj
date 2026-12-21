@@ -115,6 +115,7 @@
     <ClInclude Include="..\..\include\engine\render\raytracing.h" />
     <ClInclude Include="source\deferredpasses.hpp" />
     <ClInclude Include="source\deferredrenderer.hpp" />
+    <ClInclude Include="source\renderscene.hpp" />
     <ClInclude Include="source\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
@@ -214,6 +215,7 @@
   <ItemGroup>
     <ClCompile Include="source\deferredpasses.cpp" />
     <ClCompile Include="source\deferredrenderer.cpp" />
+    <ClCompile Include="source\renderscene.cpp" />
     <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />

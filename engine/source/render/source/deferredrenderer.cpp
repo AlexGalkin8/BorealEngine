@@ -1,13 +1,11 @@
 #include "deferredrenderer.hpp"
 #include "lightingplan.hpp"
 
-#include "rendermeshcache.hpp"
-#include "modeluploadtimings.hpp"
+#include "renderscene.hpp"
 #include "deferredrenderformats.hpp"
 
 #include "frametargetresize.hpp"
 #include "pipelinestatemanager.hpp"
-#include "environmentlightingcache.hpp"
 #include "passes/lighting/ambientocclusion/ambientocclusion.hpp"
 #include "passes/lighting/diffuse/indirectdiffuse.hpp"
 #include "passes/lighting/direct/directlighting.hpp"
@@ -25,8 +23,6 @@
 
 #include <engine/scene/scene.h>
 #include <engine/scene/camera.h>
-#include <engine/scene/foliage.h>
-#include <engine/scene/resourcemanager.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
@@ -38,7 +34,6 @@
 #include "interface/buffer.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <optional>
 
@@ -64,11 +59,8 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 		LOG_ERROR("DeferredRenderer", "Failed to allocate initial textures for {}x{}.", render_settings.render_width, render_settings.render_height);
 		return nullptr;
 	}
+	deferred_renderer->render_scene_ = std::make_unique<RenderScene>(render_device, deferred_renderer->resources_.white());
 	deferred_renderer->invalidateMotionHistory();
-	GpuResourceManager& resource_manager = render_device.getResourceManager();
-	deferred_renderer->render_mesh_cache_ = std::make_unique<RenderMeshCache>(render_device, deferred_renderer->resources_.white());
-	deferred_renderer->environment_lighting_cache_ = std::make_unique<EnvironmentLightingCache>(resource_manager);
-
 	return deferred_renderer;
 }
 
@@ -80,25 +72,13 @@ struct DeferredRenderer::FrameContext
 	const RenderPassSettings& passes;
 	GBufferTargets gbuffer;
 	ITexture& lighting;
-	StaticMeshDrawLists& draws;
-	MeshMotionFrame motion_frame;
-
-#ifndef BOREAL_DEPLOY
-	std::shared_ptr<scene::StaticMeshActor> isolated_actor;
-#endif
-	bool rendering_isolated_actor = false;
-	TerrainMeshes terrain_draws{};
-	FoliageInstances foliage_instances{};
-	bool render_terrain_in_gbuffer = false;
-	bool render_foliage_in_gbuffer = false;
+	RenderSceneFrame prepared;
 	math::Vector2 jitter_pixels{};
 	GeometryFrame geometry{};
 
-	EnvironmentTextures environment{};
-	const ITexture* specular_brdf_lut = nullptr;
 	LightingPlan plan{};
 	LightingPaths paths{};
-	IndirectDiffuseFrame diffuse{ camera, passes, plan, motion_frame };
+	IndirectDiffuseFrame diffuse{ camera, passes, plan, prepared.motion };
 	IndirectSpecularFrame specular{ camera, passes, plan, paths, lighting };
 
 	ShadowFrame shadows{};
@@ -115,10 +95,21 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	PROFILE_CPU("Deferred renderer");
 	PROFILE_GPU_TIMING_FRAME();
 
-	FrameContext frame{ scene, scene_camera, render_settings_.passes, resources_.getGBuffer(), resources_.lighting(),
-		scene_mesh_draws_, { previous_view_projection_, 0, 0 } };
-	beginFrame(frame);
-	prepareScene(frame);
+	beginFrame();
+	const auto& passes = render_settings_.passes;
+	const bool use_jitter = passes.postprocess.anti_aliasing.taa_jitter && passes.isTaaActive(render_settings_.debug_view);
+	const RenderSceneInputs inputs{
+		.scene = scene,
+		.gbuffer = passes.geometry.gbuffer,
+		.reset_motion = use_jitter != used_taa_jitter_,
+#ifndef BOREAL_DEPLOY
+		.isolated_actor = isolated_actor_.lock(),
+		.isolated_node = isolated_node_,
+		.placement_preview = placement_preview_,
+#endif
+	};
+	FrameContext frame{ scene, scene_camera, passes, resources_.getGBuffer(), resources_.lighting(), render_scene_->prepare(inputs) };
+	prepareView(frame, use_jitter);
 	renderGeometry(frame);
 	prepareLighting(frame);
 	renderShadows(frame);
@@ -135,11 +126,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 }
 
 
-void DeferredRenderer::beginFrame(const FrameContext& frame)
+void DeferredRenderer::beginFrame()
 {
 	if (passes_.ray_scene)
 	{
-		passes_.ray_scene->configure(frame.passes.ray_tracing);
+		passes_.ray_scene->configure(render_settings_.passes.ray_tracing);
 	}
 #ifndef BOREAL_DEPLOY
 	++ray_trace_frame_;
@@ -151,50 +142,13 @@ void DeferredRenderer::beginFrame(const FrameContext& frame)
 }
 
 
-void DeferredRenderer::prepareScene(FrameContext& frame)
+void DeferredRenderer::prepareView(FrameContext& frame, bool use_jitter)
 {
-#ifndef BOREAL_DEPLOY
-	ModelUploadTimings upload_timings;
-	ModelUploadTimingScope prepare_timing_scope(upload_timings);
-	const std::chrono::steady_clock::time_point prepare_start = std::chrono::steady_clock::now();
-#endif
-	frame.scene.prepareStaticMeshResources();
-#ifndef BOREAL_DEPLOY
-	if (placement_preview_)
+	if (frame.prepared.reset_motion)
 	{
-		frame.scene.getResourceManager().prepareActorModels(*placement_preview_);
+		passes_.invalidateMotionHistory();
 	}
-#endif
-	const FenceValue upload_fence = render_mesh_cache_->prepareModels(frame.scene.getResourceManager());
-#ifndef BOREAL_DEPLOY
-	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
-	prepare_timing_scope.finish();
-#endif
-
-	const scene::Terrain* terrain = frame.scene.getTerrain();
-#ifndef BOREAL_DEPLOY
-	frame.isolated_actor = isolated_actor_.lock();
-	frame.rendering_isolated_actor = frame.isolated_actor != nullptr;
-	if (frame.rendering_isolated_actor)
-	{
-		terrain = nullptr;
-	}
-#endif
-	frame.terrain_draws = render_mesh_cache_->prepareTerrain(
-		terrain, frame.scene.getTerrainMaterial(), frame.scene.getTerrainCover(), render_device_, terrain_last_use_);
-	const std::shared_ptr<const scene::FoliageLayer>& foliage = frame.scene.getFoliage();
-	frame.foliage_instances = render_mesh_cache_->prepareFoliage(
-		frame.terrain_draws.meshes.empty() ? nullptr : frame.scene.getTerrainSnapshot(), foliage, foliage_last_use_);
-	frame.render_terrain_in_gbuffer = frame.passes.geometry.gbuffer && !frame.terrain_draws.meshes.empty();
-	frame.render_foliage_in_gbuffer = frame.passes.geometry.gbuffer && frame.foliage_instances.count != 0;
-	const bool use_jitter = frame.passes.postprocess.anti_aliasing.taa_jitter && frame.passes.isTaaActive(render_settings_.debug_view);
-	if (use_jitter != used_taa_jitter_ || frame.render_terrain_in_gbuffer != rendered_terrain_last_frame_ || frame.terrain_draws.changed ||
-		frame.render_foliage_in_gbuffer != rendered_foliage_last_frame_ || frame.foliage_instances.changed)
-	{
-		invalidateMotionHistory();
-		used_taa_jitter_ = use_jitter;
-	}
-
+	used_taa_jitter_ = use_jitter;
 	frame.jitter_pixels = use_jitter ? passes_.postprocess->antiAliasing().getTaaJitterPixels() : math::Vector2{};
 	if (use_jitter)
 	{
@@ -204,119 +158,14 @@ void DeferredRenderer::prepareScene(FrameContext& frame)
 			});
 	}
 
-	frame.environment = environment_lighting_cache_->getOrCreate(frame.scene.getEnvironmentPath());
-	frame.specular_brdf_lut = environment_lighting_cache_->getSpecularBrdfLut();
 	bool preview_sky = false;
 #ifndef BOREAL_DEPLOY
 	preview_sky = getPassResourcePreview() == EPassMapResource::kDiffuseSkyIrradiance;
 #endif
 	frame.plan = planLighting(frame.passes, render_settings_.debug_view, render_settings_.lighting_model, {
-		frame.rendering_isolated_actor, frame.specular_brdf_lut != nullptr, frame.environment.radiance != nullptr,
-		frame.environment.diffuse_irradiance != nullptr, frame.scene.getDiffuseIblIntensity(), preview_sky
+		frame.prepared.isolated, frame.prepared.specular_brdf_lut != nullptr, frame.prepared.environment.radiance != nullptr,
+		frame.prepared.environment.diffuse_irradiance != nullptr, frame.scene.getDiffuseIblIntensity(), preview_sky
 	});
-
-#ifndef BOREAL_DEPLOY
-	ModelUploadTimingScope draw_list_timing_scope(upload_timings);
-	const std::chrono::steady_clock::time_point draw_list_start = std::chrono::steady_clock::now();
-#endif
-	updateMeshDraws(frame, upload_fence);
-#ifndef BOREAL_DEPLOY
-	draw_list_timing_scope.finish();
-	if (upload_fence != 0)
-	{
-		const std::chrono::steady_clock::duration draw_list_time = std::chrono::steady_clock::now() - draw_list_start;
-		const double milliseconds = std::chrono::duration<double, std::milli>(model_prepare_time + draw_list_time).count();
-		LOG_INFO("Render", "Prepared model resources and draw lists for '{}' in {:.2f} ms.", frame.scene.getName(), milliseconds);
-		LOG_INFO("Render", "Model upload for '{}': texture preparation {:.2f} ms, texture creation {:.2f} ms, "
-			"buffer creation {:.2f} ms, buffer upload {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms, "
-			"synchronous texture wait {:.2f} ms (fence wait {:.2f} ms).", frame.scene.getName(), upload_timings.texture_preparation_ms,
-			upload_timings.texture_creation_ms, upload_timings.buffer_creation_ms,
-			upload_timings.buffer_upload_ms, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms,
-			upload_timings.texture_wait_ms, upload_timings.fence_wait_ms);
-	}
-#endif
-}
-
-
-void DeferredRenderer::updateMeshDraws(FrameContext& frame, FenceValue upload_fence)
-{
-	const std::shared_ptr<const scene::StaticMeshChanges> mesh_changes = frame.scene.getStaticMeshChanges();
-	const bool scene_changed = scene_mesh_changes_.lock() != mesh_changes;
-	const uint32_t mesh_frame_index = ++mesh_frame_index_;
-	mesh_transform_updates_.clear();
-	if (scene_changed)
-	{
-		invalidateMotionHistory();
-	}
-	bool rebuild_meshes = scene_changed || cached_scene_mesh_revision_ < mesh_changes->layout_revision ||
-		mesh_resources_changed_ || upload_fence != 0;
-#ifndef BOREAL_DEPLOY
-	const auto same_actor = [](const auto& cached, const auto& current)
-	{
-		return !cached.owner_before(current) && !current.owner_before(cached);
-	};
-	rebuild_meshes |= !same_actor(cached_isolated_actor_, frame.isolated_actor) || cached_isolated_node_ != isolated_node_ ||
-		!same_actor(cached_placement_preview_, placement_preview_) ||
-		(placement_preview_ && cached_preview_revision_ != placement_preview_->getMeshRevision());
-#endif
-	if (!rebuild_meshes && cached_scene_mesh_revision_ != mesh_changes->revision)
-	{
-		rebuild_meshes = !updateStaticMeshTransforms(*mesh_changes, cached_scene_mesh_revision_, mesh_frame_index,
-			scene_mesh_transforms_, scene_mesh_draws_, mesh_transform_updates_);
-	}
-	if (rebuild_meshes)
-	{
-		PROFILE_CPU("Rebuild scene mesh list");
-		ActorWorldTransforms current_transforms;
-		const ActorWorldTransforms empty_transforms;
-		scene_mesh_draws_ = buildStaticMeshDrawLists(frame.scene, *render_mesh_cache_,
-			mesh_history_valid_ ? scene_mesh_transforms_ : empty_transforms, mesh_frame_index, current_transforms
-#ifndef BOREAL_DEPLOY
-			, frame.isolated_actor, isolated_node_, placement_preview_
-#endif
-		);
-		opaque_mesh_count_ = scene_mesh_draws_.opaque.size();
-		scene_mesh_transforms_ = std::move(current_transforms);
-		scene_mesh_changes_ = mesh_changes;
-		mesh_resources_changed_ = scene_mesh_draws_.allocation_failed;
-		++mesh_snapshot_version_;
-#ifndef BOREAL_DEPLOY
-		cached_isolated_actor_ = frame.isolated_actor;
-		cached_isolated_node_ = isolated_node_;
-		cached_placement_preview_ = placement_preview_;
-		cached_preview_revision_ = placement_preview_ ? placement_preview_->getMeshRevision() : 0;
-#endif
-	}
-	cached_scene_mesh_revision_ = mesh_changes->revision;
-	if (rebuild_meshes || !mesh_transform_updates_.empty())
-	{
-		++mesh_instance_version_;
-	}
-	const auto changes_ray_geometry = [&frame](const StaticMeshTransformUpdate& update)
-	{
-		return !update.translucent && frame.draws.opaque[update.draw_index].mesh.hasRayTracingGeometry();
-	};
-	if (rebuild_meshes || std::ranges::any_of(mesh_transform_updates_, changes_ray_geometry))
-	{
-		++ray_geometry_version_;
-	}
-	if (rebuild_meshes || std::ranges::any_of(mesh_transform_updates_, &StaticMeshTransformUpdate::translucent))
-	{
-		++translucent_version_;
-	}
-	frame.motion_frame.frame_index = mesh_frame_index;
-	frame.motion_frame.history_valid = mesh_history_valid_ ? 1u : 0u;
-	if (frame.foliage_instances.count != 0)
-	{
-		const MotionTransformConstants motion{ previous_view_projection_, rendered_foliage_last_frame_ ? 1u : 0u };
-		appendFoliageDraws(frame.draws.opaque, *frame.scene.getFoliage()->model, *render_mesh_cache_, frame.foliage_instances, motion);
-	}
-	const MotionTransformConstants terrain_motion = { previous_view_projection_, rendered_terrain_last_frame_ ? 1u : 0u };
-	frame.draws.opaque.reserve(frame.draws.opaque.size() + frame.terrain_draws.meshes.size());
-	for (const RenderMesh& mesh : frame.terrain_draws.meshes)
-	{
-		frame.draws.opaque.emplace_back(mesh, math::Matrix4x4::identity(), terrain_motion);
-	}
 }
 
 
@@ -326,20 +175,20 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 		.camera = frame.camera,
 		.settings = frame.passes.geometry,
 		.gbuffer = frame.gbuffer,
-		.draws = frame.draws,
-		.terrain = frame.terrain_draws,
-		.motion = frame.motion_frame,
+		.draws = frame.prepared.draws,
+		.terrain = frame.prepared.terrain,
+		.motion = frame.prepared.motion,
 		.fallback_depth = resources_.white(),
 		.depth_pyramids = passes_.depth_pyramids,
-		.opaque_mesh_count = opaque_mesh_count_,
-		.snapshot_version = mesh_snapshot_version_,
-		.instance_version = mesh_instance_version_,
-		.transform_updates = mesh_transform_updates_
+		.opaque_mesh_count = frame.prepared.opaque_mesh_count,
+		.snapshot_version = frame.prepared.snapshot_version,
+		.instance_version = frame.prepared.instance_version,
+		.transform_updates = frame.prepared.transform_updates
 	}, frame.geometry);
 #ifndef BOREAL_DEPLOY
 	if (pick_x_ != UINT32_MAX && frame.passes.geometry.gbuffer)
 	{
-		pickMesh(frame.scene, frame.draws.opaque, frame.camera.getViewProjectionMatrix(), frame.geometry.lod_view);
+		pickMesh(frame.scene, frame.prepared.draws.opaque, frame.camera.getViewProjectionMatrix(), frame.geometry.lod_view);
 	}
 #endif
 }
@@ -348,10 +197,10 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 void DeferredRenderer::prepareLighting(FrameContext& frame)
 {
 	auto& diffuse = frame.diffuse;
-	diffuse.draws = std::span(frame.draws.opaque).first(opaque_mesh_count_);
-	diffuse.geometry_version = ray_geometry_version_;
-	diffuse.mesh_snapshot = mesh_snapshot_version_;
-	diffuse.setLights(frame.scene, frame.environment.radiance);
+	diffuse.draws = std::span(frame.prepared.draws.opaque).first(frame.prepared.opaque_mesh_count);
+	diffuse.geometry_version = frame.prepared.ray_geometry_version;
+	diffuse.mesh_snapshot = frame.prepared.snapshot_version;
+	diffuse.setLights(frame.scene, frame.prepared.environment.radiance);
 	frame.paths = passes_.indirect_diffuse->prepare(diffuse, diffuse.needsSoftwareScene() ? getRayTracingScene() : nullptr, resources_.white());
 }
 
@@ -360,11 +209,11 @@ void DeferredRenderer::renderShadows(FrameContext& frame)
 {
 	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
 	frame.draw_translucency = frame.passes.geometry.forward_translucency && !frame.plan.show_reflection_color && !frame.plan.show_reflection_debug &&
-		!frame.plan.isolate_lighting && !frame.draws.translucent.empty();
+		!frame.plan.isolate_lighting && !frame.prepared.draws.translucent.empty();
 	frame.shadows = passes_.shadows->execute({
-		frame.scene, frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.draws.opaque,
-		opaque_mesh_count_, mesh_instance_version_, frame.geometry.gpuMeshes(),
-		frame.draw_translucency ? static_cast<uint32_t>(frame.draws.translucent.size()) : 0u
+		frame.scene, frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.prepared.draws.opaque,
+		frame.prepared.opaque_mesh_count, frame.prepared.instance_version, frame.geometry.gpuMeshes(),
+		frame.draw_translucency ? static_cast<uint32_t>(frame.prepared.draws.translucent.size()) : 0u
 	}, frame.passes, frame.plan.view);
 }
 
@@ -403,10 +252,10 @@ void DeferredRenderer::renderDeferredLighting(const FrameContext& frame)
 			frame.shadows.visibilityOr(resources_.white()),
 			resources_.white(),
 			resources_.blackCube(),
-			frame.environment.diffuse_irradiance,
+			frame.prepared.environment.diffuse_irradiance,
 			frame.diffuse.sky_result.texture,
-			frame.environment.specular_radiance,
-			frame.specular_brdf_lut,
+			frame.prepared.environment.specular_radiance,
+			frame.prepared.specular_brdf_lut,
 			direct, frame.scene.getDiffuseIblIntensity(),
 		};
 
@@ -431,7 +280,7 @@ void DeferredRenderer::renderSky(FrameContext& frame)
 	const scene::DirectionalLight& sun = frame.scene.getDirectionalLight();
 	const bool show_sun_disk = frame.scene.showsSunDisk() && frame.scene.hasDirectionalLight() && sun.enabled &&
 		sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
-	frame.sky_radiance = frame.environment.radiance ? frame.environment.radiance : (show_sun_disk ? &resources_.black() : nullptr);
+	frame.sky_radiance = frame.prepared.environment.radiance ? frame.prepared.environment.radiance : (show_sun_disk ? &resources_.black() : nullptr);
 	if (frame.passes.geometry.sky && !frame.plan.isolate_lighting && frame.sky_radiance)
 	{
 		passes_.sky->execute(frame.camera, frame.gbuffer.depth, frame.lighting, *frame.sky_radiance, show_sun_disk ? &sun : nullptr);
@@ -462,13 +311,13 @@ void DeferredRenderer::renderTranslucency(const FrameContext& frame, ITexture& s
 	if (frame.draw_translucency)
 	{
 		const ForwardTranslucencyInputs inputs = {
-			frame.environment.diffuse_irradiance ? *frame.environment.diffuse_irradiance : resources_.white(),
-			frame.environment.diffuse_irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
+			frame.prepared.environment.diffuse_irradiance ? *frame.prepared.environment.diffuse_irradiance : resources_.white(),
+			frame.prepared.environment.diffuse_irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
 			frame.gbuffer.depth, scene_color_hdr,
 			frame.shadows.atlasOr(resources_.white()), frame.shadows.sampling()
 		};
-		passes_.translucency->execute(frame.draws.translucent, frame.camera, frame.scene.getDirectionalLight(), inputs,
-			frame.passes.geometry.gpu_sorting ? frame.geometry.gpuMeshes() : nullptr, mesh_snapshot_version_, translucent_version_);
+		passes_.translucency->execute(frame.prepared.draws.translucent, frame.camera, frame.scene.getDirectionalLight(), inputs,
+			frame.passes.geometry.gpu_sorting ? frame.geometry.gpuMeshes() : nullptr, frame.prepared.snapshot_version, frame.prepared.translucent_version);
 	}
 }
 
@@ -506,13 +355,13 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		.lighting = *passes_.lighting,
 		.indirect_diffuse = *passes_.indirect_diffuse,
 		.gpu_meshes = frame.geometry.gpuMeshes(),
-		.mesh_instance_count = opaque_mesh_count_,
+		.mesh_instance_count = frame.prepared.opaque_mesh_count,
 		.gpu_culling_available = passes_.geometry->supportsGpuCulling(),
 		.use_gpu_culling = frame.geometry.use_gpu_culling,
-		.has_translucent_draws = !frame.draws.translucent.empty(),
+		.has_translucent_draws = !frame.prepared.draws.translucent.empty(),
 		.draw_translucency = frame.draw_translucency,
 		.sorted_translucent = frame.draw_translucency && passes_.translucency->scheduledGpuSort(),
-		.isolated_actor = frame.rendering_isolated_actor,
+		.isolated_actor = frame.prepared.isolated,
 		.shadows = frame.shadows,
 		.ao = frame.ao,
 		.lighting_hdr = frame.lighting,
@@ -536,63 +385,23 @@ void DeferredRenderer::endFrame(const FrameContext& frame)
 #endif
 	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	passes_.recordSubmission(frame_fence);
-	if (!frame.terrain_draws.meshes.empty() && frame_fence != 0)
+	render_scene_->endFrame(frame.prepared, frame.camera.getViewProjectionMatrix(), frame.passes.geometry.gbuffer, frame_fence);
+	if (!frame.passes.geometry.gbuffer)
 	{
-		terrain_last_use_ = frame_fence;
-	}
-	if (frame.foliage_instances.count != 0 && frame_fence != 0)
-	{
-		foliage_last_use_ = frame_fence;
-	}
-	// Terrain and foliage draws belong to the frame, appended after the cached scene meshes.
-	while (frame.draws.opaque.size() > opaque_mesh_count_)
-	{
-		frame.draws.opaque.pop_back();
-	}
-	previous_view_projection_ = frame.camera.getViewProjectionMatrix();
-	if (frame.passes.geometry.gbuffer)
-	{
-		rendered_terrain_last_frame_ = frame.render_terrain_in_gbuffer;
-		rendered_foliage_last_frame_ = frame.render_foliage_in_gbuffer;
-		mesh_history_valid_ = true;
-	}
-	else
-	{
-		invalidateMotionHistory();
+		passes_.invalidateMotionHistory();
 	}
 }
 
 
 FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 {
-	PROFILE_CPU("Prepare scene resources");
-#ifndef BOREAL_DEPLOY
-	ModelUploadTimings upload_timings;
-	ModelUploadTimingScope upload_timing_scope(upload_timings);
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-#endif
-	{
-		PROFILE_CPU("Prepare static mesh resource references");
-		scene.prepareStaticMeshResources();
-	}
-	const FenceValue fence = render_mesh_cache_->prepareModels(scene.getResourceManager());
-	mesh_resources_changed_ |= fence != 0;
-#ifndef BOREAL_DEPLOY
-	upload_timing_scope.finish();
-	if (fence != 0)
-	{
-		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		LOG_INFO("Render", "Upload batch for '{}': CPU {:.2f} ms, texture staging {:.2f} ms, recording and submission {:.2f} ms.",
-			scene.getName(), milliseconds, upload_timings.texture_staging_ms, upload_timings.texture_submit_ms);
-	}
-#endif
-	return fence;
+	return render_scene_->prepareResources(scene);
 }
 
 
 bool DeferredRenderer::hasModelResources(const std::string& path) const
 {
-	return render_mesh_cache_->hasFile(path);
+	return render_scene_->hasModelResources(path);
 }
 
 
@@ -622,9 +431,7 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 
 void DeferredRenderer::invalidateMotionHistory()
 {
-	rendered_terrain_last_frame_ = false;
-	rendered_foliage_last_frame_ = false;
-	mesh_history_valid_ = false;
+	render_scene_->invalidateMotionHistory();
 	passes_.invalidateMotionHistory();
 }
 

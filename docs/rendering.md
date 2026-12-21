@@ -12,12 +12,16 @@ uncommitted changes in the working tree.
    that buffer directly. A visible editor viewport calls `renderViewport`,
    which applies the viewport settings and calls the same `render` function
    with a texture target.
-2. `DeferredRenderer` prepares the model and environment caches, updates
-   the mesh draw lists, and appends terrain and foliage for this frame.
-   GPU mesh culling can supply indirect draws. With a depth prepass, GPU
-   occlusion culling can filter those draws again against a depth pyramid
-   before the G-buffer pass.
-3. The renderer fills the G-buffer, prepares shadows and visibility, and
+2. [RenderScene](../engine/source/render/source/renderscene.cpp) prepares the
+   mesh and environment caches. Transform-only changes update existing draws.
+   Scene and layout changes rebuild the list. Terrain and foliage draws follow
+   the cached opaque range and are removed after frame submission.
+   [Geometry](../engine/source/render/source/passes/geometry/geometry.cpp)
+   selects LODs, prepares sorted indirect draws, and runs the depth prepass
+   and G-buffer. When both passes run, optional Hi-Z culling filters the
+   frustum result against a farthest-depth pyramid. If filtering fails,
+   the frustum result remains available. Terrain and foliage use direct draws.
+3. The renderer prepares shadows and visibility, then
    shades opaque pixels into an `RGBA16_FLOAT` HDR target. It resolves
    indirect diffuse lighting, draws the sky, and composites reflections.
    Some ray and screen-space traces start ahead of deferred lighting.

@@ -13,7 +13,7 @@
 #include <engine/render/interface/texture.h>
 #include <engine/render/interface/buffer.h>
 
-#include <vector>
+#include <memory>
 
 namespace scene {
 class Scene;
@@ -25,8 +25,7 @@ class IPipelineState;
 struct SoftwareGiReceivers;
 class RayTracingScene;
 class ITexture;
-class RenderMeshCache;
-class EnvironmentLightingCache;
+class RenderScene;
 }  // namespace render
 
 
@@ -65,9 +64,8 @@ private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	struct FrameContext;
-	void beginFrame(const FrameContext& frame);
-	void prepareScene(FrameContext& frame);
-	void updateMeshDraws(FrameContext& frame, FenceValue upload_fence);
+	void beginFrame();
+	void prepareView(FrameContext& frame, bool use_jitter);
 	void renderGeometry(FrameContext& frame);
 	void prepareLighting(FrameContext& frame);
 	void renderShadows(FrameContext& frame);
@@ -96,24 +94,6 @@ private:
 	uint64_t ray_trace_frame_ = 0;
 #endif
 
-	math::Matrix4x4 previous_view_projection_{};
-	StaticMeshDrawLists scene_mesh_draws_;
-	ActorWorldTransforms scene_mesh_transforms_;
-	std::weak_ptr<const scene::StaticMeshChanges> scene_mesh_changes_;
-	uint64_t cached_scene_mesh_revision_ = 0;
-	uint64_t mesh_snapshot_version_ = 0;
-	uint64_t mesh_instance_version_ = 0;
-	uint64_t ray_geometry_version_ = 0;
-	uint64_t translucent_version_ = 0;
-	uint32_t mesh_frame_index_ = 0;
-	std::vector<StaticMeshTransformUpdate> mesh_transform_updates_;
-	size_t opaque_mesh_count_ = 0;
-	bool mesh_resources_changed_ = false;
-	bool mesh_history_valid_ = false;
-	FenceValue terrain_last_use_ = 0;
-	FenceValue foliage_last_use_ = 0;
-	bool rendered_terrain_last_frame_ = false;
-	bool rendered_foliage_last_frame_ = false;
 	bool used_taa_jitter_ = false;
 #ifndef BOREAL_DEPLOY
 	IPipelineState* world_grid_pipeline_ = nullptr;
@@ -125,18 +105,13 @@ private:
 	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
 	uint32_t isolated_node_ = UINT32_MAX;
 	std::shared_ptr<scene::StaticMeshActor> placement_preview_;
-	std::weak_ptr<scene::StaticMeshActor> cached_placement_preview_;
-	std::weak_ptr<scene::StaticMeshActor> cached_isolated_actor_;
-	uint64_t cached_preview_revision_ = 0;
-	uint32_t cached_isolated_node_ = UINT32_MAX;
 	bool previous_viewport_had_placement_preview_ = false;
 	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;
 	float viewport_grid_spacing_ = 0.0f;
 	float previous_viewport_grid_spacing_ = 0.0f;
 #endif
 
-	std::unique_ptr<EnvironmentLightingCache> environment_lighting_cache_;
-	std::unique_ptr<RenderMeshCache> render_mesh_cache_;
+	std::unique_ptr<RenderScene> render_scene_;
 };
 
 }  // namespace render
