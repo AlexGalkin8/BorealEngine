@@ -1,8 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
-    <BorealNrdRoot Condition="'$(BorealNrdRoot)' == ''">$(MSBuildThisFileDirectory)build\nrd\NRD-4.18.0</BorealNrdRoot>
+    <BorealNrdDefaultRoot>$(MSBuildThisFileDirectory)build\nrd\NRD-4.18.0</BorealNrdDefaultRoot>
+    <BorealNrdRoot Condition="'$(BorealNrdRoot)' == ''">$(BorealNrdDefaultRoot)</BorealNrdRoot>
     <BorealNrdRuntime>$(BorealNrdRoot)\_Bin\Release\NRD.dll</BorealNrdRuntime>
-    <BorealUseNrd Condition="'$(BorealUseNrd)' == '' And Exists('$(BorealNrdRoot)\Include\NRD.h') And Exists('$(BorealNrdRuntime)')">true</BorealUseNrd>
+    <BorealUseNrd Condition="'$(BorealUseNrd)' == '' And '$(Platform)' == 'x64'">true</BorealUseNrd>
+    <BorealNrdBuildScript>$(MSBuildThisFileDirectory)third_party\nrd\build.ps1</BorealNrdBuildScript>
   </PropertyGroup>
+  <Target Name="EnsureNrdRuntime" Condition="'$(BorealUseNrd)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_NrdRequired Include="$(BorealNrdRoot)\Include\NRD.h;$(BorealNrdRoot)\Include\NRDDescs.h;$(BorealNrdRoot)\Include\NRDSettings.h" />
+      <_NrdRequired Include="$(BorealNrdRuntime);$(BorealNrdRoot)\LICENSE.txt" />
+      <_NrdMissing Include="@(_NrdRequired)" Condition="!Exists('%(_NrdRequired.Identity)')" />
+    </ItemGroup>
+    <Message Importance="high" Text="Building NVIDIA NRD for x64..."
+      Condition="'@(_NrdMissing)' != '' And '$(BorealNrdRoot)' == '$(BorealNrdDefaultRoot)'" />
+    <Exec EnvironmentVariables="PSModulePath=$(SystemRoot)\System32\WindowsPowerShell\v1.0\Modules"
+      Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(BorealNrdBuildScript)&quot;"
+      Condition="'@(_NrdMissing)' != '' And '$(BorealNrdRoot)' == '$(BorealNrdDefaultRoot)'" />
+    <Error Condition="!Exists('%(_NrdRequired.Identity)')"
+      Text="Missing NRD file '%(_NrdRequired.Identity)'. Check BorealNrdRoot or explicitly disable NRD with /p:BorealUseNrd=false." />
+  </Target>
 </Project>

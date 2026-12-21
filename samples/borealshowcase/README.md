@@ -62,9 +62,8 @@ In `cornell_box_spheres`, use these controls to isolate effects.
 ### Software GI
 
 Follow [Optional ray tracing and denoising](../../docs/build.md#optional-ray-tracing-and-denoising)
-to install Radeon Rays for software GI and software reflections. Install NRD
-to compare NVIDIA denoisers with the built-in filter. Rebuild Showcase after
-installing the runtimes.
+to install Radeon Rays for software GI and software reflections. Rebuild Showcase
+after installing Radeon Rays. MSBuild prepares NRD automatically by default.
 
 **Uncommitted working-tree change** — the local
 [runtime target](../../engine/applicationruntime.targets) also stages Radeon

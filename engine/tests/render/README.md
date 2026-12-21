@@ -109,7 +109,7 @@ errors from the D3D12 info queue both fail the check.
 
 Build the [Radeon Rays runtime](../../third_party/radeonrays/build.ps1)
 before building **Release | x64** Showcase. The command below assumes the
-default Assimp build. NRD is optional. The render project sets `BOREAL_NRD`
+default Assimp build. NRD is enabled by default on x64. The render project sets `BOREAL_NRD`
 and the NRD include path on its denoiser translation unit when available.
 
 ```powershell

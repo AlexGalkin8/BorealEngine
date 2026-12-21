@@ -17,7 +17,7 @@
   <Target Name="CopyAssimpRuntime" AfterTargets="Build" Condition="'$(BorealUseAssimp)' == 'true'">
     <Copy SourceFiles="$(BorealAssimpRoot)\bin\assimp.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyNrdRuntime" AfterTargets="Build" Condition="'$(Platform)' == 'x64' And '$(BorealUseNrd)' == 'true'">
+  <Target Name="CopyNrdRuntime" AfterTargets="Build" DependsOnTargets="EnsureNrdRuntime" Condition="'$(Platform)' == 'x64' And '$(BorealUseNrd)' == 'true'">
     <Copy SourceFiles="$(BorealNrdRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(BorealNrdRoot)\LICENSE.txt" DestinationFiles="$(OutDir)licenses\NRD-LICENSE.txt" SkipUnchangedFiles="true" />
   </Target>
