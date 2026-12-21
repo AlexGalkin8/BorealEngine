@@ -2,7 +2,9 @@
 #include "../../source/render/source/interface/d3d12/d3d12renderdevice.hpp"
 #include "../../source/render/source/interface/d3d12/d3d12buffer.hpp"
 #include "../../source/render/source/interface/d3d12/d3d12commandlist.hpp"
-#include "../../source/render/source/passes/gi/radeonraysscene.hpp"
+#include "../../source/render/source/raytracing/raytracinggeometry.hpp"
+#include "../../source/render/source/raytracing/raytracingpartition.hpp"
+#include "../../source/render/source/raytracing/raytracingscene.hpp"
 #include "../../source/render/source/pipelinestatemanager.hpp"
 #include "../../source/render/source/rendermeshcache.hpp"
 #include "../../source/render/source/staticmeshdraw.hpp"
@@ -34,27 +36,23 @@ constexpr uint32_t kRayCount = 1027;
 constexpr uint32_t kRayOffset = 3;
 constexpr auto kStructuredUav = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 
-struct Ray
-{
-	std::array<float, 3> origin;
-	float min_t;
-	std::array<float, 3> direction;
-	float max_t;
-};
-
-struct Hit
-{
-	std::array<float, 2> uv;
-	uint32_t instance;
-	uint32_t primitive;
-};
-
-static_assert(sizeof(Ray) == 32 && sizeof(Hit) == 16);
+using Ray = RayTracingRay;
+using Hit = RayTracingHit;
 
 struct TestContext
 {
 	IRenderDevice& device;
-	D3D12RadeonRays& tracer;
+	IRayTracing& tracer;
+
+	IRayScheduling& scheduling() const
+	{
+		auto* scheduling = tracer.getRayScheduling();
+		if (!scheduling)
+		{
+			throw std::runtime_error("Expected ray scheduling support");
+		}
+		return *scheduling;
+	}
 
 	IBuffer& allocate(size_t size, uint32_t stride, EBufferUsage usage)
 	{
@@ -88,8 +86,8 @@ struct TestContext
 	std::vector<T> trace(IBuffer& geometry, IBuffer& rays, ERayCompactionMode compaction, ERaySortingMode sorting)
 	{
 		constexpr bool closest = std::is_same_v<T, Hit>;
-		tracer.setCompactionMode(compaction);
-		tracer.setSortingMode(sorting);
+		scheduling().setCompactionMode(compaction);
+		scheduling().setSortingMode(sorting);
 		std::vector<T> result(kRayCount + kRayOffset);
 		const size_t bytes = result.size() * sizeof(T);
 		IBuffer& hits = allocate(bytes, sizeof(T), kStructuredUav);
@@ -100,7 +98,8 @@ struct TestContext
 			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
 		const auto stage = closest ? ERayTraceStage::kGiPrimary : ERayTraceStage::kGiSun;
-		if (!tracer.trace(commands, geometry, rays, hits, kRayCount, closest, stage, 0, kRayOffset))
+		const RayTraceBatch batch{ geometry, rays, hits, kRayCount, stage, kRayOffset };
+		if (!(closest ? tracer.traceClosestHit(commands, batch) : tracer.traceAnyHit(commands, batch)))
 		{
 			throw std::runtime_error("Ray trace failed");
 		}
@@ -116,6 +115,18 @@ struct TestContext
 		return result;
 	}
 };
+
+struct RadeonTestContext : TestContext
+{
+	RadeonTestContext(IRenderDevice& render_device, D3D12RadeonRays& backend)
+		: TestContext{ render_device, backend }
+		, radeon(backend)
+	{
+	}
+
+	D3D12RadeonRays& radeon;
+};
+
 
 void compareClosest(const std::vector<Hit>& expected, const std::vector<Hit>& actual)
 {
@@ -263,7 +274,7 @@ IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float
 	IBuffer& index_buffer = test.allocate(indices.size() * sizeof(uint32_t), sizeof(uint32_t), kStructuredUav);
 	size_t result_size = 0;
 	size_t scratch_size = 0;
-	if (!test.tracer.getBuildSizes(vertices, index_buffer, triangle_count * 3, triangle_count, result_size, scratch_size))
+	if (!test.tracer.getBLASBuildSizes(vertices, index_buffer, triangle_count * 3, triangle_count, result_size, scratch_size))
 	{
 		throw std::runtime_error("BVH size query failed");
 	}
@@ -274,7 +285,7 @@ IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float
 	test.upload(build, index_buffer, indices, State::kUnorderedAccess);
 	build.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
 	build.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
-	if (!test.tracer.build(build, vertices, index_buffer, triangle_count * 3, triangle_count, geometry, scratch))
+	if (!test.tracer.buildBLAS(build, vertices, index_buffer, triangle_count * 3, triangle_count, geometry, scratch))
 	{
 		throw std::runtime_error("Binary BVH build failed");
 	}
@@ -303,9 +314,14 @@ void checkTraceBufferGrowth(TestContext& test)
 	test.upload(commands, ray_buffer, rays, State::kUnorderedAccess);
 	commands.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
-	test.tracer.setCompactionMode(ERayCompactionMode::kAnyHit);
-	if (!test.tracer.trace(commands, geometry, ray_buffer, hits, first_count, false, ERayTraceStage::kGiSun) ||
-		!test.tracer.trace(commands, geometry, ray_buffer, hits, second_count, false, ERayTraceStage::kGiSun, 0, first_count))
+	// The closest-hit shader would overwrite a 32-bit visibility buffer.
+	if (test.tracer.traceClosestHit(commands, { geometry, ray_buffer, hits, first_count, ERayTraceStage::kGiPrimary }))
+	{
+		throw std::runtime_error("Closest hit accepted an any-hit buffer");
+	}
+	test.scheduling().setCompactionMode(ERayCompactionMode::kAnyHit);
+	if (!test.tracer.traceAnyHit(commands, { geometry, ray_buffer, hits, first_count, ERayTraceStage::kGiSun }) ||
+		!test.tracer.traceAnyHit(commands, { geometry, ray_buffer, hits, second_count, ERayTraceStage::kGiSun, first_count }))
 	{
 		throw std::runtime_error("Trace buffer growth failed");
 	}
@@ -326,7 +342,7 @@ void checkTraceBufferGrowth(TestContext& test)
 	std::puts("Trace buffer growth within one submission passed.");
 }
 
-void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& positions,
+void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 3>>& positions,
 	const std::vector<Ray>& rays, std::span<const uint32_t> known_primitives = {})
 {
 	const uint32_t triangle_count = static_cast<uint32_t>(positions.size() / 3);
@@ -365,7 +381,7 @@ void checkGeometry(TestContext& test, const std::vector<std::array<float, 3>>& p
 		IBuffer& source = buildTestGeometry(test, positions);
 		ICommandList& convert = test.device.acquireCommandList(ECommandListType::kDirect, "Convert check BVH");
 		convert.transitionBuffer(source, State::kCommon, State::kUnorderedAccess);
-		auto* nodes = test.tracer.buildWideBvh(convert, source, triangle_count, leaf_triangles);
+		auto* nodes = test.tracer.getBvhOptimization()->optimizeBLAS(convert, source, triangle_count, leaf_triangles);
 		if (!nodes || nodes == &source)
 		{
 			throw std::runtime_error("Wide conversion failed");
@@ -412,21 +428,21 @@ enum class ESceneKind
 	kSharedWide
 };
 
-IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> instances, ESceneKind kind,
+IBuffer& buildTestScene(RadeonTestContext& test, std::span<const RayTracingInstance> instances, ESceneKind kind,
 	uint32_t first_world_instance, bool mirrored_first = false)
 {
 	const uint32_t instance_count = static_cast<uint32_t>(instances.size());
 	size_t tlas_bytes = 0;
 	size_t temp_bytes = 0;
-	if (!test.tracer.getSceneBuildSizes(instance_count, tlas_bytes, temp_bytes))
+	if (!test.tracer.getTLASBuildSizes(instance_count, tlas_bytes, temp_bytes))
 	{
 		throw std::runtime_error("TLAS size query failed");
 	}
 	IBuffer& tlas = test.allocate(tlas_bytes, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
 	IBuffer& temp = test.allocate(temp_bytes, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
-	std::vector<RadeonRaysInstanceHitRemap> remap;
+	std::vector<RayTracingInstanceHitRemap> remap;
 	uint32_t first_triangle = 0;
-	for (const RadeonRaysInstance& instance : instances)
+	for (const RayTracingInstance& instance : instances)
 	{
 		remap.push_back({ first_triangle, instance.triangle_count, mirrored_first && remap.empty() ? 1u : 0u });
 		first_triangle += instance.triangle_count;
@@ -438,7 +454,7 @@ IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> i
 	commands.transitionBuffer(temp, State::kCommon, State::kUnorderedAccess);
 
 	// Treelet optimization rewrites the binary BLAS in place. Existing TLAS references must keep their original subtrees.
-	std::vector<RadeonRaysInstance> wide_instances;
+	std::vector<RayTracingInstance> wide_instances;
 	IBuffer& source = *instances.front().geometry;
 	if (kind == ESceneKind::kSharedWide)
 	{
@@ -446,14 +462,14 @@ IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> i
 		IBuffer& copy = test.allocate(bytes, 64, kStructuredUav);
 		commands.transitionBuffer(source, State::kCommon, State::kCopySrc);
 		commands.transitionBuffer(copy, State::kCommon, State::kCopyDest);
-		if (!test.tracer.copyGeometry(commands, source, 0, copy, 0, bytes))
+		if (!test.radeon.copyGeometry(commands, source, 0, copy, 0, bytes))
 		{
 			throw std::runtime_error("Shared wide BLAS input copy failed");
 		}
 		commands.transitionBuffer(source, State::kCopySrc, State::kCommon);
 		commands.transitionBuffer(copy, State::kCopyDest, State::kShaderResource);
 		wide_instances.assign(instances.begin(), instances.end());
-		for (RadeonRaysInstance& instance : wide_instances)
+		for (RayTracingInstance& instance : wide_instances)
 		{
 			instance.geometry = &copy;
 		}
@@ -464,7 +480,7 @@ IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> i
 		commands.transitionBuffer(source, State::kCommon, State::kShaderResource);
 	}
 	const uint32_t first_world = kind == ESceneKind::kNative ? UINT32_MAX : first_world_instance;
-	if (!test.tracer.buildScene(commands, instances, tlas, temp, map, nullptr, first_world))
+	if (!test.tracer.buildTLAS(commands, instances, tlas, temp, map, nullptr, first_world))
 	{
 		throw std::runtime_error("TLAS build failed");
 	}
@@ -474,11 +490,11 @@ IBuffer& buildTestScene(TestContext& test, std::span<const RadeonRaysInstance> i
 	return tlas;
 }
 
-void checkSingleTriangle(TestContext& test, const std::vector<std::array<float, 3>>& positions, const math::Matrix4x4& world,
+void checkSingleTriangle(RadeonTestContext& test, const std::vector<std::array<float, 3>>& positions, const math::Matrix4x4& world,
 	std::span<const Ray> samples)
 {
 	IBuffer& geometry = buildTestGeometry(test, positions);
-	const RadeonRaysInstance instances[] = { { &geometry, world, 1 } };
+	const RayTracingInstance instances[] = { { &geometry, world, 1 } };
 	const uint32_t first_world = world == math::Matrix4x4::identity() ? 0u : 1u;
 	std::vector<Ray> rays(kRayCount + kRayOffset);
 	std::copy(samples.begin(), samples.end(), rays.begin() + kRayOffset);
@@ -509,7 +525,7 @@ void checkSingleTriangle(TestContext& test, const std::vector<std::array<float, 
 	test.tracer.releaseScene(scene);
 }
 
-void checkConservativeBounds(TestContext& test)
+void checkConservativeBounds(RadeonTestContext& test)
 {
 	// Clamping the X direction to an epsilon would move the edge rays outside the box before reaching Z = 2.
 	const Ray edge_rays[] = {
@@ -534,7 +550,7 @@ void checkConservativeBounds(TestContext& test)
 	std::puts("Shared wide BVHs preserved near-parallel edge hits and translated instance bounds.");
 }
 
-void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t triangle_count = 32)
+void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uint32_t triangle_count = 32)
 {
 	std::vector<std::array<float, 3>> positions;
 	for (uint32_t index = 0; index < triangle_count; ++index)
@@ -548,7 +564,7 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 	IBuffer& index_buffer = test.allocate(indices.size() * sizeof(uint32_t), sizeof(uint32_t), kStructuredUav);
 	size_t result_size = 0;
 	size_t scratch_size = 0;
-	if (!test.tracer.getBuildSizes(vertices, index_buffer, triangle_count * 3, triangle_count, result_size, scratch_size))
+	if (!test.tracer.getBLASBuildSizes(vertices, index_buffer, triangle_count * 3, triangle_count, result_size, scratch_size))
 	{
 		throw std::runtime_error("BLAS size query failed");
 	}
@@ -559,7 +575,7 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 	test.upload(build, index_buffer, indices, State::kUnorderedAccess);
 	build.transitionBuffer(blas, State::kCommon, State::kUnorderedAccess);
 	build.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
-	if (!test.tracer.build(build, vertices, index_buffer, triangle_count * 3, triangle_count, blas, scratch))
+	if (!test.tracer.buildBLAS(build, vertices, index_buffer, triangle_count * 3, triangle_count, blas, scratch))
 	{
 		throw std::runtime_error("BLAS build failed");
 	}
@@ -582,7 +598,7 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 	{
 		test.upload(arena_build, vertices, dummy ? dummy_positions : positions, State::kUnorderedAccess);
 		test.upload(arena_build, index_buffer, indices, State::kUnorderedAccess);
-		if (!test.tracer.build(arena_build, vertices, index_buffer, triangle_count * 3, triangle_count, arena, scratch,
+		if (!test.tracer.buildBLAS(arena_build, vertices, index_buffer, triangle_count * 3, triangle_count, arena, scratch,
 			dummy ? 0 : arena_offset))
 		{
 			throw std::runtime_error("Shared BLAS range build failed");
@@ -600,8 +616,8 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 	mirrored.m00 = -1.0f;
 	mirrored.m03 = 2.0f * world_offset + 150.0f;
 	mirrored.m22 = 2.0f;
-	const std::array<RadeonRaysInstance, 2> instances{ { { &blas, mirrored, triangle_count }, { &blas, identity, triangle_count } } };
-	const std::array<RadeonRaysInstance, 3> shared_instances{ { { &arena, mirrored, triangle_count, arena_offset },
+	const std::array<RayTracingInstance, 2> instances{ { { &blas, mirrored, triangle_count }, { &blas, identity, triangle_count } } };
+	const std::array<RayTracingInstance, 3> shared_instances{ { { &arena, mirrored, triangle_count, arena_offset },
 		{ &arena, identity, triangle_count, arena_offset }, { &arena, identity, triangle_count, 0 } } };
 	std::vector<Ray> rays(kRayCount + kRayOffset);
 	for (uint32_t index = kRayOffset; index < rays.size(); ++index)
@@ -661,14 +677,14 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 			throw std::runtime_error("Shared BLAS traversal failed to build alternate roots");
 		}
 		test.tracer.beginStats(true, 1, true);
-		test.tracer.setCompactionMode(C::kDisabled);
+		test.scheduling().setCompactionMode(C::kDisabled);
 		IBuffer& sampled_hits = test.allocate(rays.size() * sizeof(Hit), sizeof(Hit), kStructuredUav);
 		ICommandList& sample = test.device.acquireCommandList(ECommandListType::kDirect, "Sample alternate-root visits");
 		for (IBuffer* buffer : { &wide_shared, &ray_buffer, &sampled_hits })
 		{
 			sample.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
-		if (!test.tracer.trace(sample, wide_shared, ray_buffer, sampled_hits, kRayCount, true, ERayTraceStage::kGiPrimary, 0, kRayOffset))
+		if (!test.tracer.traceClosestHit(sample, { wide_shared, ray_buffer, sampled_hits, kRayCount, ERayTraceStage::kGiPrimary, kRayOffset }))
 		{
 			throw std::runtime_error("Sampled alternate-root trace failed");
 		}
@@ -714,7 +730,7 @@ void checkAlternateRoots(TestContext& test, float world_offset = 0.0f, uint32_t 
 }
 
 
-void checkHierarchy(TestContext& test, uint32_t triangle_count, bool overlapping = false, float world_offset = 0.0f)
+void checkHierarchy(RadeonTestContext& test, uint32_t triangle_count, bool overlapping = false, float world_offset = 0.0f)
 {
 	std::vector<uint32_t> order(triangle_count);
 	std::iota(order.begin(), order.end(), 0u);
@@ -759,7 +775,7 @@ void checkHierarchy(TestContext& test, uint32_t triangle_count, bool overlapping
 	checkGeometry(test, positions, rays);
 }
 
-void checkMergedLeafBounds(TestContext& test)
+void checkMergedLeafBounds(RadeonTestContext& test)
 {
 	// A horizontal and a vertical triangle leave empty space inside their combined bounds.
 	const std::vector<std::array<float, 3>> positions = {
@@ -785,7 +801,7 @@ void checkMergedLeafBounds(TestContext& test)
 
 void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 {
-	auto scene = RadeonRaysScene::create(device);
+	auto scene = RayTracingScene::create(device);
 	if (!scene)
 	{
 		throw std::runtime_error("Unable to create the wide BVH transform test scene");
@@ -897,14 +913,69 @@ void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 	std::puts("Wide BLAS reuse, mirrored hits, compacted offsets and geometry invalidation passed.");
 }
 
+void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
+{
+	asset::LoadedMeshData data;
+	data.vertices.resize(3);
+	data.vertices[1].position[0] = 1.0f;
+	data.vertices[2].position[1] = 1.0f;
+	data.vertices[1].texcoord[0] = 0.25f;
+	data.vertices[1].metallic_roughness_texcoord[0] = 0.75f;
+	data.indices = { 0, 0, 1, 0, 1, 2 };
+	RenderMesh first;
+	RenderMesh second;
+	first.source_geometry = second.source_geometry = &data;
+	first.base_color_texture = &texture;
+	second.material_texture = &texture;
+	second.material.material_texture_type = EMaterialTextureType::kMetallicRoughness;
+	second.material.metallic_factor = 0.5f;
+	const auto identity = math::Matrix4x4::identity();
+	StaticMeshDraw draws[] = { { first, identity, {} }, { second, identity, {} } };
+	draws[1].world.m00 = -1.0f;
+	draws[1].mirrored = true;
+	const RayTracingGeometry::Options options{ ERayTracingGeometryLod::kHigh, &white, true, true, true };
+	const auto prepared = RayTracingGeometry::build(draws, options, {});
+	if (!prepared)
+	{
+		throw std::runtime_error("Unable to prepare ray tracing materials");
+	}
+	const auto& surfaces = prepared->surfaces;
+	if (surfaces.surface_vertices.size() != 3 || surfaces.surface_offsets != std::vector<uint32_t>{ 0, 0 } ||
+		surfaces.surface_vertices[1].base_uv.x != 0.25f || surfaces.surface_vertices[1].metallic_uv.x != 0.75f)
+	{
+		throw std::runtime_error("Shared surface vertex data or UVs changed");
+	}
+	if (surfaces.triangles.size() != 2 || surfaces.triangles[0].material != 0 || surfaces.triangles[1].material != 1 ||
+		!std::ranges::equal(surfaces.triangles[0].vertices, std::array{ 0u, 1u, 2u }) ||
+		!std::ranges::equal(surfaces.triangles[1].vertices, std::array{ 0u, 2u, 1u }))
+	{
+		throw std::runtime_error("Surface primitive order or mirrored winding changed");
+	}
+	if (surfaces.textures.size() != 2 || surfaces.textures[0].texture != &white || surfaces.textures[1].texture != &texture ||
+		surfaces.materials.size() != 2 || surfaces.materials[0].base_color_texture != 1 || surfaces.materials[1].base_color_texture != 0 ||
+		surfaces.materials[1].metallic_texture != 1 || surfaces.materials[1].metallic_factor != 0.5f || surfaces.materials[1].normal_x.x != -1.0f)
+	{
+		throw std::runtime_error("Incorrect ray tracing material slots or mirrored normal transform");
+	}
+	std::puts("Ray tracing material slots, shared vertices and mirrored winding passed.");
+}
+
+
 void checkWideSurfaceUpdates(IRenderDevice& device)
 {
-	auto scene = RadeonRaysScene::create(device);
+	auto scene = RayTracingScene::create(device);
 	ITexture* white = device.getResourceManager().createTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
 	if (!scene || !white)
 	{
 		throw std::runtime_error("Unable to create the wide BVH surface fixture");
 	}
+	ITexture* texture = device.getResourceManager().createTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
+	if (!texture)
+	{
+		throw std::runtime_error("Unable to create the material fixture texture");
+	}
+	checkRayTracingMaterials(*white, *texture);
+	device.getResourceManager().releaseTexture(*texture);
 	scene->setBvhMode(ERayTracingBvhMode::kSpatialSharedWide, kDefaultRayTracingClusterTriangles, 1);
 	TestContext test{ device, scene->tracer() };
 	ICommandList& upload = device.acquireCommandList(ECommandListType::kDirect, "Upload surface fixture");
@@ -959,7 +1030,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 		device.waitForDirectQueue(fence);
 	};
 	prepare(1, 1, white);
-	const RadeonRaysSceneGeometry initial = scene->geometry();
+	const RayTracingSceneGeometry initial = scene->geometry();
 	draws[1].previous_world = world;
 	world.m00 = world.m11 = 0.0f;
 	world.m01 = -3.0f;
@@ -1018,7 +1089,14 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	{
 		throw std::runtime_error("A new sky-only snapshot kept stale GI surfaces");
 	}
+	const auto sky_version = scene->geometry().version;
+	IBuffer* sky_bvh = scene->geometry().bvh;
 	prepare(3, 2, white);
+	const auto late_stats = scene->getBvhStats();
+	if (scene->geometry().bvh != sky_bvh || scene->geometry().version != sky_version || !late_stats || late_stats->revision != sky_version)
+	{
+		throw std::runtime_error("Late surface upload replaced the hierarchy or changed its revision");
+	}
 	IBuffer* late_vertices = scene->geometry().vertices;
 	world.m03 = 12.0f;
 	prepare(4, 2, nullptr);
@@ -1038,7 +1116,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 
 void checkEmptyScene(IRenderDevice& device)
 {
-	std::unique_ptr<RadeonRaysScene> scene = RadeonRaysScene::create(device);
+	std::unique_ptr<RayTracingScene> scene = RayTracingScene::create(device);
 	if (!scene)
 	{
 		throw std::runtime_error("Unable to create the scene for the empty BVH check");
@@ -1085,18 +1163,148 @@ void checkEmptyScene(IRenderDevice& device)
 	geometry.indices[2] = 2;
 	build(5);
 	std::puts("Empty, transparent and degenerate scene transitions passed.");
+
+	// Replace a pending hierarchy before either build has a fence. Both command lists must stay valid.
+	scene->setBvhMode(ERayTracingBvhMode::kCompressedWide4, kDefaultRayTracingClusterTriangles, 1);
+	if (!scene->prepare(draws, 6, kLod) || !scene->geometry().bvh)
+	{
+		throw std::runtime_error("Unable to queue the first BVH build");
+	}
+	const uint64_t pending_id = scene->geometry().bvh->getID();
+	check_empty({}, 7);
+	scene->recordSubmission(0);
+	scene->setBvhMode(ERayTracingBvhMode::kFlat, kDefaultRayTracingClusterTriangles, 1);
+	build(8);
+	const auto flat_stats = scene->getBvhStats();
+	if (!flat_stats || flat_stats->mode != ERayTracingBvhMode::kFlat || flat_stats->revision != scene->geometry().version ||
+		flat_stats->triangles != 1 || flat_stats->binary_nodes != 1)
+	{
+		throw std::runtime_error("Flat BVH statistics did not match the replacement hierarchy");
+	}
+	if (scene->geometry().bvh->getID() == pending_id)
+	{
+		throw std::runtime_error("Replaced hierarchy still references a retired buffer");
+	}
+	std::puts("BVH replacement and retirement within one submission passed.");
 }
 
-void checkSharedSceneLimits()
+void checkRayTracingGeometry()
 {
+	asset::LoadedMeshData geometry;
+	geometry.vertices.resize(4);
+	geometry.vertices[1].position[0] = 1.0f;
+	geometry.vertices[2].position[1] = 1.0f;
+	geometry.vertices[3].position[2] = 1.0f;
+	geometry.indices = { 0, 1, 2, 0, 2, 3 };
+	asset::MeshLods lods{};
+	lods[0].indices = { 0, 2, 3 };
+	RenderMesh mesh;
+	mesh.source_geometry = &geometry;
+	mesh.source_lods = &lods;
+	StaticMeshDraw draws[] = { { mesh, math::Matrix4x4::identity(), {} } };
+	RayTracingGeometry::Options options{ ERayTracingGeometryLod::kLow, nullptr, true, true, false };
+	const auto coarse = RayTracingGeometry::build(draws, options, {});
+	if (!coarse || coarse->spatial_draws.size() != 1 || coarse->vertices.size() != 3 ||
+		coarse->vertices[2].z != 1.0f || !coarse->instances.empty())
+	{
+		throw std::runtime_error("Missing LOD2 did not fall back to static LOD1 geometry");
+	}
+	draws[0].movable = true;
+	options.lod = ERayTracingGeometryLod::kHigh;
+	const auto movable = RayTracingGeometry::build(draws, options, {});
+	if (!movable || !movable->spatial_draws.empty() || movable->instances.size() != 1 ||
+		movable->blas_builds.size() != 1 || !std::ranges::equal(movable->blas_builds.front().indices, geometry.indices))
+	{
+		throw std::runtime_error("Movable LOD0 draw did not retain its local geometry");
+	}
+	lods[0].indices[2] = 4;
+	options.lod = ERayTracingGeometryLod::kMedium;
+	if (RayTracingGeometry::build(draws, options, {}))
+	{
+		throw std::runtime_error("Accepted an invalid LOD vertex index");
+	}
+	std::puts("Ray tracing geometry LOD and mobility checks passed.");
+}
+
+
+void checkRayTracingPartition()
+{
+	// Triangles 4 and 5 belong to a movable instance and must stay out of the static BLAS.
+	std::array<RayTracingStaticDraw, 2> draws{
+		RayTracingStaticDraw{ 1, 2, math::Matrix4x4::identity(), 0, 4 },
+		RayTracingStaticDraw{ 3, 4, math::Matrix4x4::identity(), 6, 4 }
+	};
+	std::vector<math::Vector3> vertices;
+	for (bool coincident : { false, true })
+	{
+		vertices.clear();
+		for (uint32_t i = 0; i < 10; ++i)
+		{
+			const float x = coincident ? 0.0f : (i % 2 == 0 ? -10.0f : 10.0f);
+			vertices.push_back({ x, 0.0f, 0.0f });
+			vertices.push_back({ x, 1.0f, 0.0f });
+			vertices.push_back({ x, 0.0f, 1.0f });
+		}
+
+		auto partition = RayTracingPartition::build(draws, vertices, 4);
+		if (partition.clusters.size() != 2 || partition.primitive_ids.size() != 8)
+		{
+			throw std::runtime_error("Unexpected static partition size");
+		}
+		uint32_t offset = 0;
+		for (const auto& cluster : partition.clusters)
+		{
+			if (cluster.first_primitive != offset || cluster.primitive_count != 4)
+			{
+				throw std::runtime_error("Invalid static cluster range");
+			}
+			for (uint32_t i = 0; i < cluster.primitive_count; ++i)
+			{
+				if (!coincident && partition.primitive_ids[offset + i] % 2 != partition.primitive_ids[offset] % 2)
+				{
+					throw std::runtime_error("Static partition mixed separated triangle groups");
+				}
+			}
+			offset += cluster.primitive_count;
+		}
+		std::ranges::sort(partition.primitive_ids);
+		if (partition.primitive_ids != std::vector<uint32_t>{ 0, 1, 2, 3, 6, 7, 8, 9 })
+		{
+			throw std::runtime_error("Static partition lost source primitive IDs");
+		}
+	}
+
+	if (RayTracingPartition::build(draws, vertices, 8).clusters.size() != 1 ||
+		!RayTracingPartition::build(draws, vertices, 0).clusters.empty())
+	{
+		throw std::runtime_error("Incorrect static cluster capacity handling");
+	}
+	for (uint32_t first : { 3u, 7u })
+	{
+		draws[1].first_triangle = first;
+		if (!RayTracingPartition::build(draws, vertices, 4).clusters.empty())
+		{
+			throw std::runtime_error("Accepted overlapping or out-of-range static triangles");
+		}
+	}
+	std::puts("Static ray tracing partition checks passed.");
+}
+
+void checkSharedSceneLimits(const IBvhOptimization& tracer)
+{
+	const auto layout = tracer.getSharedBLASLayout(1, 1);
+	if (!layout || layout->alignment != 256 || layout->stride != 64)
+	{
+		throw std::runtime_error("Unexpected Radeon Rays shared BLAS buffer layout");
+	}
 	// A shared wide address has 30 bits for the instance, BLAS-local index and three count bits.
-	if (!D3D12RadeonRays::canBuildSharedScene(256, 262145) || D3D12RadeonRays::canBuildSharedScene(257, 262145) ||
-		!D3D12RadeonRays::canBuildSharedScene(257, 262144))
+	if (!tracer.getSharedBLASLayout(256, 262145) || tracer.getSharedBLASLayout(257, 262145) ||
+		!tracer.getSharedBLASLayout(257, 262144))
 	{
 		throw std::runtime_error("Shared BLAS address budget check failed");
 	}
-	if (D3D12RadeonRays::canBuildSharedScene(0, 1) || D3D12RadeonRays::canBuildSharedScene(1, 0) ||
-		!D3D12RadeonRays::canBuildSharedScene(2048, 1) || D3D12RadeonRays::canBuildSharedScene(2049, 1))
+	if (tracer.getSharedBLASLayout(0, 1) || tracer.getSharedBLASLayout(1, 0) ||
+		!tracer.getSharedBLASLayout(2048, 1) || tracer.getSharedBLASLayout(2049, 1))
 	{
 		throw std::runtime_error("Shared BLAS instance or triangle limit check failed");
 	}
@@ -1109,8 +1317,9 @@ int main()
 try
 {
 	using namespace render;
+	checkRayTracingGeometry();
+	checkRayTracingPartition();
 
-	checkSharedSceneLimits();
 	Microsoft::WRL::ComPtr<ID3D12Debug1> debug;
 	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
 	{
@@ -1133,8 +1342,21 @@ try
 		static_cast<D3D12RenderDevice&>(*device).getD3D12Device()->QueryInterface(IID_PPV_ARGS(&info));
 	}
 	std::puts(info ? "D3D12 GPU-based validation enabled." : "D3D12 GPU-based validation unavailable.");
-	tracer->setSortingBounds(math::AABB({ -2, -2, 0 }, { 22, 22, 20 }));
-	TestContext test{ *device, *tracer };
+	IRayTracing& backend = *tracer;
+	auto* optimization = backend.getBvhOptimization();
+	auto* scheduling = backend.getRayScheduling();
+	if (!optimization || !scheduling)
+	{
+		throw std::runtime_error("Missing Radeon Rays build or scheduling interface");
+	}
+	scheduling->setSortingBounds(math::AABB({ -2, -2, 0 }, { 22, 22, 20 }));
+	RadeonTestContext test{ *device, *tracer };
+	const auto capabilities = test.tracer.getCapabilities();
+	if (capabilities.hardware_accelerated || !capabilities.instancing)
+	{
+		throw std::runtime_error("Expected software tracing with instancing");
+	}
+	checkSharedSceneLimits(*optimization);
 	checkTraceBufferGrowth(test);
 	for (uint32_t count : { 1u, 2u, 4u, 7u, 8u, 257u, 513u })
 	{
