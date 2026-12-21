@@ -4,36 +4,13 @@
 
 #include <memory>
 #include <optional>
-#include <span>
-
-
-namespace scene { class Camera; }
 
 
 namespace render {
 
 class DepthPrepass;
 class GBufferPass;
-class DepthPyramids;
-struct GBufferTargets;
-struct GeometrySettings;
-
-
-struct GeometryInputs
-{
-	const scene::Camera& camera;
-	const GeometrySettings& settings;
-	const GBufferTargets& gbuffer;
-	const StaticMeshDrawLists& draws;
-	const TerrainMeshes& terrain;
-	const MeshMotionFrame& motion;
-	const ITexture& fallback_depth;
-	DepthPyramids& depth_pyramids;
-	size_t opaque_mesh_count;
-	uint64_t snapshot_version;
-	uint64_t instance_version;
-	std::span<const StaticMeshTransformUpdate> transform_updates;
-};
+struct FrameContext;
 
 
 // The GPU output borrows draw ranges and buffers used again by shadows and translucency.
@@ -53,7 +30,7 @@ public:
 	static std::unique_ptr<Geometry> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 	~Geometry();
 
-	void execute(const GeometryInputs& inputs, GeometryFrame& frame);
+	GeometryFrame execute(const FrameContext& inputs);
 	void recordSubmission(FenceValue fence);
 
 #ifndef BOREAL_DEPLOY

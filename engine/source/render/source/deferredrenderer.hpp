@@ -2,17 +2,13 @@
 
 #ifndef BOREAL_DEPLOY
 #include "debug/passmapdiagnostics.hpp"
+#include "passes/geometry/editorrendering.hpp"
 #endif
 
 #include "deferredpasses.hpp"
 #include "frameresources.hpp"
 #include "renderer.h"
-#include "staticmeshdraw.hpp"
-
-#include <engine/math/matrix.h>
-#include <engine/render/interface/texture.h>
-#include <engine/render/interface/buffer.h>
-
+#include "renderview.hpp"
 #include <memory>
 
 namespace scene {
@@ -21,9 +17,9 @@ class Camera;
 }  // namespace scene
 
 namespace render {
-class IPipelineState;
-struct SoftwareGiReceivers;
-class RayTracingScene;
+struct FrameContext;
+struct GeometryFrame;
+struct LightingResult;
 class ITexture;
 class RenderScene;
 }  // namespace render
@@ -63,52 +59,22 @@ public:
 private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	struct FrameContext;
-	void beginFrame();
-	void prepareView(FrameContext& frame, bool use_jitter);
-	void renderGeometry(FrameContext& frame);
-	void prepareLighting(FrameContext& frame);
-	void renderShadows(FrameContext& frame);
-	SoftwareGiReceivers prepareLightingInputs(FrameContext& frame);
-	void renderDeferredLighting(const FrameContext& frame);
-	void renderSky(FrameContext& frame);
-	ITexture& renderReflections(FrameContext& frame, const SoftwareGiReceivers& gi_receivers);
-	void renderTranslucency(const FrameContext& frame, ITexture& scene_color_hdr);
-	void renderPostprocess(const FrameContext& frame, ITexture& scene_color_hdr, ITexture& output_target,
-		ERenderOutput output, float delta_seconds);
+	void renderTranslucency(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting);
+	void renderPostprocess(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
+		ITexture& output_target, ERenderOutput output, float delta_seconds);
 	void endFrame(const FrameContext& frame);
 
 	bool resizeFrameTargets(uint32_t width, uint32_t height);
-	RayTracingScene* getRayTracingScene();
-
-#ifndef BOREAL_DEPLOY
-	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection, const MeshLodView& lod_view);
-	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, float spacing);
-#endif
+	void waitForLastFrame();
 
 private:
+	FenceValue last_frame_fence_ = 0;
+	RenderView render_view_;
 	FrameResources resources_;
 	DeferredPasses passes_;
-	bool ray_scene_initialized_ = false;
 #ifndef BOREAL_DEPLOY
-	uint64_t ray_trace_frame_ = 0;
-#endif
-
-	bool used_taa_jitter_ = false;
-#ifndef BOREAL_DEPLOY
-	IPipelineState* world_grid_pipeline_ = nullptr;
-	bool world_grid_pipeline_unavailable_ = false;
+	EditorRendering editor_;
 	PassMapDiagnostics pass_map_;
-	ViewportPick pick_result_;
-	uint32_t pick_x_ = UINT32_MAX;
-	uint32_t pick_y_ = UINT32_MAX;
-	std::weak_ptr<scene::StaticMeshActor> isolated_actor_;
-	uint32_t isolated_node_ = UINT32_MAX;
-	std::shared_ptr<scene::StaticMeshActor> placement_preview_;
-	bool previous_viewport_had_placement_preview_ = false;
-	EDebugRenderView previous_viewport_debug_view_ = EDebugRenderView::kFinal;
-	float viewport_grid_spacing_ = 0.0f;
-	float previous_viewport_grid_spacing_ = 0.0f;
 #endif
 
 	std::unique_ptr<RenderScene> render_scene_;

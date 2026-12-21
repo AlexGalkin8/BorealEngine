@@ -12,19 +12,38 @@ uncommitted changes in the working tree.
    that buffer directly. A visible editor viewport calls `renderViewport`,
    which applies the viewport settings and calls the same `render` function
    with a texture target.
+   [EditorRendering](../engine/source/render/source/passes/geometry/editorrendering.cpp)
+   scopes selection, isolation and placement previews to that viewport call.
+   Picking reads one pixel from a lazily allocated ID target after the G-buffer.
+   The world grid uses scene depth after lighting and before translucency.
+   Deploy excludes the editor rendering implementation.
+   [RenderView](../engine/source/render/source/renderview.cpp) copies the camera
+   and supplies the previous view-projection matrix to the scene. A change in
+   jitter mode resets motion history. The renderer samples TAA jitter after
+   scene preparation so a history reset restarts the sample sequence. Only
+   the frame copy receives the offset. After submission, the view retains
+   the jittered matrix for the next frame.
 2. [RenderScene](../engine/source/render/source/renderscene.cpp) prepares the
    mesh and environment caches. Transform-only changes update existing draws.
    Scene and layout changes rebuild the list. Terrain and foliage draws follow
    the cached opaque range and are removed after frame submission.
+   [FrameContext](../engine/source/render/source/framecontext.hpp) borrows
+   the prepared scene, view, settings and shared resources for one frame.
+   Geometry and lighting read the same context. Their results stay separate
+   and remain available through Pass Map recording and submission.
    [Geometry](../engine/source/render/source/passes/geometry/geometry.cpp)
    selects LODs, prepares sorted indirect draws, and runs the depth prepass
    and G-buffer. When both passes run, optional Hi-Z culling filters the
    frustum result against a farthest-depth pyramid. If filtering fails,
    the frustum result remains available. Terrain and foliage use direct draws.
-3. The renderer prepares shadows and visibility, then
+3. [Lighting](../engine/source/render/source/passes/lighting/lighting.cpp)
+   selects the active lighting paths, prepares shadows and visibility, then
    shades opaque pixels into an `RGBA16_FLOAT` HDR target. It resolves
    indirect diffuse lighting, draws the sky, and composites reflections.
    Some ray and screen-space traces start ahead of deferred lighting.
+   The lighting result exposes HDR color, shadow bindings for translucent
+   draws, and the textures selected for postprocessing and Pass Map.
+   Per-frame ray data stays inside the lighting subsystem.
 4. Forward translucency blends sorted draws into the HDR scene color.
    Postprocessing leaves the back buffer in `kPresent` or the viewport
    texture in `kShaderResource` for UI composition.

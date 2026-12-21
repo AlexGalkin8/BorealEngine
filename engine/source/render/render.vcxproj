@@ -116,6 +116,7 @@
     <ClInclude Include="source\deferredpasses.hpp" />
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\renderscene.hpp" />
+    <ClInclude Include="source\renderview.hpp" />
     <ClInclude Include="source\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
@@ -127,7 +128,9 @@
     <ClInclude Include="source\passes\lighting\shadows\shadowdrawbatch.hpp" />
     <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
+    <ClInclude Include="source\framecontext.hpp" />
     <ClInclude Include="source\frameresources.hpp" />
+    <ClInclude Include="source\passes\geometry\editorrendering.hpp" />
     <ClInclude Include="source\passes\geometry\geometry.hpp" />
     <ClInclude Include="source\passes\geometry\depthprepass.hpp" />
     <ClInclude Include="source\passes\geometry\gbufferpass.hpp" />
@@ -136,6 +139,7 @@
     <ClInclude Include="source\passes\lighting\diffuse\indirectdiffuse.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\shadows.hpp" />
     <ClInclude Include="source\passes\lighting\specular\indirectspecular.hpp" />
+    <ClInclude Include="source\passes\lighting\lighting.hpp" />
     <ClInclude Include="source\passes\lighting\direct\directlighting.hpp" />
     <ClInclude Include="source\affinetransform.hpp" />
     <ClInclude Include="source\deferredrenderformats.hpp" />
@@ -216,12 +220,14 @@
     <ClCompile Include="source\deferredpasses.cpp" />
     <ClCompile Include="source\deferredrenderer.cpp" />
     <ClCompile Include="source\renderscene.cpp" />
+    <ClCompile Include="source\renderview.cpp" />
     <ClCompile Include="source\passes\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
     <ClCompile Include="source\frameresources.cpp" />
+    <ClCompile Include="source\passes\geometry\editorrendering.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\passes\geometry\geometry.cpp" />
     <ClCompile Include="source\passes\geometry\depthprepass.cpp" />
     <ClCompile Include="source\passes\geometry\gbufferpass.cpp" />
@@ -230,6 +236,7 @@
     <ClCompile Include="source\passes\lighting\diffuse\indirectdiffuse.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\shadows.cpp" />
     <ClCompile Include="source\passes\lighting\specular\indirectspecular.cpp" />
+    <ClCompile Include="source\passes\lighting\lighting.cpp" />
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp" />
     <ClCompile Include="source\passes\postprocess\postprocesspass.cpp" />
     <ClCompile Include="source\passes\postprocess\tonemappingpass.cpp" />

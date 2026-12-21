@@ -58,7 +58,7 @@ bool RenderScene::hasModelResources(const std::string& path) const
 
 RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 {
-	RenderSceneFrame frame{ scene_mesh_draws_, { previous_view_projection_, 0, 0 } };
+	RenderSceneFrame frame{ scene_mesh_draws_, { inputs.previous_view_projection, 0, 0 } };
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings upload_timings;
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);
@@ -205,10 +205,10 @@ void RenderScene::appendTerrainAndFoliage(const scene::Scene& scene, const Rende
 {
 	if (frame.foliage.count != 0)
 	{
-		const MotionTransformConstants motion{ previous_view_projection_, rendered_foliage_last_frame_ ? 1u : 0u };
+		const MotionTransformConstants motion{ frame.motion.previous_view_projection, rendered_foliage_last_frame_ ? 1u : 0u };
 		appendFoliageDraws(scene_mesh_draws_.opaque, *scene.getFoliage()->model, mesh_cache_, frame.foliage, motion);
 	}
-	const MotionTransformConstants terrain_motion = { previous_view_projection_, rendered_terrain_last_frame_ ? 1u : 0u };
+	const MotionTransformConstants terrain_motion = { frame.motion.previous_view_projection, rendered_terrain_last_frame_ ? 1u : 0u };
 	scene_mesh_draws_.opaque.reserve(scene_mesh_draws_.opaque.size() + frame.terrain.meshes.size());
 	for (const RenderMesh& mesh : frame.terrain.meshes)
 	{
@@ -217,7 +217,7 @@ void RenderScene::appendTerrainAndFoliage(const scene::Scene& scene, const Rende
 }
 
 
-void RenderScene::endFrame(const RenderSceneFrame& frame, const math::Matrix4x4& view_projection, bool gbuffer, FenceValue fence)
+void RenderScene::endFrame(const RenderSceneFrame& frame, bool gbuffer, FenceValue fence)
 {
 	if (!frame.terrain.meshes.empty() && fence != 0)
 	{
@@ -232,7 +232,6 @@ void RenderScene::endFrame(const RenderSceneFrame& frame, const math::Matrix4x4&
 	{
 		scene_mesh_draws_.opaque.pop_back();
 	}
-	previous_view_projection_ = view_projection;
 	if (gbuffer)
 	{
 		rendered_terrain_last_frame_ = !frame.terrain.meshes.empty();

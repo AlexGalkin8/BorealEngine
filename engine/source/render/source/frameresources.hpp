@@ -42,9 +42,6 @@ public:
 	ITexture& white() const { return *default_white_texture_; }
 	ITexture& black() const { return *default_black_texture_; }
 	ITexture& blackCube() const { return *default_black_cube_; }
-#ifndef BOREAL_DEPLOY
-	ITexture* getOrCreatePickingTarget();
-#endif
 
 private:
 	GpuResourceManager& resources_;
@@ -60,9 +57,6 @@ private:
 	ITexture* default_white_texture_ = nullptr;
 	ITexture* default_black_texture_ = nullptr;
 	ITexture* default_black_cube_ = nullptr;
-#ifndef BOREAL_DEPLOY
-	ITexture* picking_target_ = nullptr;
-#endif
 };
 
 }  // namespace render

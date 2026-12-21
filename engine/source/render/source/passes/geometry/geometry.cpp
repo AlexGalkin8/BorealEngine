@@ -2,7 +2,7 @@
 
 #include "depthprepass.hpp"
 #include "gbufferpass.hpp"
-#include "frameresources.hpp"
+#include "framecontext.hpp"
 #include "interface/texture.h"
 #include "passes/depthpyramids.hpp"
 
@@ -18,16 +18,16 @@ namespace render {
 
 namespace {
 
-MeshLodView makeLodView(const GeometryInputs& inputs)
+MeshLodView makeLodView(const FrameContext& inputs)
 {
-	const math::Matrix4x4& view = inputs.camera.getViewMatrix();
-	const math::Matrix4x4& projection = inputs.camera.getProjectionMatrix();
+	const math::Matrix4x4& view = inputs.view.camera.getViewMatrix();
+	const math::Matrix4x4& projection = inputs.view.camera.getProjectionMatrix();
 	const float projection_scale_x = std::abs(projection.m00) * static_cast<float>(inputs.gbuffer.depth.getWidth());
 	const float projection_scale_y = std::abs(projection.m11) * static_cast<float>(inputs.gbuffer.depth.getHeight());
-	const auto& geometry = inputs.settings;
+	const auto& geometry = inputs.settings.passes.geometry;
 	// CPU and GPU LOD selection compare projected error against a unit threshold.
 	const float lod_scale = 0.5f * std::max(projection_scale_x, projection_scale_y) / std::clamp(geometry.lod_error_pixels, 1.0f, 4.0f);
-	return { { view.m20, view.m21, view.m22, view.m23 }, lod_scale, inputs.camera.getNearPlane() };
+	return { { view.m20, view.m21, view.m22, view.m23 }, lod_scale, inputs.view.camera.getNearPlane() };
 }
 
 }  // namespace
@@ -65,15 +65,16 @@ Geometry::Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferP
 Geometry::~Geometry() = default;
 
 
-void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
+GeometryFrame Geometry::execute(const FrameContext& inputs)
 {
-	const auto& settings = inputs.settings;
-	const auto& view_projection = inputs.camera.getViewProjectionMatrix();
-	const std::span<const StaticMeshDraw> opaque = inputs.draws.opaque;
+	GeometryFrame frame{};
+	const auto& prepared = inputs.prepared;
+	const auto& settings = inputs.settings.passes.geometry;
+	const auto& view_projection = inputs.view.camera.getViewProjectionMatrix();
+	const std::span<const StaticMeshDraw> opaque = prepared.draws.opaque;
 	frame.lod_view = makeLodView(inputs);
-	frame.culling.reset();
 	frame.use_gpu_culling = mesh_culling_ && settings.gpu_mesh_culling &&
-		(settings.depth_prepass || settings.gbuffer || (settings.forward_translucency && !inputs.draws.translucent.empty()));
+		(settings.depth_prepass || settings.gbuffer || (settings.forward_translucency && !prepared.draws.translucent.empty()));
 #ifndef BOREAL_DEPLOY
 	if (mesh_culling_ && !frame.use_gpu_culling)
 	{
@@ -87,9 +88,9 @@ void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
 	};
 	const auto cull = [&](const ITexture* hierarchy)
 	{
-		const auto result = mesh_culling_->execute(opaque.first(inputs.opaque_mesh_count), inputs.draws.translucent,
-			view_projection, frame.lod_view, inputs.motion, inputs.snapshot_version, inputs.instance_version, inputs.transform_updates,
-			draw_settings, inputs.fallback_depth, hierarchy);
+		const auto result = mesh_culling_->execute(opaque.first(prepared.opaque_mesh_count), prepared.draws.translucent,
+			view_projection, frame.lod_view, prepared.motion, prepared.snapshot_version, prepared.instance_version, prepared.transform_updates,
+			draw_settings, inputs.resources.white(), hierarchy);
 		// Keep the frustum result if the optional occlusion pass fails.
 		if (result)
 		{
@@ -102,7 +103,7 @@ void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
 	}
 
 	// Foliage and terrain follow the GPU instance range and still use direct draws.
-	const auto camera_draws = frame.gpuMeshes() ? opaque.subspan(inputs.opaque_mesh_count) : opaque;
+	const auto camera_draws = frame.gpuMeshes() ? opaque.subspan(prepared.opaque_mesh_count) : opaque;
 	if (settings.depth_prepass)
 	{
 		depth_->execute(inputs.gbuffer.depth, camera_draws, view_projection, frame.gpuMeshes(), frame.lod_view);
@@ -114,7 +115,8 @@ void Geometry::execute(const GeometryInputs& inputs, GeometryFrame& frame)
 			cull(hierarchy);
 		}
 	}
-	gbuffer_->execute(inputs.gbuffer, camera_draws, inputs.terrain, view_projection, frame.gpuMeshes(), inputs.motion, frame.lod_view, settings);
+	gbuffer_->execute(inputs.gbuffer, camera_draws, prepared.terrain, view_projection, frame.gpuMeshes(), prepared.motion, frame.lod_view, settings);
+	return frame;
 }
 
 

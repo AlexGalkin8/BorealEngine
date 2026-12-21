@@ -33,13 +33,6 @@ bool checkFrameResources(render::GpuResourceManager& manager)
 	ITexture* depth = &frame.depth();
 	ITexture* color = &frame.getGBuffer().base_color;
 	ITexture* lighting = &frame.lighting();
-#ifndef BOREAL_DEPLOY
-	ITexture* picking = frame.getOrCreatePickingTarget();
-	if (!picking || picking->getWidth() != 64 || picking->getHeight() != 48)
-	{
-		return false;
-	}
-#endif
 	// Abandon a staged resize as if a later pass could not allocate its targets.
 	{
 		FrameTargetResize abandoned(manager);
@@ -65,13 +58,6 @@ bool checkFrameResources(render::GpuResourceManager& manager)
 			return false;
 		}
 	}
-#ifndef BOREAL_DEPLOY
-	picking = frame.getOrCreatePickingTarget();
-	if (!picking || picking->getWidth() != 128 || picking->getHeight() != 72 || picking != frame.getOrCreatePickingTarget())
-	{
-		return false;
-	}
-#endif
 	return &frame.white() == white && &frame.black() == black && &frame.blackCube() == cube && cube->getDesc().cube;
 }
 

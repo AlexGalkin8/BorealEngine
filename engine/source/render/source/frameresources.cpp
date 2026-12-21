@@ -17,12 +17,6 @@ FrameResources::~FrameResources()
 			resources_.releaseTexture(*texture);
 		}
 	}
-#ifndef BOREAL_DEPLOY
-	if (picking_target_)
-	{
-		resources_.releaseTexture(*picking_target_);
-	}
-#endif
 }
 
 
@@ -90,28 +84,5 @@ bool FrameResources::applyResize(FrameTargetResize& targets)
 	}
 	return true;
 }
-
-
-#ifndef BOREAL_DEPLOY
-ITexture* FrameResources::getOrCreatePickingTarget()
-{
-	const ITexture& depth = *depth_texture_;
-	if (!picking_target_ || picking_target_->getWidth() != depth.getWidth() || picking_target_->getHeight() != depth.getHeight())
-	{
-		ITexture::Desc desc = {};
-		desc.width = depth.getWidth();
-		desc.height = depth.getHeight();
-		desc.format = ETextureFormat::kR32_Float;
-		desc.render_target = true;
-		FrameTargetResize targets(resources_);
-		targets.allocate(picking_target_, desc, "ViewportObjectIDs");
-		if (!targets.apply())
-		{
-			return nullptr;
-		}
-	}
-	return picking_target_;
-}
-#endif
 
 }  // namespace render

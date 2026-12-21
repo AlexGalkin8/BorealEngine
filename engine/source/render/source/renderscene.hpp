@@ -14,6 +14,7 @@ namespace render {
 struct RenderSceneInputs
 {
 	const scene::Scene& scene;
+	const math::Matrix4x4& previous_view_projection;
 	bool gbuffer;
 	bool reset_motion;
 #ifndef BOREAL_DEPLOY
@@ -54,7 +55,7 @@ public:
 	FenceValue prepareResources(const scene::Scene& scene);
 	bool hasModelResources(const std::string& path) const;
 	RenderSceneFrame prepare(const RenderSceneInputs& inputs);
-	void endFrame(const RenderSceneFrame& frame, const math::Matrix4x4& view_projection, bool gbuffer, FenceValue fence);
+	void endFrame(const RenderSceneFrame& frame, bool gbuffer, FenceValue fence);
 	void invalidateMotionHistory();
 
 private:
@@ -66,7 +67,6 @@ private:
 	EnvironmentLightingCache environment_cache_;
 	RenderMeshCache mesh_cache_;
 
-	math::Matrix4x4 previous_view_projection_{};
 	StaticMeshDrawLists scene_mesh_draws_;
 	ActorWorldTransforms scene_mesh_transforms_;
 	std::weak_ptr<const scene::StaticMeshChanges> scene_mesh_changes_;

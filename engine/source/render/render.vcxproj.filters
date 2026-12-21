@@ -141,6 +141,9 @@
     <ClInclude Include="source\renderscene.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\renderview.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\lightingplan.hpp">
       <Filter>source</Filter>
     </ClInclude>
@@ -165,8 +168,14 @@
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\framecontext.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\frameresources.hpp">
       <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\geometry\editorrendering.hpp">
+      <Filter>source\passes\geometry</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\geometry\geometry.hpp">
       <Filter>source\passes\geometry</Filter>
@@ -191,6 +200,9 @@
     </ClInclude>
     <ClInclude Include="source\passes\lighting\specular\indirectspecular.hpp">
       <Filter>source\passes\lighting\specular</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\lighting.hpp">
+      <Filter>source\passes\lighting</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\direct\directlighting.hpp">
       <Filter>source\passes\lighting\direct</Filter>
@@ -440,6 +452,9 @@
     <ClCompile Include="source\renderscene.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\renderview.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\passes\skypass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
@@ -457,6 +472,9 @@
     </ClCompile>
     <ClCompile Include="source\frameresources.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\geometry\editorrendering.cpp">
+      <Filter>source\passes\geometry</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\geometry\geometry.cpp">
       <Filter>source\passes\geometry</Filter>
@@ -481,6 +499,9 @@
     </ClCompile>
     <ClCompile Include="source\passes\lighting\specular\indirectspecular.cpp">
       <Filter>source\passes\lighting\specular</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\lighting.cpp">
+      <Filter>source\passes\lighting</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp">
       <Filter>source\passes\lighting\direct</Filter>
