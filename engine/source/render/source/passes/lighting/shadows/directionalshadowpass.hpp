@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include "shadowdrawbatch.hpp"
 
 #include <array>
@@ -59,7 +61,7 @@ public:
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	ITexture& getOutput() const { return *output_; }
-	ITexture& getShadowMap() const { return shadow_map_; }
+	ITexture& getShadowMap() const { return *shadow_map_; }
 	const DirectionalShadowSamplingConstants& getSamplingConstants() const { return sampling_constants_; }
 	const IBuffer* getReceiverCoverage() const { return receiver_coverage_; }
 	bool supportsCascadeCulling() const { return culling_pipeline_ != nullptr; }
@@ -77,8 +79,8 @@ public:
 private:
 	struct CullingFrame
 	{
-		IBuffer* arguments = nullptr;
-		IBuffer* receiver_rows = nullptr;
+		OwnedBuffer arguments;
+		OwnedBuffer receiver_rows;
 		FenceValue fence = 0;
 	};
 
@@ -92,14 +94,14 @@ private:
 	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 
 	DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-		IPipelineState& resolve_pipeline, ITexture& shadow_map, IPipelineState* culling_pipeline,
+		IPipelineState& resolve_pipeline, OwnedTexture shadow_map, IPipelineState* culling_pipeline,
 		IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline);
 
 private:
 	IRenderDevice& render_device_;
 	ShadowDepthPipelines depth_pipelines_;
 	IPipelineState& resolve_pipeline_;
-	ITexture& shadow_map_;
+	OwnedTexture shadow_map_;
 	IPipelineState* culling_pipeline_;
 	IPipelineState* receiver_mask_pipeline_;
 	IPipelineState* translucent_receiver_pipeline_;
@@ -107,7 +109,7 @@ private:
 	CullingFrame* active_culling_frame_ = nullptr;
 	IBuffer* receiver_coverage_ = nullptr;
 	DirectionalShadowSamplingConstants sampling_constants_{};
-	ITexture* output_ = nullptr;
+	OwnedTexture output_;
 #ifndef BOREAL_DEPLOY
 	std::array<DirectionalShadowVolume, kDirectionalShadowCascadeCount> volumes_;
 	size_t volume_count_ = 0;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include "interface/common.h"
 
 #include <array>
@@ -77,13 +79,13 @@ private:
 private:
 	IRenderDevice& render_device_;
 	PipelineStates pipelines_;
-	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
+	std::array<OwnedBuffer, kBackBufferCount> lighting_buffers_{};
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
 	bool used_this_frame_ = false;
-	ITexture* specular_ibl_ = nullptr;
-	ITexture* specular_response_ = nullptr;
-	ITexture* ssgi_source_lighting_ = nullptr;
+	OwnedTexture specular_ibl_;
+	OwnedTexture specular_response_;
+	OwnedTexture ssgi_source_lighting_;
 };
 
 }  // namespace render

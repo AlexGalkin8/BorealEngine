@@ -2,6 +2,7 @@
 
 #include "interface/gpuresourcemanager.h"
 
+#include <utility>
 #include <vector>
 
 
@@ -14,33 +15,18 @@ public:
 		: resources_(resources)
 	{}
 
-	~FrameTargetResize()
-	{
-		for (const Replacement& replacement : replacements_)
-		{
-			resources_.releaseTexture(*replacement.texture);
-		}
-	}
-
 	FrameTargetResize(const FrameTargetResize&) = delete;
 	FrameTargetResize& operator=(const FrameTargetResize&) = delete;
 
+	void allocate(OwnedTexture& target, const ITexture::Desc& desc, const char* name)
+	{
+		stage({ .owner = &target }, desc, name);
+	}
+
+	// Legacy targets still release their last generation explicitly.
 	void allocate(ITexture*& target, const ITexture::Desc& desc, const char* name)
 	{
-		if (failed_)
-		{
-			return;
-		}
-
-		ITexture* texture = resources_.createTexture(desc);
-		if (!texture)
-		{
-			failed_ = true;
-			return;
-		}
-
-		replacements_.push_back({ target, texture });
-		SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);
+		stage({ .slot = &target }, desc, name);
 	}
 
 	bool apply()
@@ -50,13 +36,19 @@ public:
 			return false;
 		}
 
-		for (const Replacement& replacement : replacements_)
+		for (Replacement& replacement : replacements_)
 		{
-			if (replacement.target)
+			if (replacement.owner)
 			{
-				resources_.releaseTexture(*replacement.target);
+				*replacement.owner = std::move(replacement.texture);
+				continue;
 			}
-			replacement.target = replacement.texture;
+			ITexture*& target = *replacement.slot;
+			if (target)
+			{
+				resources_.releaseTexture(*target);
+			}
+			target = replacement.texture.release();
 		}
 		replacements_.clear();
 		return true;
@@ -65,9 +57,28 @@ public:
 private:
 	struct Replacement
 	{
-		ITexture*& target;
-		ITexture* texture;
+		OwnedTexture* owner = nullptr;
+		ITexture** slot = nullptr;
+		OwnedTexture texture;
 	};
+
+	void stage(Replacement replacement, const ITexture::Desc& desc, const char* name)
+	{
+		if (failed_)
+		{
+			return;
+		}
+
+		replacement.texture = resources_.createOwnedTexture(desc);
+		if (!replacement.texture)
+		{
+			failed_ = true;
+			return;
+		}
+
+		SET_RENDER_OBJECT_DEBUG_NAME(*replacement.texture, name);
+		replacements_.push_back(std::move(replacement));
+	}
 
 	GpuResourceManager& resources_;
 	std::vector<Replacement> replacements_;

@@ -104,8 +104,8 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	GpuResourceManager& resources = render_device.getResourceManager();
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
-		IBuffer*& buffer = pass->lighting_buffers_[index];
-		buffer = resources.createBuffer(buffer_desc);
+		auto& buffer = pass->lighting_buffers_[index];
+		buffer = resources.createOwnedBuffer(buffer_desc);
 		ASSERT_MSG_RETURN_NULL(buffer, "Failed to allocate deferred lighting constants");
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "DeferredLightingConstants");
 	}
@@ -179,18 +179,18 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 		if (output_ssgi_source)
 		{
-			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_ });
+			command_list.setRenderTargets({ &lighting_target, specular_ibl_.get(), specular_response_.get(), ssgi_source_lighting_.get() });
 			command_list.setPipelineState(pipelines_.reflection_ssgi);
 		}
 		else
 		{
-			command_list.setRenderTargets({ &lighting_target, specular_ibl_, specular_response_ });
+			command_list.setRenderTargets({ &lighting_target, specular_ibl_.get(), specular_response_.get() });
 			command_list.setPipelineState(pipelines_.reflection);
 		}
 	}
 	else if (output_ssgi_source)
 	{
-		command_list.setRenderTargets({ &lighting_target, ssgi_source_lighting_ });
+		command_list.setRenderTargets({ &lighting_target, ssgi_source_lighting_.get() });
 		command_list.setPipelineState(pipelines_.lighting_ssgi);
 	}
 	else
@@ -253,18 +253,10 @@ void DeferredLightingPass::recordSubmission(FenceValue fence)
 
 DeferredLightingPass::~DeferredLightingPass()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
 	const FenceValue last_use = *std::max_element(lighting_fences_.begin(), lighting_fences_.end());
 	if (last_use != 0 && !render_device_.isDirectQueueComplete(last_use))
 	{
 		render_device_.waitForDirectQueue(last_use);
-	}
-	for (IBuffer* buffer : lighting_buffers_)
-	{
-		if (buffer)
-		{
-			resources.releaseBuffer(*buffer);
-		}
 	}
 }
 

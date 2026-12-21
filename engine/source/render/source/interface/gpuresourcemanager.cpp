@@ -6,6 +6,30 @@
 
 namespace render {
 
+void GpuResourceDeleter::operator()(IBuffer* buffer) const noexcept
+{
+	manager->releaseBuffer(*buffer);
+}
+
+
+void GpuResourceDeleter::operator()(ITexture* texture) const noexcept
+{
+	manager->releaseTexture(*texture);
+}
+
+
+OwnedBuffer GpuResourceManager::createOwnedBuffer(const IBuffer::Desc& desc)
+{
+	return OwnedBuffer(createBuffer(desc), GpuResourceDeleter{ this });
+}
+
+
+OwnedTexture GpuResourceManager::createOwnedTexture(const ITexture::Desc& desc)
+{
+	return OwnedTexture(createTexture(desc), GpuResourceDeleter{ this });
+}
+
+
 IBuffer* GpuResourceManager::createBuffer(const IBuffer::Desc& desc)
 {
 	auto buffer = render_device_.createBuffer(desc);

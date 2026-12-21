@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include <cstdint>
 #include <memory>
 
@@ -56,8 +58,8 @@ private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	IPipelineState& composite_pipeline_state_;
-	ITexture* composited_color_ = nullptr;
-	ITexture* hit_texture_ = nullptr;
+	OwnedTexture composited_color_;
+	OwnedTexture hit_texture_;
 };
 
 }  // namespace render

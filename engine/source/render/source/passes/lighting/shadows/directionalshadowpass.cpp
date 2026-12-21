@@ -18,6 +18,7 @@
 #include <engine/scene/scene.h>
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -185,12 +186,13 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	desc.width = kShadowMapSize;
 	desc.height = desc.width;
 	desc.format = kDirectionalShadowMapFormat;
-	ITexture* shadow_map = render_device.getResourceManager().createTexture(desc);
+	auto shadow_map = render_device.getResourceManager().createOwnedTexture(desc);
 	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
 	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
 
 	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
-		render_device, depth_pipelines, *resolve_pipeline, *shadow_map, culling_pipeline, receiver_mask_pipeline, translucent_receiver_pipeline));
+		render_device, depth_pipelines, *resolve_pipeline, std::move(shadow_map), culling_pipeline,
+		receiver_mask_pipeline, translucent_receiver_pipeline));
 }
 
 
@@ -336,20 +338,11 @@ void DirectionalShadowPass::recordSubmission(FenceValue fence)
 
 DirectionalShadowPass::~DirectionalShadowPass()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	for (CullingFrame& frame : culling_frames_)
+	for (const CullingFrame& frame : culling_frames_)
 	{
 		if (frame.fence && !render_device_.isDirectQueueComplete(frame.fence))
 		{
 			render_device_.waitForDirectQueue(frame.fence);
-		}
-		if (frame.arguments)
-		{
-			resources.releaseBuffer(*frame.arguments);
-		}
-		if (frame.receiver_rows)
-		{
-			resources.releaseBuffer(*frame.receiver_rows);
 		}
 	}
 }
@@ -386,7 +379,7 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	if (!frame.receiver_rows)
 	{
 		constexpr EBufferUsage kMaskUsage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-		frame.receiver_rows = render_device_.getResourceManager().createBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage });
+		frame.receiver_rows = render_device_.getResourceManager().createOwnedBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage });
 		if (!frame.receiver_rows)
 		{
 			return nullptr;
@@ -398,7 +391,7 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	const IBuffer* arguments = cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask, far_lod_error);
 	if (arguments && use_receiver_mask)
 	{
-		receiver_coverage_ = frame.receiver_rows;
+		receiver_coverage_ = frame.receiver_rows.get();
 	}
 	return arguments;
 }
@@ -413,17 +406,13 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	if (!frame.arguments || frame.arguments->getDesc().size < size)
 	{
 		constexpr EBufferUsage kCullOutputUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-		IBuffer* arguments = resources.createBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage });
+		auto arguments = resources.createOwnedBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage });
 		if (!arguments)
 		{
 			return nullptr;
 		}
 		SET_RENDER_OBJECT_DEBUG_NAME(*arguments, "CSM Culled Indirect Commands");
-		if (frame.arguments)
-		{
-			resources.releaseBuffer(*frame.arguments);
-		}
-		frame.arguments = arguments;
+		frame.arguments = std::move(arguments);
 	}
 
 	const UploadAllocation upload = commands.allocateUpload(sizeof(CascadeCullUpload));
@@ -446,7 +435,7 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	IBuffer& arguments = *frame.arguments;
 	commands.setPipelineState(*culling_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(batch.arguments), DescriptorResource::bufferSRV(batch.culling_candidates),
-		DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferSRV(frame.receiver_rows),
+		DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferSRV(frame.receiver_rows.get()),
 		DescriptorResource::bufferUAV(&arguments) });
 	if (commands.hasDescriptorBindingFailure())
 	{
@@ -521,7 +510,7 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture
 	commands.setRenderTarget(output);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&shadow_map_),
+	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(shadow_map_.get()),
 		DescriptorResource::textureSRV(&world_normal) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ShadowResolveConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
@@ -529,12 +518,12 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture
 
 
 DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-	IPipelineState& resolve_pipeline, ITexture& shadow_map, IPipelineState* culling_pipeline,
+	IPipelineState& resolve_pipeline, OwnedTexture shadow_map, IPipelineState* culling_pipeline,
 	IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)
 	, resolve_pipeline_(resolve_pipeline)
-	, shadow_map_(shadow_map)
+	, shadow_map_(std::move(shadow_map))
 	, culling_pipeline_(culling_pipeline)
 	, receiver_mask_pipeline_(receiver_mask_pipeline)
 	, translucent_receiver_pipeline_(translucent_receiver_pipeline)

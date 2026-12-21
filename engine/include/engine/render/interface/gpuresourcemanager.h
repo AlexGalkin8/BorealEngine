@@ -9,10 +9,22 @@
 
 namespace render {
 class IRenderDevice;
-}
+class GpuResourceManager;
 
 
-namespace render {
+struct GpuResourceDeleter
+{
+	GpuResourceManager* manager = nullptr;
+
+	void operator()(IBuffer* buffer) const noexcept;
+	void operator()(ITexture* texture) const noexcept;
+};
+
+
+// Release through the creating manager. The owner must outlive GPU use and must not outlive the device.
+using OwnedBuffer = std::unique_ptr<IBuffer, GpuResourceDeleter>;
+using OwnedTexture = std::unique_ptr<ITexture, GpuResourceDeleter>;
+
 
 // Owns GPU resources. Returned pointers are borrowed until release or device shutdown.
 class GpuResourceManager final : public utility::NonCopyable
@@ -20,6 +32,9 @@ class GpuResourceManager final : public utility::NonCopyable
 	friend class IRenderDevice;
 
 public:
+	[[nodiscard]] OwnedBuffer createOwnedBuffer(const IBuffer::Desc& desc);
+	[[nodiscard]] OwnedTexture createOwnedTexture(const ITexture::Desc& desc);
+
 	IBuffer* createBuffer(const IBuffer::Desc& desc);
 	ITexture* createTexture(const ITexture::Desc& desc);
 

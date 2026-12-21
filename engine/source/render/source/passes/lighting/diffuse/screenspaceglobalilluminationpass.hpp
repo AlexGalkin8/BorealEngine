@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include "globalilluminationpass.hpp"
 
 #include <engine/render/renderer.h>
@@ -52,9 +54,9 @@ private:
 private:
 	IRenderDevice& render_device_;
 	PipelineStates pipelines_;
-	ITexture* raw_indirect_lighting_ = nullptr;
-	std::array<ITexture*, 2> indirect_lighting_{};
-	std::array<ITexture*, 2> history_surface_{};
+	OwnedTexture raw_indirect_lighting_;
+	std::array<OwnedTexture, 2> indirect_lighting_{};
+	std::array<OwnedTexture, 2> history_surface_{};
 	HistorySettings history_settings_{};
 	uint32_t output_index_ = 0;
 	uint32_t sequence_frame_ = 0;

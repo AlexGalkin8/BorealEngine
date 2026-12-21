@@ -157,7 +157,7 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 	output_index_ = diffuse.ssgi_temporal ? 1 - history_index : 0;
 	ICommandList& filter_commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSGI filter");
 	filter_commands.setFullscreenViewport(raw_output);
-	ITexture* surface = diffuse.ssgi_temporal ? history_surface_[output_index_] : nullptr;
+	ITexture* surface = diffuse.ssgi_temporal ? history_surface_[output_index_].get() : nullptr;
 	const TemporalFilterConstants filter_constants = { constants.inverse_view_projection, previous_view_projection,
 		constants.near_plane, constants.far_plane, history_valid_ ? 1u : 0u };
 	if (surface)
@@ -171,7 +171,8 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.base_color),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.emissive),
 		DescriptorResource::textureSRV(&inputs.specular), DescriptorResource::textureSRV(&inputs.motion_vectors),
-		DescriptorResource::textureSRV(indirect_lighting_[history_index]), DescriptorResource::textureSRV(history_surface_[history_index])
+		DescriptorResource::textureSRV(indirect_lighting_[history_index].get()),
+		DescriptorResource::textureSRV(history_surface_[history_index].get())
 	};
 	if (surface)
 	{
@@ -218,7 +219,7 @@ void ScreenSpaceGlobalIlluminationPass::composite(ITexture& lighting_target) con
 	commands.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
 	commands.setRenderTarget(lighting_target);
 	commands.setFullscreenViewport(lighting_target);
-	const ITexture* indirect_lighting = indirect_lighting_[output_index_];
+	const ITexture* indirect_lighting = indirect_lighting_[output_index_].get();
 	commands.setPipelineState(pipelines_.composite);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(indirect_lighting) });
 	commands.draw(3, 0);

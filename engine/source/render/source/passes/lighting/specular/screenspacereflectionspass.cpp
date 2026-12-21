@@ -136,7 +136,7 @@ ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, cons
 	commands.setPipelineState(composite_pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, {
-		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(use_ssr ? hit_texture_ : &opaque_hdr),
+		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(use_ssr ? hit_texture_.get() : &opaque_hdr),
 		DescriptorResource::textureSRV(&specular_ibl), DescriptorResource::textureSRV(&specular_response),
 		DescriptorResource::textureSRV(software_specular ? software_specular : &specular_ibl)
 	});
