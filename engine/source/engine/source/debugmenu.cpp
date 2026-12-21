@@ -219,10 +219,10 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		}
 		if (ImGui::BeginMenu("Render"))
 		{
-			if (ImGui::BeginMenu("Lighting quality"))
+			if (ImGui::BeginMenu("Render quality"))
 			{
 				RenderPassSettings settings = renderer.getRenderSettings().passes;
-				if (drawLightingQuality(settings, { Pass::kGlobalIllumination, renderer.getRenderSettings().ambient_occlusion, true }))
+				if (drawRenderQuality(settings, { Pass::kGlobalIllumination, renderer.getRenderSettings().ambient_occlusion, true }))
 				{
 					renderer.setPassSettings(settings);
 				}

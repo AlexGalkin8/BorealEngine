@@ -5,9 +5,9 @@
 
 namespace engine {
 
-enum class ELightingQuality { kLow, kMedium, kHigh, kCustom };
+enum class ERenderQuality { kLow, kMedium, kHigh, kCustom };
 
-struct LightingQualityScope
+struct RenderQualityScope
 {
 	render::ERenderPass pass;
 	render::EAmbientOcclusion ao;
@@ -16,15 +16,28 @@ struct LightingQualityScope
 
 // Apply and detect presets from the same fields. Never change the selected lighting method or scene authoring.
 template<typename Settings, typename Visit>
-void visitLightingQuality(Settings& settings, LightingQualityScope scope, ELightingQuality quality, Visit visit)
+void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQuality quality, Visit visit)
 {
 	using Pass = render::ERenderPass;
 	using Resolution = render::ESoftwareGiPixelResolution;
-	const bool low = quality == ELightingQuality::kLow;
-	const bool high = quality == ELightingQuality::kHigh;
+	const bool low = quality == ERenderQuality::kLow;
+	const bool high = quality == ERenderQuality::kHigh;
 	const auto includes = [&](Pass pass) { return scope.all || scope.pass == pass; };
 	const Resolution resolution = low ? Resolution::kHalf : high ? Resolution::kFull : Resolution::kAdaptive;
 
+	if (includes(Pass::kGBuffer) || includes(Pass::kDepthPrepass))
+	{
+		visit(settings.geometry.lod_error_pixels, low ? 4.0f : high ? 1.0f : 2.0f);
+	}
+	if (includes(Pass::kDirectionalShadows))
+	{
+		using Limit = render::EDirectionalFilterLimit;
+		visit(settings.shadows.directional_filter_limit, low ? Limit::kHard : high ? Limit::kScene : Limit::kPcf);
+	}
+	if (includes(Pass::kPostprocess) || includes(Pass::kFxaa))
+	{
+		visit(settings.postprocess.fxaa_search_steps, low ? 4u : high ? 8u : 6u);
+	}
 	if (includes(Pass::kGlobalIllumination))
 	{
 		if (settings.indirect_diffuse.software_gi)
@@ -68,13 +81,13 @@ void visitLightingQuality(Settings& settings, LightingQualityScope scope, ELight
 }
 
 
-inline ELightingQuality getLightingQuality(const render::RenderPassSettings& settings, LightingQualityScope scope)
+inline ERenderQuality getRenderQuality(const render::RenderPassSettings& settings, RenderQualityScope scope)
 {
-	for (auto quality : { ELightingQuality::kLow, ELightingQuality::kMedium, ELightingQuality::kHigh })
+	for (auto quality : { ERenderQuality::kLow, ERenderQuality::kMedium, ERenderQuality::kHigh })
 	{
 		bool found = false;
 		bool matches = true;
-		visitLightingQuality(settings, scope, quality, [&](auto value, auto expected)
+		visitRenderQuality(settings, scope, quality, [&](auto value, auto expected)
 		{
 			found = true;
 			matches &= value == expected;
@@ -84,15 +97,15 @@ inline ELightingQuality getLightingQuality(const render::RenderPassSettings& set
 			return quality;
 		}
 	}
-	return ELightingQuality::kCustom;
+	return ERenderQuality::kCustom;
 }
 
 
-inline void applyLightingQuality(render::RenderPassSettings& settings, LightingQualityScope scope, ELightingQuality quality)
+inline void applyRenderQuality(render::RenderPassSettings& settings, RenderQualityScope scope, ERenderQuality quality)
 {
-	if (quality != ELightingQuality::kCustom)
+	if (quality != ERenderQuality::kCustom)
 	{
-		visitLightingQuality(settings, scope, quality, [](auto& value, auto target) { value = target; });
+		visitRenderQuality(settings, scope, quality, [](auto& value, auto target) { value = target; });
 	}
 }
 

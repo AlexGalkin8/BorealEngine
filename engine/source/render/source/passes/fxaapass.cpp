@@ -41,7 +41,7 @@ public:
 		targets.allocate(input_, desc, "FxaaInput");
 	}
 
-	void execute(ITexture& output, EResourceState output_state) const override
+	void execute(ITexture& output, EResourceState output_state, uint32_t search_steps) const override
 	{
 		PROFILE_CPU("FXAA");
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "FXAA");
@@ -50,6 +50,7 @@ public:
 		commands.setPipelineState(pipeline_state_);
 		commands.setFullscreenViewport(output);
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_) });
+		commands.setGraphicsRoot32BitConstants(1, 1, &search_steps);
 		commands.draw(3, 0);
 		commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
 		render_device_.submitCommandList(commands);
@@ -71,6 +72,7 @@ std::unique_ptr<IAntiAliasingPass> IAntiAliasingPass::create<EAntiAliasingMethod
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "fxaa";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
 	desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;

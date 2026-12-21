@@ -6,7 +6,10 @@ Texture2D<float4> gColor : register(t0);
 static const float kMinContrast = 0.0312;
 static const float kRelativeContrast = 0.125;
 static const float kSubpixelStrength = 0.75;
-static const int kSearchSteps = 8;
+cbuffer FxaaSettings : register(b0)
+{
+    int gSearchSteps;
+};
 
 float sampleLuma(float2 uv)
 {
@@ -54,7 +57,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_TARGET
     float positive_delta = 0.0;
     int negative_distance = 0;
     int positive_distance = 0;
-    for (int step = 1; step <= kSearchSteps && (negative_distance == 0 || positive_distance == 0); ++step)
+    for (int step = 1; step <= gSearchSteps && (negative_distance == 0 || positive_distance == 0); ++step)
     {
         if (negative_distance == 0)
         {
@@ -70,11 +73,11 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_TARGET
         }
     }
 
-    const int left = negative_distance > 0 ? negative_distance : kSearchSteps + 1;
-    const int right = positive_distance > 0 ? positive_distance : kSearchSteps + 1;
+    const int left = negative_distance > 0 ? negative_distance : gSearchSteps + 1;
+    const int right = positive_distance > 0 ? positive_distance : gSearchSteps + 1;
     const float nearest_delta = left <= right ? negative_delta : positive_delta;
     const bool crosses_edge = (nearest_delta < 0.0) != (center < reference);
-    const float edge_blend = min(left, right) <= kSearchSteps && crosses_edge ? 0.5 - float(min(left, right)) / (left + right) : 0.0;
+    const float edge_blend = min(left, right) <= gSearchSteps && crosses_edge ? 0.5 - float(min(left, right)) / (left + right) : 0.0;
     const float neighborhood = (2.0 * (north + south + west + east) + nw + ne + sw + se) / 12.0;
     const float subpixel = smoothstep(0.0, 1.0, abs(neighborhood - center) / contrast);
     const float blend = max(edge_blend, kSubpixelStrength * subpixel * subpixel);

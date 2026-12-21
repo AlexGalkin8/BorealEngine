@@ -78,7 +78,7 @@ const MeshLodRange* chooseCameraMeshLod(const StaticMeshDraw& draw, const MeshLo
 	{
 		return nullptr;
 	}
-	// Keep the estimated projected error at the nearest point of the bounds within one pixel.
+	// Keep the estimated projected error at the nearest point of the bounds within the configured pixel budget.
 	const float scale = getMeshErrorScale(draw.world) * view->projection_scale;
 	for (size_t level = lods.size(); level > 0; --level)
 	{

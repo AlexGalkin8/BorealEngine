@@ -124,20 +124,20 @@ static const char* getRayTraceResolutionLabel(render::ESoftwareGiPixelResolution
 }
 
 
-bool drawLightingQuality(RenderPassSettings& settings, LightingQualityScope scope)
+bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope)
 {
-	using Quality = ELightingQuality;
-	const auto selected = getLightingQuality(settings, scope);
+	using Quality = ERenderQuality;
+	const auto selected = getRenderQuality(settings, scope);
 	constexpr const char* kLabels[] = { "Low", "Medium", "High", "Custom" };
 	bool changed = false;
-	if (ImGui::BeginCombo("Lighting quality", kLabels[static_cast<int>(selected)]))
+	if (ImGui::BeginCombo("Render quality", kLabels[static_cast<int>(selected)]))
 	{
 		for (auto quality : { Quality::kLow, Quality::kMedium, Quality::kHigh })
 		{
 			const bool active = selected == quality;
 			if (ImGui::Selectable(kLabels[static_cast<int>(quality)], active) && !active)
 			{
-				applyLightingQuality(settings, scope, quality);
+				applyRenderQuality(settings, scope, quality);
 				changed = true;
 			}
 			if (active)
@@ -149,8 +149,24 @@ bool drawLightingQuality(RenderPassSettings& settings, LightingQualityScope scop
 	}
 	if (scope.all)
 	{
-		ImGui::TextDisabled("GI, reflections, AO and point shadows");
+		ImGui::TextDisabled("Geometry, shadows, GI, reflections, AO and FXAA");
 		ImGui::TextDisabled("Methods and enabled passes stay unchanged.");
+	}
+	if (scope.all || scope.pass == Pass::kGBuffer || scope.pass == Pass::kDepthPrepass)
+	{
+		ImGui::Text("Mesh LOD error  %.1f px", settings.geometry.lod_error_pixels);
+		ImGui::SetItemTooltip("Shared by Depth Prepass and G-buffer. Larger errors allow coarser meshes.");
+	}
+	if (scope.all || scope.pass == Pass::kDirectionalShadows)
+	{
+		using Limit = render::EDirectionalFilterLimit;
+		const auto limit = settings.shadows.directional_filter_limit;
+		ImGui::Text("Sun shadows  %s", limit == Limit::kScene ? "Scene filter" : limit == Limit::kPcf ? "Up to PCF" : "Hard");
+	}
+	if (scope.all || scope.pass == Pass::kPostprocess || scope.pass == Pass::kFxaa)
+	{
+		const auto& post = settings.postprocess;
+		ImGui::Text("FXAA  %u steps%s", post.fxaa_search_steps, post.enabled && post.fxaa && post.tone_mapping ? "" : " (inactive)");
 	}
 	if (scope.all || scope.pass == Pass::kGlobalIllumination)
 	{
@@ -330,7 +346,22 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	RenderPassSettings& settings)
 {
 	bool changed = false;
-	if (pass.pass == Pass::kGpuMeshCulling)
+	if (pass.pass == Pass::kGBuffer || pass.pass == Pass::kDepthPrepass)
+	{
+		changed |= ImGui::SliderFloat("Mesh LOD error", &settings.geometry.lod_error_pixels, 1.0f, 4.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Shared by Depth Prepass and G-buffer. Larger errors allow coarser meshes.");
+	}
+	else if (pass.pass == Pass::kPostprocess || pass.pass == Pass::kFxaa)
+	{
+		int steps = static_cast<int>(settings.postprocess.fxaa_search_steps);
+		if (ImGui::SliderInt("FXAA search steps", &steps, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp))
+		{
+			settings.postprocess.fxaa_search_steps = static_cast<uint32_t>(steps);
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Maximum search distance along each side of an edge. Only affects FXAA.");
+	}
+	else if (pass.pass == Pass::kGpuMeshCulling)
 	{
 		changed |= ImGui::Checkbox("Hi-Z occlusion culling", &settings.geometry.gpu_occlusion_culling);
 		ImGui::SetItemTooltip("Re-tests opaque bounds against the current depth prepass before G-buffer submission.");
@@ -367,8 +398,15 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		ImGui::DragFloat("Coverage width", &light.shadow_width, 0.1f, 0.1f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::DragFloat("Cascade distance", &light.cascade_shadow_distance, 1.0f, 0.0f, 1000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 		ImGui::SetItemTooltip("Zero uses a single shadow map.");
+		int limit = static_cast<int>(settings.shadows.directional_filter_limit);
+		if (ImGui::Combo("Filter limit", &limit, "Hard\0Up to PCF\0Scene filter\0"))
+		{
+			settings.shadows.directional_filter_limit = static_cast<render::EDirectionalFilterLimit>(limit);
+			changed = true;
+		}
+		ImGui::SetItemTooltip("Caps the scene filter at render time. The light keeps its authored filter.");
 		int shadow_filter = static_cast<int>(light.shadow_filter);
-		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
+		if (ImGui::Combo("Scene shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
 		{
 			light.shadow_filter = static_cast<scene::EShadowFilter>(shadow_filter);
 		}
@@ -400,7 +438,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		using scene::EShadowFilter;
 		const EShadowFilter filtered_mode = settings.shadows.point_pcss ? EShadowFilter::kPcss : EShadowFilter::kPcf;
 		int shadow_filter = static_cast<int>(settings.shadows.point_filtering ? filtered_mode : EShadowFilter::kUnfiltered);
-		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
+		if (ImGui::Combo("Scene shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
 		{
 			const EShadowFilter selected_filter = static_cast<EShadowFilter>(shadow_filter);
 			settings.shadows.point_filtering = selected_filter != EShadowFilter::kUnfiltered;
@@ -842,7 +880,9 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 		{
 			if (ImGui::BeginTabItem("Settings"))
 			{
-				const bool has_quality = gi_group || specular_pass || ao_pass || pass.pass == Pass::kSsr || pass.pass == Pass::kPointShadows;
+				const bool has_quality = gi_group || specular_pass || ao_pass || pass.pass == Pass::kSsr ||
+					pass.pass == Pass::kPointShadows || pass.pass == Pass::kDirectionalShadows || pass.pass == Pass::kGBuffer ||
+					pass.pass == Pass::kDepthPrepass || pass.pass == Pass::kFxaa || pass.pass == Pass::kPostprocess;
 				if (has_quality)
 				{
 					bool advanced = advanced_settings;
@@ -874,7 +914,7 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 					}
 					else
 					{
-						changed |= drawLightingQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion });
+						changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion });
 					}
 				}
 				else if (gi_group)

@@ -225,8 +225,11 @@ struct DirectLightingSettings
 	bool tiled_point_lights = true;
 };
 
+enum class EDirectionalFilterLimit { kHard, kPcf, kScene };
+
 struct ShadowSettings
 {
+	EDirectionalFilterLimit directional_filter_limit = EDirectionalFilterLimit::kScene;
 	bool directional = true;
 	bool point = true;
 	uint32_t point_strength_percent = kMaxPointShadowStrengthPercent;
@@ -301,6 +304,7 @@ struct RayTracingSettings
 
 struct GeometrySettings
 {
+	float lod_error_pixels = 1.0f;
 	bool gpu_mesh_culling = true;
 	bool gpu_occlusion_culling = true;
 	bool gpu_sorting = true;
@@ -312,6 +316,7 @@ struct GeometrySettings
 
 struct PostprocessSettings
 {
+	uint32_t fxaa_search_steps = 8;
 	bool enabled = true;
 	bool taa = false;
 	bool taa_jitter = true;

@@ -36,7 +36,7 @@
     <ClInclude Include="source\debug\widgets.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
-    <ClInclude Include="source\lightingquality.hpp">
+    <ClInclude Include="source\renderquality.hpp">
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\profiling\cpumap.hpp">

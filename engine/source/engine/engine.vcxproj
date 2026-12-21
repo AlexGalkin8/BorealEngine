@@ -105,7 +105,7 @@
     <ClInclude Include="source\debug\passprofile.hpp" />
     <ClInclude Include="source\debug\passsettings.hpp" />
     <ClInclude Include="source\debug\widgets.hpp" />
-    <ClInclude Include="source\lightingquality.hpp" />
+    <ClInclude Include="source\renderquality.hpp" />
     <ClInclude Include="source\profiling\cpumap.hpp" />
     <ClInclude Include="source\profiling\engineprofiler.hpp" />
     <ClInclude Include="..\..\include\engine\commandlinehandler.h" />

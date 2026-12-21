@@ -131,7 +131,7 @@ See [sample settings](../samples/borealshowcase/data/settings.json),
 [SSGI composition](../engine/shaders/gi/ssgi_composite.hlsl) and
 [reflection composition](../engine/shaders/ssr_composite.hlsl).
 
-## Lighting quality
+## Render quality
 
 [RenderPassSettings](../engine/include/engine/render/rendersettings.h) groups lighting controls
 under `direct`, `shadows`, `ambient_occlusion`, `indirect_diffuse`, `indirect_specular`
@@ -144,23 +144,30 @@ jitter and temporal resolve.
 Configuration files keep their existing flat keys. For example,
 `software_gi_pixel_resolution` maps to `passes.indirect_diffuse.resolution`.
 
-Use **Render > Lighting quality** for a global preset. **Simple** in a pass
-window changes only that pass. **Advanced** exposes individual controls.
+Use **Render > Render quality** for a global preset. **Simple** in a pass
+window changes its local budget. Depth Prepass and G-buffer share a mesh LOD
+budget. Postprocess and FXAA share an edge search budget. **Advanced** exposes individual controls.
 Switching views preserves values. **Custom** means the controlled fields
-no longer match a [preset](../engine/source/engine/source/lightingquality.hpp).
+no longer match a [preset](../engine/source/engine/source/renderquality.hpp).
 
 | Budget | Low | Medium | High |
 |---|---|---|---|
+| Camera mesh LOD error | 4 px | 2 px | 1 px |
+| Directional shadow filter limit | Unfiltered | Up to PCF | Scene filter |
 | Software diffuse and specular | Half width and height | Adaptive 2x2 | Full |
 | SSGI, rays per pixel | 4 | 8 | 16 |
 | Linear SSR, steps | 32 | 64 | 128 |
 | XeGTAO | Low | Medium | High |
 | Raster or compute SSAO, samples | 8 | 16 | 32 |
 | Point shadow filter | Unfiltered | PCF | PCSS |
+| FXAA search steps per side | 4 | 6 | 8 |
 
 Pixel GI presets use one ray per receiver and one diffuse bounce. Presets
 target the configured methods, including disabled passes. They preserve
-enable flags, denoisers, BVH, directional light, exposure and postprocessing.
+enable flags, denoisers, BVH, scene lights, exposure and the selected AA method.
+The sun filter limit only reduces filtering for the current render. FXAA steps
+have no effect while TAA is active. Mesh LOD error applies to meshes with
+generated LODs in both CPU and GPU camera draws.
 FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab.
 
 ## Postprocessing and inspection

@@ -332,8 +332,10 @@ void DeferredRenderer::renderGeometry(FrameContext& frame)
 	const math::Matrix4x4& projection = frame.camera.getProjectionMatrix();
 	const float projection_scale_x = std::abs(projection.m00) * static_cast<float>(frame.gbuffer.depth.getWidth());
 	const float projection_scale_y = std::abs(projection.m11) * static_cast<float>(frame.gbuffer.depth.getHeight());
-	const MeshLodView lod_view{ { view.m20, view.m21, view.m22, view.m23 }, 0.5f * std::max(projection_scale_x, projection_scale_y),
-		frame.camera.getNearPlane() };
+	const auto& geometry = frame.passes.geometry;
+	// CPU and GPU LOD selection compare projected error against a unit threshold.
+	const float lod_scale = 0.5f * std::max(projection_scale_x, projection_scale_y) / std::clamp(geometry.lod_error_pixels, 1.0f, 4.0f);
+	const MeshLodView lod_view{ { view.m20, view.m21, view.m22, view.m23 }, lod_scale, frame.camera.getNearPlane() };
 
 	const std::span<const StaticMeshDraw> opaque = frame.draws.opaque;
 	frame.use_gpu_culling = passes_.mesh_culling && geometry.gpu_mesh_culling &&

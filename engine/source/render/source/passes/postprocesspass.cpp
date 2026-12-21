@@ -195,7 +195,7 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		use_fxaa ? EResourceState::kShaderResource : output_state, true, auto_exposure);
 	if (use_fxaa)
 	{
-		fxaa_pass_->execute(output, output_state);
+		fxaa_pass_->execute(output, output_state, std::clamp(settings.fxaa_search_steps, 1u, 8u));
 	}
 }
 

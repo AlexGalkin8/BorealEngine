@@ -37,7 +37,16 @@ Shadows::Shadows(IRenderDevice& device, std::unique_ptr<DirectionalShadowPass> d
 ShadowFrame Shadows::execute(const ShadowInputs& inputs, const RenderPassSettings& passes, EDebugRenderView view)
 {
 	ShadowFrame frame;
-	const auto& sun = inputs.scene.getDirectionalLight();
+	auto sun = inputs.scene.getDirectionalLight();
+	const auto limit = passes.shadows.directional_filter_limit;
+	if (limit == EDirectionalFilterLimit::kHard)
+	{
+		sun.shadow_filter = scene::EShadowFilter::kUnfiltered;
+	}
+	else if (limit == EDirectionalFilterLimit::kPcf && sun.shadow_filter == scene::EShadowFilter::kPcss)
+	{
+		sun.shadow_filter = scene::EShadowFilter::kPcf;
+	}
 	const auto& lights = inputs.scene.getPointLights();
 	const uint32_t budget = inputs.scene.getPointShadowMapBudget();
 	frame.use_point_shadows = passes.shadows.point && passes.shadows.point_strength_percent > 0 &&
