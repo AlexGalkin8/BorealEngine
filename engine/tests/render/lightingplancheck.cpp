@@ -93,8 +93,8 @@ int main()
 		return 11;
 	}
 
-	passes.postprocess.taa = true;
-	passes.postprocess.fxaa = false;
+	passes.postprocess.anti_aliasing.taa = true;
+	passes.postprocess.anti_aliasing.fxaa = false;
 	if (passes.isTaaActive(View::kFinal))
 	{
 		return 12;
@@ -104,16 +104,44 @@ int main()
 	{
 		return 13;
 	}
-	passes.postprocess.fxaa = true;
+	passes.postprocess.anti_aliasing.fxaa = true;
 	if (passes.isTaaActive(View::kFinal))
 	{
 		return 14;
 	}
-	passes.postprocess.fxaa = false;
+	passes.postprocess.anti_aliasing.fxaa = false;
 	passes.postprocess.enabled = false;
 	if (passes.isTaaActive(View::kFinal))
 	{
 		return 15;
+	}
+
+	render::PostprocessSettings post;
+	if (!post.isFxaaActive() || post.isAutoExposureActive())
+	{
+		return 16;
+	}
+	post.exposure.automatic = true;
+	if (!post.isAutoExposureActive())
+	{
+		return 17;
+	}
+	post.exposure.enabled = false;
+	if (post.isAutoExposureActive() || !post.isFxaaActive())
+	{
+		return 18;
+	}
+	post.exposure.enabled = true;
+	post.tone_mapping.enabled = false;
+	if (post.isAutoExposureActive() || post.isFxaaActive())
+	{
+		return 19;
+	}
+	post.tone_mapping.enabled = true;
+	post.enabled = false;
+	if (post.isAutoExposureActive() || post.isFxaaActive())
+	{
+		return 20;
 	}
 
 	std::puts("PASS lighting plan");

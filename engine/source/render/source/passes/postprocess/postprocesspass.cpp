@@ -50,7 +50,7 @@ PostprocessResult PostprocessPass::execute(const PostprocessInputs& inputs, ITex
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
 	const AntiAliasingFrame aa = anti_aliasing_->prepare(inputs, settings, debug_view);
 	const ITexture& temporal_color_hdr = aa.temporal_color ? *aa.temporal_color : inputs.lighting_hdr;
-	const bool taa_debug = aa.temporal_color && settings.taa_debug_view != ETaaDebugView::kOff;
+	const bool taa_debug = aa.temporal_color && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff;
 	PostprocessResult result{
 		.view = debug_view,
 		.exposure = exposure_->prepare(temporal_color_hdr, settings, debug_view, taa_debug, delta_seconds),
@@ -71,21 +71,21 @@ PostprocessResult PostprocessPass::execute(const PostprocessInputs& inputs, ITex
 
 	if (taa_debug)
 	{
-		tone_mapping_->execute(inputs, temporal_color_hdr, output, output_state, { .taa_debug_view = settings.taa_debug_view });
+		tone_mapping_->execute(inputs, temporal_color_hdr, output, output_state, { .taa_debug_view = settings.anti_aliasing.taa_debug_view });
 		return result;
 	}
 
 	ITexture& tone_mapped_output = aa.fxaa_input ? *aa.fxaa_input : output;
-	result.tone_mapped_color = settings.tone_mapping ? &tone_mapped_output : nullptr;
+	result.tone_mapped_color = settings.tone_mapping.enabled ? &tone_mapped_output : nullptr;
 	const ToneMappingParams params{
 		.exposure = result.exposure.multiplier,
-		.debug_view = settings.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR,
+		.debug_view = settings.tone_mapping.enabled ? debug_view : EDebugRenderView::kLightingHDR,
 		.auto_exposure = result.exposure.adapted
 	};
 	tone_mapping_->execute(inputs, temporal_color_hdr, tone_mapped_output, aa.fxaa_input ? EResourceState::kShaderResource : output_state, params);
 	if (aa.fxaa_input)
 	{
-		anti_aliasing_->resolveFxaa(output, output_state, settings.fxaa_search_steps);
+		anti_aliasing_->resolveFxaa(output, output_state, settings.anti_aliasing.fxaa_search_steps);
 	}
 	return result;
 }

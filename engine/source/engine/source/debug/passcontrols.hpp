@@ -58,13 +58,13 @@ inline constexpr PassControls kPasses[] = {
 		PASS_TIMING_PATH("Forward translucency/Raster translucency") },
 	{ "Postprocess", [](RenderPassSettings& s) -> bool& { return s.postprocess.enabled; }, Pass::kPostprocess
 		PASS_TIMING_PATH("Postprocess") },
-	{ "TAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.taa; }, Pass::kTaa
+	{ "TAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.anti_aliasing.taa; }, Pass::kTaa
 		PASS_TIMING_PATH("Postprocess/Raster TAA") },
-	{ "Exposure", [](RenderPassSettings& s) -> bool& { return s.postprocess.exposure; }, Pass::kExposure
+	{ "Exposure", [](RenderPassSettings& s) -> bool& { return s.postprocess.exposure.enabled; }, Pass::kExposure
 		PASS_TIMING_PATH("Postprocess/Exposure") },
-	{ "Tone mapping", [](RenderPassSettings& s) -> bool& { return s.postprocess.tone_mapping; }, Pass::kToneMapping
+	{ "Tone mapping", [](RenderPassSettings& s) -> bool& { return s.postprocess.tone_mapping.enabled; }, Pass::kToneMapping
 		PASS_TIMING_PATH("Postprocess/Tone mapping") },
-	{ "FXAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.fxaa; }, Pass::kFxaa
+	{ "FXAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.anti_aliasing.fxaa; }, Pass::kFxaa
 		PASS_TIMING_PATH("Postprocess/FXAA") },
 };
 
@@ -175,27 +175,24 @@ inline void resetRenderPass(render::RenderPassSettings& settings, render::ERende
 	case Pass::kForwardTranslucency: geometry.forward_translucency = defaults.geometry.forward_translucency; break;
 	case Pass::kPostprocess:
 		post.enabled = defaults.postprocess.enabled;
-		post.fxaa_search_steps = defaults.postprocess.fxaa_search_steps;
+		post.anti_aliasing.fxaa_search_steps = defaults.postprocess.anti_aliasing.fxaa_search_steps;
 		break;
 	case Pass::kTaa:
-		post.taa = defaults.postprocess.taa;
-		post.taa_jitter = defaults.postprocess.taa_jitter;
-		post.taa_debug_view = defaults.postprocess.taa_debug_view;
+		post.anti_aliasing.taa = defaults.postprocess.anti_aliasing.taa;
+		post.anti_aliasing.taa_jitter = defaults.postprocess.anti_aliasing.taa_jitter;
+		post.anti_aliasing.taa_debug_view = defaults.postprocess.anti_aliasing.taa_debug_view;
 		break;
 	case Pass::kExposure:
 		post.exposure = defaults.postprocess.exposure;
-		post.auto_exposure = defaults.postprocess.auto_exposure;
-		post.exposure_ev = scene_exposure_ev;
-		post.exposure_brighten_rate = defaults.postprocess.exposure_brighten_rate;
-		post.exposure_darken_rate = defaults.postprocess.exposure_darken_rate;
+		post.exposure.ev = scene_exposure_ev;
 		break;
 	case Pass::kToneMapping: post.tone_mapping = defaults.postprocess.tone_mapping; break;
 	case Pass::kFxaa:
-		post.fxaa = defaults.postprocess.fxaa;
-		post.fxaa_search_steps = defaults.postprocess.fxaa_search_steps;
-		if (post.fxaa)
+		post.anti_aliasing.fxaa = defaults.postprocess.anti_aliasing.fxaa;
+		post.anti_aliasing.fxaa_search_steps = defaults.postprocess.anti_aliasing.fxaa_search_steps;
+		if (post.anti_aliasing.fxaa)
 		{
-			post.taa = false;
+			post.anti_aliasing.taa = false;
 		}
 		break;
 	case Pass::kReflectionComposite:

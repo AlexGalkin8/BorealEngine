@@ -73,14 +73,14 @@ void AntiAliasing::invalidateTaaHistory()
 AntiAliasingFrame AntiAliasing::prepare(const PostprocessInputs& inputs, const PostprocessSettings& settings, EDebugRenderView view)
 {
 	const bool final_output = settings.enabled && view == EDebugRenderView::kFinal;
-	if (final_output && inputs.use_taa && !settings.fxaa)
+	if (final_output && inputs.use_taa && !settings.anti_aliasing.fxaa)
 	{
 		const TaaInputs taa{ inputs.lighting_hdr, inputs.depth, inputs.motion_vectors, inputs.jitter_pixels, inputs.near_plane, inputs.far_plane };
 		return { .temporal_color = &taa_pass_->execute(taa) };
 	}
 
 	invalidateTaaHistory();
-	if (final_output && settings.fxaa && settings.tone_mapping)
+	if (view == EDebugRenderView::kFinal && settings.isFxaaActive())
 	{
 		return { .fxaa_input = &fxaa_pass_->getInput() };
 	}

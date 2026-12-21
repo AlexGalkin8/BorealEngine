@@ -197,7 +197,7 @@ void DeferredRenderer::prepareScene(FrameContext& frame)
 		frame.terrain_draws.meshes.empty() ? nullptr : frame.scene.getTerrainSnapshot(), foliage, foliage_last_use_);
 	frame.render_terrain_in_gbuffer = frame.passes.geometry.gbuffer && !frame.terrain_draws.meshes.empty();
 	frame.render_foliage_in_gbuffer = frame.passes.geometry.gbuffer && frame.foliage_instances.count != 0;
-	const bool use_jitter = frame.passes.postprocess.taa_jitter && frame.passes.isTaaActive(render_settings_.debug_view);
+	const bool use_jitter = frame.passes.postprocess.anti_aliasing.taa_jitter && frame.passes.isTaaActive(render_settings_.debug_view);
 	if (use_jitter != used_taa_jitter_ || frame.render_terrain_in_gbuffer != rendered_terrain_last_frame_ || frame.terrain_draws.changed ||
 		frame.render_foliage_in_gbuffer != rendered_foliage_last_frame_ || frame.foliage_instances.changed)
 	{

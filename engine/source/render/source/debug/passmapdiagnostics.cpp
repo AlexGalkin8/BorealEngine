@@ -147,7 +147,7 @@ void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const Postproces
 {
 	const bool use_taa = result.temporal_color != nullptr;
 	const bool debug_output = result.view != EDebugRenderView::kFinal;
-	const bool taa_output = use_taa && settings.taa_debug_view != ETaaDebugView::kOff;
+	const bool taa_output = use_taa && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff;
 	State blocker = State::kScheduled;
 	if (!settings.enabled)
 	{
@@ -170,12 +170,12 @@ void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const Postproces
 	}
 	else if (blocker == State::kScheduled)
 	{
-		taa_status = settings.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
+		taa_status = settings.anti_aliasing.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
 	}
-	statuses.set(Pass::kTaa, settings.taa, taa_status);
+	statuses.set(Pass::kTaa, settings.anti_aliasing.taa, taa_status);
 
 	State exposure_status = blocker;
-	if (result.exposure.debug_lighting || (blocker == State::kScheduled && settings.tone_mapping))
+	if (result.exposure.debug_lighting || (blocker == State::kScheduled && settings.tone_mapping.enabled))
 	{
 		exposure_status = result.exposure.adapted ? State::kScheduled : State::kManualExposure;
 	}
@@ -183,11 +183,11 @@ void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const Postproces
 	{
 		exposure_status = State::kNeedsToneMapping;
 	}
-	statuses.set(Pass::kExposure, settings.exposure, exposure_status);
+	statuses.set(Pass::kExposure, settings.exposure.enabled, exposure_status);
 
-	statuses.set(Pass::kToneMapping, settings.tone_mapping, blocker);
-	const State fxaa_status = blocker == State::kScheduled && !settings.tone_mapping ? State::kNeedsToneMapping : blocker;
-	statuses.set(Pass::kFxaa, settings.fxaa, fxaa_status);
+	statuses.set(Pass::kToneMapping, settings.tone_mapping.enabled, blocker);
+	const State fxaa_status = blocker == State::kScheduled && !settings.tone_mapping.enabled ? State::kNeedsToneMapping : blocker;
+	statuses.set(Pass::kFxaa, settings.anti_aliasing.fxaa, fxaa_status);
 }
 
 

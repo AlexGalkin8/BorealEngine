@@ -17,15 +17,15 @@ bool drawPassEnabled(const char* label, const PassControls& pass, RenderPassSett
 	{
 		settings.indirect_diffuse.ssgi = true;
 	}
-	if (settings.postprocess.taa && settings.postprocess.fxaa)
+	if (settings.postprocess.anti_aliasing.taa && settings.postprocess.anti_aliasing.fxaa)
 	{
 		if (pass.pass == Pass::kTaa)
 		{
-			settings.postprocess.fxaa = false;
+			settings.postprocess.anti_aliasing.fxaa = false;
 		}
 		else if (pass.pass == Pass::kFxaa)
 		{
-			settings.postprocess.taa = false;
+			settings.postprocess.anti_aliasing.taa = false;
 		}
 	}
 	return true;

@@ -23,21 +23,22 @@ int main()
 			{
 				render::RenderPassSettings settings{};
 				settings.indirect_diffuse.software_gi = software;
-				settings.postprocess.exposure_ev = -1.5f;
-				settings.postprocess.taa = true;
-				settings.postprocess.fxaa = false;
+				settings.postprocess.exposure.ev = -1.5f;
+				settings.postprocess.anti_aliasing.taa = true;
+				settings.postprocess.anti_aliasing.fxaa = false;
 				settings.shadows.directional = false;
 				const RenderQualityScope all{ Pass::kGlobalIllumination, ao, true };
 				applyRenderQuality(settings, all, quality);
 				if (getRenderQuality(settings, all) != quality || settings.indirect_diffuse.software_gi != software ||
-					settings.postprocess.exposure_ev != -1.5f || !settings.postprocess.taa || settings.postprocess.fxaa || settings.shadows.directional)
+					settings.postprocess.exposure.ev != -1.5f || !settings.postprocess.anti_aliasing.taa ||
+					settings.postprocess.anti_aliasing.fxaa || settings.shadows.directional)
 				{
 					return 1;
 				}
 				const bool low = quality == Quality::kLow;
 				const bool high = quality == Quality::kHigh;
 				if (settings.geometry.lod_error_pixels != (low ? 4.0f : high ? 1.0f : 2.0f) ||
-					settings.postprocess.fxaa_search_steps != (low ? 4u : high ? 8u : 6u) ||
+					settings.postprocess.anti_aliasing.fxaa_search_steps != (low ? 4u : high ? 8u : 6u) ||
 					settings.shadows.directional_filter_limit != (low ? Limit::kHard : high ? Limit::kScene : Limit::kPcf))
 				{
 					return 2;
@@ -69,7 +70,7 @@ int main()
 	saved.remember(Pass::kPostprocess, Quality::kHigh);
 	render::RenderPassSettings restored;
 	saved.restore(restored, Ao::kXeGtao);
-	if (restored.geometry.lod_error_pixels != 2.0f || restored.postprocess.fxaa_search_steps != 8 ||
+	if (restored.geometry.lod_error_pixels != 2.0f || restored.postprocess.anti_aliasing.fxaa_search_steps != 8 ||
 		restored.indirect_diffuse.resolution != render::ESoftwareGiPixelResolution::kHalf)
 	{
 		return 6;
@@ -88,7 +89,7 @@ int main()
 	saved.read("Geometry=Invalid");
 	saved.read("FXAA=Unknown");
 	saved.restore(restored, Ao::kXeGtao);
-	if (restored.geometry.lod_error_pixels != 1.5f || restored.postprocess.fxaa_search_steps != 6)
+	if (restored.geometry.lod_error_pixels != 1.5f || restored.postprocess.anti_aliasing.fxaa_search_steps != 6)
 	{
 		return 8;
 	}
@@ -116,12 +117,25 @@ int main()
 	{
 		return 10;
 	}
-	restored.postprocess.taa = true;
+	restored.postprocess.anti_aliasing.taa = true;
 	resetRenderPass(restored, Pass::kFxaa, -1.5f);
+	restored.postprocess.exposure.automatic = true;
+	restored.postprocess.exposure.brighten_rate = 0.0f;
+	restored.postprocess.tone_mapping.enabled = false;
 	resetRenderPass(restored, Pass::kExposure, -1.5f);
-	if (restored.postprocess.taa || !restored.postprocess.fxaa || restored.postprocess.exposure_ev != -1.5f)
+	if (restored.postprocess.anti_aliasing.taa || !restored.postprocess.anti_aliasing.fxaa || restored.postprocess.exposure.ev != -1.5f)
 	{
 		return 11;
+	}
+	if (restored.postprocess.exposure.automatic || restored.postprocess.exposure.brighten_rate != render::kDefaultExposureBrightenRate ||
+		restored.postprocess.tone_mapping.enabled)
+	{
+		return 12;
+	}
+	resetRenderPass(restored, Pass::kToneMapping, 0.0f);
+	if (!restored.postprocess.isFxaaActive() || restored.postprocess.exposure.ev != -1.5f)
+	{
+		return 13;
 	}
 #endif
 	std::puts("PASS render quality");

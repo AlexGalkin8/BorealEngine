@@ -168,7 +168,7 @@ bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope, R
 	if (scope.all || scope.pass == Pass::kPostprocess || scope.pass == Pass::kFxaa)
 	{
 		const auto& post = settings.postprocess;
-		ImGui::Text("FXAA  %u steps%s", post.fxaa_search_steps, post.enabled && post.fxaa && post.tone_mapping ? "" : " (inactive)");
+		ImGui::Text("FXAA  %u steps%s", post.anti_aliasing.fxaa_search_steps, post.isFxaaActive() ? "" : " (inactive)");
 	}
 	if (scope.all || scope.pass == Pass::kGlobalIllumination)
 	{
@@ -360,10 +360,10 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.pass == Pass::kPostprocess || pass.pass == Pass::kFxaa)
 	{
-		int steps = static_cast<int>(settings.postprocess.fxaa_search_steps);
+		int steps = static_cast<int>(settings.postprocess.anti_aliasing.fxaa_search_steps);
 		if (ImGui::SliderInt("FXAA search steps", &steps, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp))
 		{
-			settings.postprocess.fxaa_search_steps = static_cast<uint32_t>(steps);
+			settings.postprocess.anti_aliasing.fxaa_search_steps = static_cast<uint32_t>(steps);
 			changed = true;
 		}
 		ImGui::SetItemTooltip("Maximum search distance along each side of an edge. Only affects FXAA.");
@@ -545,15 +545,15 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 		{
 			renderer.setTaaImplementation(implementation == 1 ? ETaaImplementation::kCompute : ETaaImplementation::kRaster);
 		}
-		changed |= ImGui::Checkbox("Projection jitter", &settings.postprocess.taa_jitter);
+		changed |= ImGui::Checkbox("Projection jitter", &settings.postprocess.anti_aliasing.taa_jitter);
 		using render::ETaaDebugView;
-		int debug_view = static_cast<int>(settings.postprocess.taa_debug_view);
+		int debug_view = static_cast<int>(settings.postprocess.anti_aliasing.taa_debug_view);
 		if (ImGui::Combo("History debug view", &debug_view, "Off\0History weight\0History decision\0"))
 		{
-			settings.postprocess.taa_debug_view = static_cast<ETaaDebugView>(debug_view);
+			settings.postprocess.anti_aliasing.taa_debug_view = static_cast<ETaaDebugView>(debug_view);
 			changed = true;
 		}
-		if (settings.postprocess.taa_debug_view == ETaaDebugView::kHistoryDecision)
+		if (settings.postprocess.anti_aliasing.taa_debug_view == ETaaDebugView::kHistoryDecision)
 		{
 			ImGui::TextUnformatted("Green: accepted | Yellow: color clamped");
 			ImGui::TextUnformatted("Gray: no history | Blue: off-screen | Red: depth mismatch");
@@ -561,16 +561,17 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	}
 	else if (pass.pass == Pass::kExposure)
 	{
-		changed |= ImGui::Checkbox("Auto exposure", &settings.postprocess.auto_exposure);
-		const char* exposure_label = settings.postprocess.auto_exposure ? "Compensation (EV)" : "Exposure (EV)";
-		changed |= ImGui::SliderFloat(exposure_label, &settings.postprocess.exposure_ev, scene::kMinExposureEv, scene::kMaxExposureEv,
+		auto& exposure = settings.postprocess.exposure;
+		changed |= ImGui::Checkbox("Auto exposure", &exposure.automatic);
+		const char* exposure_label = exposure.automatic ? "Compensation (EV)" : "Exposure (EV)";
+		changed |= ImGui::SliderFloat(exposure_label, &exposure.ev, scene::kMinExposureEv, scene::kMaxExposureEv,
 			"%.1f", ImGuiSliderFlags_AlwaysClamp);
-		if (settings.postprocess.auto_exposure)
+		if (exposure.automatic)
 		{
-			changed |= ImGui::DragFloat("Brighten (entering shade)", &settings.postprocess.exposure_brighten_rate, 0.05f,
+			changed |= ImGui::DragFloat("Brighten (entering shade)", &exposure.brighten_rate, 0.05f,
 				render::kMinExposureAdaptationRate, render::kMaxExposureAdaptationRate, "%.2f 1/s", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SetItemTooltip("Rate at which exposure increases when entering a darker area.");
-			changed |= ImGui::DragFloat("Darken (entering sun)", &settings.postprocess.exposure_darken_rate, 0.05f,
+			changed |= ImGui::DragFloat("Darken (entering sun)", &exposure.darken_rate, 0.05f,
 				render::kMinExposureAdaptationRate, render::kMaxExposureAdaptationRate, "%.2f 1/s", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SetItemTooltip("Rate at which exposure decreases when entering a brighter area.");
 		}

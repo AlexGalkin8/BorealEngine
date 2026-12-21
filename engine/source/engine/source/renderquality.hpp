@@ -37,7 +37,7 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 	}
 	if (includes(Pass::kPostprocess) || includes(Pass::kFxaa))
 	{
-		visit(settings.postprocess.fxaa_search_steps, low ? 4u : high ? 8u : 6u);
+		visit(settings.postprocess.anti_aliasing.fxaa_search_steps, low ? 4u : high ? 8u : 6u);
 	}
 	if (includes(Pass::kGlobalIllumination))
 	{

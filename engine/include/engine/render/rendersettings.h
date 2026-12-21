@@ -314,20 +314,45 @@ struct GeometrySettings
 	bool forward_translucency = true;
 };
 
-struct PostprocessSettings
+struct AntiAliasingSettings
 {
-	uint32_t fxaa_search_steps = 8;
-	bool enabled = true;
 	bool taa = false;
 	bool taa_jitter = true;
 	ETaaDebugView taa_debug_view = ETaaDebugView::kOff;
-	bool exposure = true;
-	bool auto_exposure = false;
-	bool tone_mapping = true;
 	bool fxaa = true;
-	float exposure_ev = 0.0f;
-	float exposure_brighten_rate = kDefaultExposureBrightenRate;
-	float exposure_darken_rate = kDefaultExposureDarkenRate;
+	uint32_t fxaa_search_steps = 8;
+};
+
+struct ExposureSettings
+{
+	bool enabled = true;
+	bool automatic = false;
+	float ev = 0.0f;
+	float brighten_rate = kDefaultExposureBrightenRate;
+	float darken_rate = kDefaultExposureDarkenRate;
+};
+
+struct ToneMappingSettings
+{
+	bool enabled = true;
+};
+
+struct PostprocessSettings
+{
+	bool enabled = true;
+	AntiAliasingSettings anti_aliasing;
+	ExposureSettings exposure;
+	ToneMappingSettings tone_mapping;
+
+	bool isFxaaActive() const
+	{
+		return enabled && anti_aliasing.fxaa && tone_mapping.enabled;
+	}
+
+	bool isAutoExposureActive() const
+	{
+		return enabled && exposure.enabled && exposure.automatic && tone_mapping.enabled;
+	}
 };
 
 struct RenderPassSettings
@@ -343,7 +368,8 @@ struct RenderPassSettings
 
 	bool isTaaActive(EDebugRenderView view) const
 	{
-		return postprocess.enabled && postprocess.taa && !postprocess.fxaa && geometry.gbuffer && view == EDebugRenderView::kFinal;
+		const auto& aa = postprocess.anti_aliasing;
+		return postprocess.enabled && aa.taa && !aa.fxaa && geometry.gbuffer && view == EDebugRenderView::kFinal;
 	}
 };
 

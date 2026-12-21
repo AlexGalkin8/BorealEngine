@@ -85,7 +85,7 @@ Exposure::~Exposure()
 ExposureFrame Exposure::prepare(const ITexture& color_hdr, const PostprocessSettings& settings, EDebugRenderView debug_view,
 	bool taa_debug, float delta_seconds)
 {
-	const bool automatic = settings.enabled && settings.exposure && settings.auto_exposure && settings.tone_mapping;
+	const bool automatic = settings.isAutoExposureActive();
 	if (!automatic)
 	{
 		invalidateHistory();
@@ -100,13 +100,13 @@ ExposureFrame Exposure::prepare(const ITexture& color_hdr, const PostprocessSett
 	const bool final_color = settings.enabled && debug_view == EDebugRenderView::kFinal && !taa_debug;
 	ExposureFrame frame;
 	frame.debug_lighting = expose_debug_lighting;
-	if (settings.exposure && (final_color || expose_debug_lighting))
+	if (settings.exposure.enabled && (final_color || expose_debug_lighting))
 	{
-		frame.multiplier = std::exp2(settings.exposure_ev);
+		frame.multiplier = std::exp2(settings.exposure.ev);
 	}
 	if (automatic && final_color)
 	{
-		frame.adapted = &meter(color_hdr, delta_seconds, settings.exposure_brighten_rate, settings.exposure_darken_rate);
+		frame.adapted = &meter(color_hdr, delta_seconds, settings.exposure.brighten_rate, settings.exposure.darken_rate);
 	}
 	return frame;
 }
