@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 #include "normal_encoding.hlsli"
 #include "screen_space_trace.hlsli"
 #include "fidelityfx_sssr_trace.hlsli"
@@ -6,7 +6,7 @@
 Texture2D<float> gDepth : register(t0);
 Texture2D<float2> gGeometricNormal : register(t1);
 Texture2D<float> gDepthPyramid : register(t2);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(u1);
 
 cbuffer DiffuseScreenTraceConstants : register(b0)
@@ -27,9 +27,9 @@ static const float kHitThickness = 0.03;
 static const uint kRefinementSteps = 5;
 static const float kMinEdgeDistance = 0.02;
 
-SoftwareGiScreenHit traceScreenRay(SoftwareGiRay ray, uint2 receiver, ScreenSpaceTraceView view, uint2 full_size)
+SoftwareGiScreenHit traceScreenRay(RayTracingRay ray, uint2 receiver, ScreenSpaceTraceView view, uint2 full_size)
 {
-    SoftwareGiScreenHit miss = { kSoftwareGiMiss, 0.0 };
+    SoftwareGiScreenHit miss = { kRayTracingMiss, 0.0 };
     if (ray.max_t <= 0.0)
     {
         return miss;
@@ -105,10 +105,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const uint2 trace_pixel = uint2(pixel_index % gTraceSize.x, pixel_index / gTraceSize.x);
     const uint2 receiver = getTraceReceiverPixel(trace_pixel, gTraceSize, full_size);
     const ScreenSpaceTraceView view = { gViewProjection, float2(full_size), gNear, gFar };
-    SoftwareGiRay ray = gRays[id.x];
+    RayTracingRay ray = gRays[id.x];
     const SoftwareGiScreenHit hit = traceScreenRay(ray, receiver, view, full_size);
     gScreenHits[id.x] = hit;
-    if (hit.pixel != kSoftwareGiMiss)
+    if (hit.pixel != kRayTracingMiss)
     {
         // The screen hit supplies surface radiance and occludes the sky.
         // Preserve direction and origin while preventing Radeon Rays and secondary traversal.

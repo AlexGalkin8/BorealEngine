@@ -114,9 +114,12 @@
     <File Path="shaders/environment_sampling.hlsli" />
     <File Path="shaders/static_samplers.hlsli" />
     <File Path="shaders/frame_preview.hlsl" />
+    <File Path="shaders/raytracing.hlsli" />
+    <File Path="shaders/ray_surface.hlsli" />
+    <File Path="shaders/ray_material.hlsli" />
   </Folder>
   <Folder Name="/shaders/gi/">
-    <File Path="shaders/gi/diffuse_sky_visibility.hlsl" />
+    <File Path="shaders/gi/diffuse_primary.hlsl" />
     <File Path="shaders/gi/screen_space_global_illumination.hlsl" />
     <File Path="shaders/gi/diffuse_screen_trace.hlsl" />
     <File Path="shaders/gi/diffuse_hit_reprojection.hlsl" />
@@ -138,7 +141,7 @@
     <File Path="shaders/gi/ssgi_filter.hlsl" />
     <File Path="shaders/gi/ssgi_material.hlsli" />
     <File Path="shaders/gi/ssgi_composite.hlsl" />
-    <File Path="shaders/gi/software_gi_common.hlsli" />
+    <File Path="shaders/gi/raytraced_gi.hlsli" />
     <File Path="shaders/gi/software_gi_sky.hlsl" />
     <File Path="shaders/gi/ray_trace_stats.hlsl" />
     <File Path="shaders/gi/diffuse_sky_sampling.hlsli" />
@@ -146,7 +149,9 @@
     <File Path="shaders/gi/nrd_denoiser_input.hlsl" />
     <File Path="shaders/gi/specular_denoising.hlsli" />
     <File Path="shaders/gi/software_gi_pixel_resolve.hlsl" />
-    <File Path="shaders/gi/software_gi_update.hlsl" />
+    <File Path="shaders/gi/hit_lighting.hlsl" />
+    <File Path="shaders/gi/ray_generation.hlsl" />
+    <File Path="shaders/gi/ray_lighting_constants.hlsli" />
     <File Path="shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>
   <Folder Name="/third_party/">

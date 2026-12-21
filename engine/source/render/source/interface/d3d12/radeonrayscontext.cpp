@@ -2,7 +2,7 @@
 
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
-#include "d3d12radeonrays.hpp"
+#include <engine/render/interface/raytracing.h>
 #include "d3d12renderdevice.hpp"
 
 #include <engine/core/utility/log.h>
@@ -196,7 +196,7 @@ bool RadeonRaysContext::getSceneBuildSizes(uint32_t instance_count, size_t& resu
 	return result != 0 && scratch != 0;
 }
 
-bool RadeonRaysContext::buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances,
+bool RadeonRaysContext::buildScene(ICommandList& commands, std::span<const RayTracingInstance> instances,
 	const Buffer& scene, IBuffer& scratch, bool shared_blas)
 {
 	if (!supportsInstancing() || instances.empty() || instances.size() > UINT32_MAX || !scene)

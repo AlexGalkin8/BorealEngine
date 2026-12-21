@@ -1,12 +1,12 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 #include "normal_encoding.hlsli"
 #include "screen_space_trace.hlsli"
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float2> gGeometricNormal : register(t1);
-StructuredBuffer<SoftwareGiHit> gWorldHits : register(t2);
+StructuredBuffer<RayTracingHit> gWorldHits : register(t2);
 StructuredBuffer<float3> gVertices : register(t3);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(u1);
 
 cbuffer ReprojectionConstants : register(b0)
@@ -23,12 +23,12 @@ cbuffer ReprojectionConstants : register(b0)
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gRayCount) return;
-    SoftwareGiRay ray = gRays[id.x];
-    const SoftwareGiHit hit = gWorldHits[id.x];
-    if (ray.max_t <= 0.0 || hit.instance == kSoftwareGiMiss) return;
+    RayTracingRay ray = gRays[id.x];
+    const RayTracingHit hit = gWorldHits[id.x];
+    if (ray.max_t <= 0.0 || hit.instance == kRayTracingMiss) return;
 
     float3 position, normal;
-    getSoftwareGiHitSurface(gVertices, hit, position, normal);
+    getRayHitSurface(gVertices, hit, position, normal);
     if (dot(normal, ray.direction) >= 0.0) return;
     uint2 full_size;
     gDepth.GetDimensions(full_size.x, full_size.y);

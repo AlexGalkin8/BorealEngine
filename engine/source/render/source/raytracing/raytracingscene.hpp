@@ -14,7 +14,10 @@
 
 namespace render {
 
-class D3D12RadeonRays;
+class IRayTracing;
+class RayTracingResources;
+class IRayScheduling;
+struct RenderPassSettings;
 class IBuffer;
 class IRenderDevice;
 class ITexture;
@@ -55,7 +58,7 @@ struct PairedPrimaryRays
 	uint32_t rayCount() const { return diffuse.ray_count + specular.ray_count; }
 };
 
-struct RadeonRaysSceneGeometry
+struct RayTracingSceneGeometry
 {
 	IBuffer* bvh = nullptr;
 	IBuffer* vertices = nullptr;
@@ -69,43 +72,39 @@ struct RadeonRaysSceneGeometry
 	uint64_t version = 0;
 };
 
-// Owns the world-space triangle snapshot shared by Radeon Rays lighting passes.
-class RadeonRaysScene final
+// Owns the world-space triangle snapshot shared by ray tracing passes.
+class RayTracingScene final
 {
 public:
-	static std::unique_ptr<RadeonRaysScene> create(IRenderDevice& device);
-	~RadeonRaysScene();
+	static std::unique_ptr<RayTracingScene> create(IRenderDevice& device);
+	~RayTracingScene();
 
 	// The white texture opts into closest-hit shading. A nonzero snapshot identifies immutable draws, meshes and materials.
 	// The geometry version changes on transform edits too. Callers without a snapshot always validate the triangle data.
 	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
 		const ITexture* white_texture = nullptr, uint64_t mesh_snapshot = 0);
 	void recordSubmission(FenceValue fence);
+	void configure(const RenderPassSettings& settings);
 	void setBvhMode(ERayTracingBvhMode mode, uint32_t cluster_triangles, uint32_t leaf_triangles);
 
-	D3D12RadeonRays& tracer() const { return *tracer_; }
-	const RadeonRaysSceneGeometry& geometry() const { return geometry_; }
+	IRayTracing& tracer() const;
+	const RayTracingSceneGeometry& geometry() const { return geometry_; }
 #ifndef BOREAL_DEPLOY
 	std::optional<BvhStats> getBvhStats() const;
 #endif
 
 private:
-	struct Buffers;
-	struct RetiredBuffers
-	{
-		std::unique_ptr<Buffers> buffers;
-		FenceValue fence = 0;
-	};
-
-	RadeonRaysScene(IRenderDevice& device, std::unique_ptr<D3D12RadeonRays> tracer);
+	RayTracingScene(IRenderDevice& device, std::unique_ptr<IRayTracing> tracer);
 	void clearGeometry(uint64_t version, ERayTracingGeometryLod lod);
 	bool updateTransforms(std::span<const StaticMeshDraw> draws, uint64_t version);
 	bool build(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
 		const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode);
 
 	IRenderDevice& device_;
-	std::unique_ptr<D3D12RadeonRays> tracer_;
-	RadeonRaysSceneGeometry geometry_;
+	std::unique_ptr<IRayTracing> tracer_;
+	IRayScheduling* scheduling_;
+	std::unique_ptr<RayTracingResources> resources_;
+	RayTracingSceneGeometry geometry_;
 	uint64_t source_version_ = 0;
 	uint64_t mesh_snapshot_ = 0;
 	bool empty_geometry_ = false;
@@ -117,10 +116,6 @@ private:
 	uint32_t requested_leaf_triangles_ = 1;
 	uint32_t previous_leaf_triangles_ = 1;
 	std::unordered_set<uint64_t> moving_meshes_;
-	std::unique_ptr<Buffers> bvh_buffers_;
-	std::unique_ptr<Buffers> surface_buffers_;
-	std::vector<RetiredBuffers> retired_;
-	FenceValue last_fence_ = 0;
 #ifndef BOREAL_DEPLOY
 	std::optional<BvhStats> bvh_stats_;
 #endif

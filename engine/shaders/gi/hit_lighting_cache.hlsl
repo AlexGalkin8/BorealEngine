@@ -1,12 +1,12 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 #include "gi/hit_lighting_cache.hlsli"
 
-StructuredBuffer<SoftwareGiHit> gHits : register(t0);
+StructuredBuffer<RayTracingHit> gHits : register(t0);
 StructuredBuffer<float3> gVertices : register(t1);
 Buffer<uint> gOwners : register(t2);
 StructuredBuffer<HitLightingCacheEntry> gEntries : register(t3);
 StructuredBuffer<float4> gSpecularWeights : register(t4);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<float4> gResults : register(u1);
 
 cbuffer HitLightingConstants : register(b0)
@@ -20,11 +20,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gRayCount) return;
     gResults[id.x] = 0.0;
-    SoftwareGiRay ray = gRays[id.x];
-    const SoftwareGiHit hit = gHits[id.x];
-    if (ray.max_t <= 0.0 || hit.instance == kSoftwareGiMiss) return;
+    RayTracingRay ray = gRays[id.x];
+    const RayTracingHit hit = gHits[id.x];
+    if (ray.max_t <= 0.0 || hit.instance == kRayTracingMiss) return;
     float3 position, normal;
-    getSoftwareGiHitSurface(gVertices, hit, position, normal);
+    getRayHitSurface(gVertices, hit, position, normal);
     if (dot(normal, ray.direction) >= 0.0) return;
     const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
     if (!canReuseHitLighting(gSpecularWeights[id.x].w, distance)) return;

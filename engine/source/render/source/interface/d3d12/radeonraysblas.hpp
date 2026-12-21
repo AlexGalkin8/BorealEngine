@@ -21,7 +21,7 @@ class ICommandList;
 class IPipelineState;
 class RadeonRaysContext;
 class RadeonRaysStats;
-struct RadeonRaysInstance;
+struct RayTracingInstance;
 
 
 // GPU layout shared by wide traversal, alternate TLAS roots and transform updates.
@@ -112,7 +112,7 @@ public:
 	std::unique_ptr<D3D12WideBvh> buildWide(ICommandList& commands, IBuffer& geometry, uint32_t triangles, uint32_t leaf_triangles);
 
 	static bool canBuildShared(size_t instance_count, uint32_t max_triangles_per_blas);
-	static bool planShared(std::span<const RadeonRaysInstance> instances, uint32_t first_world_instance, Plan& plan);
+	static bool planShared(std::span<const RayTracingInstance> instances, uint32_t first_world_instance, Plan& plan);
 	bool prepareShared();
 	// Leaves the shared buffers in shader-resource state for the TLAS builder.
 	bool buildShared(D3D12CommandList& commands, IBuffer& binary_arena, Shared& result, Plan& plan);

@@ -11,32 +11,32 @@ namespace scene { class Camera; }
 
 namespace render {
 
-class D3D12RadeonRays;
+class IRayTracing;
 class AdaptiveRaySampling;
 class DiffuseScreenTrace;
-struct SoftwareRayBatch;
+struct RayBatchBuffers;
 class IPipelineState;
 class NrdDenoiser;
 class IRenderDevice;
 class ITexture;
 struct MeshMotionFrame;
 struct RenderPassSettings;
-struct RadeonRaysSceneGeometry;
+struct RayTracingSceneGeometry;
 struct SharedPrimaryRays;
 struct PairedPrimaryRays;
 
 
-class DiffuseSkyRadeonRays final
+class DiffuseSkyPass final
 {
 public:
-	static std::unique_ptr<DiffuseSkyRadeonRays> create(IRenderDevice& device, D3D12RadeonRays& tracer);
+	static std::unique_ptr<DiffuseSkyPass> create(IRenderDevice& device, IRayTracing& tracer);
 
-	const ITexture* execute(const RadeonRaysSceneGeometry& geometry, const scene::Camera& camera,
+	const ITexture* execute(const RayTracingSceneGeometry& geometry, const scene::Camera& camera,
 		ITexture& depth, const ITexture& normal, const ITexture& geometric_normal, const ITexture& radiance, ITexture& output,
 		const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes,
 		bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired, SharedPrimaryRays& primary);
 	void recordSubmission(FenceValue fence);
-	~DiffuseSkyRadeonRays();
+	~DiffuseSkyPass();
 
 private:
 	struct SkyHistoryFrame
@@ -55,7 +55,7 @@ private:
 		bool operator==(const SkyHistoryFrame&) const = default;
 	};
 
-	DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& generate,
+	DiffuseSkyPass(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate,
 		IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve);
 	bool prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output);
 	bool prepareNrd(uint32_t width, uint32_t height);
@@ -63,7 +63,7 @@ private:
 
 private:
 	IRenderDevice& device_;
-	D3D12RadeonRays& tracer_;
+	IRayTracing& tracer_;
 	IPipelineState& generate_;
 	IPipelineState& resolve_;
 	IPipelineState& resample_;
@@ -77,7 +77,7 @@ private:
 	std::optional<SkyHistoryFrame> last_sky_frame_;
 	uint32_t history_sample_index_ = 0;
 	ITexture* filter_target_ = nullptr;
-	std::unique_ptr<SoftwareRayBatch> trace_buffers_;
+	std::unique_ptr<RayBatchBuffers> trace_buffers_;
 	FenceValue last_use_ = 0;
 	bool used_this_frame_ = false;
 };

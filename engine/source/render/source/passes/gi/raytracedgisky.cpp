@@ -1,4 +1,4 @@
-#include "softwaregitraceinternal.hpp"
+#include "raytracedgiinternal.hpp"
 
 
 #include <engine/render/debug/gpuprofiler.h>
@@ -11,7 +11,7 @@ namespace render {
 using namespace pixelgi;
 
 
-bool SoftwareGiPixelTrace::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays, IBuffer& hits,
+bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays, IBuffer& hits,
 	uint32_t bounce_index, bool terminal)
 {
 	const uint32_t ray_count = active_primary.ray_count;

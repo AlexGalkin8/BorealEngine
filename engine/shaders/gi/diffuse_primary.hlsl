@@ -108,10 +108,10 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gWorldNormal : register(t1);
 Texture2D<float2> gGeometricNormal : register(t2);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 #else
-StructuredBuffer<SoftwareGiRay> gRays : register(t0);
-StructuredBuffer<SoftwareGiHit> gHits : register(t1);
+StructuredBuffer<RayTracingRay> gRays : register(t0);
+StructuredBuffer<RayTracingHit> gHits : register(t1);
 Texture2D<float4> gEnvironment : register(t2);
 #ifdef SKY_ADAPTIVE_RESOLVE
 StructuredBuffer<uint> gRepresentative : register(t3);
@@ -156,7 +156,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     if (depth >= 1.0 || dot(world_normal, world_normal) == 0.0)
     {
         // Radeon Rays receives a fixed batch size. A zero-length ray occupies an unused slot.
-        const SoftwareGiRay invalid = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
+        const RayTracingRay invalid = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
         for (uint sample_index = 0; sample_index < gRaysPerPixel; ++sample_index)
         {
             gRays[sample_index * sample_stride + pixel_index] = invalid;
@@ -165,7 +165,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     }
 
     const float3 geometric_normal = decodeOctahedralNormal(gGeometricNormal.Load(texel));
-    const float3 shading_normal = correctSoftwareGiShadingNormal(world_normal, geometric_normal);
+    const float3 shading_normal = correctRayShadingNormal(world_normal, geometric_normal);
     const float3 world_position = reconstructWorldPosition(getPixelCenter(int2(full_pixel)), depth, full_size, gInverseViewProjection);
     const float3 origin = world_position + geometric_normal * kOriginBias;
     const float inverse_ray_count = rcp(float(gRaysPerPixel));
@@ -179,7 +179,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     {
         const float radius_squared = (float(sample_index) + radial_offset) * inverse_ray_count;
         const float azimuth = float(reversebits(sample_index)) * (1.0 / 4294967296.0) + 0.25 * inverse_ray_count;
-        const SoftwareGiRay ray = generateSoftwareGiDiffuseRay(origin, shading_normal, geometric_normal,
+        const RayTracingRay ray = generateDiffuseRay(origin, shading_normal, geometric_normal,
             float2(radius_squared, azimuth + azimuth_offset), kMinDistance, gTraceDistance);
         gRays[sample_index * sample_stride + pixel_index] = ray;
     }
@@ -198,7 +198,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     for (uint sample_index = 0; sample_index < gRaysPerPixel; ++sample_index)
     {
         const uint index = sample_index * sample_stride + source_index;
-        const SoftwareGiRay ray = gRays[index];
+        const RayTracingRay ray = gRays[index];
         visible_radiance += sampleUnoccludedSky(gEnvironment, ray, gHits[index].instance);
     }
     // The cosine-weighted PDF cancels Lambert's cosine / pi. Occluded rays contribute zero.

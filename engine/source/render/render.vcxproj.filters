@@ -25,6 +25,9 @@
     <Filter Include="source\passes">
       <UniqueIdentifier>{f15fd381-46bf-4d05-94f7-805486d6432a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\raytracing">
+      <UniqueIdentifier>{ba1aedce-a75a-410f-b2cb-351aa193586a}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\passes\gi">
       <UniqueIdentifier>{63aaaa16-f2c8-4aa6-9ba5-b818ffa271fa}</UniqueIdentifier>
     </Filter>
@@ -174,16 +177,31 @@
     <ClInclude Include="source\passes\gi\softwaregipass.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\softwarerays.hpp">
+    <ClInclude Include="source\raytracing\raybatch.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracingbuilder.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracinggeometry.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracingmaterials.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracingpartition.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracingresources.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\raytracing\raytracingscene.hpp">
+      <Filter>source\raytracing</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\gi\raytracedgi.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\radeonraysscene.hpp">
-      <Filter>source\passes\gi</Filter>
-    </ClInclude>
-    <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp">
-      <Filter>source\passes\gi</Filter>
-    </ClInclude>
-    <ClInclude Include="source\passes\gi\softwaregitraceinternal.hpp">
+    <ClInclude Include="source\passes\gi\raytracedgiinternal.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\gi\nrddenoiser.hpp">
@@ -204,7 +222,7 @@
     <ClInclude Include="source\passes\shadows\pointshadowpass.hpp">
       <Filter>source\passes\shadows</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp">
+    <ClInclude Include="source\passes\gi\diffuseskypass.hpp">
       <Filter>source\passes\gi</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\gi\diffusescreentrace.hpp">
@@ -289,6 +307,9 @@
       <Filter>source\interface</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h">
+      <Filter>include\interface</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\interface\raytracing.h">
       <Filter>include\interface</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\renderdevice.h">
@@ -413,22 +434,37 @@
     <ClCompile Include="source\passes\gi\softwaregipass.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\softwarerays.cpp">
+    <ClCompile Include="source\raytracing\raybatch.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracingbuilder.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracinggeometry.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracingmaterials.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracingpartition.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracingresources.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\raytracing\raytracingscene.cpp">
+      <Filter>source\raytracing</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\gi\raytracedgi.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\radeonraysscene.cpp">
+    <ClCompile Include="source\passes\gi\raytracedgitracing.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp">
+    <ClCompile Include="source\passes\gi\raytracedgisky.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\softwaregitracing.cpp">
-      <Filter>source\passes\gi</Filter>
-    </ClCompile>
-    <ClCompile Include="source\passes\gi\softwaregisky.cpp">
-      <Filter>source\passes\gi</Filter>
-    </ClCompile>
-    <ClCompile Include="source\passes\gi\softwaregiresolve.cpp">
+    <ClCompile Include="source\passes\gi\raytracedgiresolve.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\nrddenoiser.cpp">
@@ -449,7 +485,7 @@
     <ClCompile Include="source\passes\shadows\pointshadowpass.cpp">
       <Filter>source\passes\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp">
+    <ClCompile Include="source\passes\gi\diffuseskypass.cpp">
       <Filter>source\passes\gi</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gi\diffusescreentrace.cpp">
@@ -598,6 +634,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp">
       <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\raytracing.cpp">
+      <Filter>source\interface</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\renderdevice.cpp">
       <Filter>source\interface</Filter>

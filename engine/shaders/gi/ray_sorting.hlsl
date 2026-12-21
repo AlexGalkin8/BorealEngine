@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "raytracing.hlsli"
 #include "normal_encoding.hlsli"
 
 cbuffer RaySortingConstants : register(b0)
@@ -61,10 +61,10 @@ void computeShader(uint lane : SV_GroupIndex)
     }
 }
 #else
-StructuredBuffer<SoftwareGiRay> gRays : register(t0);
+StructuredBuffer<RayTracingRay> gRays : register(t0);
 RWStructuredBuffer<uint> gBuckets : register(u0);
 #ifndef RAY_SORT_HISTOGRAM
-RWStructuredBuffer<SoftwareGiRay> gCompactRays : register(u1);
+RWStructuredBuffer<RayTracingRay> gCompactRays : register(u1);
 RWStructuredBuffer<uint> gCompactIndices : register(u2);
 #endif
 
@@ -80,7 +80,7 @@ uint mortonCell(uint3 cell)
     return morton;
 }
 
-uint rayBucket(SoftwareGiRay ray)
+uint rayBucket(RayTracingRay ray)
 {
     const uint direction_size = 4u;
     const float2 encoded = dot(abs(ray.direction), 1.0) > 1e-8 ? encodeOctahedralNormal(ray.direction) : 0.0;
@@ -125,11 +125,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
     if (index >= gRayCount) return;
 
-    const SoftwareGiRay ray = gRays[index];
+    const RayTracingRay ray = gRays[index];
     if (!(ray.max_t > 0.0))
     {
 #ifndef RAY_SORT_HISTOGRAM
-        gCompactIndices[index] = kSoftwareGiMiss;
+        gCompactIndices[index] = kRayTracingMiss;
 #endif
         return;
     }

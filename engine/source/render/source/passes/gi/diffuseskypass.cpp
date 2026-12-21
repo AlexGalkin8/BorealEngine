@@ -1,16 +1,16 @@
-#include "diffuseskyradeonrays.hpp"
-#include "softwarerays.hpp"
+#include "diffuseskypass.hpp"
+#include "raytracing/raybatch.hpp"
 
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
 #include "frametargetresize.hpp"
 #include "interface/commandlist.h"
-#include "interface/d3d12/d3d12radeonrays.hpp"
+#include "interface/raytracing.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 #include "nrddenoiser.hpp"
-#include "radeonraysscene.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
 #include "staticmeshdraw.hpp"
@@ -58,7 +58,7 @@ static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));
 }  // namespace
 
 
-std::unique_ptr<DiffuseSkyRadeonRays> DiffuseSkyRadeonRays::create(IRenderDevice& device, D3D12RadeonRays& tracer)
+std::unique_ptr<DiffuseSkyPass> DiffuseSkyPass::create(IRenderDevice& device, IRayTracing& tracer)
 {
 
 	ComputePipelineDesc generate_desc{};
@@ -96,12 +96,12 @@ std::unique_ptr<DiffuseSkyRadeonRays> DiffuseSkyRadeonRays::create(IRenderDevice
 	{
 		return nullptr;
 	}
-	return std::unique_ptr<DiffuseSkyRadeonRays>(
-		new DiffuseSkyRadeonRays(device, tracer, *generate, *resolve, *resample, adaptive_resolve));
+	return std::unique_ptr<DiffuseSkyPass>(
+		new DiffuseSkyPass(device, tracer, *generate, *resolve, *resample, adaptive_resolve));
 }
 
 
-const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geometry,
+const ITexture* DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
 	const scene::Camera& camera, ITexture& depth, const ITexture& normal, const ITexture& geometric_normal,
 	const ITexture& radiance, ITexture& output, const ITexture& motion, const MeshMotionFrame& motion_frame,
 	const RenderPassSettings& passes, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
@@ -114,7 +114,7 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 	const uint32_t ray_count = width * height * rays_per_pixel;
 	const bool pair_primary = share_primary && paired && paired.diffuse.from_sky && paired.diffuse.ray_count == ray_count;
 	const bool resample = width != output.getWidth() || height != output.getHeight();
-	if ((!pair_primary && !SoftwareRayBatch::prepare(trace_buffers_, device_, last_use_, ray_count, true,
+	if ((!pair_primary && !RayBatchBuffers::prepare(trace_buffers_, device_, last_use_, ray_count, true,
 		"DiffusePrimaryRays", "DiffusePrimaryHits")) || (resample && !prepareFilterTarget(width, height, output)))
 	{
 		return nullptr;
@@ -199,12 +199,12 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 			commands.transitionBuffer(bvh, State::kCommon, State::kUnorderedAccess);
 			commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
 			// Retain sample-major hits for GI while bounding scratch to one traversal window.
-			for (uint32_t first_ray = 0; first_ray < ray_count && resolved; first_ray += kSoftwareRayBatchSize)
+			for (uint32_t first_ray = 0; first_ray < ray_count && resolved; first_ray += kRayBatchSize)
 			{
-				const uint32_t count = std::min(kSoftwareRayBatchSize, ray_count - first_ray);
+				const uint32_t count = std::min(kRayBatchSize, ray_count - first_ray);
 				const uint32_t specular_count = pair_primary && first_ray + count == ray_count ? paired.specular.ray_count : 0u;
-				resolved = tracer_.trace(commands, bvh, rays, hits, count + specular_count,
-					true, ERayTraceStage::kDiffusePrimary, specular_count, first_ray);
+				resolved = tracer_.traceClosestHit(commands, { bvh, rays, hits, count + specular_count,
+					ERayTraceStage::kDiffusePrimary, first_ray, specular_count });
 			}
 			commands.transitionBuffer(bvh, State::kUnorderedAccess, State::kCommon);
 			commands.transitionBuffer(rays, State::kUnorderedAccess, State::kShaderResource);
@@ -300,7 +300,7 @@ const ITexture* DiffuseSkyRadeonRays::execute(const RadeonRaysSceneGeometry& geo
 }
 
 
-void DiffuseSkyRadeonRays::recordSubmission(FenceValue fence)
+void DiffuseSkyPass::recordSubmission(FenceValue fence)
 {
 	if (used_this_frame_ && fence != 0)
 	{
@@ -310,7 +310,7 @@ void DiffuseSkyRadeonRays::recordSubmission(FenceValue fence)
 }
 
 
-DiffuseSkyRadeonRays::~DiffuseSkyRadeonRays()
+DiffuseSkyPass::~DiffuseSkyPass()
 {
 	waitForLastUse();
 	GpuResourceManager& resources = device_.getResourceManager();
@@ -321,7 +321,7 @@ DiffuseSkyRadeonRays::~DiffuseSkyRadeonRays()
 }
 
 
-DiffuseSkyRadeonRays::DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRays& tracer,
+DiffuseSkyPass::DiffuseSkyPass(IRenderDevice& device, IRayTracing& tracer,
 	IPipelineState& generate, IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve)
 	: device_(device)
 	, tracer_(tracer)
@@ -332,7 +332,7 @@ DiffuseSkyRadeonRays::DiffuseSkyRadeonRays(IRenderDevice& device, D3D12RadeonRay
 {}
 
 
-bool DiffuseSkyRadeonRays::prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output)
+bool DiffuseSkyPass::prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output)
 {
 	if (filter_target_ && filter_target_->getWidth() == width && filter_target_->getHeight() == height)
 	{
@@ -349,7 +349,7 @@ bool DiffuseSkyRadeonRays::prepareFilterTarget(uint32_t width, uint32_t height, 
 }
 
 
-bool DiffuseSkyRadeonRays::prepareNrd(uint32_t width, uint32_t height)
+bool DiffuseSkyPass::prepareNrd(uint32_t width, uint32_t height)
 {
 	if (!nrd_initialized_)
 	{
@@ -374,7 +374,7 @@ bool DiffuseSkyRadeonRays::prepareNrd(uint32_t width, uint32_t height)
 }
 
 
-void DiffuseSkyRadeonRays::waitForLastUse()
+void DiffuseSkyPass::waitForLastUse()
 {
 	if (last_use_ != 0 && !device_.isDirectQueueComplete(last_use_))
 	{

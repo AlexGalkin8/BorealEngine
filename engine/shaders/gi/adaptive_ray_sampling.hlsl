@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 #include "normal_encoding.hlsli"
 #include "space_transform.hlsli"
 
@@ -140,7 +140,7 @@ void computeShader(uint2 block : SV_DispatchThreadID)
 #else
 StructuredBuffer<uint> gRepresentative : register(t0);
 #ifdef ADAPTIVE_MASK_RAYS
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {

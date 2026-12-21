@@ -9,8 +9,8 @@ struct SkyCacheKey
 };
 
 #if defined(SOFTWARE_GI_GENERATE_SKY_RAYS) || defined(SOFTWARE_GI_CLAIM_SKY_CACHE)
-StructuredBuffer<SoftwareGiRay> gPrimaryRays : register(t0);
-StructuredBuffer<SoftwareGiHit> gPrimaryHits : register(t1);
+StructuredBuffer<RayTracingRay> gPrimaryRays : register(t0);
+StructuredBuffer<RayTracingHit> gPrimaryHits : register(t1);
 StructuredBuffer<float3> gVertices : register(t2);
 #ifdef SOFTWARE_GI_CLAIM_SKY_CACHE
 StructuredBuffer<float4> gSpecularWeights : register(t3);
@@ -18,10 +18,10 @@ RWBuffer<uint> gCacheOwners : register(u0);
 RWStructuredBuffer<SkyCacheKey> gCacheKeys : register(u1);
 RWStructuredBuffer<float4> gCacheLighting : register(u2);
 #else
-RWStructuredBuffer<SoftwareGiRay> gSkyRays : register(u0);
-StructuredBuffer<SoftwareGiSurfaceTriangle> gTriangles : register(t3);
-StructuredBuffer<SoftwareGiSurfaceMaterial> gMaterials : register(t4);
-StructuredBuffer<SoftwareGiSurfaceVertex> gSurfaceVertices : register(t5);
+RWStructuredBuffer<RayTracingRay> gSkyRays : register(u0);
+StructuredBuffer<RaySurfaceTriangle> gTriangles : register(t3);
+StructuredBuffer<RaySurfaceMaterial> gMaterials : register(t4);
+StructuredBuffer<RaySurfaceVertex> gSurfaceVertices : register(t5);
 #ifdef SOFTWARE_GI_SKY_CACHE
 Buffer<uint> gCacheOwners : register(t6);
 StructuredBuffer<SkyCacheKey> gCacheKeys : register(t7);
@@ -30,7 +30,7 @@ StructuredBuffer<float4> gSpecularWeights : register(t9);
 #endif
 #endif
 #else
-StructuredBuffer<SoftwareGiRay> gSkyRays : register(t0);
+StructuredBuffer<RayTracingRay> gSkyRays : register(t0);
 StructuredBuffer<uint> gSkyHits : register(t1);
 Texture2D<float4> gEnvironment : register(t2);
 #ifdef SOFTWARE_GI_TERMINAL_SKY
@@ -39,8 +39,8 @@ RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
 RWStructuredBuffer<float4> gSkyIrradiance : register(u0);
 #endif
 #ifdef SOFTWARE_GI_SKY_CACHE
-StructuredBuffer<SoftwareGiRay> gPrimaryRays : register(t3);
-StructuredBuffer<SoftwareGiHit> gPrimaryHits : register(t4);
+StructuredBuffer<RayTracingRay> gPrimaryRays : register(t3);
+StructuredBuffer<RayTracingHit> gPrimaryHits : register(t4);
 StructuredBuffer<float3> gVertices : register(t5);
 Buffer<uint> gCacheOwners : register(t6);
 StructuredBuffer<SkyCacheKey> gCacheKeys : register(t7);
@@ -66,17 +66,17 @@ cbuffer SoftwareGiSky : register(b0)
 }
 
 #if defined(SOFTWARE_GI_GENERATE_SKY_RAYS) || defined(SOFTWARE_GI_CLAIM_SKY_CACHE) || defined(SOFTWARE_GI_SKY_CACHE)
-bool getSkyBounceSurface(uint hit_index, out SoftwareGiHit hit, out float3 position, out float3 normal)
+bool getSkyBounceSurface(uint hit_index, out RayTracingHit hit, out float3 position, out float3 normal)
 {
-    const SoftwareGiRay primary = gPrimaryRays[hit_index];
+    const RayTracingRay primary = gPrimaryRays[hit_index];
     hit = gPrimaryHits[hit_index];
     position = 0.0;
     normal = 0.0;
-    if (primary.max_t <= 0.0 || hit.instance == kSoftwareGiMiss)
+    if (primary.max_t <= 0.0 || hit.instance == kRayTracingMiss)
     {
         return false;
     }
-    getSoftwareGiHitSurface(gVertices, hit, position, normal);
+    getRayHitSurface(gVertices, hit, position, normal);
     return dot(normal, primary.direction) < 0.0;
 }
 #endif
@@ -90,10 +90,10 @@ bool canReuseSkyCache(uint hit_index, float3 position)
     {
         return true;
     }
-    const SoftwareGiRay ray = gPrimaryRays[hit_index];
+    const RayTracingRay ray = gPrimaryRays[hit_index];
     const float distance = max(dot(position - ray.origin, ray.direction), 0.0);
     // Match the cache's spatial resolution to the reflected GGX lobe.
-    return getSoftwareGiReflectionFootprint(gSpecularWeights[hit_index].w, distance) >= kSkyCacheCellSize * 1.7320508;
+    return getReflectionFootprint(gSpecularWeights[hit_index].w, distance) >= kSkyCacheCellSize * 1.7320508;
 }
 
 SkyCacheKey makeSkyCacheKey(float3 position, uint primitive, uint hit_index)
@@ -160,7 +160,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 
     const uint hit_index = gFirstHit + index;
 #if defined(SOFTWARE_GI_CLAIM_SKY_CACHE)
-    SoftwareGiHit hit;
+    RayTracingHit hit;
     float3 position, normal;
     if (getSkyBounceSurface(hit_index, hit, position, normal) && canReuseSkyCache(hit_index, position))
     {
@@ -175,8 +175,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         }
     }
 #elif defined(SOFTWARE_GI_GENERATE_SKY_RAYS)
-    SoftwareGiRay sky = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
-    SoftwareGiHit hit;
+    RayTracingRay sky = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
+    RayTracingHit hit;
     float3 position, normal;
     float3 shading_normal = 0.0;
     bool trace = getSkyBounceSurface(hit_index, hit, position, normal);
@@ -199,7 +199,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
     if (trace)
     {
-        shading_normal = getSoftwareGiHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, normal);
+        shading_normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, normal);
     }
 
     const uint pixel = hit_index % gPixelCount;
@@ -218,8 +218,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             hash ^= hash >> 13;
             const float2 random = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
             const float radius_squared = (float(sample_index) + random.x) / float(gSkySampleCount);
-            sky = generateSoftwareGiDiffuseRay(position + normal * kSoftwareGiRayBias, shading_normal, normal,
-                float2(radius_squared, random.y), kSoftwareGiRayBias, trace_distance);
+            sky = generateDiffuseRay(position + normal * kRayOriginBias, shading_normal, normal,
+                float2(radius_squared, random.y), kRayOriginBias, trace_distance);
         }
         gSkyRays[sample_index * gHitCount + index] = sky;
     }
@@ -228,7 +228,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     bool publish = false;
     uint slot = 0;
 #ifdef SOFTWARE_GI_SKY_CACHE
-    SoftwareGiHit hit;
+    RayTracingHit hit;
     float3 position, normal;
     if (getSkyBounceSurface(hit_index, hit, position, normal) && canReuseSkyCache(hit_index, position))
     {

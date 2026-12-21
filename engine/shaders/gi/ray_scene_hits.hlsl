@@ -1,16 +1,8 @@
-#include "gi/software_gi_common.hlsli"
+#include "raytracing.hlsli"
 
-struct InstanceHitRemap
-{
-    uint first_triangle;
-    uint triangle_count;
-    uint mirrored;
-    uint uses_primitive_remap;
-};
-
-StructuredBuffer<InstanceHitRemap> gInstanceRemap : register(t0);
+StructuredBuffer<RayTracingInstanceHitRemap> gInstanceRemap : register(t0);
 StructuredBuffer<uint> gPrimitiveRemap : register(t1);
-RWStructuredBuffer<SoftwareGiHit> gHits : register(u0);
+RWStructuredBuffer<RayTracingHit> gHits : register(u0);
 
 cbuffer RaySceneConstants : register(b0)
 {
@@ -23,17 +15,17 @@ cbuffer RaySceneConstants : register(b0)
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gRayCount) return;
-    SoftwareGiHit hit = gHits[id.x];
-    if (hit.instance == kSoftwareGiMiss) return;
+    RayTracingHit hit = gHits[id.x];
+    if (hit.instance == kRayTracingMiss) return;
     if (hit.instance >= gInstanceCount)
     {
-        gHits[id.x].instance = kSoftwareGiMiss;
+        gHits[id.x].instance = kRayTracingMiss;
         return;
     }
-    const InstanceHitRemap remap = gInstanceRemap[hit.instance];
+    const RayTracingInstanceHitRemap remap = gInstanceRemap[hit.instance];
     if (hit.primitive_index >= remap.triangle_count)
     {
-        gHits[id.x].instance = kSoftwareGiMiss;
+        gHits[id.x].instance = kRayTracingMiss;
         return;
     }
     // Existing surface buffers use global triangle indices and reverse mirrored triangle winding.
@@ -42,7 +34,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         if (primitive >= gPrimitiveRemapCount)
         {
-            gHits[id.x].instance = kSoftwareGiMiss;
+            gHits[id.x].instance = kRayTracingMiss;
             return;
         }
         hit.primitive_index = gPrimitiveRemap[primitive];

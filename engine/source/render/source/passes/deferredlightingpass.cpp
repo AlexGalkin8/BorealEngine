@@ -2,8 +2,8 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
-#include "gi/diffuseskyradeonrays.hpp"
-#include "gi/radeonraysscene.hpp"
+#include "gi/diffuseskypass.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "pointlightcullingpass.hpp"
 #include "pointlightorder.hpp"
 
@@ -213,7 +213,7 @@ void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetRe
 DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
 	const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws,
 	uint64_t geometry_version, uint64_t mesh_snapshot, const ITexture& motion, const MeshMotionFrame& motion_frame,
-	const RenderPassSettings& passes, RadeonRaysScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
+	const RenderPassSettings& passes, RayTracingScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
 	const PairedPrimaryRays& paired)
 {
 	const uint32_t width = depth.getWidth();
@@ -238,24 +238,24 @@ DiffuseSkyResult DeferredLightingPass::traceDiffuseSky(const scene::Camera& came
 		}
 	}
 
-	if (ray_scene && !sky_radeon_rays_initialized_)
+	if (ray_scene && !diffuse_sky_pass_initialized_)
 	{
-		sky_radeon_rays_ = DiffuseSkyRadeonRays::create(render_device_, ray_scene->tracer());
-		sky_radeon_rays_initialized_ = true;
+		diffuse_sky_pass_ = DiffuseSkyPass::create(render_device_, ray_scene->tracer());
+		diffuse_sky_pass_initialized_ = true;
 	}
 	const ITexture* traced = nullptr;
 	SharedPrimaryRays primary;
-	if (sky_radeon_rays_ && ray_scene && ray_scene->prepare(draws, geometry_version, passes.ray_tracing_geometry_lod, nullptr, mesh_snapshot))
+	if (diffuse_sky_pass_ && ray_scene && ray_scene->prepare(draws, geometry_version, passes.ray_tracing_geometry_lod, nullptr, mesh_snapshot))
 	{
-		traced = sky_radeon_rays_->execute(ray_scene->geometry(), camera, depth, normal,
+		traced = diffuse_sky_pass_->execute(ray_scene->geometry(), camera, depth, normal,
 			geometric_normal, radiance, *sky_irradiance_, motion, motion_frame, passes, share_primary, screen_trace, depth_pyramid,
 			paired, primary);
 	}
-	if (!traced && !sky_radeon_rays_fallback_reported_)
+	if (!traced && !diffuse_sky_pass_fallback_reported_)
 	{
-		LOG_WARNING("Diffuse IBL", "Radeon Rays sky visibility failed, using unoccluded sky irradiance.");
+		LOG_WARNING("Diffuse IBL", "Ray-traced sky lighting failed, using unoccluded sky irradiance.");
 	}
-	sky_radeon_rays_fallback_reported_ = !traced;
+	diffuse_sky_pass_fallback_reported_ = !traced;
 	return { traced, traced ? primary : SharedPrimaryRays{} };
 }
 
@@ -479,9 +479,9 @@ void DeferredLightingPass::execute(const scene::Scene& scene, const scene::Camer
 
 void DeferredLightingPass::recordSubmission(FenceValue fence)
 {
-	if (sky_radeon_rays_)
+	if (diffuse_sky_pass_)
 	{
-		sky_radeon_rays_->recordSubmission(fence);
+		diffuse_sky_pass_->recordSubmission(fence);
 	}
 	if (!used_this_frame_ || fence == 0)
 	{

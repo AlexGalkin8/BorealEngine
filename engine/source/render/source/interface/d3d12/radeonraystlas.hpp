@@ -9,8 +9,8 @@
 
 namespace render {
 
-struct RadeonRaysInstanceHitRemap;
-struct RadeonRaysSurfaceUpdates;
+struct RayTracingInstanceHitRemap;
+struct RayTracingSurfaceUpdates;
 
 
 class RadeonRaysTLAS final
@@ -66,18 +66,18 @@ public:
 	RadeonRaysTLAS& operator=(const RadeonRaysTLAS&) = delete;
 
 	const Scene* find(IBuffer& geometry) const;
-	bool buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances, IBuffer& result,
+	bool buildScene(ICommandList& commands, std::span<const RayTracingInstance> instances, IBuffer& result,
 		IBuffer& scratch, IBuffer& hit_remap, IBuffer* primitive_remap, uint32_t first_world_instance);
-	bool updateWideScene(ICommandList& commands, IBuffer& scene, std::span<const RadeonRaysInstance> local_instances,
-		std::span<const RadeonRaysInstanceHitRemap> remap, const RadeonRaysSurfaceUpdates* surfaces);
+	bool updateWideScene(ICommandList& commands, IBuffer& scene, std::span<const RayTracingInstance> local_instances,
+		std::span<const RayTracingInstanceHitRemap> remap, const RayTracingSurfaceUpdates* surfaces);
 	void releaseScene(IBuffer& result);
 	void remapSceneHits(D3D12CommandList& commands, const Scene& scene, IBuffer& hits, uint32_t count, size_t offset);
 	void recordSubmission(uint64_t fence);
 
 private:
 	bool prepareTransformPipelines();
-	void updateSurfaces(D3D12CommandList& commands, const RadeonRaysSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
-		std::span<const RadeonRaysInstanceHitRemap> remap);
+	void updateSurfaces(D3D12CommandList& commands, const RayTracingSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
+		std::span<const RayTracingInstanceHitRemap> remap);
 	bool buildAlternateRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,
 		uint64_t roots_address);
 	void refitWideRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,

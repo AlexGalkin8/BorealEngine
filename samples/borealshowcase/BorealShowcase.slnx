@@ -60,17 +60,22 @@
     <File Path="../../engine/shaders/point_light_data.hlsli" />
     <File Path="../../engine/shaders/frustum_culling.hlsli" />
     <File Path="../../engine/shaders/bvh.hlsli" />
+    <File Path="../../engine/shaders/raytracing.hlsli" />
+    <File Path="../../engine/shaders/ray_surface.hlsli" />
+    <File Path="../../engine/shaders/ray_material.hlsli" />
   </Folder>
   <Folder Name="/shaders/gi/">
-    <File Path="../../engine/shaders/gi/diffuse_sky_visibility.hlsl" />
+    <File Path="../../engine/shaders/gi/diffuse_primary.hlsl" />
     <File Path="../../engine/shaders/gi/screen_space_global_illumination.hlsl" />
     <File Path="../../engine/shaders/gi/ssgi_filter.hlsl" />
     <File Path="../../engine/shaders/gi/ssgi_material.hlsli" />
     <File Path="../../engine/shaders/gi/ssgi_composite.hlsl" />
-    <File Path="../../engine/shaders/gi/software_gi_common.hlsli" />
+    <File Path="../../engine/shaders/gi/raytraced_gi.hlsli" />
     <File Path="../../engine/shaders/gi/software_gi_pixel_history.hlsl" />
     <File Path="../../engine/shaders/gi/software_gi_pixel_resolve.hlsl" />
-    <File Path="../../engine/shaders/gi/software_gi_update.hlsl" />
+    <File Path="../../engine/shaders/gi/hit_lighting.hlsl" />
+    <File Path="../../engine/shaders/gi/ray_generation.hlsl" />
+    <File Path="../../engine/shaders/gi/ray_lighting_constants.hlsli" />
     <File Path="../../engine/shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>
   <Folder Name="/third_party/">

@@ -16,7 +16,7 @@ struct PointLight;
 
 namespace render {
 
-class RadeonRaysScene;
+class RayTracingScene;
 class IPipelineState;
 class IPipelineStateManager;
 class IBuffer;
@@ -24,16 +24,16 @@ class ICommandList;
 class IRenderDevice;
 class ITexture;
 class GpuResourceManager;
-class SoftwareGiPixelTrace;
+class RayTracedGi;
 class HitLightingCache;
 class DirectionalShadowPass;
 struct RenderPassSettings;
 enum class ERayTracingGeometryLod : uint32_t;
-struct SoftwareRayBatch;
+struct RayBatchBuffers;
 struct SharedPrimaryRays;
 struct SharedRayRange;
 struct PairedPrimaryRays;
-struct SoftwareGiTraceGeometry;
+struct RayTracedGiGeometry;
 struct StaticMeshDraw;
 
 
@@ -126,7 +126,7 @@ class SoftwareGiPass final
 {
 public:
 	static std::unique_ptr<SoftwareGiPass> create(IRenderDevice& device, IPipelineStateManager& pipeline_states, const ITexture& white_texture,
-		RadeonRaysScene& ray_scene);
+		RayTracingScene& ray_scene);
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
 	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot, ERayTracingGeometryLod lod);
@@ -157,15 +157,15 @@ private:
 		GpuResourceManager& resources;
 		const bool specular;
 		bool initialized = false;
-		std::unique_ptr<SoftwareGiPixelTrace> trace;
+		std::unique_ptr<RayTracedGi> trace;
 		ITexture* output = nullptr;
 	};
 
-	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene, IPipelineState& composite);
+	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RayTracingScene& ray_scene, IPipelineState& composite);
 
 	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
 	bool prepareTrace(TracePath& path);
-	SoftwareGiTraceGeometry getTraceGeometry() const;
+	RayTracedGiGeometry getTraceGeometry() const;
 	SkyBounceCache* getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings);
 	const ITexture* resolvePixels(TracePath& path, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		SoftwareGiLights lights, const SoftwareGiSky& sky, const RenderPassSettings& settings,
@@ -174,7 +174,7 @@ private:
 private:
 	IRenderDevice& device_;
 	const ITexture& white_texture_;
-	RadeonRaysScene& ray_scene_;
+	RayTracingScene& ray_scene_;
 	TracePath diffuse_;
 	TracePath specular_;
 	std::unique_ptr<SkyBounceCache> sky_bounce_cache_;
@@ -183,9 +183,9 @@ private:
 	SoftwareGiSky cached_hit_sky_;
 	uint64_t cached_hit_geometry_version_ = 0;
 	bool hit_lighting_cache_ready_ = false;
-	std::unique_ptr<SoftwareRayBatch> primary_buffers_;
-	std::unique_ptr<SoftwareRayBatch> paired_sun_buffers_;
-	std::unique_ptr<SoftwareRayBatch> paired_point_buffers_;
+	std::unique_ptr<RayBatchBuffers> primary_buffers_;
+	std::unique_ptr<RayBatchBuffers> paired_sun_buffers_;
+	std::unique_ptr<RayBatchBuffers> paired_point_buffers_;
 	IPipelineState& composite_pipeline_;
 	uint64_t last_use_ = 0;
 	bool used_this_frame_ = false;

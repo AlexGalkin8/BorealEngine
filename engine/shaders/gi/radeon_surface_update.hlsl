@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "ray_surface.hlsli"
 
 cbuffer SurfaceUpdate : register(b0)
 {
@@ -13,9 +13,9 @@ cbuffer SurfaceUpdate : register(b0)
 };
 
 ByteAddressBuffer gMeshVertices : register(t0);
-StructuredBuffer<SoftwareGiSurfaceTriangle> gTriangles : register(t1);
+StructuredBuffer<RaySurfaceTriangle> gTriangles : register(t1);
 RWStructuredBuffer<float3> gWorldVertices : register(u0);
-RWStructuredBuffer<SoftwareGiSurfaceMaterial> gMaterials : register(u1);
+RWStructuredBuffer<RaySurfaceMaterial> gMaterials : register(u1);
 
 [numthreads(64, 1, 1)]
 void computeShader(uint3 thread_id : SV_DispatchThreadID)
@@ -27,7 +27,7 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID)
     }
 
     const uint primitive = gFirstTriangle + local_triangle;
-    const SoftwareGiSurfaceTriangle face = gTriangles[primitive];
+    const RaySurfaceTriangle face = gTriangles[primitive];
     const float3 x = float3(gWorldRow0.x, gWorldRow1.x, gWorldRow2.x);
     const float3 y = float3(gWorldRow0.y, gWorldRow1.y, gWorldRow2.y);
     const float3 z = float3(gWorldRow0.z, gWorldRow1.z, gWorldRow2.z);

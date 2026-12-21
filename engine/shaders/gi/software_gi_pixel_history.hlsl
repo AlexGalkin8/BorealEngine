@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 #include "space_transform.hlsli"
 #include "hemisphere_sampling.hlsli"
 #include "shader_constants.hlsli"
@@ -9,7 +9,7 @@ Texture2D<float4> gNormal : register(t1);
 #ifdef SOFTWARE_GI_GENERATE_RAYS
 #include "normal_encoding.hlsli"
 Texture2D<float2> gGeometricNormal : register(t2);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 #ifdef SOFTWARE_GI_SPECULAR
 #include "pbr_lighting.hlsli"
 Texture2D<float4> gBaseColor : register(t3);
@@ -103,7 +103,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #ifdef SOFTWARE_GI_GENERATE_RAYS
     // Keep neighboring pixels contiguous for each sample within a batch.
     const uint pixel_count = gTraceSize.x * gTraceSize.y;
-    SoftwareGiRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
+    RayTracingRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
     if (valid)
     {
         const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gInverseViewProjection);
@@ -120,10 +120,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         float3 tangent, bitangent;
         buildOrthonormalBasis(normal, tangent, bitangent);
 #else
-        const float3 normal = correctSoftwareGiShadingNormal(surface_unit, face_normal);
+        const float3 normal = correctRayShadingNormal(surface_unit, face_normal);
 #endif
-        ray.origin = p + face_normal * kSoftwareGiRayBias;
-        ray.min_t = kSoftwareGiRayBias;
+        ray.origin = p + face_normal * kRayOriginBias;
+        ray.min_t = kRayOriginBias;
         ray.max_t = gTraceDistance;
         for (uint sample_index = 0; sample_index < gSampleCount; ++sample_index)
         {
@@ -142,7 +142,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             // Preserve material roughness for cache eligibility, independent of specular anti-aliasing.
             gSpecularWeights[sample_address] = float4(weight, saturate(material.r));
 #else
-            ray = generateSoftwareGiDiffuseRay(ray.origin, normal, face_normal, xi, kSoftwareGiRayBias, gTraceDistance);
+            ray = generateDiffuseRay(ray.origin, normal, face_normal, xi, kRayOriginBias, gTraceDistance);
 #endif
             gRays[sample_address] = ray;
         }

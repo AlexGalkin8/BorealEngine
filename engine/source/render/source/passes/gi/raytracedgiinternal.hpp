@@ -1,9 +1,9 @@
 #pragma once
 
-#include "softwaregipixeltrace.hpp"
-#include "softwarerays.hpp"
+#include "raytracedgi.hpp"
+#include "raytracing/raybatch.hpp"
 #include "interface/commandlist.h"
-#include "radeonraysscene.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "passes/shadows/directionalshadowpass.hpp"
 
 #include <engine/render/renderer.h>
@@ -130,7 +130,7 @@ inline void transition(ICommandList& commands, std::initializer_list<IBuffer*> b
 }  // namespace pixelgi
 
 
-struct SoftwareGiPixelTrace::Buffers
+struct RayTracedGi::Buffers
 {
 	explicit Buffers(GpuResourceManager& resources)
 		: resources(resources)
@@ -147,7 +147,7 @@ struct SoftwareGiPixelTrace::Buffers
 	~Buffers();
 
 	GpuResourceManager& resources;
-	SoftwareRayBuffers storage;
+	RayBufferStorage storage;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t ray_capacity = 0;
@@ -170,14 +170,14 @@ struct SoftwareGiPixelTrace::Buffers
 
 
 // One execution borrows the pass resources for a single command list. Only the owner retains history.
-struct SoftwareGiPixelTrace::Execution
+struct RayTracedGi::Execution
 {
-	SoftwareGiPixelTrace& owner;
+	RayTracedGi& owner;
 	Buffers& buffers;
 	const TraceFrame& config;
 	const scene::Camera& camera;
 	const SoftwareGiReceivers& receivers;
-	const SoftwareGiTraceGeometry& geometry;
+	const RayTracedGiGeometry& geometry;
 	const SoftwareGiLights& lights;
 	const SoftwareGiSky& sky;
 	const RenderPassSettings& settings;

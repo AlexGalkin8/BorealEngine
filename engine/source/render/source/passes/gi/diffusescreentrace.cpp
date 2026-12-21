@@ -1,5 +1,5 @@
 #include "diffusescreentrace.hpp"
-#include "softwarerays.hpp"
+#include "raytracing/raybatch.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
@@ -113,9 +113,9 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 	commands.setPipelineState(pipeline_);
 	const float distance = clampDistance(max_distance, depth_pyramid);
 	bool success = true;
-	for (uint32_t offset = 0; offset < ray_count && success; offset += kSoftwareRayBatchSize)
+	for (uint32_t offset = 0; offset < ray_count && success; offset += kRayBatchSize)
 	{
-		const uint32_t count = std::min(kSoftwareRayBatchSize, ray_count - offset);
+		const uint32_t count = std::min(kRayBatchSize, ray_count - offset);
 		const Constants constants{ camera.getViewProjectionMatrix(), width, height, count, offset,
 			camera.getNearPlane(), camera.getFarPlane(), distance, depth_pyramid ? depth_pyramid->getDesc().mipCount : 0u };
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),
@@ -143,9 +143,9 @@ void DiffuseScreenTrace::reproject(ICommandList& commands, const scene::Camera& 
 	using State = EResourceState;
 	commands.transitionBuffer(screen_hits, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(reproject_);
-	for (uint32_t offset = 0; offset < ray_count; offset += kSoftwareRayBatchSize)
+	for (uint32_t offset = 0; offset < ray_count; offset += kRayBatchSize)
 	{
-		const uint32_t count = std::min(kSoftwareRayBatchSize, ray_count - offset);
+		const uint32_t count = std::min(kRayBatchSize, ray_count - offset);
 		const Constants constants{ camera.getViewProjectionMatrix(), width, height, count, first_ray + offset,
 			camera.getNearPlane(), camera.getFarPlane(), 0.0f, 0 };
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),

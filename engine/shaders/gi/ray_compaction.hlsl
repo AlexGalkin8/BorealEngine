@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "raytracing.hlsli"
 
 cbuffer RayCompactionConstants : register(b0)
 {
@@ -20,30 +20,30 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         return;
     }
     const uint compact_index = gCompactIndices[index];
-    if (compact_index == kSoftwareGiMiss)
+    if (compact_index == kRayTracingMiss)
     {
         if (gClosestHit != 0)
         {
-            gHits.Store4(index * 16, uint4(0, 0, kSoftwareGiMiss, kSoftwareGiMiss));
+            gHits.Store4(index * kRayHitStride, uint4(0, 0, kRayTracingMiss, kRayTracingMiss));
         }
         else
         {
-            gHits.Store(index * 4, kSoftwareGiMiss);
+            gHits.Store(index * kRayAnyHitStride, kRayTracingMiss);
         }
         return;
     }
     if (gClosestHit != 0)
     {
-        gHits.Store4(index * 16, gCompactHits.Load4(compact_index * 16));
+        gHits.Store4(index * kRayHitStride, gCompactHits.Load4(compact_index * kRayHitStride));
     }
     else
     {
-        gHits.Store(index * 4, gCompactHits.Load(compact_index * 4));
+        gHits.Store(index * kRayAnyHitStride, gCompactHits.Load(compact_index * kRayAnyHitStride));
     }
 }
 #else
-StructuredBuffer<SoftwareGiRay> gRays : register(t0);
-RWStructuredBuffer<SoftwareGiRay> gCompactRays : register(u0);
+StructuredBuffer<RayTracingRay> gRays : register(t0);
+RWStructuredBuffer<RayTracingRay> gCompactRays : register(u0);
 RWStructuredBuffer<uint> gCompactIndices : register(u1);
 RWStructuredBuffer<uint> gActiveCount : register(u2);
 
@@ -63,7 +63,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    const SoftwareGiRay ray = gRays[index];
+    const RayTracingRay ray = gRays[index];
     const bool active = ray.max_t > 0.0;
     const uint wave_count = WaveActiveCountBits(active);
     const uint local_index = WavePrefixCountBits(active);
@@ -73,7 +73,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         InterlockedAdd(gActiveCount[0], wave_count, wave_offset);
     }
     wave_offset = WaveReadLaneFirst(wave_offset);
-    const uint compact_index = active ? wave_offset + local_index : kSoftwareGiMiss;
+    const uint compact_index = active ? wave_offset + local_index : kRayTracingMiss;
     gCompactIndices[index] = compact_index;
     if (active)
     {

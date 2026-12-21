@@ -1,4 +1,4 @@
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 
 #ifdef SOFTWARE_GI_MERGE_SUN_SHADOW
 
@@ -25,12 +25,12 @@ void computeShader(uint index : SV_DispatchThreadID)
 #include "directional_shadow_sampling.hlsli"
 #include "csm_receiver_tiles.hlsli"
 
-StructuredBuffer<SoftwareGiRay> gRays : register(t0);
-StructuredBuffer<SoftwareGiHit> gHits : register(t1);
+StructuredBuffer<RayTracingRay> gRays : register(t0);
+StructuredBuffer<RayTracingHit> gHits : register(t1);
 StructuredBuffer<float3> gVertices : register(t2);
 Texture2D<float> gShadowDepth : register(t3);
 Buffer<uint> gReceiverRows : register(t4);
-RWStructuredBuffer<SoftwareGiRay> gShadowRays : register(u0);
+RWStructuredBuffer<RayTracingRay> gShadowRays : register(u0);
 RWStructuredBuffer<uint> gCsmResults : register(u1);
 
 cbuffer SunShadow : register(b0)
@@ -106,22 +106,22 @@ void computeShader(uint index : SV_DispatchThreadID)
     if (index >= gRayCount)
         return;
 
-    SoftwareGiRay shadow = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
+    RayTracingRay shadow = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
     uint result = kSoftwareGiCsmUnused;
-    const SoftwareGiRay incoming = gRays[index];
-    const SoftwareGiHit hit = gHits[index];
-    if (incoming.max_t > 0.0 && hit.instance != kSoftwareGiMiss)
+    const RayTracingRay incoming = gRays[index];
+    const RayTracingHit hit = gHits[index];
+    if (incoming.max_t > 0.0 && hit.instance != kRayTracingMiss)
     {
         float3 position, normal;
-        getSoftwareGiHitSurface(gVertices, hit, position, normal);
+        getRayHitSurface(gVertices, hit, position, normal);
         if (dot(normal, incoming.direction) < 0.0 && dot(normal, gSunDirection) > 0.0)
         {
             result = sampleSunAtHit(position, normal);
             if (result == kSoftwareGiCsmFallback)
             {
-                shadow.origin = position + normal * kSoftwareGiRayBias;
+                shadow.origin = position + normal * kRayOriginBias;
                 shadow.direction = gSunDirection;
-                shadow.min_t = kSoftwareGiRayBias;
+                shadow.min_t = kRayOriginBias;
                 shadow.max_t = gSunTraceDistance;
             }
         }

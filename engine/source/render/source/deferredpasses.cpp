@@ -15,7 +15,7 @@
 #include "passes/postprocesspass.hpp"
 #include "passes/gi/screenspaceglobalilluminationpass.hpp"
 #include "passes/gi/softwaregipass.hpp"
-#include "passes/gi/radeonraysscene.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "passes/screenspacereflectionspass.hpp"
 #include "passes/screenspacedepthpyramid.hpp"
 

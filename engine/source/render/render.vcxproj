@@ -101,6 +101,7 @@
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h" />
     <ClInclude Include="..\..\include\engine\render\interface\common.h" />
+    <ClInclude Include="..\..\include\engine\render\interface\raytracing.h" />
     <ClInclude Include="..\..\include\engine\render\interface\renderdevice.h" />
     <ClInclude Include="..\..\include\engine\render\debug\gpuframecapturer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h" />
@@ -138,17 +139,22 @@
     <ClInclude Include="source\passes\gi\globalilluminationpass.hpp" />
     <ClInclude Include="source\passes\gi\screenspaceglobalilluminationpass.hpp" />
     <ClInclude Include="source\passes\gi\softwaregipass.hpp" />
-    <ClInclude Include="source\passes\gi\softwarerays.hpp" />
-    <ClInclude Include="source\passes\gi\radeonraysscene.hpp" />
-    <ClInclude Include="source\passes\gi\softwaregipixeltrace.hpp" />
-    <ClInclude Include="source\passes\gi\softwaregitraceinternal.hpp" />
+    <ClInclude Include="source\raytracing\raybatch.hpp" />
+    <ClInclude Include="source\raytracing\raytracingbuilder.hpp" />
+    <ClInclude Include="source\raytracing\raytracinggeometry.hpp" />
+    <ClInclude Include="source\raytracing\raytracingmaterials.hpp" />
+    <ClInclude Include="source\raytracing\raytracingpartition.hpp" />
+    <ClInclude Include="source\raytracing\raytracingresources.hpp" />
+    <ClInclude Include="source\raytracing\raytracingscene.hpp" />
+    <ClInclude Include="source\passes\gi\raytracedgi.hpp" />
+    <ClInclude Include="source\passes\gi\raytracedgiinternal.hpp" />
     <ClInclude Include="source\passes\gi\nrddenoiser.hpp" />
     <ClInclude Include="source\passes\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\screenspacedepthpyramid.hpp" />
     <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp" />
     <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\shadows\pointshadowpass.hpp" />
-    <ClInclude Include="source\passes\gi\diffuseskyradeonrays.hpp" />
+    <ClInclude Include="source\passes\gi\diffuseskypass.hpp" />
     <ClInclude Include="source\passes\gi\diffusescreentrace.hpp" />
     <ClInclude Include="source\passes\gi\adaptiveraysampling.hpp" />
     <ClInclude Include="source\passes\gi\hitlightingcache.hpp" />
@@ -216,12 +222,17 @@
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
     <ClCompile Include="source\passes\gi\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\gi\softwaregipass.cpp" />
-    <ClCompile Include="source\passes\gi\softwarerays.cpp" />
-    <ClCompile Include="source\passes\gi\radeonraysscene.cpp" />
-    <ClCompile Include="source\passes\gi\softwaregipixeltrace.cpp" />
-    <ClCompile Include="source\passes\gi\softwaregitracing.cpp" />
-    <ClCompile Include="source\passes\gi\softwaregisky.cpp" />
-    <ClCompile Include="source\passes\gi\softwaregiresolve.cpp" />
+    <ClCompile Include="source\raytracing\raybatch.cpp" />
+    <ClCompile Include="source\raytracing\raytracingbuilder.cpp" />
+    <ClCompile Include="source\raytracing\raytracinggeometry.cpp" />
+    <ClCompile Include="source\raytracing\raytracingmaterials.cpp" />
+    <ClCompile Include="source\raytracing\raytracingpartition.cpp" />
+    <ClCompile Include="source\raytracing\raytracingresources.cpp" />
+    <ClCompile Include="source\raytracing\raytracingscene.cpp" />
+    <ClCompile Include="source\passes\gi\raytracedgi.cpp" />
+    <ClCompile Include="source\passes\gi\raytracedgitracing.cpp" />
+    <ClCompile Include="source\passes\gi\raytracedgisky.cpp" />
+    <ClCompile Include="source\passes\gi\raytracedgiresolve.cpp" />
     <ClCompile Include="source\passes\gi\nrddenoiser.cpp">
       <AdditionalIncludeDirectories Condition="'$(BorealUseNrd)' == 'true'">$(BorealNrdRoot)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(BorealUseNrd)' == 'true'">BOREAL_NRD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -231,7 +242,7 @@
     <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp" />
     <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\shadows\pointshadowpass.cpp" />
-    <ClCompile Include="source\passes\gi\diffuseskyradeonrays.cpp" />
+    <ClCompile Include="source\passes\gi\diffuseskypass.cpp" />
     <ClCompile Include="source\passes\gi\diffusescreentrace.cpp" />
     <ClCompile Include="source\passes\gi\adaptiveraysampling.cpp" />
     <ClCompile Include="source\passes\gi\hitlightingcache.cpp" />
@@ -303,6 +314,7 @@
     <ClCompile Include="source\interface\d3d12\d3d12texture.cpp" />
     <ClCompile Include="source\interface\fence.cpp" />
     <ClCompile Include="source\interface\pipelinestate.cpp" />
+    <ClCompile Include="source\interface\raytracing.cpp" />
     <ClCompile Include="source\interface\renderdevice.cpp" />
     <ClCompile Include="source\interface\gpuresourcemanager.cpp" />
     <ClCompile Include="source\interface\shader.cpp" />

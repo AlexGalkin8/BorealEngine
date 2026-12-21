@@ -17,7 +17,7 @@ namespace render {
 class D3D12RenderDevice;
 class IBuffer;
 class ICommandList;
-struct RadeonRaysInstance;
+struct RayTracingInstance;
 
 
 class RadeonRaysContext final
@@ -54,7 +54,7 @@ public:
 		uint32_t triangle_count, IBuffer& result, IBuffer& scratch, size_t result_offset);
 	bool supportsInstancing() const;
 	bool getSceneBuildSizes(uint32_t instance_count, size_t& result, size_t& scratch) const;
-	bool buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances, const Buffer& scene,
+	bool buildScene(ICommandList& commands, std::span<const RayTracingInstance> instances, const Buffer& scene,
 		IBuffer& scratch, bool shared_blas);
 
 	bool getTraceSize(uint32_t ray_count, size_t& size) const;

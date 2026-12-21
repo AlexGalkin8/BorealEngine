@@ -23,7 +23,7 @@ class PostprocessPass;
 class DeferredLightingPass;
 class IGlobalIlluminationPass;
 class SoftwareGiPass;
-class RadeonRaysScene;
+class RayTracingScene;
 class ScreenSpaceReflectionsPass;
 class ScreenSpaceDepthPyramid;
 
@@ -48,7 +48,7 @@ public:
 	std::unique_ptr<DirectionalShadowPass> directional_shadows;
 	std::unique_ptr<PointShadowPass> point_shadows;
 	std::unique_ptr<IAmbientOcclusionPass> ao;
-	std::unique_ptr<RadeonRaysScene> ray_scene;
+	std::unique_ptr<RayTracingScene> ray_scene;
 	std::unique_ptr<DeferredLightingPass> lighting;
 	std::unique_ptr<IGlobalIlluminationPass> ssgi;
 	std::unique_ptr<ScreenSpaceDepthPyramid> screen_depth;

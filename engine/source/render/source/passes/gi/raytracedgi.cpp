@@ -1,10 +1,10 @@
-#include "softwaregitraceinternal.hpp"
+#include "raytracedgiinternal.hpp"
 
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
 #include "deferredrenderformats.hpp"
 #include "nrddenoiser.hpp"
-#include "interface/d3d12/d3d12radeonrays.hpp"
+#include "interface/raytracing.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -21,7 +21,7 @@ namespace render {
 using namespace pixelgi;
 
 
-ITexture* SoftwareGiPixelTrace::Buffers::allocateTexture(const char* name)
+ITexture* RayTracedGi::Buffers::allocateTexture(const char* name)
 {
 	ITexture::Desc desc{};
 	desc.width = width;
@@ -37,7 +37,7 @@ ITexture* SoftwareGiPixelTrace::Buffers::allocateTexture(const char* name)
 }
 
 
-SoftwareGiPixelTrace::Buffers::~Buffers()
+RayTracedGi::Buffers::~Buffers()
 {
 	for (ITexture* texture : { light[0], light[1], surface[0], surface[1] })
 	{
@@ -49,7 +49,7 @@ SoftwareGiPixelTrace::Buffers::~Buffers()
 }
 
 
-std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice& device, D3D12RadeonRays& tracer,
+std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTracing& tracer,
 	IPipelineState& composite, bool specular)
 {
 	auto& pipeline_states = device.getPipelineStateManager();
@@ -98,21 +98,21 @@ std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice
 	constexpr uint32_t kPixelLightConstants = sizeof(PixelLightingConstants) / sizeof(uint32_t);
 	auto* generate = compute("gi/software_gi_pixel_history", L"SOFTWARE_GI_GENERATE_RAYS",
 		specular ? 8u : 3u, specular ? 2u : 1u, kFrameConstants, LightingPass::kNone, specular);
-	auto* shadow = compute("gi/software_gi_update", L"SOFTWARE_GI_SHADOW_RAYS", 3, 1, kLightConstants);
+	auto* shadow = compute("gi/ray_generation", L"SOFTWARE_GI_SHADOW_RAYS", 3, 1, kLightConstants);
 	auto* csm_shadow = compute("gi/software_gi_sun_shadow", nullptr, 5, 2, sizeof(SunShadowConstants) / sizeof(uint32_t));
 	auto* csm_merge = compute("gi/software_gi_sun_shadow", L"SOFTWARE_GI_MERGE_SUN_SHADOW", 1, 1, 1);
-	auto* shade = compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants, LightingPass::kPrimary, specular);
+	auto* shade = compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants, LightingPass::kPrimary, specular);
 	auto* generate_bounce =
-		compute("gi/software_gi_update", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1, sizeof(BounceRayConstants) / sizeof(uint32_t),
+		compute("gi/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1, sizeof(BounceRayConstants) / sizeof(uint32_t),
 			LightingPass::kGenerateBounce);
-	auto* shade_bounce = compute("gi/software_gi_update", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
+	auto* shade_bounce = compute("gi/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
 		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kBounce);
-	auto* shade_with_bounces = compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+	auto* shade_with_bounces = compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 		LightingPass::kPrimaryWithBounces, specular);
 	const HitCachePipelines hit_cache{
-		compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+		compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimary, specular, false, true),
-		compute("gi/software_gi_update", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+		compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimaryWithBounces, specular, false, true)
 	};
 	constexpr uint32_t kSkyConstants = sizeof(SkyRayConstants) / sizeof(uint32_t);
@@ -142,13 +142,13 @@ std::unique_ptr<SoftwareGiPixelTrace> SoftwareGiPixelTrace::create(IRenderDevice
 	{
 		return nullptr;
 	}
-	return std::unique_ptr<SoftwareGiPixelTrace>(
-		new SoftwareGiPixelTrace(device, tracer, *generate, *shadow, *shade, *generate_bounce, *shade_bounce, *shade_with_bounces,
+	return std::unique_ptr<RayTracedGi>(
+		new RayTracedGi(device, tracer, *generate, *shadow, *shade, *generate_bounce, *shade_bounce, *shade_with_bounces,
 			*generate_sky, *reduce_sky, sky_cache, hit_cache, *history, *resolve, composite, csm_shadow, csm_merge, specular));
 }
 
 
-SoftwareGiPixelTrace::TraceFrame SoftwareGiPixelTrace::prepareFrame(const SoftwareGiReceivers& receivers, const SoftwareGiLights& lights,
+RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& receivers, const SoftwareGiLights& lights,
 	const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence,
 	SkyBounceCache* sky_cache)
 {
@@ -161,7 +161,7 @@ SoftwareGiPixelTrace::TraceFrame SoftwareGiPixelTrace::prepareFrame(const Softwa
 	}
 	const uint32_t rays_per_pixel = specular_ ? 1 :
 		std::clamp(settings.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
-	const uint32_t rays_per_batch = std::min(rays_per_pixel, kSoftwareRayBatchSize / pixel_count);
+	const uint32_t rays_per_batch = std::min(rays_per_pixel, kRayBatchSize / pixel_count);
 	const bool trace_sky = sky.active();
 	const bool merge_sky_bounces = trace_sky && (specular_ || settings.software_gi_merge_sky_bounces);
 	const bool separate_sky = trace_sky && !merge_sky_bounces;
@@ -191,7 +191,7 @@ SoftwareGiPixelTrace::TraceFrame SoftwareGiPixelTrace::prepareFrame(const Softwa
 }
 
 
-bool SoftwareGiPixelTrace::generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 	const RenderPassSettings& settings, SharedPrimaryRays& output, float distance, uint32_t sample_offset, uint32_t sample_count,
 	uint64_t previous_fence, bool allow_adaptive)
 {
@@ -272,8 +272,8 @@ bool SoftwareGiPixelTrace::generatePrimary(ICommandList& commands, const scene::
 }
 
 
-bool SoftwareGiPixelTrace::preparePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-	const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
+bool RayTracedGi::preparePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 	const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence, SkyBounceCache* sky_cache)
 {
 	const auto frame = prepareFrame(receivers, lights, sky, settings, output, previous_fence, sky_cache);
@@ -282,7 +282,7 @@ bool SoftwareGiPixelTrace::preparePrimary(ICommandList& commands, const scene::C
 }
 
 
-bool SoftwareGiPixelTrace::generateShadowRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry,
+bool RayTracedGi::generateShadowRays(ICommandList& commands, const RayTracedGiGeometry& geometry,
 	const SoftwareGiLights& lights, const SharedRayRange& input, const SharedRayRange& output, bool sun)
 {
 	PROFILE_GPU(commands, "Generate paired shadow rays");
@@ -302,8 +302,8 @@ bool SoftwareGiPixelTrace::generateShadowRays(ICommandList& commands, const Soft
 }
 
 
-bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture& result,
-	const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
+bool RayTracedGi::execute(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture& result,
+	const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 	const RenderPassSettings& settings, const SharedPrimaryRays& primary, ITexture* composite_target, uint64_t previous_fence,
 	SkyBounceCache* sky_cache, HitLightingCache* hit_cache)
 {
@@ -337,17 +337,17 @@ bool SoftwareGiPixelTrace::execute(const scene::Camera& camera, const SoftwareGi
 }
 
 
-void SoftwareGiPixelTrace::invalidateHistory()
+void RayTracedGi::invalidateHistory()
 {
 	history_valid_ = false;
 	sample_offset_ = 0;
 }
 
 
-SoftwareGiPixelTrace::~SoftwareGiPixelTrace() = default;
+RayTracedGi::~RayTracedGi() = default;
 
 
-SoftwareGiPixelTrace::SoftwareGiPixelTrace(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& generate,
+RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate,
 	IPipelineState& shadow, IPipelineState& shade, IPipelineState& generate_bounce, IPipelineState& shade_bounce, IPipelineState& shade_with_bounces,
 	IPipelineState& generate_sky, IPipelineState& reduce_sky, SkyCachePipelines sky_cache_pipelines, HitCachePipelines hit_cache_pipelines,
 	IPipelineState& history,
@@ -374,7 +374,7 @@ SoftwareGiPixelTrace::SoftwareGiPixelTrace(IRenderDevice& device, D3D12RadeonRay
 }
 
 
-bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint32_t bounce_segments, bool trace_sky,
+bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint32_t bounce_segments, bool trace_sky,
 	uint64_t previous_fence)
 {
 	if (buffers_ && buffers_->width == width && buffers_->height == height && buffers_->ray_capacity == ray_capacity &&
@@ -391,11 +391,11 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 	next->width = width;
 	next->height = height;
 	next->ray_capacity = ray_capacity;
-	next->rays = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiRays");
-	next->hits = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiHits");
-	next->shadow_rays = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiShadowRays");
-	next->shadow_hits = next->allocateRayBuffer(kSoftwareAnyHitStride, "PixelGiShadowHits");
-	next->sun_shadow_hits = next->allocateRayBuffer(kSoftwareAnyHitStride, "PixelGiSunShadowHits");
+	next->rays = next->allocateRayBuffer(kRayStride, "PixelGiRays");
+	next->hits = next->allocateRayBuffer(kRayHitStride, "PixelGiHits");
+	next->shadow_rays = next->allocateRayBuffer(kRayStride, "PixelGiShadowRays");
+	next->shadow_hits = next->allocateRayBuffer(kRayAnyHitStride, "PixelGiShadowHits");
+	next->sun_shadow_hits = next->allocateRayBuffer(kRayAnyHitStride, "PixelGiSunShadowHits");
 	next->radiance = next->storage.allocate(width * height, 16, "PixelGiRadiance");
 	next->light[0] = next->allocateTexture("PixelGiHistoryLight0");
 	next->light[1] = next->allocateTexture("PixelGiHistoryLight1");
@@ -416,8 +416,8 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 	}
 	if (bounce_segments != 0)
 	{
-		next->bounce_rays[0] = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiBounceRays0");
-		next->bounce_hits[0] = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiBounceHits0");
+		next->bounce_rays[0] = next->allocateRayBuffer(kRayStride, "PixelGiBounceRays0");
+		next->bounce_hits[0] = next->allocateRayBuffer(kRayHitStride, "PixelGiBounceHits0");
 		next->bounce_paths = next->allocateRayBuffer(6 * sizeof(float), "PixelGiBouncePaths");
 		if (!next->bounce_rays[0] || !next->bounce_hits[0] || !next->bounce_paths)
 		{
@@ -425,8 +425,8 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 		}
 		if (bounce_segments > 1)
 		{
-			next->bounce_rays[1] = next->allocateRayBuffer(kSoftwareRayStride, "PixelGiBounceRays1");
-			next->bounce_hits[1] = next->allocateRayBuffer(kSoftwareHitStride, "PixelGiBounceHits1");
+			next->bounce_rays[1] = next->allocateRayBuffer(kRayStride, "PixelGiBounceRays1");
+			next->bounce_hits[1] = next->allocateRayBuffer(kRayHitStride, "PixelGiBounceHits1");
 			if (!next->bounce_rays[1] || !next->bounce_hits[1])
 			{
 				return false;
@@ -451,12 +451,12 @@ bool SoftwareGiPixelTrace::resize(uint32_t width, uint32_t height, uint32_t ray_
 }
 
 
-bool SoftwareGiPixelTrace::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest,
+bool RayTracedGi::trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest,
 	ERayTraceStage stage, IBuffer* csm_results)
 {
 	[[maybe_unused]] const bool bounce = stage == ERayTraceStage::kGiBounce || stage == ERayTraceStage::kSpecularBounce;
 	PROFILE_GPU(commands, closest ? "Trace closest hits" : (bounce ? "Trace terminal sky visibility" : "Trace shadow hits"));
-	return traceSoftwareRays(tracer_, commands, geometry, rays, hits, ray_count, closest, stage, 0,
+	return traceRayBatch(tracer_, commands, geometry, rays, hits, ray_count, closest, stage, 0,
 		ERayTraceStage::kSpecularPrimary, csm_results);
 }
 

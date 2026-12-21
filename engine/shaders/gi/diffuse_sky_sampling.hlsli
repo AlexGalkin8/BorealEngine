@@ -2,11 +2,11 @@
 #define BOREAL_DIFFUSE_SKY_SAMPLING_HLSLI
 
 #include "environment_sampling.hlsli"
-#include "gi/software_gi_common.hlsli"
+#include "gi/raytraced_gi.hlsli"
 
-float3 sampleUnoccludedSky(Texture2D<float4> environment, SoftwareGiRay ray, uint occluder)
+float3 sampleUnoccludedSky(Texture2D<float4> environment, RayTracingRay ray, uint occluder)
 {
-    if (ray.max_t <= 0.0 || occluder != kSoftwareGiMiss)
+    if (ray.max_t <= 0.0 || occluder != kRayTracingMiss)
     {
         return 0.0;
     }

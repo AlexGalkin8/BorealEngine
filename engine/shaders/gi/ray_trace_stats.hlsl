@@ -1,6 +1,6 @@
-#include "gi/software_gi_common.hlsli"
+#include "raytracing.hlsli"
 
-StructuredBuffer<SoftwareGiRay> gRays : register(t0);
+StructuredBuffer<RayTracingRay> gRays : register(t0);
 ByteAddressBuffer gHits : register(t1);
 StructuredBuffer<uint> gCsmResults : register(t2);
 RWStructuredBuffer<uint4> gCounts : register(u0);
@@ -47,9 +47,9 @@ void computeShader(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (index < gRayCount && gRays[index].max_t > 0.0)
         {
             // Full hits store the instance ID after two barycentric coordinates.
-            const uint hit_offset = gClosestHit != 0 ? index * 16 + 8 : index * 4;
+            const uint hit_offset = gClosestHit != 0 ? index * kRayHitStride + kRayInstanceOffset : index * kRayAnyHitStride;
             ++valid;
-            hits += gHits.Load(hit_offset) != kSoftwareGiMiss ? 1u : 0u;
+            hits += gHits.Load(hit_offset) != kRayTracingMiss ? 1u : 0u;
         }
         if (gCsmUsed != 0 && index < gRayCount)
         {

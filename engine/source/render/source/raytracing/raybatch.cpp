@@ -1,14 +1,13 @@
-#include "softwarerays.hpp"
+#include "raybatch.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/d3d12/d3d12radeonrays.hpp"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 
 
 namespace render {
 
-SoftwareRayBuffers::~SoftwareRayBuffers()
+RayBufferStorage::~RayBufferStorage()
 {
 	for (IBuffer* buffer : buffers_)
 	{
@@ -17,7 +16,7 @@ SoftwareRayBuffers::~SoftwareRayBuffers()
 }
 
 
-IBuffer* SoftwareRayBuffers::allocate(uint32_t count, uint32_t stride, [[maybe_unused]] const char* name)
+IBuffer* RayBufferStorage::allocate(uint32_t count, uint32_t stride, [[maybe_unused]] const char* name)
 {
 	if (!count || !stride)
 	{
@@ -34,16 +33,16 @@ IBuffer* SoftwareRayBuffers::allocate(uint32_t count, uint32_t stride, [[maybe_u
 }
 
 
-bool SoftwareRayBatch::prepare(std::unique_ptr<SoftwareRayBatch>& batch, IRenderDevice& device, uint64_t last_use,
+bool RayBatchBuffers::prepare(std::unique_ptr<RayBatchBuffers>& batch, IRenderDevice& device, uint64_t last_use,
 	uint32_t count, bool closest_hit, const char* ray_name, const char* hit_name)
 {
-	const uint32_t stride = closest_hit ? kSoftwareHitStride : kSoftwareAnyHitStride;
+	const uint32_t stride = closest_hit ? kRayHitStride : kRayAnyHitStride;
 	if (batch && batch->capacity >= count && batch->hit_stride == stride)
 	{
 		return true;
 	}
-	auto next = std::make_unique<SoftwareRayBatch>(device.getResourceManager());
-	next->rays = next->storage.allocate(count, kSoftwareRayStride, ray_name);
+	auto next = std::make_unique<RayBatchBuffers>(device.getResourceManager());
+	next->rays = next->storage.allocate(count, kRayStride, ray_name);
 	next->hits = next->storage.allocate(count, stride, hit_name);
 	if (!next->rays || !next->hits)
 	{
@@ -60,7 +59,7 @@ bool SoftwareRayBatch::prepare(std::unique_ptr<SoftwareRayBatch>& batch, IRender
 }
 
 
-bool traceSoftwareRays(D3D12RadeonRays& tracer, ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits,
+bool traceRayBatch(IRayTracing& tracer, ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits,
 	uint32_t count, bool closest, ERayTraceStage stage, uint32_t second_count, ERayTraceStage second_stage, IBuffer* csm_results)
 {
 	using State = EResourceState;
@@ -69,7 +68,8 @@ bool traceSoftwareRays(D3D12RadeonRays& tracer, ICommandList& commands, IBuffer&
 	{
 		commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 	}
-	const bool success = tracer.trace(commands, geometry, rays, hits, count, closest, stage, second_count, 0, second_stage, csm_results);
+	const RayTraceBatch batch{ geometry, rays, hits, count, stage, 0, second_count, second_stage, csm_results };
+	const bool success = closest ? tracer.traceClosestHit(commands, batch) : tracer.traceAnyHit(commands, batch);
 	for (IBuffer* buffer : buffers)
 	{
 		commands.transitionBuffer(*buffer, State::kUnorderedAccess, State::kCommon);

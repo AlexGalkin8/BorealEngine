@@ -22,7 +22,7 @@
 #define RADEON_INTERSECTIONS_HLSLI
 
 #include "gi/radeon_bvh_layout.hlsli"
-#include "gi/software_gi_common.hlsli"
+#include "raytracing.hlsli"
 
 struct RadeonRaySlabs
 {
@@ -64,9 +64,9 @@ uint2 intersectChildren(RadeonBvhNode node, RadeonRaySlabs slabs, float3 origin,
 {
     const float2 left = intersectBounds(origin, slabs, node.left_min_or_v0, node.left_max_or_v1, min_t, max_t);
     const float2 right = intersectBounds(origin, slabs, node.right_min_or_v2, node.right_max_or_v3, min_t, max_t);
-    const uint left_child = left.x <= left.y ? node.left_child : kSoftwareGiMiss;
-    const uint right_child = right.x <= right.y ? node.right_child : kSoftwareGiMiss;
-    return left.x < right.x && left_child != kSoftwareGiMiss ? uint2(left_child, right_child) : uint2(right_child, left_child);
+    const uint left_child = left.x <= left.y ? node.left_child : kRayTracingMiss;
+    const uint right_child = right.x <= right.y ? node.right_child : kRayTracingMiss;
+    return left.x < right.x && left_child != kRayTracingMiss ? uint2(left_child, right_child) : uint2(right_child, left_child);
 }
 
 bool intersectTriangle(float3 v0, float3 v1, float3 v2, float3 direction, float3 origin,

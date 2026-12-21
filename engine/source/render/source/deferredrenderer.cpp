@@ -21,11 +21,11 @@
 #include "passes/postprocesspass.hpp"
 #include "passes/gi/screenspaceglobalilluminationpass.hpp"
 #include "passes/gi/softwaregipass.hpp"
-#include "passes/gi/radeonraysscene.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "passes/screenspacereflectionspass.hpp"
 #include "passes/screenspacedepthpyramid.hpp"
 
-#include "interface/d3d12/d3d12radeonrays.hpp"
+#include "interface/raytracing.h"
 #include "interface/gpuresourcemanager.h"
 
 #include <engine/scene/scene.h>
@@ -158,10 +158,7 @@ void DeferredRenderer::beginFrame(const FrameContext& frame)
 {
 	if (passes_.ray_scene)
 	{
-		passes_.ray_scene->tracer().setCompactionMode(frame.passes.ray_compaction);
-		passes_.ray_scene->tracer().setSortingMode(frame.passes.ray_sorting);
-		passes_.ray_scene->setBvhMode(frame.passes.ray_tracing_bvh_mode, frame.passes.ray_tracing_cluster_triangles,
-			frame.passes.ray_tracing_leaf_triangles);
+		passes_.ray_scene->configure(frame.passes);
 	}
 #ifndef BOREAL_DEPLOY
 	++ray_trace_frame_;
@@ -427,7 +424,7 @@ void DeferredRenderer::prepareLighting(FrameContext& frame)
 		{
 			if (!software_gi_initialized_)
 			{
-				if (auto* ray_scene = getRadeonRaysScene())
+				if (auto* ray_scene = getRayTracingScene())
 				{
 					passes_.software_gi = SoftwareGiPass::create(render_device_, pipeline_state_manager_, resources_.white(), *ray_scene);
 				}
@@ -528,7 +525,7 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 	frame.diffuse_sky = frame.paths.trace_sky_irradiance
 		? passes_.lighting->traceDiffuseSky(frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.gbuffer.geometric_normal,
 			*frame.environment.radiance, std::span(frame.draws.opaque).first(opaque_mesh_count_), ray_geometry_version_, mesh_snapshot_version_,
-			frame.gbuffer.motion, frame.motion_frame, frame.passes, getRadeonRaysScene(), frame.paths.share_primary_rays, frame.paths.hybrid_diffuse,
+			frame.gbuffer.motion, frame.motion_frame, frame.passes, getRayTracingScene(), frame.paths.share_primary_rays, frame.paths.hybrid_diffuse,
 			frame.paths.ssgi_hierarchy ? frame.screen_depth_pyramid : nullptr, frame.paired)
 		: DiffuseSkyResult{};
 	if (frame.paired && frame.paths.share_primary_rays && frame.diffuse_sky.primary.rays != frame.paired.diffuse.rays)
@@ -963,18 +960,15 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 #endif
 
 
-RadeonRaysScene* DeferredRenderer::getRadeonRaysScene()
+RayTracingScene* DeferredRenderer::getRayTracingScene()
 {
-	if (!radeon_rays_scene_initialized_)
+	if (!ray_scene_initialized_)
 	{
-		passes_.ray_scene = RadeonRaysScene::create(render_device_);
-		radeon_rays_scene_initialized_ = true;
+		passes_.ray_scene = RayTracingScene::create(render_device_);
+		ray_scene_initialized_ = true;
 		if (passes_.ray_scene)
 		{
-			passes_.ray_scene->tracer().setCompactionMode(render_settings_.passes.ray_compaction);
-			passes_.ray_scene->tracer().setSortingMode(render_settings_.passes.ray_sorting);
-			passes_.ray_scene->setBvhMode(render_settings_.passes.ray_tracing_bvh_mode,
-				render_settings_.passes.ray_tracing_cluster_triangles, render_settings_.passes.ray_tracing_leaf_triangles);
+			passes_.ray_scene->configure(render_settings_.passes);
 		}
 #ifndef BOREAL_DEPLOY
 		if (passes_.ray_scene)

@@ -11,11 +11,11 @@ StructuredBuffer<RadeonWideTriangle> gTriangles : register(t0);
 StructuredBuffer<RadeonCompressedWideNode> gCompressedNodes : register(t1);
 StructuredBuffer<uint> gAddresses : register(t2);
 RWStructuredBuffer<uint> gActiveRayCount : register(u0);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u1);
+RWStructuredBuffer<RayTracingRay> gRays : register(u1);
 #ifdef RAY_TRACE_ANY
 RWStructuredBuffer<uint> gHits : register(u2);
 #else
-RWStructuredBuffer<SoftwareGiHit> gHits : register(u2);
+RWStructuredBuffer<RayTracingHit> gHits : register(u2);
 #endif
 static const uint kGroupSize = 128;
 static const uint kStackWords = 64;
@@ -114,7 +114,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     }
 
     uint next_ray = wave_begin;
-    SoftwareGiRay ray = (SoftwareGiRay)0;
+    RayTracingRay ray = (RayTracingRay)0;
     RadeonRaySlabs slabs = (RadeonRaySlabs)0;
     float max_t = 0.0;
     uint stack_size = 0;
@@ -151,7 +151,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     {
         return;
     }
-    const SoftwareGiRay ray = gRays[ray_index];
+    const RayTracingRay ray = gRays[ray_index];
     const RadeonRaySlabs slabs = makeRaySlabs(ray.direction);
     float max_t = ray.max_t;
     float2 uv = 0.0;
@@ -259,7 +259,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     tracePackedFallback(ray.origin, ray.direction, ray.min_t, max_t, uv, primitive);
                     address = kWideInvalid;
                 }
-                SoftwareGiHit hit;
+                RayTracingHit hit;
                 hit.uv = uv;
                 hit.instance = primitive == kWideInvalid ? kWideInvalid : 0;
                 hit.primitive_index = primitive;
@@ -276,7 +276,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
 #ifdef RAY_TRACE_ANY
     gHits[ray_index] = primitive;
 #else
-    SoftwareGiHit hit;
+    RayTracingHit hit;
     hit.uv = uv;
     hit.instance = primitive == kWideInvalid ? kWideInvalid : 0;
     hit.primitive_index = primitive;

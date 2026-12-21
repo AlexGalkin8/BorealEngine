@@ -22,11 +22,11 @@ StructuredBuffer<RadeonCompactWideNode> gWideNodes : register(t2);
 StructuredBuffer<RadeonWideTriangle> gTriangles : register(t3);
 RWStructuredBuffer<RadeonTransform> gTransforms : register(u0);
 RWStructuredBuffer<uint> gActiveRayCount : register(u1);
-RWStructuredBuffer<SoftwareGiRay> gRays : register(u2);
+RWStructuredBuffer<RayTracingRay> gRays : register(u2);
 #ifdef RAY_TRACE_ANY
 RWStructuredBuffer<uint> gHits : register(u3);
 #else
-RWStructuredBuffer<SoftwareGiHit> gHits : register(u3);
+RWStructuredBuffer<RayTracingHit> gHits : register(u3);
 #endif
 RWStructuredBuffer<uint> gStack : register(u4);
 #ifdef RAY_TRACE_SAMPLE_TRAVERSAL
@@ -120,7 +120,7 @@ float2 intersectCompactWideBounds(uint3 packed_near, uint3 packed_far, uint slot
     return intersectSlabs(near_distance, far_distance, parallel, min_t, max_t);
 }
 
-void getLocalRay(SoftwareGiRay ray, uint instance, out float3 origin, out float3 direction)
+void getLocalRay(RayTracingRay ray, uint instance, out float3 origin, out float3 direction)
 {
     origin = ray.origin;
     direction = ray.direction;
@@ -149,7 +149,7 @@ bool intersectPackedTriangle(uint index, float3 origin, float3 direction, float 
 
 // Exceptional stack overflow path. The packed triangle ranges contain every original
 // primitive, so even a pathological hierarchy can be traced without retaining a binary tree.
-void traceAllTriangles(SoftwareGiRay ray, inout float max_t, inout float2 uv, inout uint primitive, inout uint hit_instance,
+void traceAllTriangles(RayTracingRay ray, inout float max_t, inout float2 uv, inout uint primitive, inout uint hit_instance,
     inout uint triangle_tests)
 {
     for (uint instance = 0; instance < gInstanceCount; ++instance)
@@ -178,7 +178,7 @@ void writeHit(uint ray_index, uint instance, uint primitive, float2 uv)
 #ifdef RAY_TRACE_ANY
     gHits[ray_index] = instance;
 #else
-    SoftwareGiHit hit;
+    RayTracingHit hit;
     hit.instance = instance;
     hit.primitive_index = primitive;
     hit.uv = uv;
@@ -221,7 +221,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     {
         return;
     }
-    const SoftwareGiRay ray = gRays[ray_index];
+    const RayTracingRay ray = gRays[ray_index];
     if (ray.max_t <= 0.0)
     {
         writeHit(ray_index, kWideInvalid, kWideInvalid, 0.0);

@@ -1,4 +1,4 @@
-#include "softwaregitraceinternal.hpp"
+#include "raytracedgiinternal.hpp"
 
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
@@ -44,7 +44,7 @@ uint32_t getSunDepthCoverage(const DirectionalShadowSamplingConstants& shadow, c
 }  // namespace
 
 
-void SoftwareGiPixelTrace::Execution::prepareSun()
+void RayTracedGi::Execution::prepareSun()
 {
 	csm = lights.sun_shadows && owner.csm_shadow_ && owner.csm_merge_ ? receivers.sun_shadow : nullptr;
 	receiver_coverage = csm ? csm->getReceiverCoverage() : nullptr;
@@ -56,7 +56,7 @@ void SoftwareGiPixelTrace::Execution::prepareSun()
 }
 
 
-void SoftwareGiPixelTrace::Execution::beginCaches(ICommandList& commands)
+void RayTracedGi::Execution::beginCaches(ICommandList& commands)
 {
 	const bool cache_pipelines_ready = owner.hit_cache_pipelines_.shade && owner.hit_cache_pipelines_.shade_with_bounces;
 	if (hit_cache && cache_pipelines_ready && owner.specular_ && !buffers.cached_hit_lighting)
@@ -76,14 +76,14 @@ void SoftwareGiPixelTrace::Execution::beginCaches(ICommandList& commands)
 }
 
 
-DescriptorResource SoftwareGiPixelTrace::Execution::raySrv(IBuffer& rays) const
+DescriptorResource RayTracedGi::Execution::raySrv(IBuffer& rays) const
 {
 	return &rays == active_primary.rays ? DescriptorResource::bufferSRV(&rays, active_primary.first_ray, active_primary.ray_count)
 		: DescriptorResource::bufferSRV(&rays);
 }
 
 
-DescriptorResource SoftwareGiPixelTrace::Execution::hitSrv(IBuffer& hits) const
+DescriptorResource RayTracedGi::Execution::hitSrv(IBuffer& hits) const
 {
 	return &hits == active_primary.hits ? DescriptorResource::bufferSRV(&hits, active_primary.first_ray, active_primary.ray_count)
 		: DescriptorResource::bufferSRV(&hits);
@@ -91,7 +91,7 @@ DescriptorResource SoftwareGiPixelTrace::Execution::hitSrv(IBuffer& hits) const
 
 
 template<typename Constants>
-bool SoftwareGiPixelTrace::Execution::recordShading(ICommandList& commands, IPipelineState& pipeline,
+bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineState& pipeline,
 	[[maybe_unused]] const char* label, IBuffer& output, uint32_t thread_count, const Constants& constants,
 	IBuffer& rays, IBuffer& hits, LightingPass lighting)
 {
@@ -236,7 +236,7 @@ bool SoftwareGiPixelTrace::Execution::recordShading(ICommandList& commands, IPip
 }
 
 
-bool SoftwareGiPixelTrace::Execution::traceShadows(ICommandList& commands, IBuffer& rays, IBuffer& hits,
+bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays, IBuffer& hits,
 	IBuffer& shadow_hits, bool trace_sun)
 {
 	const uint32_t ray_count = active_primary.ray_count;
@@ -288,7 +288,7 @@ bool SoftwareGiPixelTrace::Execution::traceShadows(ICommandList& commands, IBuff
 }
 
 
-bool SoftwareGiPixelTrace::Execution::traceSecondaryBounces(ICommandList& commands, IBuffer& rays, IBuffer& hits)
+bool RayTracedGi::Execution::traceSecondaryBounces(ICommandList& commands, IBuffer& rays, IBuffer& hits)
 {
 	const uint32_t ray_count = active_primary.ray_count;
 	PROFILE_GPU(commands, config.merge_sky_bounces ? "Diffuse path bounces" : "Additional diffuse bounces");
@@ -329,7 +329,7 @@ bool SoftwareGiPixelTrace::Execution::traceSecondaryBounces(ICommandList& comman
 }
 
 
-bool SoftwareGiPixelTrace::Execution::prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples)
+bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples)
 {
 	const bool shared_batch = first_sample < shared_samples;
 	IBuffer& rays = shared_batch ? *primary.rays : *buffers.rays;
@@ -391,7 +391,7 @@ bool SoftwareGiPixelTrace::Execution::prepareBatch(ICommandList& commands, uint3
 }
 
 
-void SoftwareGiPixelTrace::Execution::reprojectHits(ICommandList& commands)
+void RayTracedGi::Execution::reprojectHits(ICommandList& commands)
 {
 	IBuffer& rays = *active_primary.rays;
 	IBuffer& hits = *active_primary.hits;
@@ -415,7 +415,7 @@ void SoftwareGiPixelTrace::Execution::reprojectHits(ICommandList& commands)
 }
 
 
-bool SoftwareGiPixelTrace::Execution::shadePrimary(ICommandList& commands, bool accumulate)
+bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulate)
 {
 	IBuffer& rays = *active_primary.rays;
 	IBuffer& hits = *active_primary.hits;
@@ -437,7 +437,7 @@ bool SoftwareGiPixelTrace::Execution::shadePrimary(ICommandList& commands, bool 
 }
 
 
-bool SoftwareGiPixelTrace::Execution::traceBatches(ICommandList& commands)
+bool RayTracedGi::Execution::traceBatches(ICommandList& commands)
 {
 	const uint32_t shared_samples = primary ? std::min(config.rays_per_pixel, primary.ray_count / config.pixel_count) : 0u;
 	for (uint32_t first_sample = 0; first_sample < config.rays_per_pixel; first_sample += sample_count)

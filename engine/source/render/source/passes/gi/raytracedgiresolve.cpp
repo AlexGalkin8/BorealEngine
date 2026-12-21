@@ -1,4 +1,4 @@
-#include "softwaregitraceinternal.hpp"
+#include "raytracedgiinternal.hpp"
 
 #include "diffusescreentrace.hpp"
 #include "nrddenoiser.hpp"
@@ -24,7 +24,7 @@ bool sameSunLighting(const SoftwareGiLights& previous, const SoftwareGiLights& c
 }  // namespace
 
 
-void SoftwareGiPixelTrace::Execution::prepareFilter()
+void RayTracedGi::Execution::prepareFilter()
 {
 	use_history = owner.history_valid_ && owner.previous_sky_ == sky && owner.geometry_version_ == geometry.version &&
 		sameSunLighting(owner.previous_lights_, lights);
@@ -46,7 +46,7 @@ void SoftwareGiPixelTrace::Execution::prepareFilter()
 }
 
 
-bool SoftwareGiPixelTrace::Execution::filter(ICommandList& commands)
+bool RayTracedGi::Execution::filter(ICommandList& commands)
 {
 	screen_distance = owner.used_screen_trace_
 		? DiffuseScreenTrace::clampDistance(settings.ssgi_max_trace_distance, receivers.depth_pyramid) : 0.0f;
@@ -78,7 +78,7 @@ bool SoftwareGiPixelTrace::Execution::filter(ICommandList& commands)
 }
 
 
-bool SoftwareGiPixelTrace::Execution::accumulateHistory(ICommandList& commands)
+bool RayTracedGi::Execution::accumulateHistory(ICommandList& commands)
 {
 	const FrameConstants frame{
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), owner.previous_view_projection_,
@@ -105,7 +105,7 @@ bool SoftwareGiPixelTrace::Execution::accumulateHistory(ICommandList& commands)
 }
 
 
-bool SoftwareGiPixelTrace::Execution::resolve(ICommandList& commands, ITexture& result, ITexture* composite_target)
+bool RayTracedGi::Execution::resolve(ICommandList& commands, ITexture& result, ITexture* composite_target)
 {
 	{
 		PROFILE_GPU(commands, "Bilateral resolve");
@@ -141,7 +141,7 @@ bool SoftwareGiPixelTrace::Execution::resolve(ICommandList& commands, ITexture& 
 }
 
 
-void SoftwareGiPixelTrace::Execution::commitHistory()
+void RayTracedGi::Execution::commitHistory()
 {
 	owner.history_index_ = next;
 	owner.history_valid_ = true;

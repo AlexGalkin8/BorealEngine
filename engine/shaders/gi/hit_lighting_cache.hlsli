@@ -10,7 +10,7 @@ struct HitLightingCacheEntry
 static const float kHitLightingCacheCellSize = 0.1;
 static const float kHitLightingCacheCellDiagonal = kHitLightingCacheCellSize * 1.7320508;
 
-uint4 getHitLightingCacheKey(SoftwareGiHit hit, float3 position)
+uint4 getHitLightingCacheKey(RayTracingHit hit, float3 position)
 {
     // Restrict reuse to the same triangle and a 10 cm world-space cell.
     return uint4(asuint(int3(floor(position / kHitLightingCacheCellSize))), hit.primitive_index);
@@ -21,7 +21,7 @@ bool canReuseHitLighting(float material_roughness, float hit_distance)
     // GGX alpha estimates the angular footprint of the reflected lobe. The cell diagonal bounds
     // the displacement between any cached sample and the actual hit. Preserve fine shadow edges
     // when the lobe footprint is smaller than that displacement.
-    const float footprint = getSoftwareGiReflectionFootprint(material_roughness, hit_distance);
+    const float footprint = getReflectionFootprint(material_roughness, hit_distance);
     return footprint >= kHitLightingCacheCellDiagonal;
 }
 

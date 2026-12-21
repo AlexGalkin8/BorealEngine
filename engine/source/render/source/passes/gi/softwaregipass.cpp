@@ -1,12 +1,12 @@
 #include "softwaregipass.hpp"
 #include "hitlightingcache.hpp"
-#include "softwaregipixeltrace.hpp"
-#include "radeonraysscene.hpp"
-#include "softwarerays.hpp"
+#include "raytracedgi.hpp"
+#include "raytracing/raytracingscene.hpp"
+#include "raytracing/raybatch.hpp"
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
-#include "interface/d3d12/d3d12radeonrays.hpp"
+#include "interface/raytracing.h"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -97,7 +97,7 @@ SkyBounceCache::~SkyBounceCache()
 
 
 std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IPipelineStateManager& pipeline_states,
-	const ITexture& white_texture, RadeonRaysScene& ray_scene)
+	const ITexture& white_texture, RayTracingScene& ray_scene)
 {
 	GraphicsPipelineDesc resolve{};
 	resolve.output_merger_state.addRenderTarget(kSceneLightingFormat);
@@ -192,14 +192,14 @@ bool SoftwareGiPass::prepareTrace(TracePath& path)
 {
 	if (!path.initialized)
 	{
-		path.trace = SoftwareGiPixelTrace::create(device_, ray_scene_.tracer(), composite_pipeline_, path.specular);
+		path.trace = RayTracedGi::create(device_, ray_scene_.tracer(), composite_pipeline_, path.specular);
 		path.initialized = true;
 	}
 	return path.trace != nullptr;
 }
 
 
-SoftwareGiTraceGeometry SoftwareGiPass::getTraceGeometry() const
+RayTracedGiGeometry SoftwareGiPass::getTraceGeometry() const
 {
 	const auto& mesh = ray_scene_.geometry();
 	return {
@@ -239,7 +239,7 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 	const uint32_t diffuse_count = diffuse_width * diffuse_height * shared_samples;
 	const uint32_t specular_count = specular_width * specular_height;
 	if (diffuse_count == 0 || specular_count == 0 ||
-		!SoftwareRayBatch::prepare(primary_buffers_, device_, last_use_, diffuse_count + specular_count, true,
+		!RayBatchBuffers::prepare(primary_buffers_, device_, last_use_, diffuse_count + specular_count, true,
 			"PairedPrimaryRays", "PairedPrimaryHits"))
 	{
 		return {};
@@ -263,7 +263,7 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 		if (success)
 		{
 			PROFILE_GPU(commands, "Trace paired closest hits");
-			success = traceSoftwareRays(ray_scene_.tracer(), commands, geometry.bvh, *buffers.rays, *buffers.hits, batch.rayCount(),
+			success = traceRayBatch(ray_scene_.tracer(), commands, geometry.bvh, *buffers.rays, *buffers.hits, batch.rayCount(),
 				true, ERayTraceStage::kGiPrimary, specular_count);
 		}
 	}
@@ -290,7 +290,7 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 	{
 		return;
 	}
-	const uint32_t diffuse_count = pixels * std::min(diffuse.ray_count / pixels, kSoftwareRayBatchSize / pixels);
+	const uint32_t diffuse_count = pixels * std::min(diffuse.ray_count / pixels, kRayBatchSize / pixels);
 	const uint32_t specular_count = specular.ray_count;
 	if (diffuse_count == 0 || specular_count == 0)
 	{
@@ -300,17 +300,17 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 	lights.sun_trace_distance = geometry.distance;
 	const uint32_t total = diffuse_count + specular_count;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse + Specular/Paired Shadows");
-	const auto pair = [&](std::unique_ptr<SoftwareRayBatch>& storage, SharedRayRange& diffuse_output, SharedRayRange& specular_output,
+	const auto pair = [&](std::unique_ptr<RayBatchBuffers>& storage, SharedRayRange& diffuse_output, SharedRayRange& specular_output,
 		bool sun, ERayTraceStage diffuse_stage, ERayTraceStage specular_stage, const char* ray_name, const char* hit_name,
 		[[maybe_unused]] const char* label)
 	{
-		if (!SoftwareRayBatch::prepare(storage, device_, last_use_, total, false, ray_name, hit_name))
+		if (!RayBatchBuffers::prepare(storage, device_, last_use_, total, false, ray_name, hit_name))
 		{
 			return;
 		}
 		const SharedRayRange a{ storage->rays, storage->hits, 0, diffuse_count };
 		const SharedRayRange b{ storage->rays, storage->hits, diffuse_count, specular_count };
-		const auto generate = [&](SoftwareGiPixelTrace& trace, const SharedPrimaryRays& primary, const SharedRayRange& output)
+		const auto generate = [&](RayTracedGi& trace, const SharedPrimaryRays& primary, const SharedRayRange& output)
 		{
 			const SharedRayRange input{ primary.rays, primary.hits, primary.first_ray, output.ray_count };
 			return trace.generateShadowRays(commands, geometry, lights, input, output, sun);
@@ -320,7 +320,7 @@ void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, 
 			return;
 		}
 		PROFILE_GPU(commands, label);
-		const bool traced = traceSoftwareRays(ray_scene_.tracer(), commands, geometry.bvh, *storage->rays, *storage->hits, total,
+		const bool traced = traceRayBatch(ray_scene_.tracer(), commands, geometry.bvh, *storage->rays, *storage->hits, total,
 			false, diffuse_stage, specular_count, specular_stage);
 		if (traced)
 		{
@@ -487,7 +487,7 @@ SoftwareGiPass::~SoftwareGiPass()
 }
 
 
-SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RadeonRaysScene& ray_scene,
+SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RayTracingScene& ray_scene,
 	IPipelineState& composite)
 	: device_(device)
 	, white_texture_(white_texture)

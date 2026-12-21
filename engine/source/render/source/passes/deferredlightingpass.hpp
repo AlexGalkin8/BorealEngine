@@ -1,7 +1,7 @@
 #pragma once
 
 #include "shadows/pointshadowpass.hpp"
-#include "gi/radeonraysscene.hpp"
+#include "raytracing/raytracingscene.hpp"
 #include "interface/common.h"
 
 #ifndef BOREAL_DEPLOY
@@ -25,8 +25,8 @@ struct PointLight;
 namespace render {
 
 class FrameTargetResize;
-class DiffuseSkyRadeonRays;
-class RadeonRaysScene;
+class DiffuseSkyPass;
+class RayTracingScene;
 class IBuffer;
 class IPipelineState;
 class IPipelineStateManager;
@@ -88,7 +88,7 @@ public:
 	DiffuseSkyResult traceDiffuseSky(const scene::Camera& camera, ITexture& depth, const ITexture& normal,
 		const ITexture& geometric_normal, const ITexture& radiance, std::span<const StaticMeshDraw> draws,
 		uint64_t geometry_version, uint64_t mesh_snapshot, const ITexture& motion, const MeshMotionFrame& motion_frame,
-		const RenderPassSettings& passes, RadeonRaysScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
+		const RenderPassSettings& passes, RayTracingScene* ray_scene, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
 		const PairedPrimaryRays& paired);
 	void execute(const scene::Scene& scene, const scene::Camera& camera, ELightingModel lighting_model,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
@@ -131,9 +131,9 @@ private:
 	ITexture* specular_response_ = nullptr;
 	ITexture* ssgi_source_lighting_ = nullptr;
 	ITexture* sky_irradiance_ = nullptr;
-	std::unique_ptr<DiffuseSkyRadeonRays> sky_radeon_rays_;
-	bool sky_radeon_rays_initialized_ = false;
-	bool sky_radeon_rays_fallback_reported_ = false;
+	std::unique_ptr<DiffuseSkyPass> diffuse_sky_pass_;
+	bool diffuse_sky_pass_initialized_ = false;
+	bool diffuse_sky_pass_fallback_reported_ = false;
 #ifndef BOREAL_DEPLOY
 	ERenderPassStatus point_light_culling_status_ = ERenderPassStatus::kPending;
 	ERenderPassStatus point_light_sort_status_ = ERenderPassStatus::kPending;

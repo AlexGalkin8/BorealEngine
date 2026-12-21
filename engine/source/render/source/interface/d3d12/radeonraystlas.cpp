@@ -4,7 +4,7 @@
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
-#include "d3d12radeonrays.hpp"
+#include <engine/render/interface/raytracing.h>
 #include "d3d12renderdevice.hpp"
 #include "radeonraysstats.hpp"
 #include "pipelinestatemanager.hpp"
@@ -34,14 +34,14 @@ size_t getSceneTransformOffset(uint32_t instance_count)
 	return (nodes_size + kRadeonSceneAlignment - 1) & ~(kRadeonSceneAlignment - 1);
 }
 
-static_assert(sizeof(RadeonRaysInstanceHitRemap) == 4 * sizeof(uint32_t));
+static_assert(sizeof(RayTracingInstanceHitRemap) == 4 * sizeof(uint32_t));
 
 constexpr uint32_t kSurfaceTransformWords = kRadeonTransformStride / sizeof(uint32_t);
 constexpr uint32_t kSurfaceRangeWords = 5;
 
-bool validateSurfaceUpdates(const RadeonRaysSurfaceUpdates& surfaces, std::span<const RadeonRaysInstanceHitRemap> remap)
+bool validateSurfaceUpdates(const RayTracingSurfaceUpdates& surfaces, std::span<const RayTracingInstanceHitRemap> remap)
 {
-	for (const RadeonRaysSurfaceUpdate& draw : surfaces.draws)
+	for (const RayTracingSurfaceUpdate& draw : surfaces.draws)
 	{
 		if (draw.instance >= remap.size() || !draw.vertex_buffer || draw.vertex_stride < 3 * sizeof(float) ||
 			draw.vertex_stride % sizeof(float) != 0 || draw.vertex_buffer->getDesc().size > UINT32_MAX)
@@ -132,8 +132,8 @@ bool RadeonRaysTLAS::prepareTransformPipelines()
 }
 
 
-void RadeonRaysTLAS::updateSurfaces(D3D12CommandList& commands, const RadeonRaysSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
-	std::span<const RadeonRaysInstanceHitRemap> remap)
+void RadeonRaysTLAS::updateSurfaces(D3D12CommandList& commands, const RayTracingSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
+	std::span<const RayTracingInstanceHitRemap> remap)
 {
 	PROFILE_GPU(commands, "Update moved ray tracing surfaces");
 	using State = EResourceState;
@@ -149,7 +149,7 @@ void RadeonRaysTLAS::updateSurfaces(D3D12CommandList& commands, const RadeonRays
 	// Draws write disjoint triangle and material ranges. Mesh vertex buffers promote to read-only use.
 	constexpr uint32_t kGroupSize = 64;
 	constexpr uint32_t kMaxTriangles = kGroupSize * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
-	for (const RadeonRaysSurfaceUpdate& draw : surfaces.draws)
+	for (const RayTracingSurfaceUpdate& draw : surfaces.draws)
 	{
 		const auto& range = remap[draw.instance];
 		native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(*draw.vertex_buffer));
@@ -343,7 +343,7 @@ void RadeonRaysTLAS::remapSceneHits(D3D12CommandList& commands, const Scene& sce
 }
 
 
-bool RadeonRaysTLAS::buildScene(ICommandList& commands, std::span<const RadeonRaysInstance> instances, IBuffer& result,
+bool RadeonRaysTLAS::buildScene(ICommandList& commands, std::span<const RayTracingInstance> instances, IBuffer& result,
 	IBuffer& scratch, IBuffer& hit_remap, IBuffer* primitive_remap, uint32_t first_world_instance)
 {
 	const bool shared_blas = first_world_instance != UINT32_MAX;
@@ -352,7 +352,7 @@ bool RadeonRaysTLAS::buildScene(ICommandList& commands, std::span<const RadeonRa
 	{
 		return false;
 	}
-	if (hit_remap.getDesc().size < instances.size() * sizeof(RadeonRaysInstanceHitRemap) ||
+	if (hit_remap.getDesc().size < instances.size() * sizeof(RayTracingInstanceHitRemap) ||
 		(primitive_remap && primitive_remap->getDesc().size / sizeof(uint32_t) > UINT32_MAX))
 	{
 		return false;
@@ -397,8 +397,8 @@ bool RadeonRaysTLAS::buildScene(ICommandList& commands, std::span<const RadeonRa
 }
 
 
-bool RadeonRaysTLAS::updateWideScene(ICommandList& commands, IBuffer& scene, std::span<const RadeonRaysInstance> local_instances,
-	std::span<const RadeonRaysInstanceHitRemap> remap, const RadeonRaysSurfaceUpdates* surfaces)
+bool RadeonRaysTLAS::updateWideScene(ICommandList& commands, IBuffer& scene, std::span<const RayTracingInstance> local_instances,
+	std::span<const RayTracingInstanceHitRemap> remap, const RayTracingSurfaceUpdates* surfaces)
 {
 	auto& native = static_cast<D3D12CommandList&>(commands);
 	const auto entry = scenes_.find(&scene);

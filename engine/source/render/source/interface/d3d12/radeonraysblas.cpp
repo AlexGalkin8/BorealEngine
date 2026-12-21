@@ -2,7 +2,7 @@
 
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
-#include "d3d12radeonrays.hpp"
+#include <engine/render/interface/raytracing.h>
 #include "d3d12renderdevice.hpp"
 #include "d3d12widebvh.hpp"
 #include "pipelinestatemanager.hpp"
@@ -40,7 +40,7 @@ uint32_t getWideNodeBits(uint32_t max_triangles)
 	return std::bit_width(max_triangles - 1) + kSharedWideCountBits;
 }
 
-bool planWideGeometry(const RadeonRaysInstance& input, std::unordered_map<size_t, uint32_t>& geometry_indices,
+bool planWideGeometry(const RayTracingInstance& input, std::unordered_map<size_t, uint32_t>& geometry_indices,
 	RadeonRaysBLAS::Plan& plan, SharedBlasInstance& root)
 {
 	const auto [entry, inserted] = geometry_indices.try_emplace(input.geometry_offset, static_cast<uint32_t>(plan.geometries.size()));
@@ -161,7 +161,7 @@ bool RadeonRaysBLAS::canBuildShared(size_t instance_count, uint32_t max_triangle
 }
 
 
-bool RadeonRaysBLAS::planShared(std::span<const RadeonRaysInstance> instances, uint32_t first_world_instance, Plan& plan)
+bool RadeonRaysBLAS::planShared(std::span<const RayTracingInstance> instances, uint32_t first_world_instance, Plan& plan)
 {
 	if (instances.empty())
 	{
@@ -175,7 +175,7 @@ bool RadeonRaysBLAS::planShared(std::span<const RadeonRaysInstance> instances, u
 	const uint32_t instance_count = static_cast<uint32_t>(instances.size());
 	plan.roots.reserve(instance_count);
 	std::unordered_map<size_t, uint32_t> geometry_indices;
-	for (const RadeonRaysInstance& input : instances)
+	for (const RayTracingInstance& input : instances)
 	{
 		const uint64_t node_count = uint64_t{ input.triangle_count } * 2 - 1;
 		if (input.geometry != arena || input.triangle_count == 0 || input.geometry_offset % kNodeStride != 0 ||

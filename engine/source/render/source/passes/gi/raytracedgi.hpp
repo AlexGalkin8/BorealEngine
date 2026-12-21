@@ -9,7 +9,7 @@
 
 namespace render {
 
-class D3D12RadeonRays;
+class IRayTracing;
 class AdaptiveRaySampling;
 class DiffuseScreenTrace;
 class HitLightingCache;
@@ -19,7 +19,7 @@ class NrdDenoiser;
 struct DescriptorResource;
 enum class ESoftwareGiDenoiser : uint32_t;
 
-struct SoftwareGiTraceGeometry
+struct RayTracedGiGeometry
 {
 	IBuffer& bvh;
 	IBuffer& vertices;
@@ -33,26 +33,26 @@ struct SoftwareGiTraceGeometry
 };
 
 
-class SoftwareGiPixelTrace final
+class RayTracedGi final
 {
 public:
-	static std::unique_ptr<SoftwareGiPixelTrace> create(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& composite,
+	static std::unique_ptr<RayTracedGi> create(IRenderDevice& device, IRayTracing& tracer, IPipelineState& composite,
 		bool specular = false);
 
 	bool execute(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture& result,
-		const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
+		const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, const SharedPrimaryRays& primary, ITexture* composite_target, uint64_t previous_fence,
 		SkyBounceCache* sky_cache, HitLightingCache* hit_cache);
 	bool preparePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
-		const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
+		const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence, SkyBounceCache* sky_cache);
-	bool generateShadowRays(ICommandList& commands, const SoftwareGiTraceGeometry& geometry, const SoftwareGiLights& lights,
+	bool generateShadowRays(ICommandList& commands, const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights,
 		const SharedRayRange& input, const SharedRayRange& output, bool sun);
 	void invalidateHistory();
 	bool usedScreenTrace() const { return used_screen_trace_; }
 	bool usedHitCache() const { return used_hit_cache_; }
 
-	~SoftwareGiPixelTrace();
+	~RayTracedGi();
 
 private:
 	struct Buffers;
@@ -81,7 +81,7 @@ private:
 		IPipelineState* shade_with_bounces;
 	};
 
-	SoftwareGiPixelTrace(IRenderDevice& device, D3D12RadeonRays& tracer, IPipelineState& generate, IPipelineState& shadow,
+	RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate, IPipelineState& shadow,
 		IPipelineState& shade, IPipelineState& generate_bounce, IPipelineState& shade_bounce, IPipelineState& shade_with_bounces,
 		IPipelineState& generate_sky,
 		IPipelineState& reduce_sky, SkyCachePipelines sky_cache_pipelines, HitCachePipelines hit_cache_pipelines, IPipelineState& history,
@@ -99,7 +99,7 @@ private:
 
 private:
 	IRenderDevice& device_;
-	D3D12RadeonRays& tracer_;
+	IRayTracing& tracer_;
 	IPipelineState& generate_;
 	IPipelineState& shadow_;
 	IPipelineState& shade_;

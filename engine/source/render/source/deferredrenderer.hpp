@@ -23,7 +23,7 @@ class Camera;
 namespace render {
 class IPipelineState;
 struct SoftwareGiReceivers;
-class RadeonRaysScene;
+class RayTracingScene;
 class ITexture;
 class RenderMeshCache;
 class EnvironmentLightingCache;
@@ -83,7 +83,7 @@ private:
 	void endFrame(const FrameContext& frame);
 
 	bool resizeFrameTargets(uint32_t width, uint32_t height);
-	RadeonRaysScene* getRadeonRaysScene();
+	RayTracingScene* getRayTracingScene();
 
 #ifndef BOREAL_DEPLOY
 	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection, const MeshLodView& lod_view);
@@ -94,7 +94,7 @@ private:
 	FrameResources resources_;
 	DeferredPasses passes_;
 	bool software_gi_initialized_ = false;
-	bool radeon_rays_scene_initialized_ = false;
+	bool ray_scene_initialized_ = false;
 #ifndef BOREAL_DEPLOY
 	uint64_t ray_trace_frame_ = 0;
 #endif
