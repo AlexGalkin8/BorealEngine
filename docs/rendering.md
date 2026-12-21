@@ -200,7 +200,7 @@ comparing timings in **Engine → Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the
-[postprocess pass](../engine/source/render/source/passes/postprocesspass.cpp)
+[postprocess pass](../engine/source/render/source/passes/postprocess/postprocesspass.cpp)
 and [output shader](../engine/shaders/postprocess.hlsl).
 
 ## Uncommitted ray-tracing changes

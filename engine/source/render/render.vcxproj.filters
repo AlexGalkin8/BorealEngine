@@ -40,6 +40,9 @@
     <Filter Include="source\passes\lighting\direct">
       <UniqueIdentifier>{aa417ba9-0568-48ad-b42b-b070f7cd02d8}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\passes\postprocess">
+      <UniqueIdentifier>{9154AB64-1181-4058-810C-AE4A43DC12E5}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\passes">
       <UniqueIdentifier>{f15fd381-46bf-4d05-94f7-805486d6432a}</UniqueIdentifier>
     </Filter>
@@ -186,17 +189,17 @@
     <ClInclude Include="source\frametargetresize.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\postprocesspass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\postprocess\postprocesspass.hpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\antialiasingpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\postprocess\antialiasingpass.hpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\taapass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\postprocess\taapass.hpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\exposurepass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\postprocess\exposurepass.hpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
       <Filter>source\passes</Filter>
@@ -452,20 +455,20 @@
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp">
       <Filter>source\passes\lighting\direct</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\postprocesspass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\postprocesspass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\fxaapass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\fxaapass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\taapass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\taapass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\rastertaapass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\rastertaapass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\computetaapass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\computetaapass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\gpucullingpass.cpp">
       <Filter>source\passes</Filter>
@@ -473,8 +476,8 @@
     <ClCompile Include="source\passes\gpumeshcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\exposurepass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\postprocess\exposurepass.cpp">
+      <Filter>source\passes\postprocess</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
       <Filter>source\passes</Filter>

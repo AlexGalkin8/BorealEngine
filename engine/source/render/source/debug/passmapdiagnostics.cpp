@@ -8,7 +8,7 @@
 #include "passes/lighting/specular/indirectspecular.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
-#include "passes/postprocesspass.hpp"
+#include "passes/postprocess/postprocesspass.hpp"
 
 #include <engine/render/interface/buffer.h>
 #include <engine/render/interface/texture.h>

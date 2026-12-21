@@ -14,7 +14,7 @@
 #include "passes/gbufferpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
 #include "passes/skypass.hpp"
-#include "passes/postprocesspass.hpp"
+#include "passes/postprocess/postprocesspass.hpp"
 #include "raytracing/raytracingscene.hpp"
 #include "passes/screenspacedepthpyramid.hpp"
 
