@@ -26,7 +26,7 @@ enum class EResourceState;
 enum class ETaaImplementation;
 enum class ETaaDebugView : uint32_t;
 enum class EDebugRenderView : uint32_t;
-struct RenderPassSettings;
+struct PostprocessSettings;
 
 
 struct PostprocessInputs
@@ -43,6 +43,7 @@ struct PostprocessInputs
 	math::Vector2 jitter_pixels;
 	float near_plane;
 	float far_plane;
+	bool use_taa;
 };
 
 
@@ -51,8 +52,6 @@ class PostprocessPass
 public:
 	static std::unique_ptr<PostprocessPass> create(
 		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation);
-
-	static bool isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes);
 
 	math::Vector2 getTaaJitterPixels() const;
 #ifndef BOREAL_DEPLOY
@@ -78,7 +77,7 @@ public:
 	void invalidateTaaHistory();
 	void invalidateExposureHistory();
 
-	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
+	void execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const PostprocessSettings& settings,
 		ERenderOutput render_output, float delta_seconds);
 	~PostprocessPass();
 
@@ -90,7 +89,7 @@ private:
 		EDebugRenderView debug_view, ETaaDebugView taa_debug_view, EResourceState output_state, bool postprocess_output = false,
 		const ITexture* auto_exposure = nullptr) const;
 #ifndef BOREAL_DEPLOY
-	void recordFrameStatus(const RenderPassSettings& passes, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
+	void recordFrameStatus(const PostprocessSettings& settings, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
 		bool use_fxaa, bool expose_debug_lighting);
 #endif
 

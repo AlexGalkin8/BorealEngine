@@ -24,7 +24,7 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override;
 	void invalidateHistory() override;
 	void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
-		const RenderPassSettings& passes, ELightingModel lighting_model) override;
+		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) override;
 	void clearOutput(bool raw) const override;
 	void composite(ITexture& lighting_target) const override;
 

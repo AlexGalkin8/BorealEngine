@@ -184,116 +184,116 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.taa_implementation = render::ETaaImplementation::kCompute;
 	}
-	extractBoolValue(text, "gpu_sorting", settings->render_settings.passes.gpu_sorting);
-	extractBoolValue(text, "gpu_occlusion_culling", settings->render_settings.passes.gpu_occlusion_culling);
-	extractBoolValue(text, "screen_space_reflections", settings->render_settings.passes.screen_space_reflections);
-	extractBoolValue(text, "software_specular_reflections", settings->render_settings.passes.software_specular_reflections);
-	extractBoolValue(text, "software_specular_ssr_fallback", settings->render_settings.passes.software_specular_ssr_fallback);
+	extractBoolValue(text, "gpu_sorting", settings->render_settings.passes.geometry.gpu_sorting);
+	extractBoolValue(text, "gpu_occlusion_culling", settings->render_settings.passes.geometry.gpu_occlusion_culling);
+	extractBoolValue(text, "screen_space_reflections", settings->render_settings.passes.indirect_specular.ssr);
+	extractBoolValue(text, "software_specular_reflections", settings->render_settings.passes.indirect_specular.software_specular);
+	extractBoolValue(text, "software_specular_ssr_fallback", settings->render_settings.passes.indirect_specular.ssr_fallback);
 	bool instanced_bvh = false;
 	const bool legacy_instanced_bvh = extractBoolValue(text, "ray_tracing_instanced_bvh", instanced_bvh);
 	const auto bvh_mode = extractStringValue(text, "ray_tracing_bvh_mode");
 	if (bvh_mode == "flat" || (bvh_mode.empty() && legacy_instanced_bvh && !instanced_bvh))
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kFlat;
+		settings->render_settings.passes.ray_tracing.bvh_mode = render::ERayTracingBvhMode::kFlat;
 	}
 	else if (bvh_mode == "spatial_shared_wide" || bvh_mode == "spatial_shared_wide_sbvh" ||
 		bvh_mode == "spatial_shared_blas" || bvh_mode == "spatial_alternate_roots" || bvh_mode == "spatial_clusters" ||
 		bvh_mode == "mesh_instances" || (bvh_mode.empty() && instanced_bvh))
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kSpatialSharedWide;
+		settings->render_settings.passes.ray_tracing.bvh_mode = render::ERayTracingBvhMode::kSpatialSharedWide;
 	}
 	else if (bvh_mode == "compressed_bvh4" || bvh_mode == "bvh4" || bvh_mode == "bvh8")
 	{
-		settings->render_settings.passes.ray_tracing_bvh_mode = render::ERayTracingBvhMode::kCompressedWide4;
+		settings->render_settings.passes.ray_tracing.bvh_mode = render::ERayTracingBvhMode::kCompressedWide4;
 	}
 	uint32_t cluster_triangles = render::kDefaultRayTracingClusterTriangles;
 	if (extractUIntValue(text, "ray_tracing_cluster_triangles", cluster_triangles) &&
 		std::ranges::find(render::kRayTracingClusterTriangleCounts, cluster_triangles) != std::end(render::kRayTracingClusterTriangleCounts))
 	{
-		settings->render_settings.passes.ray_tracing_cluster_triangles = cluster_triangles;
+		settings->render_settings.passes.ray_tracing.cluster_triangles = cluster_triangles;
 	}
 	uint32_t leaf_triangles = 1;
 	if (extractUIntValue(text, "ray_tracing_leaf_triangles", leaf_triangles) &&
 		std::ranges::find(render::kRayTracingLeafTriangleCounts, leaf_triangles) != std::end(render::kRayTracingLeafTriangleCounts))
 	{
-		settings->render_settings.passes.ray_tracing_leaf_triangles = leaf_triangles;
+		settings->render_settings.passes.ray_tracing.leaf_triangles = leaf_triangles;
 	}
 	const auto ray_geometry_lod = extractStringValue(text, "ray_tracing_geometry_lod");
 	if (ray_geometry_lod == "medium")
 	{
-		settings->render_settings.passes.ray_tracing_geometry_lod = render::ERayTracingGeometryLod::kMedium;
+		settings->render_settings.passes.ray_tracing.geometry_lod = render::ERayTracingGeometryLod::kMedium;
 	}
 	else if (ray_geometry_lod == "low")
 	{
-		settings->render_settings.passes.ray_tracing_geometry_lod = render::ERayTracingGeometryLod::kLow;
+		settings->render_settings.passes.ray_tracing.geometry_lod = render::ERayTracingGeometryLod::kLow;
 	}
 	const auto specular_resolution = extractStringValue(text, "software_specular_resolution");
 	if (specular_resolution == "half")
 	{
-		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kHalf;
+		settings->render_settings.passes.indirect_specular.resolution = render::ESoftwareGiPixelResolution::kHalf;
 	}
 	else if (specular_resolution == "quarter")
 	{
-		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kQuarter;
+		settings->render_settings.passes.indirect_specular.resolution = render::ESoftwareGiPixelResolution::kQuarter;
 	}
 	else if (specular_resolution == "adaptive")
 	{
-		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kAdaptive;
+		settings->render_settings.passes.indirect_specular.resolution = render::ESoftwareGiPixelResolution::kAdaptive;
 	}
 	else if (specular_resolution == "adaptive_4x4")
 	{
-		settings->render_settings.passes.software_specular_resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
+		settings->render_settings.passes.indirect_specular.resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
 	}
 	const auto diffuse_resolution = extractStringValue(text, "software_gi_pixel_resolution");
 	if (diffuse_resolution == "adaptive")
 	{
-		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kAdaptive;
+		settings->render_settings.passes.indirect_diffuse.resolution = render::ESoftwareGiPixelResolution::kAdaptive;
 	}
 	else if (diffuse_resolution == "adaptive_4x4")
 	{
-		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
+		settings->render_settings.passes.indirect_diffuse.resolution = render::ESoftwareGiPixelResolution::kAdaptive4x4;
 	}
 	else if (diffuse_resolution == "half")
 	{
-		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kHalf;
+		settings->render_settings.passes.indirect_diffuse.resolution = render::ESoftwareGiPixelResolution::kHalf;
 	}
 	else if (diffuse_resolution == "quarter")
 	{
-		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::kQuarter;
+		settings->render_settings.passes.indirect_diffuse.resolution = render::ESoftwareGiPixelResolution::kQuarter;
 	}
 	else if (diffuse_resolution == "1080p")
 	{
-		settings->render_settings.passes.software_gi_pixel_resolution = render::ESoftwareGiPixelResolution::k1080p;
+		settings->render_settings.passes.indirect_diffuse.resolution = render::ESoftwareGiPixelResolution::k1080p;
 	}
-	extractBoolValue(text, "software_gi_sky_bounce_cache", settings->render_settings.passes.software_gi_sky_bounce_cache);
-	extractBoolValue(text, "software_gi_ssgi_fallback", settings->render_settings.passes.software_gi_ssgi_fallback);
-	extractBoolValue(text, "software_gi_reproject_hits", settings->render_settings.passes.software_gi_reproject_hits);
-	extractBoolValue(text, "software_gi_hit_lighting_cache", settings->render_settings.passes.software_gi_hit_lighting_cache);
+	extractBoolValue(text, "software_gi_sky_bounce_cache", settings->render_settings.passes.ray_tracing.sky_bounce_cache);
+	extractBoolValue(text, "software_gi_ssgi_fallback", settings->render_settings.passes.indirect_diffuse.ssgi_fallback);
+	extractBoolValue(text, "software_gi_reproject_hits", settings->render_settings.passes.indirect_diffuse.reproject_hits);
+	extractBoolValue(text, "software_gi_hit_lighting_cache", settings->render_settings.passes.ray_tracing.hit_lighting_cache);
 	if (extractStringValue(text, "ssgi_trace_method") == "fidelityfx_sssr")
 	{
-		settings->render_settings.passes.ssgi_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
+		settings->render_settings.passes.indirect_diffuse.ssgi_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
 	}
 	if (extractStringValue(text, "ssr_trace_method") == "fidelityfx_sssr")
 	{
-		settings->render_settings.passes.ssr_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
+		settings->render_settings.passes.indirect_specular.ssr_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
 	}
-	extractBoolValue(text, "software_gi_merge_sky_bounces", settings->render_settings.passes.software_gi_merge_sky_bounces);
-	extractBoolValue(text, "software_gi_sun_csm", settings->render_settings.passes.software_gi_sun_csm);
-	extractBoolValue(text, "pair_gi_specular_primary_rays", settings->render_settings.passes.pair_gi_specular_primary_rays);
-	extractBoolValue(text, "pair_gi_specular_shadows", settings->render_settings.passes.pair_gi_specular_shadows);
+	extractBoolValue(text, "software_gi_merge_sky_bounces", settings->render_settings.passes.indirect_diffuse.merge_sky_bounces);
+	extractBoolValue(text, "software_gi_sun_csm", settings->render_settings.passes.ray_tracing.sun_csm);
+	extractBoolValue(text, "pair_gi_specular_primary_rays", settings->render_settings.passes.ray_tracing.pair_gi_specular_primary_rays);
+	extractBoolValue(text, "pair_gi_specular_shadows", settings->render_settings.passes.ray_tracing.pair_gi_specular_shadows);
 	const auto ray_compaction = extractStringValue(text, "ray_compaction");
 	if (ray_compaction == "off" || ray_compaction == "disabled")
 	{
-		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kDisabled;
+		settings->render_settings.passes.ray_tracing.compaction = render::ERayCompactionMode::kDisabled;
 	}
 	else if (ray_compaction == "any_hit")
 	{
-		settings->render_settings.passes.ray_compaction = render::ERayCompactionMode::kAnyHit;
+		settings->render_settings.passes.ray_tracing.compaction = render::ERayCompactionMode::kAnyHit;
 	}
 	const auto ray_sorting = extractStringValue(text, "ray_sorting");
 	if (ray_sorting == "origin_direction")
 	{
-		settings->render_settings.passes.ray_sorting = render::ERaySortingMode::kOriginDirection;
+		settings->render_settings.passes.ray_tracing.sorting = render::ERaySortingMode::kOriginDirection;
 	}
 
 	uint32_t render_width = 0;

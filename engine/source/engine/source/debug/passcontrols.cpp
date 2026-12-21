@@ -8,24 +8,24 @@ namespace engine {
 
 bool drawPassEnabled(const char* label, const PassControls& pass, RenderPassSettings& settings)
 {
-	if (!ImGui::Checkbox(label, &(settings.*pass.enabled)))
+	if (!ImGui::Checkbox(label, &pass.enabled(settings)))
 	{
 		return false;
 	}
-	if (pass.pass == Pass::kGlobalIllumination && settings.global_illumination &&
-		!settings.software_gi && !settings.screen_space_global_illumination)
+	if (pass.pass == Pass::kGlobalIllumination && settings.indirect_diffuse.enabled &&
+		!settings.indirect_diffuse.software_gi && !settings.indirect_diffuse.ssgi)
 	{
-		settings.screen_space_global_illumination = true;
+		settings.indirect_diffuse.ssgi = true;
 	}
-	if (settings.taa && settings.fxaa)
+	if (settings.postprocess.taa && settings.postprocess.fxaa)
 	{
-		if (pass.enabled == &RenderPassSettings::taa)
+		if (pass.pass == Pass::kTaa)
 		{
-			settings.fxaa = false;
+			settings.postprocess.fxaa = false;
 		}
-		else if (pass.enabled == &RenderPassSettings::fxaa)
+		else if (pass.pass == Pass::kFxaa)
 		{
-			settings.taa = false;
+			settings.postprocess.taa = false;
 		}
 	}
 	return true;
@@ -77,20 +77,20 @@ PassMask getGiMethodPasses(GiMethod method)
 
 GiMethod getConfiguredGiMethod(const RenderPassSettings& settings)
 {
-	if (settings.software_gi)
+	if (settings.indirect_diffuse.software_gi)
 	{
-		return settings.software_gi_ssgi_fallback ? GiMethod::kSsgiWithSoftwareGi : GiMethod::kSoftwarePixels;
+		return settings.indirect_diffuse.ssgi_fallback ? GiMethod::kSsgiWithSoftwareGi : GiMethod::kSoftwarePixels;
 	}
-	return settings.screen_space_global_illumination ? GiMethod::kSsgi : GiMethod::kNone;
+	return settings.indirect_diffuse.ssgi ? GiMethod::kSsgi : GiMethod::kNone;
 }
 
 
 static void setConfiguredGiMethod(render::IRenderer& renderer, RenderPassSettings& settings, GiMethod method)
 {
 	const PassMask passes = getGiMethodPasses(method);
-	settings.software_gi = (passes & passMask(Pass::kSoftwareGi)) != 0;
-	settings.screen_space_global_illumination = settings.software_gi || (passes & passMask(Pass::kSsgi)) != 0;
-	settings.software_gi_ssgi_fallback = method == GiMethod::kSsgiWithSoftwareGi;
+	settings.indirect_diffuse.software_gi = (passes & passMask(Pass::kSoftwareGi)) != 0;
+	settings.indirect_diffuse.ssgi = settings.indirect_diffuse.software_gi || (passes & passMask(Pass::kSsgi)) != 0;
+	settings.indirect_diffuse.ssgi_fallback = method == GiMethod::kSsgiWithSoftwareGi;
 
 	const DebugView view = renderer.getRenderSettings().debug_view;
 	if (view == DebugView::kSsgiRaw || view == DebugView::kSoftwareGiSkyBounce)

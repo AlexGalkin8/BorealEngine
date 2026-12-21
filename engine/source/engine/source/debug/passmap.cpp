@@ -1042,7 +1042,7 @@ static const PassControls* drawPassMapCanvas(const char* id, std::span<const cha
 			using State = render::ERenderPassStatus;
 			const State state = statuses.get(pass->pass);
 			const bool scheduled = wasPassScheduled(state);
-			const bool enabled = pass->enabled ? settings.*pass->enabled && (!gi_child || settings.global_illumination) : scheduled;
+			const bool enabled = pass->enabled ? pass->enabled(settings) && (!gi_child || settings.indirect_diffuse.enabled) : scheduled;
 			const bool selected = focused_pass == pass;
 			const PassMask mask = passMask(pass->pass) | (gi_group ? kGiPasses : 0);
 			const bool writes = focused_resource && (focused_resource->writers & mask) != 0;

@@ -39,9 +39,8 @@ public:
 	virtual ~IAmbientOcclusionPass() = default;
 
 	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
-	virtual void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) = 0;
+	virtual const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) = 0;
 
-	virtual ITexture& getOutput(bool filtered = true) const = 0;
 	virtual bool usedNrd() const { return false; }
 	virtual void invalidateHistory() {}
 	virtual void recordSubmission(FenceValue) {}

@@ -376,7 +376,7 @@ bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first
 
 	use_screen_hits = !owner.specular_ && active_primary.screen_hits && receivers.diffuse_screen_source;
 	owner.used_screen_trace_ |= use_screen_hits;
-	if (use_screen_hits && settings.software_gi_reproject_hits && receivers.geometric_normal)
+	if (use_screen_hits && settings.indirect_diffuse.reproject_hits && receivers.geometric_normal)
 	{
 		reprojectHits(commands);
 	}
@@ -426,7 +426,7 @@ bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulat
 		(!lights.point_shadows || active_primary.point || traceShadows(commands, rays, hits, *buffers.shadow_hits, false)) &&
 		(!lights.sun_shadows || active_primary.sun || traceShadows(commands, rays, hits, *buffers.sun_shadow_hits, true));
 	const auto& view = camera.getViewMatrix();
-	const auto signal = try_nrd ? denoiser : Method::kTemporalBilateral;
+	const auto signal = owner.denoiser_.rayMethod();
 	const PixelLightingConstants lighting{ { lights, 0u, ray_count }, config.pixel_count, accumulate ? 1u : 0u,
 		static_cast<uint32_t>(signal), view.m23, { view.m20, view.m21, view.m22 }, separate_sky ? sky_intensity : 0.0f,
 		buffers.width, buffers.height, use_ssr_fallback ? 1u : 0u, use_screen_hits ? 1u : 0u, use_hit_cache ? hit_cache->mask() : 0u };

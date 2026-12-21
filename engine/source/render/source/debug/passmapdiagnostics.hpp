@@ -6,15 +6,18 @@
 
 namespace render {
 
+class DirectLighting;
 class DeferredLightingPass;
-class IGlobalIlluminationPass;
+class IndirectDiffuse;
 class ITexture;
 class PostprocessPass;
 enum class ERenderOutput;
 struct GpuMeshCullingOutput;
+struct AmbientOcclusionFrame;
+struct IndirectSpecularFrame;
 struct LightingPaths;
 struct LightingPlan;
-struct PointShadowOutput;
+struct ShadowFrame;
 struct PostprocessInputs;
 struct RenderSettings;
 
@@ -26,8 +29,9 @@ struct PassMapFrameInputs
 	const LightingPaths& paths;
 	const PostprocessInputs& inputs;
 	PostprocessPass& postprocess;
+	const DirectLighting& direct_lighting;
 	const DeferredLightingPass& lighting;
-	const IGlobalIlluminationPass& ssgi;
+	const IndirectDiffuse& indirect_diffuse;
 
 	const GpuMeshCullingOutput* gpu_meshes;
 	size_t mesh_instance_count;
@@ -38,23 +42,15 @@ struct PassMapFrameInputs
 	bool sorted_translucent;
 	bool isolated_actor;
 
-	const ITexture* shadow_visibility;
-	const PointShadowOutput& point_shadows;
-	bool use_point_shadows;
-	const ITexture* ambient_visibility;
-	bool use_screen_ao;
-	bool ao_nrd_active;
+	const ShadowFrame& shadows;
+	const AmbientOcclusionFrame& ao;
 
 	const ITexture& lighting_hdr;
 	const ITexture* sky_irradiance;
 	const ITexture* sky_radiance;
 	const ITexture* software_gi_output;
 	bool hybrid_diffuse_active;
-	const ITexture* reflection_hits;
-	const ITexture* software_specular;
-	const ITexture* reflection_output;
-	bool early_ssr_ready;
-	bool composite_ssr;
+	const IndirectSpecularFrame& specular;
 
 	bool sortedOpaque() const;
 };

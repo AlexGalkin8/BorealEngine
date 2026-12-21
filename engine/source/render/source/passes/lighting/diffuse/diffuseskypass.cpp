@@ -9,8 +9,6 @@
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
-#include "nrddenoiser.hpp"
-#include "raytracing/raytracingscene.hpp"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
 #include "staticmeshdraw.hpp"
@@ -101,23 +99,28 @@ std::unique_ptr<DiffuseSkyPass> DiffuseSkyPass::create(IRenderDevice& device, IR
 }
 
 
-const ITexture* DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
+DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
 	const scene::Camera& camera, ITexture& depth, const ITexture& normal, const ITexture& geometric_normal,
-	const ITexture& radiance, ITexture& output, const ITexture& motion, const MeshMotionFrame& motion_frame,
+	const ITexture& radiance, const ITexture& motion, const MeshMotionFrame& motion_frame,
 	const RenderPassSettings& passes, bool share_primary, bool screen_trace, const ITexture* depth_pyramid,
-	const PairedPrimaryRays& paired, SharedPrimaryRays& primary)
+	const PairedPrimaryRays& paired)
 {
-	primary = {};
+	SharedPrimaryRays primary{};
 	IBuffer& bvh = *geometry.bvh;
-	const auto [width, height] = getSoftwareGiPixelTraceSize(output.getWidth(), output.getHeight(), passes.software_gi_pixel_resolution);
-	const uint32_t rays_per_pixel = std::clamp(passes.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
+	const auto [width, height] = getSoftwareGiPixelTraceSize(depth.getWidth(), depth.getHeight(), passes.indirect_diffuse.resolution);
+	if (!prepareTargets(depth.getWidth(), depth.getHeight(), width, height))
+	{
+		return {};
+	}
+	ITexture& output = *irradiance_;
+	const uint32_t rays_per_pixel = std::clamp(passes.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
 	const uint32_t ray_count = width * height * rays_per_pixel;
 	const bool pair_primary = share_primary && paired && paired.diffuse.from_sky && paired.diffuse.ray_count == ray_count;
 	const bool resample = width != output.getWidth() || height != output.getHeight();
-	if ((!pair_primary && !RayBatchBuffers::prepare(trace_buffers_, device_, last_use_, ray_count, true,
-		"DiffusePrimaryRays", "DiffusePrimaryHits")) || (resample && !prepareFilterTarget(width, height, output)))
+	if (!pair_primary && !RayBatchBuffers::prepare(trace_buffers_, device_, last_use_, ray_count, true,
+		"DiffusePrimaryRays", "DiffusePrimaryHits"))
 	{
-		return nullptr;
+		return {};
 	}
 	IBuffer& rays = pair_primary ? *paired.diffuse.rays : *trace_buffers_->rays;
 	IBuffer& hits = pair_primary ? *paired.diffuse.hits : *trace_buffers_->hits;
@@ -127,17 +130,18 @@ const ITexture* DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
 		screen_trace_initialized_ = true;
 	}
 	const bool use_screen_trace = share_primary && screen_trace && screen_trace_ && screen_trace_->prepare(ray_count, last_use_);
-	const float screen_distance = use_screen_trace ? DiffuseScreenTrace::clampDistance(passes.ssgi_max_trace_distance, depth_pyramid) : 0.0f;
-	const float trace_distance = std::max(geometry.trace_distance, std::clamp(passes.diffuse_ibl_sky_trace_distance, 1.0f, 500.0f));
-	const bool use_nrd = passes.diffuse_ibl_sky_nrd_relax && prepareNrd(width, height);
-	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(passes.software_gi_pixel_resolution);
+	const float screen_distance = use_screen_trace
+		? DiffuseScreenTrace::clampDistance(passes.indirect_diffuse.ssgi_max_trace_distance, depth_pyramid) : 0.0f;
+	const float trace_distance = std::max(geometry.trace_distance, std::clamp(passes.indirect_diffuse.sky_trace_distance, 1.0f, 500.0f));
+	const bool use_nrd = denoiser_.prepare(device_, width, height, last_use_, passes) && prepareSkyUnpack();
+	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(passes.indirect_diffuse.resolution);
 	const bool wants_adaptive = adaptive_block_size > 1 && adaptive_resolve_;
 	if (wants_adaptive && !adaptive_)
 	{
 		adaptive_ = AdaptiveRaySampling::create(device_, false);
 	}
 	const bool use_adaptive = wants_adaptive && adaptive_ && adaptive_->prepare(width, height, last_use_);
-	const uint32_t jitter_rays = use_nrd || passes.software_gi ? 1u : 0u;
+	const uint32_t jitter_rays = use_nrd || passes.indirect_diffuse.software_gi ? 1u : 0u;
 	const SkyHistoryFrame current_frame{
 		geometry.version, radiance.getID(), motion_frame.frame_index, rays_per_pixel, trace_distance, jitter_rays, width, height,
 		screen_distance, use_screen_trace && depth_pyramid != nullptr, use_adaptive ? adaptive_block_size : 1u
@@ -249,7 +253,7 @@ const ITexture* DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
 	if (resolved && use_nrd)
 	{
 		PROFILE_GPU(commands, "Filter sky irradiance with NRD RELAX");
-		denoised = nrd_->execute(commands, camera, { depth, normal, geometric_normal, motion },
+		denoised = denoiser_.filterTexture(commands, camera, { depth, normal, geometric_normal, motion },
 			trace_target, reuse_history);
 		if (denoised && !resample)
 		{
@@ -296,7 +300,7 @@ const ITexture* DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry,
 	}
 	commands.transitionTexture(depth, State::kShaderResource, State::kDepthWrite);
 	device_.submitCommandList(commands);
-	return resolved ? &output : nullptr;
+	return resolved ? DiffuseSkyResult{ &output, primary } : DiffuseSkyResult{};
 }
 
 
@@ -314,6 +318,10 @@ DiffuseSkyPass::~DiffuseSkyPass()
 {
 	waitForLastUse();
 	GpuResourceManager& resources = device_.getResourceManager();
+	if (irradiance_)
+	{
+		resources.releaseTexture(*irradiance_);
+	}
 	if (filter_target_)
 	{
 		resources.releaseTexture(*filter_target_);
@@ -332,45 +340,55 @@ DiffuseSkyPass::DiffuseSkyPass(IRenderDevice& device, IRayTracing& tracer,
 {}
 
 
-bool DiffuseSkyPass::prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output)
+bool DiffuseSkyPass::prepareTargets(uint32_t width, uint32_t height, uint32_t trace_width, uint32_t trace_height)
 {
-	if (filter_target_ && filter_target_->getWidth() == width && filter_target_->getHeight() == height)
+	const bool resize_output = !irradiance_ || irradiance_->getWidth() != width || irradiance_->getHeight() != height;
+	const bool resize_filter = (width != trace_width || height != trace_height) &&
+		(!filter_target_ || filter_target_->getWidth() != trace_width || filter_target_->getHeight() != trace_height);
+	if (!resize_output && !resize_filter)
 	{
 		return true;
 	}
 
-	ITexture::Desc desc = output.getDesc();
-	desc.width = width;
-	desc.height = height;
 	FrameTargetResize targets(device_.getResourceManager());
-	targets.allocate(filter_target_, desc, "DiffuseSkyFilterSource");
+	ITexture::Desc desc = {};
+	desc.format = ETextureFormat::kRGBA32_Float;
+	desc.unordered_access = true;
+	if (resize_output)
+	{
+		desc.width = width;
+		desc.height = height;
+		targets.allocate(irradiance_, desc, "DiffuseSkyIrradiance");
+	}
+	if (resize_filter)
+	{
+		desc.width = trace_width;
+		desc.height = trace_height;
+		targets.allocate(filter_target_, desc, "DiffuseSkyFilterSource");
+	}
 	waitForLastUse();
 	return targets.apply();
 }
 
 
-bool DiffuseSkyPass::prepareNrd(uint32_t width, uint32_t height)
+bool DiffuseSkyPass::prepareSkyUnpack()
 {
-	if (!nrd_initialized_)
+	if (!unpack_initialized_)
 	{
-		nrd_initialized_ = true;
-		nrd_ = NrdDenoiser::createForSky(device_);
-		if (nrd_)
-		{
-			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/diffuse_primary";
-			desc.shader_state.addDefine(L"SKY_UNPACK_NRD", L"1");
-			desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-				DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
-			});
-			resolve_nrd_ = device_.getPipelineStateManager().createPipelineState(desc);
-		}
+		unpack_initialized_ = true;
+		ComputePipelineDesc desc{};
+		desc.shader_state.shader_name = "gi/diffuse_primary";
+		desc.shader_state.addDefine(L"SKY_UNPACK_NRD", L"1");
+		desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
+			DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
+		});
+		resolve_nrd_ = device_.getPipelineStateManager().createPipelineState(desc);
 		if (!resolve_nrd_)
 		{
 			LOG_WARNING("Diffuse Sky", "NRD RELAX is unavailable for sky lighting.");
 		}
 	}
-	return resolve_nrd_ && nrd_->resize(width, height, last_use_);
+	return resolve_nrd_ != nullptr;
 }
 
 

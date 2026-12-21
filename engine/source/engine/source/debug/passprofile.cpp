@@ -661,7 +661,7 @@ void drawGiRayStats(render::IRenderer& renderer)
 		const auto index = static_cast<size_t>(sun);
 		const auto& stage = stats->stages[index];
 		const uint32_t total = stage.valid + stage.csm_resolved;
-		if (stage.submitted != 0 && renderer.getRenderSettings().passes.software_gi_sun_csm && total != 0)
+		if (stage.submitted != 0 && renderer.getRenderSettings().passes.ray_tracing.sun_csm && total != 0)
 		{
 			ImGui::Text("%s: CSM %u / %u (%.1f%%), fallback %u (%.1f%%)", labels[index], stage.csm_resolved, total,
 				100.0f * stage.csm_resolved / total, stage.valid, 100.0f * stage.valid / total);

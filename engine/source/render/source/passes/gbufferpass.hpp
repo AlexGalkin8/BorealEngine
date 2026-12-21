@@ -6,7 +6,7 @@
 namespace render {
 
 class IRenderDevice;
-struct RenderPassSettings;
+struct GeometrySettings;
 struct GBufferTargets;
 
 
@@ -19,7 +19,7 @@ public:
 	bool supportsBatching() const { return batching_; }
 	void execute(const GBufferTargets& targets, std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
 		const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame,
-		const MeshLodView& lod_view, const RenderPassSettings& passes);
+		const MeshLodView& lod_view, const GeometrySettings& geometry);
 
 private:
 	struct Pipelines

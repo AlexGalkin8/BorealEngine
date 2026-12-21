@@ -52,15 +52,15 @@ public:
 		targets.allocate(output_, desc, "AmbientOcclusion");
 	}
 
-	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
+	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
 	{
 		ITexture& depth = inputs.depth;
 		const ITexture& world_normal = inputs.world_normal;
 		PROFILE_CPU("Raster SSAO");
 		const AmbientOcclusionConstants constants = {
 			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),
-			passes.ssao_radius, passes.ssao_power, passes.ssao_noise_pattern,
-			std::clamp(passes.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
+			passes.ambient_occlusion.ssao_radius, passes.ambient_occlusion.ssao_power, passes.ambient_occlusion.ssao_noise_pattern,
+			std::clamp(passes.ambient_occlusion.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
 		};
 		ITexture& target = *raw_output_;
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Raster SSAO");
@@ -73,11 +73,11 @@ public:
 		commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
 		commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-		if (!passes.ambient_occlusion_blur)
+		if (!passes.ambient_occlusion.blur)
 		{
 			commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 			render_device_.submitCommandList(commands);
-			return;
+			return target;
 		}
 
 		ITexture& output = *output_;
@@ -93,9 +93,8 @@ public:
 		commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
 		commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		render_device_.submitCommandList(commands);
+		return output;
 	}
-
-	ITexture& getOutput(bool filtered) const override { return filtered ? *output_ : *raw_output_; }
 
 private:
 	IRenderDevice& render_device_;

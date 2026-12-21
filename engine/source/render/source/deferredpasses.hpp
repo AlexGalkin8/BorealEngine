@@ -1,6 +1,7 @@
 #pragma once
 
-#include "passes/shadows/shadowdrawbatch.hpp"
+#include "staticmeshdraw.hpp"
+#include "interface/common.h"
 
 #include <memory>
 
@@ -13,25 +14,24 @@ class IRenderDevice;
 class IPipelineStateManager;
 struct RenderSettings;
 class ISkyPass;
-class IAmbientOcclusionPass;
-class DirectionalShadowPass;
-class PointShadowPass;
+class AmbientOcclusion;
+class Shadows;
 class DepthPrepass;
 class GBufferPass;
 class GpuMeshCullingPass;
 class PostprocessPass;
+class IndirectDiffuse;
+class DirectLighting;
 class DeferredLightingPass;
-class IGlobalIlluminationPass;
-class SoftwareGiPass;
 class RayTracingScene;
-class ScreenSpaceReflectionsPass;
+class IndirectSpecular;
 class ScreenSpaceDepthPyramid;
 
 
 // Passes own their state. The renderer controls execution order and supplies frame inputs.
 struct DeferredPasses final
 {
-	explicit DeferredPasses(IRenderDevice& device);
+	DeferredPasses();
 	~DeferredPasses();
 
 	bool initialize(IRenderDevice& device, IPipelineStateManager& pipeline_state_manager, const RenderSettings& settings);
@@ -44,18 +44,16 @@ public:
 	std::unique_ptr<GpuMeshCullingPass> mesh_culling;
 	std::unique_ptr<DepthPrepass> depth;
 	std::unique_ptr<GBufferPass> gbuffer;
-	ShadowDrawBatch shadow_draws;
-	std::unique_ptr<DirectionalShadowPass> directional_shadows;
-	std::unique_ptr<PointShadowPass> point_shadows;
-	std::unique_ptr<IAmbientOcclusionPass> ao;
+	std::unique_ptr<Shadows> shadows;
+	std::unique_ptr<AmbientOcclusion> ao;
 	std::unique_ptr<RayTracingScene> ray_scene;
+	std::unique_ptr<IndirectDiffuse> indirect_diffuse;
+	std::unique_ptr<DirectLighting> direct_lighting;
 	std::unique_ptr<DeferredLightingPass> lighting;
-	std::unique_ptr<IGlobalIlluminationPass> ssgi;
 	std::unique_ptr<ScreenSpaceDepthPyramid> screen_depth;
 	std::unique_ptr<ScreenSpaceDepthPyramid> occlusion_depth;
-	std::unique_ptr<SoftwareGiPass> software_gi;
 	std::unique_ptr<ISkyPass> sky;
-	std::unique_ptr<ScreenSpaceReflectionsPass> ssr;
+	std::unique_ptr<IndirectSpecular> indirect_specular;
 	std::unique_ptr<ForwardTranslucencyPass> translucency;
 	std::unique_ptr<PostprocessPass> postprocess;
 #ifndef BOREAL_DEPLOY

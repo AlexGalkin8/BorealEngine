@@ -8,21 +8,21 @@ int main()
 	using namespace render;
 	using View = EDebugRenderView;
 	RenderPassSettings passes{};
-	passes.gbuffer = true;
-	passes.deferred_lighting = true;
-	passes.global_illumination = true;
-	passes.software_gi = true;
-	passes.software_gi_sky_bounce = true;
-	passes.software_gi_diffuse_bounces = 1;
-	passes.software_gi_ssgi_fallback = true;
-	passes.screen_space_global_illumination = true;
-	passes.software_specular_reflections = true;
-	passes.screen_space_reflections = true;
-	passes.software_specular_ssr_fallback = true;
-	passes.diffuse_ibl_sky_visibility = true;
-	passes.ssgi_trace_method = ESsgiTraceMethod::kFidelityFxSssr;
-	passes.ssr_trace_method = ESsgiTraceMethod::kFidelityFxSssr;
-	passes.pair_gi_specular_shadows = true;
+	passes.geometry.gbuffer = true;
+	passes.direct.enabled = true;
+	passes.indirect_diffuse.enabled = true;
+	passes.indirect_diffuse.software_gi = true;
+	passes.indirect_diffuse.sky_bounce = true;
+	passes.indirect_diffuse.bounces = 1;
+	passes.indirect_diffuse.ssgi_fallback = true;
+	passes.indirect_diffuse.ssgi = true;
+	passes.indirect_specular.software_specular = true;
+	passes.indirect_specular.ssr = true;
+	passes.indirect_specular.ssr_fallback = true;
+	passes.indirect_diffuse.sky_visibility = true;
+	passes.indirect_diffuse.ssgi_trace_method = ESsgiTraceMethod::kFidelityFxSssr;
+	passes.indirect_specular.ssr_trace_method = ESsgiTraceMethod::kFidelityFxSssr;
+	passes.ray_tracing.pair_gi_specular_shadows = true;
 
 	LightingInputs inputs{ false, true, true, true, 1.0f, false };
 	const auto plan = [&](View view) { return planLighting(passes, view, ELightingModel::kPBR, inputs); };
@@ -49,7 +49,7 @@ int main()
 	{
 		return 4;
 	}
-	passes.software_gi_diffuse_bounces = 2;
+	passes.indirect_diffuse.bounces = 2;
 	const auto multi = resolve(View::kFinal);
 	if (multi.hybrid_diffuse || multi.ssgi_hierarchy || !multi.ssr_hierarchy)
 	{
@@ -62,8 +62,8 @@ int main()
 		return 6;
 	}
 	inputs.isolated_actor = false;
-	passes.screen_space_reflections = false;
-	passes.software_specular_reflections = false;
+	passes.indirect_specular.ssr = false;
+	passes.indirect_specular.software_specular = false;
 	const auto hits = resolve(View::kScreenSpaceReflectionHits);
 	if (!hits.ssr_hierarchy || hits.output_reflection_inputs || resolve(View::kFinal).trace_reflections)
 	{
@@ -86,11 +86,34 @@ int main()
 	{
 		return 10;
 	}
-	passes.gbuffer = false;
+	passes.geometry.gbuffer = false;
 	const auto disabled = resolve(View::kFinal);
 	if (disabled.use_diffuse_ibl || disabled.use_software_gi || disabled.use_ssgi || disabled.trace_sky_irradiance)
 	{
 		return 11;
+	}
+
+	passes.postprocess.taa = true;
+	passes.postprocess.fxaa = false;
+	if (passes.isTaaActive(View::kFinal))
+	{
+		return 12;
+	}
+	passes.geometry.gbuffer = true;
+	if (!passes.isTaaActive(View::kFinal) || passes.isTaaActive(View::kDirectOnly))
+	{
+		return 13;
+	}
+	passes.postprocess.fxaa = true;
+	if (passes.isTaaActive(View::kFinal))
+	{
+		return 14;
+	}
+	passes.postprocess.fxaa = false;
+	passes.postprocess.enabled = false;
+	if (passes.isTaaActive(View::kFinal))
+	{
+		return 15;
 	}
 
 	std::puts("PASS lighting plan");

@@ -86,12 +86,6 @@ std::unique_ptr<PostprocessPass> PostprocessPass::create(
 }
 
 
-bool PostprocessPass::isTaaActive(EDebugRenderView debug_view, const RenderPassSettings& passes)
-{
-	return passes.taa && !passes.fxaa && passes.gbuffer && passes.postprocess && debug_view == EDebugRenderView::kFinal;
-}
-
-
 math::Vector2 PostprocessPass::getTaaJitterPixels() const
 {
 	return taa_pass_->getJitterPixels();
@@ -133,17 +127,17 @@ void PostprocessPass::invalidateExposureHistory()
 }
 
 
-void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const RenderPassSettings& passes,
+void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const PostprocessSettings& settings,
 	ERenderOutput render_output, float delta_seconds)
 {
 	PROFILE_CPU("Postprocess");
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
-	const bool use_auto_exposure = passes.postprocess && passes.exposure && passes.auto_exposure && passes.tone_mapping;
+	const bool use_auto_exposure = settings.enabled && settings.exposure && settings.auto_exposure && settings.tone_mapping;
 	if (!use_auto_exposure)
 	{
 		invalidateExposureHistory();
 	}
-	const bool use_taa = isTaaActive(debug_view, passes);
+	const bool use_taa = inputs.use_taa;
 	if (!use_taa)
 	{
 		invalidateTaaHistory();
@@ -153,9 +147,9 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
 		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
 		debug_view == EDebugRenderView::kSsgiRaw;
-	const bool use_fxaa = passes.fxaa && passes.tone_mapping;
+	const bool use_fxaa = settings.fxaa && settings.tone_mapping;
 #ifndef BOREAL_DEPLOY
-	recordFrameStatus(passes, debug_view, use_taa, use_auto_exposure, use_fxaa, expose_debug_lighting);
+	recordFrameStatus(settings, debug_view, use_taa, use_auto_exposure, use_fxaa, expose_debug_lighting);
 	pass_map_textures_.fill(nullptr);
 	const auto record_texture = [this](EPassMapResource resource, const ITexture* texture)
 	{
@@ -165,12 +159,12 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 #endif
 	if (debug_view != EDebugRenderView::kFinal)
 	{
-		const float exposure = expose_debug_lighting && passes.exposure
-			? std::exp2(passes.exposure_ev) : 1.0f;
+		const float exposure = expose_debug_lighting && settings.exposure
+			? std::exp2(settings.exposure_ev) : 1.0f;
 		toneMap(inputs, inputs.lighting_hdr, exposure, output, debug_view, ETaaDebugView::kOff, output_state);
 		return;
 	}
-	if (!passes.postprocess)
+	if (!settings.enabled)
 	{
 		toneMap(inputs, inputs.lighting_hdr, 1.0f, output, EDebugRenderView::kLightingHDR, ETaaDebugView::kOff, output_state);
 		return;
@@ -182,22 +176,22 @@ void PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output,
 #ifndef BOREAL_DEPLOY
 	record_texture(EPassMapResource::kTemporalColor, use_taa ? &temporal_color_hdr : nullptr);
 #endif
-	if (use_taa && passes.taa_debug_view != ETaaDebugView::kOff)
+	if (use_taa && settings.taa_debug_view != ETaaDebugView::kOff)
 	{
-		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, passes.taa_debug_view, output_state, true);
+		toneMap(inputs, temporal_color_hdr, 1.0f, output, debug_view, settings.taa_debug_view, output_state, true);
 		return;
 	}
 
-	const float exposure = passes.exposure ? std::exp2(passes.exposure_ev) : 1.0f;
+	const float exposure = settings.exposure ? std::exp2(settings.exposure_ev) : 1.0f;
 	const ITexture* auto_exposure = use_auto_exposure
-		? &exposure_pass_->execute(temporal_color_hdr, delta_seconds, passes.exposure_brighten_rate, passes.exposure_darken_rate) : nullptr;
+		? &exposure_pass_->execute(temporal_color_hdr, delta_seconds, settings.exposure_brighten_rate, settings.exposure_darken_rate) : nullptr;
 	ITexture& tone_mapped_output = use_fxaa ? fxaa_pass_->getInput() : output;
 #ifndef BOREAL_DEPLOY
 	record_texture(EPassMapResource::kAutoExposure, auto_exposure);
-	record_texture(EPassMapResource::kToneMappedColor, passes.tone_mapping ? &tone_mapped_output : nullptr);
+	record_texture(EPassMapResource::kToneMappedColor, settings.tone_mapping ? &tone_mapped_output : nullptr);
 #endif
 	toneMap(inputs, temporal_color_hdr, exposure, tone_mapped_output,
-		passes.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff,
+		settings.tone_mapping ? debug_view : EDebugRenderView::kLightingHDR, ETaaDebugView::kOff,
 		use_fxaa ? EResourceState::kShaderResource : output_state, true, auto_exposure);
 	if (use_fxaa)
 	{
@@ -351,15 +345,15 @@ void PostprocessPass::previewResource(const ITexture& texture, ITexture& output,
 }
 
 
-void PostprocessPass::recordFrameStatus(const RenderPassSettings& passes, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
+void PostprocessPass::recordFrameStatus(const PostprocessSettings& settings, EDebugRenderView debug_view, bool use_taa, bool use_auto_exposure,
 	bool use_fxaa, bool expose_debug_lighting)
 {
 	using Pass = ERenderPass;
 	using State = ERenderPassStatus;
 	const bool debug_output = debug_view != EDebugRenderView::kFinal;
-	const bool taa_output = use_taa && passes.taa_debug_view != ETaaDebugView::kOff;
+	const bool taa_output = use_taa && settings.taa_debug_view != ETaaDebugView::kOff;
 	State blocker = State::kScheduled;
-	if (!passes.postprocess)
+	if (!settings.enabled)
 	{
 		blocker = State::kNeedsPostprocess;
 	}
@@ -372,7 +366,7 @@ void PostprocessPass::recordFrameStatus(const RenderPassSettings& passes, EDebug
 		blocker = State::kTaaDebugView;
 	}
 
-	frame_status_.set(Pass::kPostprocess, passes.postprocess, debug_output ? State::kDebugView : State::kScheduled);
+	frame_status_.set(Pass::kPostprocess, settings.enabled, debug_output ? State::kDebugView : State::kScheduled);
 	State taa_status = blocker;
 	if (use_taa)
 	{
@@ -380,12 +374,12 @@ void PostprocessPass::recordFrameStatus(const RenderPassSettings& passes, EDebug
 	}
 	else if (blocker == State::kScheduled)
 	{
-		taa_status = passes.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
+		taa_status = settings.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
 	}
-	frame_status_.set(Pass::kTaa, passes.taa, taa_status);
+	frame_status_.set(Pass::kTaa, settings.taa, taa_status);
 
 	State exposure_status = blocker;
-	if (expose_debug_lighting || (blocker == State::kScheduled && passes.tone_mapping))
+	if (expose_debug_lighting || (blocker == State::kScheduled && settings.tone_mapping))
 	{
 		exposure_status = !debug_output && use_auto_exposure ? State::kScheduled : State::kManualExposure;
 	}
@@ -393,11 +387,11 @@ void PostprocessPass::recordFrameStatus(const RenderPassSettings& passes, EDebug
 	{
 		exposure_status = State::kNeedsToneMapping;
 	}
-	frame_status_.set(Pass::kExposure, passes.exposure, exposure_status);
+	frame_status_.set(Pass::kExposure, settings.exposure, exposure_status);
 
-	frame_status_.set(Pass::kToneMapping, passes.tone_mapping, blocker);
+	frame_status_.set(Pass::kToneMapping, settings.tone_mapping, blocker);
 	const State fxaa_status = blocker == State::kScheduled && !use_fxaa ? State::kNeedsToneMapping : blocker;
-	frame_status_.set(Pass::kFxaa, passes.fxaa, fxaa_status);
+	frame_status_.set(Pass::kFxaa, settings.fxaa, fxaa_status);
 }
 #endif
 

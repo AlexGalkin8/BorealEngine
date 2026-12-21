@@ -71,10 +71,8 @@ private:
 	void renderGeometry(FrameContext& frame);
 	void prepareLighting(FrameContext& frame);
 	void renderShadows(FrameContext& frame);
-	bool traceReflections(const FrameContext& frame);
 	SoftwareGiReceivers prepareLightingInputs(FrameContext& frame);
 	void renderDeferredLighting(const FrameContext& frame);
-	void renderIndirectLighting(FrameContext& frame, const SoftwareGiReceivers& gi_receivers);
 	void renderSky(FrameContext& frame);
 	ITexture& renderReflections(FrameContext& frame, const SoftwareGiReceivers& gi_receivers);
 	void renderTranslucency(const FrameContext& frame, ITexture& scene_color_hdr);
@@ -93,7 +91,6 @@ private:
 private:
 	FrameResources resources_;
 	DeferredPasses passes_;
-	bool software_gi_initialized_ = false;
 	bool ray_scene_initialized_ = false;
 #ifndef BOREAL_DEPLOY
 	uint64_t ray_trace_frame_ = 0;
@@ -113,7 +110,6 @@ private:
 	size_t opaque_mesh_count_ = 0;
 	bool mesh_resources_changed_ = false;
 	bool mesh_history_valid_ = false;
-	std::vector<uint32_t> point_shadow_order_;
 	FenceValue terrain_last_use_ = 0;
 	FenceValue foliage_last_use_ = 0;
 	bool rendered_terrain_last_frame_ = false;

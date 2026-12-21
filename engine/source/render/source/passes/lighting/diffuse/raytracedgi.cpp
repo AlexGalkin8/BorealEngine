@@ -3,7 +3,6 @@
 #include "adaptiveraysampling.hpp"
 #include "diffusescreentrace.hpp"
 #include "deferredrenderformats.hpp"
-#include "nrddenoiser.hpp"
 #include "interface/raytracing.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
@@ -152,7 +151,7 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 	const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence,
 	SkyBounceCache* sky_cache)
 {
-	const auto resolution = specular_ ? settings.software_specular_resolution : settings.software_gi_pixel_resolution;
+	const auto resolution = specular_ ? settings.indirect_specular.resolution : settings.indirect_diffuse.resolution;
 	const auto [trace_width, trace_height] = getSoftwareGiPixelTraceSize(receivers.depth.getWidth(), receivers.depth.getHeight(), resolution);
 	const uint32_t pixel_count = trace_width * trace_height;
 	if (pixel_count == 0 || !receivers.geometric_normal || (specular_ && !sky.environment))
@@ -160,14 +159,14 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 		return {};
 	}
 	const uint32_t rays_per_pixel = specular_ ? 1 :
-		std::clamp(settings.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
+		std::clamp(settings.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
 	const uint32_t rays_per_batch = std::min(rays_per_pixel, kRayBatchSize / pixel_count);
 	const bool trace_sky = sky.active();
-	const bool merge_sky_bounces = trace_sky && (specular_ || settings.software_gi_merge_sky_bounces);
+	const bool merge_sky_bounces = trace_sky && (specular_ || settings.indirect_diffuse.merge_sky_bounces);
 	const bool separate_sky = trace_sky && !merge_sky_bounces;
 	const bool use_sky_cache = trace_sky && sky_cache && sky_cache_pipelines_;
 	const uint32_t bounce_count = !specular_ && (trace_sky || lights.sun_direction.lengthSq() > 0.0f)
-		? std::clamp(settings.software_gi_diffuse_bounces, kSoftwareGiMinDiffuseBounces, kSoftwareGiMaxDiffuseBounces) : 1u;
+		? std::clamp(settings.indirect_diffuse.bounces, kSoftwareGiMinDiffuseBounces, kSoftwareGiMaxDiffuseBounces) : 1u;
 	const uint32_t bounce_segments = bounce_count - 1 + (merge_sky_bounces ? 1u : 0u);
 	const uint32_t ray_capacity = std::max(pixel_count * rays_per_batch, separate_sky ? kSkySamplesPerHit : 1u);
 	if (!resize(trace_width, trace_height, ray_capacity, bounce_segments, separate_sky, previous_fence))
@@ -175,12 +174,12 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 		return {};
 	}
 	const float screen_distance = !specular_ && receivers.diffuse_screen_source
-		? DiffuseScreenTrace::clampDistance(settings.ssgi_max_trace_distance, receivers.depth_pyramid) : 0.0f;
+		? DiffuseScreenTrace::clampDistance(settings.indirect_diffuse.ssgi_max_trace_distance, receivers.depth_pyramid) : 0.0f;
 	const bool screen_hierarchy = screen_distance > 0.0f && receivers.depth_pyramid;
-	const bool screen_reprojection = screen_distance > 0.0f && settings.software_gi_reproject_hits;
+	const bool screen_reprojection = screen_distance > 0.0f && settings.indirect_diffuse.reproject_hits;
 	if (previous_rays_per_pixel_ != rays_per_pixel || previous_shared_primary_ != primary.from_sky ||
 		previous_bounce_count_ != bounce_count || previous_sky_cache_ != use_sky_cache || previous_merge_sky_bounces_ != merge_sky_bounces ||
-		previous_sun_csm_ != settings.software_gi_sun_csm || previous_ssr_fallback_ != (specular_ && receivers.ssr_hits != nullptr) ||
+		previous_sun_csm_ != settings.ray_tracing.sun_csm || previous_ssr_fallback_ != (specular_ && receivers.ssr_hits != nullptr) ||
 		previous_ssr_hierarchical_ != (specular_ && receivers.ssr_hits != nullptr && receivers.ssr_hierarchical) ||
 		previous_screen_distance_ != screen_distance || previous_screen_hierarchy_ != screen_hierarchy ||
 		previous_screen_reprojection_ != screen_reprojection || previous_adaptive_block_size_ != getAdaptiveRayBlockSize(resolution))
@@ -205,7 +204,7 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	}
 	const bool use_screen_trace = !specular_ && receivers.diffuse_screen_source && screen_trace_ &&
 		screen_trace_->prepare(buffers.ray_capacity, previous_fence);
-	const auto resolution = specular_ ? settings.software_specular_resolution : settings.software_gi_pixel_resolution;
+	const auto resolution = specular_ ? settings.indirect_specular.resolution : settings.indirect_diffuse.resolution;
 	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(resolution);
 	bool classify_adaptive = false;
 	if (allow_adaptive && adaptive_block_size > 1 && !output.adaptive_samples)
@@ -222,7 +221,8 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	}
 	const FrameConstants frame{
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), previous_view_projection_,
-		buffers.width, buffers.height, sample_offset, 0, distance, sample_count, camera.getPosition(), settings.specular_anti_aliasing ? 1u : 0u,
+		buffers.width, buffers.height, sample_offset, 0, distance, sample_count, camera.getPosition(),
+			settings.indirect_specular.anti_aliasing ? 1u : 0u,
 		specular_ && receivers.ssr_hits ? 1u : 0u
 	};
 	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
@@ -250,7 +250,7 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	if (success && output.adaptive_samples)
 	{
 		const uint32_t frame_sample_count = specular_ ? 1u :
-			std::clamp(settings.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
+			std::clamp(settings.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
 		success = (!classify_adaptive || output.adaptive_samples->classify(commands, camera, receivers.depth, receivers.normal,
 			*receivers.geometric_normal, sample_offset_ / frame_sample_count, adaptive_block_size, specular_ ? &receivers : nullptr)) &&
 			output.adaptive_samples->mask(commands, *output.rays, output.first_ray, output.ray_count);
@@ -259,7 +259,7 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	{
 		commands.bufferUavBarrier(*output.rays);
 		success = screen_trace_->execute(commands, camera, receivers.depth, *receivers.geometric_normal, receivers.depth_pyramid,
-			*output.rays, buffers.width, buffers.height, output.ray_count, settings.ssgi_max_trace_distance);
+			*output.rays, buffers.width, buffers.height, output.ray_count, settings.indirect_diffuse.ssgi_max_trace_distance);
 		output.screen_hits = success ? screen_trace_->getHits() : nullptr;
 	}
 	if (specular_)
@@ -370,6 +370,7 @@ RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineSt
 	, csm_shadow_(csm_shadow)
 	, csm_merge_(csm_merge)
 	, specular_(specular)
+	, denoiser_(specular ? Denoiser::Signal::kSpecular : Denoiser::Signal::kDiffuse)
 {
 }
 

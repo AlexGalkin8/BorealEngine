@@ -115,22 +115,22 @@ void ScreenSpaceGlobalIlluminationPass::invalidateHistory()
 
 
 void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs,
-	const math::Matrix4x4& previous_view_projection, const RenderPassSettings& passes, ELightingModel lighting_model)
+	const math::Matrix4x4& previous_view_projection, const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model)
 {
 	PROFILE_CPU("Screen-space global illumination");
-	const float trace_distance = std::isfinite(passes.ssgi_max_trace_distance)
-		? std::clamp(passes.ssgi_max_trace_distance, kMinSsgiTraceDistance,
+	const float trace_distance = std::isfinite(diffuse.ssgi_max_trace_distance)
+		? std::clamp(diffuse.ssgi_max_trace_distance, kMinSsgiTraceDistance,
 			inputs.depth_pyramid ? kMaxSsgiHierarchicalTraceDistance : kMaxSsgiTraceDistance) : kDefaultSsgiTraceDistance;
-	const uint32_t ray_count = std::clamp(passes.ssgi_ray_count, kMinSsgiRayCount, kMaxSsgiRayCount);
-	HistorySettings settings = { passes.ssgi_noise_pattern, lighting_model, ray_count, trace_distance, inputs.depth_pyramid != nullptr };
-	if (!passes.ssgi_temporal || settings != history_settings_)
+	const uint32_t ray_count = std::clamp(diffuse.ssgi_ray_count, kMinSsgiRayCount, kMaxSsgiRayCount);
+	HistorySettings settings = { diffuse.ssgi_noise_pattern, lighting_model, ray_count, trace_distance, inputs.depth_pyramid != nullptr };
+	if (!diffuse.ssgi_temporal || settings != history_settings_)
 	{
 		invalidateHistory();
 	}
 	history_settings_ = settings;
 	const GlobalIlluminationConstants constants = {
 		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getNearPlane(), camera.getFarPlane(),
-		passes.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_, inputs.depth_pyramid ? inputs.depth_pyramid->getDesc().mipCount : 0u
+		diffuse.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_, inputs.depth_pyramid ? inputs.depth_pyramid->getDesc().mipCount : 0u
 	};
 
 	ITexture& raw_output = *raw_indirect_lighting_;
@@ -154,10 +154,10 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 	render_device_.submitCommandList(commands);
 
 	const uint32_t history_index = output_index_;
-	output_index_ = passes.ssgi_temporal ? 1 - history_index : 0;
+	output_index_ = diffuse.ssgi_temporal ? 1 - history_index : 0;
 	ICommandList& filter_commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSGI filter");
 	filter_commands.setFullscreenViewport(raw_output);
-	ITexture* surface = passes.ssgi_temporal ? history_surface_[output_index_] : nullptr;
+	ITexture* surface = diffuse.ssgi_temporal ? history_surface_[output_index_] : nullptr;
 	const TemporalFilterConstants filter_constants = { constants.inverse_view_projection, previous_view_projection,
 		constants.near_plane, constants.far_plane, history_valid_ ? 1u : 0u };
 	if (surface)

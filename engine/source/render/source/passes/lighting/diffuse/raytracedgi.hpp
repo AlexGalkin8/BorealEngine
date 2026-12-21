@@ -1,6 +1,7 @@
 #pragma once
 
 #include "softwaregipass.hpp"
+#include "passes/lighting/denoising/denoiser.hpp"
 
 #include <engine/math/aabb.h>
 #include <engine/math/matrix.h>
@@ -15,9 +16,7 @@ class DiffuseScreenTrace;
 class HitLightingCache;
 class IBuffer;
 class ICommandList;
-class NrdDenoiser;
 struct DescriptorResource;
-enum class ESoftwareGiDenoiser : uint32_t;
 
 struct RayTracedGiGeometry
 {
@@ -120,13 +119,7 @@ private:
 	std::unique_ptr<AdaptiveRaySampling> adaptive_;
 	std::unique_ptr<DiffuseScreenTrace> screen_trace_;
 	bool screen_trace_initialized_ = false;
-	struct Denoiser
-	{
-		std::unique_ptr<NrdDenoiser> nrd;
-		bool creation_attempted = false;
-		bool fallback_reported = false;
-	};
-	Denoiser nrd_[2];
+	Denoiser denoiser_;
 	math::Matrix4x4 previous_view_ = math::Matrix4x4::identity();
 	math::Matrix4x4 previous_view_projection_ = math::Matrix4x4::identity();
 	SoftwareGiLights previous_lights_{};
@@ -150,7 +143,6 @@ private:
 	bool previous_hit_cache_ = false;
 	bool used_hit_cache_ = false;
 	bool used_screen_trace_ = false;
-	ESoftwareGiDenoiser previous_denoiser_{};
 };
 
 }  // namespace render

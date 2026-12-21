@@ -94,9 +94,9 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 
 void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
 	const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame,
-	const MeshLodView& lod_view, const RenderPassSettings& passes)
+	const MeshLodView& lod_view, const GeometrySettings& geometry)
 {
-	const char* name = passes.gbuffer ? "G-buffer" : "Clear G-buffer";
+	const char* name = geometry.gbuffer ? "G-buffer" : "Clear G-buffer";
 	PROFILE_CPU(name);
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, name);
 	const auto colors = { &targets.base_color, &targets.normal, &targets.material, &targets.motion,
@@ -110,13 +110,13 @@ void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticM
 	{
 		commands.clearRenderTarget(*color, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
-	if (!passes.depth_prepass)
+	if (!geometry.depth_prepass)
 	{
 		commands.clearDepthStencil(targets.depth);
 	}
-	if (passes.gbuffer)
+	if (geometry.gbuffer)
 	{
-		const Pipelines& pipelines = passes.depth_prepass ? equal_depth_ : write_depth_;
+		const Pipelines& pipelines = geometry.depth_prepass ? equal_depth_ : write_depth_;
 		commands.setFullscreenViewport(targets.depth);
 		if (gpu_meshes)
 		{

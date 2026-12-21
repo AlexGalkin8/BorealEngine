@@ -2,7 +2,7 @@
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
-#include "gi/nrddenoiser.hpp"
+#include "passes/lighting/denoising/denoiser.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
@@ -20,7 +20,7 @@
 #include <optional>
 #include <string>
 
-#include "../../../../shaders/xegtao/XeGTAOTypes.hlsli"
+#include "../../../../../../shaders/xegtao/XeGTAOTypes.hlsli"
 
 
 namespace render {
@@ -86,7 +86,6 @@ public:
 		{
 			render_device_.waitForDirectQueue(last_nrd_use_);
 		}
-		nrd_.reset();
 		GpuResourceManager& resources = render_device_.getResourceManager();
 		const std::array targets = { &depth_pyramid_, &raw_term_, &denoised_term_, &denoise_scratch_, &edges_, &raw_output_, &output_ };
 		for (ITexture** target : targets)
@@ -123,25 +122,19 @@ public:
 		targets.allocate(output_, desc, "XeGTAO Visibility");
 	}
 
-	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
+	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
 	{
 		PROFILE_CPU("XeGTAO");
 		const uint32_t width = raw_output_->getWidth();
 		const uint32_t height = raw_output_->getHeight();
-		const bool wants_nrd = passes.xegtao_denoise == EXeGtaoDenoise::kNrdRelax;
-		const uint32_t spatial_passes = static_cast<uint32_t>(std::min(passes.xegtao_denoise, EXeGtaoDenoise::kSoft));
-		if (wants_nrd && !tried_nrd_)
-		{
-			nrd_ = NrdDenoiser::createForXeGtao(render_device_);
-			tried_nrd_ = true;
-		}
-		const bool use_nrd = wants_nrd && nrd_ && passes.gbuffer && std::min(width, height) >= kMinimumDepthSize &&
-			nrd_->resize(width, height, last_nrd_use_);
-		const uint32_t quality = std::min(passes.xegtao_quality, kQualityCount - 1);
+		const uint32_t spatial_passes = static_cast<uint32_t>(std::min(passes.ambient_occlusion.xegtao_denoise, EXeGtaoDenoise::kSoft));
+		const bool use_nrd = denoiser_.prepare(render_device_, width, height, last_nrd_use_, passes,
+			passes.geometry.gbuffer && std::min(width, height) >= kMinimumDepthSize);
+		const uint32_t quality = std::min(passes.ambient_occlusion.xegtao_quality, kQualityCount - 1);
 		XeGTAO::GTAOSettings settings;
-		settings.Radius = std::max(0.01f, passes.xegtao_radius);
+		settings.Radius = std::max(0.01f, passes.ambient_occlusion.xegtao_radius);
 		settings.DenoisePasses = static_cast<int>(spatial_passes);
-		const XeGtaoTuning& tuning = passes.xegtao_tuning;
+		const XeGtaoTuning& tuning = passes.ambient_occlusion.xegtao_tuning;
 		const XeGtaoHistorySettings history_settings{ settings.Radius, quality, tuning };
 		const bool continue_history = use_nrd && history_settings_ == history_settings;
 		if (!continue_history)
@@ -196,11 +189,11 @@ public:
 		commands.transitionTexture(*edges_, kWrite, kRead);
 		commands.transitionTexture(*raw_term_, kWrite, kRead);
 
-		ITexture* nrd_output = nullptr;
+		const ITexture* nrd_output = nullptr;
 		if (use_nrd)
 		{
 			recorded_nrd_ = true;
-			nrd_output = nrd_->execute(commands, camera, { inputs.depth, inputs.world_normal, inputs.material, inputs.motion },
+			nrd_output = denoiser_.filterTexture(commands, camera, { inputs.depth, inputs.world_normal, inputs.material, inputs.motion },
 				*raw_term_, continue_history);
 		}
 		if (nrd_output)
@@ -247,9 +240,9 @@ public:
 		commands.transitionTexture(*output_, kWrite, kRead);
 		commands.transitionTexture(inputs.depth, kRead, EResourceState::kDepthWrite);
 		render_device_.submitCommandList(commands);
+		return passes.ambient_occlusion.xegtao_denoise == EXeGtaoDenoise::kOff ? *raw_output_ : *output_;
 	}
 
-	ITexture& getOutput(bool filtered) const override { return filtered ? *output_ : *raw_output_; }
 	bool usedNrd() const override { return history_settings_.has_value(); }
 
 	void invalidateHistory() override
@@ -284,11 +277,10 @@ private:
 	ITexture* edges_ = nullptr;
 	ITexture* raw_output_ = nullptr;
 	ITexture* output_ = nullptr;
-	std::unique_ptr<NrdDenoiser> nrd_;
+	Denoiser denoiser_{ Denoiser::Signal::kXeGtao };
 	std::optional<XeGtaoHistorySettings> history_settings_;
 	FenceValue last_nrd_use_ = 0;
 	uint32_t nrd_frame_index_ = 0;
-	bool tried_nrd_ = false;
 	bool recorded_nrd_ = false;
 };
 

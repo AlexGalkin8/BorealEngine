@@ -33,8 +33,8 @@ namespace {
 
 bool canCacheHitLighting(const RenderPassSettings& settings, const SoftwareGiSky& sky)
 {
-	return settings.software_gi_hit_lighting_cache && settings.software_gi_diffuse_bounces == 1 &&
-		!sky.isolate && (settings.software_gi_merge_sky_bounces || !sky.active());
+	return settings.ray_tracing.hit_lighting_cache && settings.indirect_diffuse.bounces == 1 &&
+		!sky.isolate && (settings.indirect_diffuse.merge_sky_bounces || !sky.active());
 }
 
 }  // namespace
@@ -210,7 +210,7 @@ RayTracedGiGeometry SoftwareGiPass::getTraceGeometry() const
 
 SkyBounceCache* SoftwareGiPass::getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings)
 {
-	if (!settings.software_gi_sky_bounce_cache || !sky.active())
+	if (!settings.ray_tracing.sky_bounce_cache || !sky.active())
 	{
 		return nullptr;
 	}
@@ -232,10 +232,10 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 	}
 	const uint32_t width = receivers.depth.getWidth();
 	const uint32_t height = receivers.depth.getHeight();
-	const auto [diffuse_width, diffuse_height] = getSoftwareGiPixelTraceSize(width, height, settings.software_gi_pixel_resolution);
-	const auto [specular_width, specular_height] = getSoftwareGiPixelTraceSize(width, height, settings.software_specular_resolution);
+	const auto [diffuse_width, diffuse_height] = getSoftwareGiPixelTraceSize(width, height, settings.indirect_diffuse.resolution);
+	const auto [specular_width, specular_height] = getSoftwareGiPixelTraceSize(width, height, settings.indirect_specular.resolution);
 	const uint32_t shared_samples = share_with_sky ?
-		std::clamp(settings.software_gi_rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel) : 1u;
+		std::clamp(settings.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel) : 1u;
 	const uint32_t diffuse_count = diffuse_width * diffuse_height * shared_samples;
 	const uint32_t specular_count = specular_width * specular_height;
 	if (diffuse_count == 0 || specular_count == 0 ||
@@ -276,15 +276,16 @@ PairedPrimaryRays SoftwareGiPass::preparePairedPrimary(const scene::Camera& came
 void SoftwareGiPass::preparePairedShadows(const SoftwareGiReceivers& receivers, SoftwareGiLights lights, const SoftwareGiSky& diffuse_sky,
 	const SoftwareGiSky& specular_sky, const RenderPassSettings& settings, SharedPrimaryRays& diffuse, SharedPrimaryRays& specular)
 {
-	const bool reproject = settings.software_gi_reproject_hits && diffuse.screen_hits && receivers.diffuse_screen_source && receivers.geometric_normal;
+	const bool reproject = settings.indirect_diffuse.reproject_hits && diffuse.screen_hits &&
+		receivers.diffuse_screen_source && receivers.geometric_normal;
 	const bool cache = specular_sky == diffuse_sky && canCacheHitLighting(settings, diffuse_sky);
-	const bool pair_sun = lights.sun_shadows && !settings.software_gi_sun_csm;
+	const bool pair_sun = lights.sun_shadows && !settings.ray_tracing.sun_csm;
 	if (!diffuse || !specular || diffuse_sky.isolate || reproject || cache || (!lights.point_shadows && !pair_sun))
 	{
 		return;
 	}
 	const auto [width, height] = getSoftwareGiPixelTraceSize(receivers.depth.getWidth(), receivers.depth.getHeight(),
-		settings.software_gi_pixel_resolution);
+		settings.indirect_diffuse.resolution);
 	const uint32_t pixels = width * height;
 	if (pixels == 0)
 	{
@@ -362,7 +363,7 @@ const ITexture* SoftwareGiPass::resolvePixels(TracePath& path, const scene::Came
 	if (diffuse)
 	{
 		hit_lighting_cache_ready_ = false;
-		if (settings.software_specular_reflections && canCacheHitLighting(settings, sky))
+		if (settings.indirect_specular.software_specular && canCacheHitLighting(settings, sky))
 		{
 			if (!hit_lighting_cache_)
 			{
@@ -371,7 +372,7 @@ const ITexture* SoftwareGiPass::resolvePixels(TracePath& path, const scene::Came
 			hit_cache = hit_lighting_cache_.get();
 		}
 	}
-	else if (settings.software_gi_hit_lighting_cache && hit_lighting_cache_ready_ && lights == cached_hit_lights_ &&
+	else if (settings.ray_tracing.hit_lighting_cache && hit_lighting_cache_ready_ && lights == cached_hit_lights_ &&
 		sky == cached_hit_sky_ && geometry.version == cached_hit_geometry_version_)
 	{
 		hit_cache = hit_lighting_cache_.get();

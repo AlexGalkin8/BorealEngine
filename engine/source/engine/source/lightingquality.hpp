@@ -1,6 +1,7 @@
 #pragma once
 
-#include <engine/render/renderer.h>
+#include <engine/render/rendersettings.h>
+#include <engine/render/renderpassstatus.h>
 
 namespace engine {
 
@@ -26,42 +27,42 @@ void visitLightingQuality(Settings& settings, LightingQualityScope scope, ELight
 
 	if (includes(Pass::kGlobalIllumination))
 	{
-		if (settings.software_gi)
+		if (settings.indirect_diffuse.software_gi)
 		{
-			visit(settings.software_gi_pixel_resolution, resolution);
-			visit(settings.software_gi_rays_per_pixel, 1u);
-			visit(settings.software_gi_diffuse_bounces, 1u);
+			visit(settings.indirect_diffuse.resolution, resolution);
+			visit(settings.indirect_diffuse.rays_per_pixel, 1u);
+			visit(settings.indirect_diffuse.bounces, 1u);
 		}
-		else if (settings.screen_space_global_illumination)
+		else if (settings.indirect_diffuse.ssgi)
 		{
-			visit(settings.ssgi_ray_count, low ? 4u : high ? 16u : 8u);
+			visit(settings.indirect_diffuse.ssgi_ray_count, low ? 4u : high ? 16u : 8u);
 		}
 	}
 	if (includes(Pass::kSoftwareSpecular))
 	{
-		visit(settings.software_specular_resolution, resolution);
+		visit(settings.indirect_specular.resolution, resolution);
 	}
-	if (includes(Pass::kSsr) && settings.ssr_trace_method == render::ESsgiTraceMethod::kLinear)
+	if (includes(Pass::kSsr) && settings.indirect_specular.ssr_trace_method == render::ESsgiTraceMethod::kLinear)
 	{
-		visit(settings.ssr_step_count, low ? 32u : high ? 128u : 64u);
+		visit(settings.indirect_specular.ssr_step_count, low ? 32u : high ? 128u : 64u);
 	}
 	if (includes(Pass::kSsao))
 	{
 		if (scope.ao == render::EAmbientOcclusion::kXeGtao)
 		{
-			visit(settings.xegtao_quality, low ? 0u : high ? 2u : 1u);
+			visit(settings.ambient_occlusion.xegtao_quality, low ? 0u : high ? 2u : 1u);
 		}
 		else
 		{
-			visit(settings.ssao_sample_count, low ? 8u : high ? 32u : 16u);
+			visit(settings.ambient_occlusion.ssao_sample_count, low ? 8u : high ? 32u : 16u);
 		}
 	}
 	if (includes(Pass::kPointShadows))
 	{
-		visit(settings.point_shadow_filtering, !low);
+		visit(settings.shadows.point_filtering, !low);
 		if (!low)
 		{
-			visit(settings.point_shadow_pcss, high);
+			visit(settings.shadows.point_pcss, high);
 		}
 	}
 }

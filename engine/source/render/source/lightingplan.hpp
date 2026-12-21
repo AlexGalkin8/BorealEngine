@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/render/renderer.h>
+#include <engine/render/rendersettings.h>
 
 
 namespace render {
@@ -61,19 +61,19 @@ inline LightingPlan planLighting(const RenderPassSettings& passes, EDebugRenderV
 	plan.show_indirect = plan.show_ssgi_raw || plan.show_gi_sky || view == View::kIndirectOnly;
 	plan.isolate_lighting = plan.show_indirect || view == View::kDirectOnly || view == View::kDiffuseIblOnly;
 
-	const bool deferred = passes.deferred_lighting && passes.gbuffer;
+	const bool deferred = passes.direct.enabled && passes.geometry.gbuffer;
 	const bool pbr = deferred && model == ELightingModel::kPBR;
-	plan.use_indirect = deferred && passes.global_illumination && (plan.show_indirect || view == View::kFinal || view == View::kLightingHDR);
-	plan.software_requested = passes.software_gi || plan.show_gi_sky;
+	plan.use_indirect = deferred && passes.indirect_diffuse.enabled && (plan.show_indirect || view == View::kFinal || view == View::kLightingHDR);
+	plan.software_requested = passes.indirect_diffuse.software_gi || plan.show_gi_sky;
 	plan.wants_software_gi = plan.use_indirect && plan.software_requested && pbr && !inputs.isolated_actor && !plan.show_ssgi_raw;
-	plan.allow_ssgi = plan.use_indirect && !plan.show_gi_sky && passes.screen_space_global_illumination;
+	plan.allow_ssgi = plan.use_indirect && !plan.show_gi_sky && passes.indirect_diffuse.ssgi;
 
 	plan.can_composite_reflections = pbr && view == View::kFinal && inputs.has_specular_brdf;
-	plan.wants_ssr = plan.can_composite_reflections && passes.screen_space_reflections;
-	plan.wants_software_specular = plan.can_composite_reflections && passes.software_specular_reflections &&
+	plan.wants_ssr = plan.can_composite_reflections && passes.indirect_specular.ssr;
+	plan.wants_software_specular = plan.can_composite_reflections && passes.indirect_specular.software_specular &&
 		inputs.has_radiance && !inputs.isolated_actor;
 
-	plan.can_trace_sky = pbr && passes.diffuse_ibl_sky_visibility && !inputs.isolated_actor && inputs.has_radiance;
+	plan.can_trace_sky = pbr && passes.indirect_diffuse.sky_visibility && !inputs.isolated_actor && inputs.has_radiance;
 	plan.light_diffuse_ibl = pbr && (inputs.has_irradiance || plan.can_trace_sky) && inputs.diffuse_ibl_intensity > 0.0f;
 	plan.show_diffuse_ibl = view == View::kFinal || view == View::kLightingHDR || plan.show_reflection_color || view == View::kDiffuseIblOnly;
 	plan.preview_sky = inputs.preview_sky;
@@ -110,20 +110,20 @@ inline LightingPaths resolveLightingPaths(const LightingPlan& plan, const Render
 	paths.output_reflection_inputs = plan.wants_ssr || paths.trace_software_specular ||
 		(plan.show_reflection_sources && plan.can_composite_reflections);
 	paths.trace_reflections = plan.show_reflections || plan.wants_ssr;
-	paths.hybrid_specular = passes.software_specular_ssr_fallback && paths.trace_software_specular && plan.wants_ssr;
+	paths.hybrid_specular = passes.indirect_specular.ssr_fallback && paths.trace_software_specular && plan.wants_ssr;
 
 	paths.use_ssgi = !paths.use_software_gi && plan.allow_ssgi;
-	paths.hybrid_diffuse = paths.use_software_gi && passes.software_gi_ssgi_fallback &&
-		passes.software_gi_diffuse_bounces == 1 && passes.software_gi_sky_bounce && !plan.show_gi_sky;
+	paths.hybrid_diffuse = paths.use_software_gi && passes.indirect_diffuse.ssgi_fallback &&
+		passes.indirect_diffuse.bounces == 1 && passes.indirect_diffuse.sky_bounce && !plan.show_gi_sky;
 	paths.output_ssgi_source = paths.use_ssgi || paths.hybrid_diffuse;
-	paths.ssgi_hierarchy = paths.output_ssgi_source && passes.ssgi_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
-	paths.ssr_hierarchy = paths.trace_reflections && passes.ssr_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
+	paths.ssgi_hierarchy = paths.output_ssgi_source && passes.indirect_diffuse.ssgi_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
+	paths.ssr_hierarchy = paths.trace_reflections && passes.indirect_specular.ssr_trace_method == ESsgiTraceMethod::kFidelityFxSssr;
 
 	paths.use_diffuse_ibl = plan.light_diffuse_ibl && (plan.show_diffuse_ibl || paths.output_ssgi_source);
 	paths.share_primary_rays = plan.can_trace_sky && paths.use_software_gi;
 	paths.trace_sky_irradiance = plan.can_trace_sky && (paths.use_diffuse_ibl || plan.preview_sky || paths.use_software_gi);
 	paths.pair_primary_rays = paths.use_software_gi && paths.trace_software_specular &&
-		(passes.pair_gi_specular_primary_rays || passes.pair_gi_specular_shadows);
+		(passes.ray_tracing.pair_gi_specular_primary_rays || passes.ray_tracing.pair_gi_specular_shadows);
 	return paths;
 }
 

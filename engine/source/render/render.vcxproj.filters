@@ -22,17 +22,32 @@
     <Filter Include="include\interface">
       <UniqueIdentifier>{9a5d8db3-ce40-491f-b7b6-d8673b926505}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\passes\lighting">
+      <UniqueIdentifier>{a8783135-684f-4737-9612-662a3e663521}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\lighting\ambientocclusion">
+      <UniqueIdentifier>{937351a5-a9ab-4c62-9aa4-a64fc9ba6abc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\lighting\diffuse">
+      <UniqueIdentifier>{e3debf24-042b-4d6e-8941-704b0644ad36}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\lighting\shadows">
+      <UniqueIdentifier>{01085b07-9c2a-4523-8c43-157f97447da3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\lighting\specular">
+      <UniqueIdentifier>{526ff2a3-cfad-4da3-b4e9-b55004b8ef2a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\lighting\direct">
+      <UniqueIdentifier>{aa417ba9-0568-48ad-b42b-b070f7cd02d8}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\passes">
       <UniqueIdentifier>{f15fd381-46bf-4d05-94f7-805486d6432a}</UniqueIdentifier>
     </Filter>
     <Filter Include="source\raytracing">
       <UniqueIdentifier>{ba1aedce-a75a-410f-b2cb-351aa193586a}</UniqueIdentifier>
     </Filter>
-    <Filter Include="source\passes\gi">
+    <Filter Include="source\passes\lighting\denoising">
       <UniqueIdentifier>{63aaaa16-f2c8-4aa6-9ba5-b818ffa271fa}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="source\passes\shadows">
-      <UniqueIdentifier>{d6fb0a24-1a1c-4340-a677-50c1177ea5c3}</UniqueIdentifier>
     </Filter>
     <Filter Include="source\interface">
       <UniqueIdentifier>{3eec57a4-f3d1-495a-b33e-112549ab64ae}</UniqueIdentifier>
@@ -73,6 +88,9 @@
       <Filter>include\interface</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\renderer.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\rendersettings.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\..\include\engine\render\renderpassstatus.h">
@@ -123,8 +141,8 @@
     <ClInclude Include="source\staticmeshdraw.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\shadows\shadowdrawbatch.hpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClInclude Include="source\passes\lighting\shadows\shadowdrawbatch.hpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClInclude>
     <ClInclude Include="source\pointlightorder.hpp">
       <Filter>source</Filter>
@@ -141,8 +159,23 @@
     <ClInclude Include="source\passes\gbufferpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\deferredlightingpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\direct\deferredlightingpass.hpp">
+      <Filter>source\passes\lighting\direct</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusion.hpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\diffuse\indirectdiffuse.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\shadows\shadows.hpp">
+      <Filter>source\passes\lighting\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\specular\indirectspecular.hpp">
+      <Filter>source\passes\lighting\specular</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\direct\directlighting.hpp">
+      <Filter>source\passes\lighting\direct</Filter>
     </ClInclude>
     <ClInclude Include="source\affinetransform.hpp">
       <Filter>source</Filter>
@@ -168,14 +201,14 @@
     <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\globalilluminationpass.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\globalilluminationpass.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\screenspaceglobalilluminationpass.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\softwaregipass.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\softwaregipass.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
     <ClInclude Include="source\raytracing\raybatch.hpp">
       <Filter>source\raytracing</Filter>
@@ -198,44 +231,47 @@
     <ClInclude Include="source\raytracing\raytracingscene.hpp">
       <Filter>source\raytracing</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\raytracedgi.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\raytracedgi.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\raytracedgiinternal.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\raytracedgiinternal.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\nrddenoiser.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\denoising\denoiser.hpp">
+      <Filter>source\passes\lighting\denoising</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\screenspacereflectionspass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\denoising\nrddenoiser.hpp">
+      <Filter>source\passes\lighting\denoising</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\lighting\specular\screenspacereflectionspass.hpp">
+      <Filter>source\passes\lighting\specular</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\screenspacedepthpyramid.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\shadows\directionalshadowpass.hpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClInclude Include="source\passes\lighting\shadows\directionalshadowpass.hpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\pointlightcullingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\shadows\pointshadowpass.hpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClInclude Include="source\passes\lighting\shadows\pointshadowpass.hpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\diffuseskypass.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\diffuseskypass.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\diffusescreentrace.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\diffusescreentrace.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\adaptiveraysampling.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\adaptiveraysampling.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gi\hitlightingcache.hpp">
-      <Filter>source\passes\gi</Filter>
+    <ClInclude Include="source\passes\lighting\diffuse\hitlightingcache.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\ambientocclusionpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.hpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\gpucullingpass.hpp">
       <Filter>source\passes</Filter>
@@ -243,8 +279,8 @@
     <ClInclude Include="source\passes\gpumeshcullingpass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\ambientocclusionconstants.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionconstants.hpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
       <Filter>source\interface\d3d12</Filter>
@@ -383,8 +419,8 @@
     <ClCompile Include="source\staticmeshdraw.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\shadows\shadowdrawbatch.cpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClCompile Include="source\passes\lighting\shadows\shadowdrawbatch.cpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">
       <Filter>source</Filter>
@@ -398,8 +434,23 @@
     <ClCompile Include="source\passes\gbufferpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\deferredlightingpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\direct\deferredlightingpass.cpp">
+      <Filter>source\passes\lighting\direct</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\ambientocclusion\ambientocclusion.cpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\diffuse\indirectdiffuse.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\shadows\shadows.cpp">
+      <Filter>source\passes\lighting\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\specular\indirectspecular.cpp">
+      <Filter>source\passes\lighting\specular</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\direct\directlighting.cpp">
+      <Filter>source\passes\lighting\direct</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\postprocesspass.cpp">
       <Filter>source\passes</Filter>
@@ -428,11 +479,11 @@
     <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\screenspaceglobalilluminationpass.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\softwaregipass.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\softwaregipass.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
     <ClCompile Include="source\raytracing\raybatch.cpp">
       <Filter>source\raytracing</Filter>
@@ -455,59 +506,62 @@
     <ClCompile Include="source\raytracing\raytracingscene.cpp">
       <Filter>source\raytracing</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\raytracedgi.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\raytracedgi.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\raytracedgitracing.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\raytracedgitracing.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\raytracedgisky.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\raytracedgisky.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\raytracedgiresolve.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\raytracedgiresolve.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\nrddenoiser.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\denoising\denoiser.cpp">
+      <Filter>source\passes\lighting\denoising</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\screenspacereflectionspass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\denoising\nrddenoiser.cpp">
+      <Filter>source\passes\lighting\denoising</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\specular\screenspacereflectionspass.cpp">
+      <Filter>source\passes\lighting\specular</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\screenspacedepthpyramid.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\shadows\directionalshadowpass.cpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClCompile Include="source\passes\lighting\shadows\directionalshadowpass.cpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\pointlightcullingpass.cpp">
       <Filter>source\passes</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\shadows\pointshadowpass.cpp">
-      <Filter>source\passes\shadows</Filter>
+    <ClCompile Include="source\passes\lighting\shadows\pointshadowpass.cpp">
+      <Filter>source\passes\lighting\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\diffuseskypass.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\diffuseskypass.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\diffusescreentrace.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\diffusescreentrace.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\adaptiveraysampling.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\adaptiveraysampling.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gi\hitlightingcache.cpp">
-      <Filter>source\passes\gi</Filter>
+    <ClCompile Include="source\passes\lighting\diffuse\hitlightingcache.cpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\ambientocclusionpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.cpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\computeambientocclusionpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\ambientocclusion\computeambientocclusionpass.cpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\rasterambientocclusionpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\ambientocclusion\rasterambientocclusionpass.cpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\xegtaopass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\ambientocclusion\xegtaopass.cpp">
+      <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClCompile>
     <ClCompile Include="source\imguibackend.cpp">
       <Filter>source</Filter>

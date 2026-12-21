@@ -260,14 +260,14 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 			if (ImGui::BeginMenu("Anti-aliasing"))
 			{
 				RenderPassSettings settings = renderer.getRenderSettings().passes;
-				const int current = settings.fxaa ? 1 : (settings.taa ? 2 : 0);
+				const int current = settings.postprocess.fxaa ? 1 : (settings.postprocess.taa ? 2 : 0);
 				const char* modes[] = { "Off", "FXAA", "TAA" };
 				for (int mode = 0; mode < static_cast<int>(std::size(modes)); ++mode)
 				{
 					if (ImGui::MenuItem(modes[mode], nullptr, mode == current))
 					{
-						settings.fxaa = mode == 1;
-						settings.taa = mode == 2;
+						settings.postprocess.fxaa = mode == 1;
+						settings.postprocess.taa = mode == 2;
 						renderer.setPassSettings(settings);
 					}
 				}

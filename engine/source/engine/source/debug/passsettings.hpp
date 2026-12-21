@@ -3,6 +3,7 @@
 #include "../lightingquality.hpp"
 #include <engine/core/utility/profiler.h>
 
+namespace render { class IRenderer; }
 namespace scene { class Scene; }
 
 

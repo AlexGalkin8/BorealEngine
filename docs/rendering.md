@@ -1,7 +1,7 @@
 # Rendering a frame
 
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
-standalone sample, press **F1** and open **Render → Pass Map** to see which
+standalone sample, press **F1** and open **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Pass Map** to see which
 passes ran, why others were skipped, and which textures they produced.
 This guide follows the source at `1204218`. The last section covers
 uncommitted changes in the working tree.
@@ -66,13 +66,13 @@ It clears all seven color targets even when G-buffer drawing is disabled.
 
 | Target | Format | Shader output |
 |---|---|---|
-| 0 · Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
-| 1 · Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
-| 2 · Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
-| 3 · Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
-| 4 · Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
-| 5 · Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and −1 for unlit surfaces. |
-| 6 · Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
+| 0 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
+| 1 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
+| 2 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
+| 3 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
+| 4 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
+| 5 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and Р В Р’В Р В РІР‚В Р В Р вЂ Р Р†Р вЂљРЎв„ўР вЂ™Р’В¬Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›1 for unlit surfaces. |
+| 6 Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
 
 Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
 against the [mesh shader](../engine/shaders/gbuffer.hlsl) and
@@ -82,7 +82,7 @@ world position from pixel center, depth and the inverse view-projection matrix.
 
 ## Lighting and visibility
 
-The PBR path evaluates a Cook–Torrance BRDF with GGX, Smith masking and
+The PBR path evaluates a CookР В Р’В Р В РІР‚В Р В Р’В Р Р†Р вЂљРЎв„ўР В Р вЂ Р В РІР‚С™Р РЋРЎв„ўTorrance BRDF with GGX, Smith masking and
 Schlick Fresnel. For metallic-roughness materials, reflectance at normal
 incidence interpolates from 0.04 to the base color as metallic increases.
 Specular anti-aliasing uses the larger of material roughness and filtered
@@ -98,11 +98,11 @@ enabled AO pass can have no consumer in the final view.
 
 See the [BRDF](../engine/shaders/brdf.hlsli),
 [deferred lighting shader](../engine/shaders/deferred_lighting.hlsl) and
-[lighting pass](../engine/source/render/source/passes/deferredlightingpass.cpp).
+[lighting pass](../engine/source/render/source/passes/lighting/direct/deferredlightingpass.cpp).
 
 ## Indirect diffuse and reflections
 
-Open **Render → Passes → Indirect Diffuse** to choose a GI method. Its
+Open **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Passes Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Indirect Diffuse** to choose a GI method. Its
 **Rays** tab reports per-stage counters for software tracing.
 
 | Method | Where the indirect signal comes from |
@@ -121,17 +121,28 @@ BorealShowcase enables both screen-space reflections (SSR) and software
 specular tracing with SSR fallback. In hybrid mode an early SSR hit with
 at least 95% confidence can skip a software ray. The composite adjusts the
 specular IBL already in the HDR image to account for the available reflection
-signal. In **Render → Debug view → Reflection Sources**, red shows the SSR
+signal. In **Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Debug view Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Reflection Sources**, red shows the SSR
 weight, green the software contribution weight and blue the remaining IBL
 weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 
 See [sample settings](../samples/borealshowcase/data/settings.json),
 [GI selection](../engine/source/engine/source/debugmenu.cpp),
-[software tracing](../engine/source/render/source/passes/gi/softwaregipixeltrace.cpp),
+[software tracing](../engine/source/render/source/passes/lighting/diffuse/raytracedgi.cpp),
 [SSGI composition](../engine/shaders/gi/ssgi_composite.hlsl) and
 [reflection composition](../engine/shaders/ssr_composite.hlsl).
 
 ## Lighting quality
+
+[RenderPassSettings](../engine/include/engine/render/rendersettings.h) groups lighting controls
+under `direct`, `shadows`, `ambient_occlusion`, `indirect_diffuse`, `indirect_specular`
+and `ray_tracing`. The last group holds shared BVH, scheduling and lighting cache
+options. `geometry` controls culling, sorting, depth, G-buffer, sky drawing and
+translucency. `postprocess` controls TAA, exposure, tone mapping and FXAA.
+`isTaaActive` checks the output view and G-buffer availability for both camera
+jitter and temporal resolve.
+
+Configuration files keep their existing flat keys. For example,
+`software_gi_pixel_resolution` maps to `passes.indirect_diffuse.resolution`.
 
 Use **Render > Lighting quality** for a global preset. **Simple** in a pass
 window changes only that pass. **Advanced** exposes individual controls.
@@ -154,7 +165,7 @@ FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab
 
 ## Postprocessing and inspection
 
-**Render → Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
+**Render Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
 motion to resolve HDR history before exposure. It requires the final view,
 G-buffer and postprocessing with FXAA off. Manual EV is the default. Optional
 [histogram metering](../engine/shaders/exposure_resolve.hlsl) computes a
@@ -167,7 +178,7 @@ The **HDR lighting (clipped SDR)** view clamps the HDR signal for display.
 
 Use **Direct Only**, **Diffuse IBL Only** and **Indirect Only** to isolate
 lighting. Debug views can change which passes run. Return to **Final** before
-comparing timings in **Engine → Profile Stats** or taking a
+comparing timings in **Engine Р В Р’В Р В РІР‚В Р В Р вЂ Р В РІР‚С™Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС› Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the
@@ -221,5 +232,5 @@ pass the model node index as the second argument for a subtree. Flat BVH
 and Compressed BVH4 still rebuild on transform changes.
 
 See the [settings loader](../engine/source/engine/source/settings.cpp),
-[renderer defaults](../engine/include/engine/render/renderer.h) and
-[ray-scene preparation](../engine/source/render/source/passes/gi/radeonraysscene.cpp).
+[renderer defaults](../engine/include/engine/render/rendersettings.h) and
+[ray-scene preparation](../engine/source/render/source/raytracing/raytracingscene.cpp).

@@ -381,7 +381,7 @@ void Engine::activateScene(const std::string& scene_name, std::unique_ptr<scene:
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	next_scene->getCamera().setAspect(static_cast<float>(settings.render_width) / static_cast<float>(settings.render_height));
 	render::RenderPassSettings passes = settings.passes;
-	passes.exposure_ev = next_scene->getExposureEv();
+	passes.postprocess.exposure_ev = next_scene->getExposureEv();
 #ifndef BOREAL_DEPLOY
 	if (play_scene_)
 	{
@@ -579,7 +579,7 @@ void Engine::startPlaySession(bool fullscreen)
 	{
 		play_scene_name_ = active_scene_name_;
 		play_scene_is_editor_clone_ = true;
-		editor_exposure_ev_ = renderer_->getRenderSettings().passes.exposure_ev;
+		editor_exposure_ev_ = renderer_->getRenderSettings().passes.postprocess.exposure_ev;
 		scene_change_result_ = {};
 		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
 		if (fullscreen && !window_->isFullscreen())
@@ -605,7 +605,7 @@ void Engine::stopPlaySession()
 		scene_change_result_ = {};
 		discard_scene_load_ = !loading_scene_name_.empty();
 		render::RenderPassSettings passes = renderer_->getRenderSettings().passes;
-		passes.exposure_ev = editor_exposure_ev_;
+		passes.postprocess.exposure_ev = editor_exposure_ev_;
 		renderer_->setPassSettings(passes);
 		if (restore_window_after_play_)
 		{

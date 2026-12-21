@@ -51,15 +51,15 @@ public:
 		targets.allocate(output_, desc, "ComputeAmbientOcclusion");
 	}
 
-	void execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
+	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
 	{
 		ITexture& depth = inputs.depth;
 		const ITexture& world_normal = inputs.world_normal;
 		PROFILE_CPU("Compute SSAO");
 		const AmbientOcclusionConstants constants = {
 			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),
-			passes.ssao_radius, passes.ssao_power, passes.ssao_noise_pattern,
-			std::clamp(passes.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
+			passes.ambient_occlusion.ssao_radius, passes.ambient_occlusion.ssao_power, passes.ambient_occlusion.ssao_noise_pattern,
+			std::clamp(passes.ambient_occlusion.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
 		};
 		ITexture& raw_output = *raw_output_;
 		ITexture& output = *output_;
@@ -79,11 +79,11 @@ public:
 		commands.dispatch(groups_x, groups_y, 1);
 		commands.transitionTexture(raw_output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 
-		if (!passes.ambient_occlusion_blur)
+		if (!passes.ambient_occlusion.blur)
 		{
 			commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 			render_device_.submitCommandList(commands);
-			return;
+			return raw_output;
 		}
 
 		commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
@@ -97,9 +97,8 @@ public:
 		commands.transitionTexture(output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
 		commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 		render_device_.submitCommandList(commands);
+		return output;
 	}
-
-	ITexture& getOutput(bool filtered) const override { return filtered ? *output_ : *raw_output_; }
 
 private:
 	IRenderDevice& render_device_;

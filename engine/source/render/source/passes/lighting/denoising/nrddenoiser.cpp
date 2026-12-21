@@ -1,7 +1,7 @@
 #include "nrddenoiser.hpp"
 
 #if defined(BOREAL_NRD)
-#include "softwaregipass.hpp"
+#include "passes/lighting/diffuse/softwaregipass.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"

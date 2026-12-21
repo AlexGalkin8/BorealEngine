@@ -10,7 +10,7 @@ using render::RenderPassSettings;
 struct PassControls
 {
 	const char* name;
-	bool RenderPassSettings::* enabled;
+	bool& (*enabled)(RenderPassSettings&);
 	render::ERenderPass pass;
 #ifdef BOREAL_PROFILING
 	const char* gpu_path = nullptr;
@@ -25,30 +25,47 @@ struct PassControls
 
 using Pass = render::ERenderPass;
 inline constexpr PassControls kPasses[] = {
-	{ "GPU mesh culling", &RenderPassSettings::gpu_mesh_culling, Pass::kGpuMeshCulling PASS_TIMING_PATH("GPU mesh culling/Frustum culling") },
-	{ "GPU sorting", &RenderPassSettings::gpu_sorting, Pass::kGpuSorting PASS_TIMING_PATH("GPU mesh culling/Sort opaque instances by depth") },
-	{ "Depth prepass", &RenderPassSettings::depth_prepass, Pass::kDepthPrepass PASS_TIMING_PATH("Depth prepass") },
-	{ "G-buffer", &RenderPassSettings::gbuffer, Pass::kGBuffer PASS_TIMING_PATH("G-buffer") },
-	{ "Directional shadows", &RenderPassSettings::directional_shadows, Pass::kDirectionalShadows PASS_TIMING_PATH("DirectionalShadow") },
-	{ "Point shadows", &RenderPassSettings::point_shadows, Pass::kPointShadows PASS_TIMING_PATH("PointShadow") },
-	{ "Ambient Occlusion", &RenderPassSettings::ambient_occlusion, Pass::kSsao PASS_TIMING_PATH("Raster SSAO") },
-	{ "Point light culling", &RenderPassSettings::tiled_point_lights, Pass::kPointLightCulling PASS_TIMING_PATH("Point light culling") },
-	{ "Deferred lighting", &RenderPassSettings::deferred_lighting, Pass::kDeferredLighting PASS_TIMING_PATH("DeferredLighting") },
-	{ "Indirect Diffuse", &RenderPassSettings::global_illumination, Pass::kGlobalIllumination },
-	{ "SSGI", &RenderPassSettings::screen_space_global_illumination, Pass::kSsgi },
-	{ "Software GI", &RenderPassSettings::software_gi, Pass::kSoftwareGi },
-	{ "Sky", &RenderPassSettings::sky, Pass::kSky PASS_TIMING_PATH("Sky") },
-	{ "Screen-space reflections", &RenderPassSettings::screen_space_reflections, Pass::kSsr PASS_TIMING_PATH("Screen-space reflections") },
-	{ "Indirect Specular", &RenderPassSettings::software_specular_reflections, Pass::kSoftwareSpecular
+	{ "GPU mesh culling", [](RenderPassSettings& s) -> bool& { return s.geometry.gpu_mesh_culling; }, Pass::kGpuMeshCulling
+		PASS_TIMING_PATH("GPU mesh culling/Frustum culling") },
+	{ "GPU sorting", [](RenderPassSettings& s) -> bool& { return s.geometry.gpu_sorting; }, Pass::kGpuSorting
+		PASS_TIMING_PATH("GPU mesh culling/Sort opaque instances by depth") },
+	{ "Depth prepass", [](RenderPassSettings& s) -> bool& { return s.geometry.depth_prepass; }, Pass::kDepthPrepass
+		PASS_TIMING_PATH("Depth prepass") },
+	{ "G-buffer", [](RenderPassSettings& s) -> bool& { return s.geometry.gbuffer; }, Pass::kGBuffer
+		PASS_TIMING_PATH("G-buffer") },
+	{ "Directional shadows", [](RenderPassSettings& s) -> bool& { return s.shadows.directional; }, Pass::kDirectionalShadows
+		PASS_TIMING_PATH("DirectionalShadow") },
+	{ "Point shadows", [](RenderPassSettings& s) -> bool& { return s.shadows.point; }, Pass::kPointShadows
+		PASS_TIMING_PATH("PointShadow") },
+	{ "Ambient Occlusion", [](RenderPassSettings& s) -> bool& { return s.ambient_occlusion.enabled; }, Pass::kSsao
+		PASS_TIMING_PATH("Raster SSAO") },
+	{ "Point light culling", [](RenderPassSettings& s) -> bool& { return s.direct.tiled_point_lights; }, Pass::kPointLightCulling
+		PASS_TIMING_PATH("Point light culling") },
+	{ "Deferred lighting", [](RenderPassSettings& s) -> bool& { return s.direct.enabled; }, Pass::kDeferredLighting
+		PASS_TIMING_PATH("DeferredLighting") },
+	{ "Indirect Diffuse", [](RenderPassSettings& s) -> bool& { return s.indirect_diffuse.enabled; }, Pass::kGlobalIllumination },
+	{ "SSGI", [](RenderPassSettings& s) -> bool& { return s.indirect_diffuse.ssgi; }, Pass::kSsgi },
+	{ "Software GI", [](RenderPassSettings& s) -> bool& { return s.indirect_diffuse.software_gi; }, Pass::kSoftwareGi },
+	{ "Sky", [](RenderPassSettings& s) -> bool& { return s.geometry.sky; }, Pass::kSky
+		PASS_TIMING_PATH("Sky") },
+	{ "Screen-space reflections", [](RenderPassSettings& s) -> bool& { return s.indirect_specular.ssr; }, Pass::kSsr
+		PASS_TIMING_PATH("Screen-space reflections") },
+	{ "Indirect Specular", [](RenderPassSettings& s) -> bool& { return s.indirect_specular.software_specular; }, Pass::kSoftwareSpecular
 		PASS_TIMING_PATH("Indirect Specular") },
-	{ "Reflection composite", nullptr, Pass::kReflectionComposite PASS_TIMING_PATH("Reflection composite") },
-	{ "Forward translucency", &RenderPassSettings::forward_translucency, Pass::kForwardTranslucency
+	{ "Reflection composite", nullptr, Pass::kReflectionComposite
+		PASS_TIMING_PATH("Reflection composite") },
+	{ "Forward translucency", [](RenderPassSettings& s) -> bool& { return s.geometry.forward_translucency; }, Pass::kForwardTranslucency
 		PASS_TIMING_PATH("Forward translucency/Raster translucency") },
-	{ "Postprocess", &RenderPassSettings::postprocess, Pass::kPostprocess PASS_TIMING_PATH("Postprocess") },
-	{ "TAA", &RenderPassSettings::taa, Pass::kTaa PASS_TIMING_PATH("Postprocess/Raster TAA") },
-	{ "Exposure", &RenderPassSettings::exposure, Pass::kExposure PASS_TIMING_PATH("Postprocess/Exposure") },
-	{ "Tone mapping", &RenderPassSettings::tone_mapping, Pass::kToneMapping PASS_TIMING_PATH("Postprocess/Tone mapping") },
-	{ "FXAA", &RenderPassSettings::fxaa, Pass::kFxaa PASS_TIMING_PATH("Postprocess/FXAA") },
+	{ "Postprocess", [](RenderPassSettings& s) -> bool& { return s.postprocess.enabled; }, Pass::kPostprocess
+		PASS_TIMING_PATH("Postprocess") },
+	{ "TAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.taa; }, Pass::kTaa
+		PASS_TIMING_PATH("Postprocess/Raster TAA") },
+	{ "Exposure", [](RenderPassSettings& s) -> bool& { return s.postprocess.exposure; }, Pass::kExposure
+		PASS_TIMING_PATH("Postprocess/Exposure") },
+	{ "Tone mapping", [](RenderPassSettings& s) -> bool& { return s.postprocess.tone_mapping; }, Pass::kToneMapping
+		PASS_TIMING_PATH("Postprocess/Tone mapping") },
+	{ "FXAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.fxaa; }, Pass::kFxaa
+		PASS_TIMING_PATH("Postprocess/FXAA") },
 };
 
 static_assert(std::size(kPasses) == render::kRenderPassCount);

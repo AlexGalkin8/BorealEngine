@@ -4,19 +4,18 @@
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 #include "passes/forwardtranslucencypass.hpp"
-#include "passes/deferredlightingpass.hpp"
+#include "passes/lighting/ambientocclusion/ambientocclusion.hpp"
+#include "passes/lighting/diffuse/indirectdiffuse.hpp"
+#include "passes/lighting/direct/directlighting.hpp"
+#include "passes/lighting/shadows/shadows.hpp"
+#include "passes/lighting/specular/indirectspecular.hpp"
+#include "passes/lighting/direct/deferredlightingpass.hpp"
 #include "passes/depthprepass.hpp"
 #include "passes/gbufferpass.hpp"
 #include "passes/gpumeshcullingpass.hpp"
-#include "passes/ambientocclusionpass.hpp"
-#include "passes/shadows/directionalshadowpass.hpp"
-#include "passes/shadows/pointshadowpass.hpp"
 #include "passes/skypass.hpp"
 #include "passes/postprocesspass.hpp"
-#include "passes/gi/screenspaceglobalilluminationpass.hpp"
-#include "passes/gi/softwaregipass.hpp"
 #include "raytracing/raytracingscene.hpp"
-#include "passes/screenspacereflectionspass.hpp"
 #include "passes/screenspacedepthpyramid.hpp"
 
 #include <engine/render/renderer.h>
@@ -24,9 +23,7 @@
 
 namespace render {
 
-DeferredPasses::DeferredPasses(IRenderDevice& device)
-	: shadow_draws(device)
-{}
+DeferredPasses::DeferredPasses() = default;
 
 
 DeferredPasses::~DeferredPasses() = default;
@@ -62,9 +59,13 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 		mesh_culling = GpuMeshCullingPass::create(device, pipeline_state_manager);
 	}
 
-	ao = IAmbientOcclusionPass::create(device, pipeline_state_manager,
-		settings.ambient_occlusion);
+	ao = AmbientOcclusion::create(device, pipeline_state_manager, settings.ambient_occlusion);
 	if (!ao)
+	{
+		return false;
+	}
+	direct_lighting = DirectLighting::create(device, pipeline_state_manager);
+	if (!direct_lighting)
 	{
 		return false;
 	}
@@ -73,8 +74,8 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 	{
 		return false;
 	}
-	ssgi = ScreenSpaceGlobalIlluminationPass::create(device, pipeline_state_manager);
-	if (!ssgi)
+	indirect_diffuse = IndirectDiffuse::create(device, pipeline_state_manager);
+	if (!indirect_diffuse)
 	{
 		return false;
 	}
@@ -83,8 +84,8 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 	{
 		return false;
 	}
-	ssr = ScreenSpaceReflectionsPass::create(device, pipeline_state_manager);
-	if (!ssr)
+	indirect_specular = IndirectSpecular::create(device, pipeline_state_manager);
+	if (!indirect_specular)
 	{
 		return false;
 	}
@@ -98,17 +99,8 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 	{
 		return false;
 	}
-	directional_shadows = DirectionalShadowPass::create(device, pipeline_state_manager);
-	if (!directional_shadows)
-	{
-		return false;
-	}
-	point_shadows = PointShadowPass::create(device, pipeline_state_manager);
-	if (!point_shadows)
-	{
-		return false;
-	}
-	return true;
+	shadows = Shadows::create(device, pipeline_state_manager);
+	return shadows != nullptr;
 }
 
 
@@ -125,7 +117,7 @@ ScreenSpaceDepthPyramid* DeferredPasses::getDepthPyramid(IRenderDevice& device, 
 }
 
 
-// Resolve optional and replaceable passes at notification time. Never cache pointers across AO switches.
+// Resolve lazily created passes at notification time.
 template<typename Visitor>
 void DeferredPasses::forEach(Visitor visit)
 {
@@ -141,16 +133,14 @@ void DeferredPasses::forEach(Visitor visit)
 	optional(mesh_culling);
 	visit(*depth);
 	visit(*gbuffer);
-	visit(shadow_draws);
-	visit(*directional_shadows);
-	visit(*point_shadows);
+	visit(*shadows);
 	visit(*ao);
 	optional(ray_scene);
-	optional(software_gi);
+	visit(*indirect_diffuse);
+	visit(*direct_lighting);
 	visit(*lighting);
-	visit(*ssgi);
 	visit(*sky);
-	visit(*ssr);
+	visit(*indirect_specular);
 	visit(*translucency);
 	visit(*postprocess);
 }

@@ -141,14 +141,14 @@ std::optional<BvhStats> RayTracingScene::getBvhStats() const
 #endif
 
 
-void RayTracingScene::configure(const RenderPassSettings& settings)
+void RayTracingScene::configure(const RayTracingSettings& settings)
 {
 	if (scheduling_)
 	{
-		scheduling_->setCompactionMode(settings.ray_compaction);
-		scheduling_->setSortingMode(settings.ray_sorting);
+		scheduling_->setCompactionMode(settings.compaction);
+		scheduling_->setSortingMode(settings.sorting);
 	}
-	setBvhMode(settings.ray_tracing_bvh_mode, settings.ray_tracing_cluster_triangles, settings.ray_tracing_leaf_triangles);
+	setBvhMode(settings.bvh_mode, settings.cluster_triangles, settings.leaf_triangles);
 }
 
 

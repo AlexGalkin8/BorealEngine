@@ -17,7 +17,7 @@ namespace render {
 class IRayTracing;
 class RayTracingResources;
 class IRayScheduling;
-struct RenderPassSettings;
+struct RayTracingSettings;
 class IBuffer;
 class IRenderDevice;
 class ITexture;
@@ -84,7 +84,7 @@ public:
 	bool prepare(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
 		const ITexture* white_texture = nullptr, uint64_t mesh_snapshot = 0);
 	void recordSubmission(FenceValue fence);
-	void configure(const RenderPassSettings& settings);
+	void configure(const RayTracingSettings& settings);
 	void setBvhMode(ERayTracingBvhMode mode, uint32_t cluster_triangles, uint32_t leaf_triangles);
 
 	IRayTracing& tracer() const;

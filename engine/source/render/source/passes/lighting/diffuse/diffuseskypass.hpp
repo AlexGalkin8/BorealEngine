@@ -1,6 +1,7 @@
 #pragma once
 
-#include "interface/common.h"
+#include "passes/lighting/denoising/denoiser.hpp"
+#include "raytracing/raytracingscene.hpp"
 
 #include <memory>
 #include <optional>
@@ -16,14 +17,18 @@ class AdaptiveRaySampling;
 class DiffuseScreenTrace;
 struct RayBatchBuffers;
 class IPipelineState;
-class NrdDenoiser;
 class IRenderDevice;
 class ITexture;
 struct MeshMotionFrame;
 struct RenderPassSettings;
 struct RayTracingSceneGeometry;
-struct SharedPrimaryRays;
-struct PairedPrimaryRays;
+
+
+struct DiffuseSkyResult
+{
+	const ITexture* texture = nullptr;
+	SharedPrimaryRays primary;
+};
 
 
 class DiffuseSkyPass final
@@ -31,10 +36,10 @@ class DiffuseSkyPass final
 public:
 	static std::unique_ptr<DiffuseSkyPass> create(IRenderDevice& device, IRayTracing& tracer);
 
-	const ITexture* execute(const RayTracingSceneGeometry& geometry, const scene::Camera& camera,
-		ITexture& depth, const ITexture& normal, const ITexture& geometric_normal, const ITexture& radiance, ITexture& output,
+	DiffuseSkyResult execute(const RayTracingSceneGeometry& geometry, const scene::Camera& camera,
+		ITexture& depth, const ITexture& normal, const ITexture& geometric_normal, const ITexture& radiance,
 		const ITexture& motion, const MeshMotionFrame& motion_frame, const RenderPassSettings& passes,
-		bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired, SharedPrimaryRays& primary);
+		bool share_primary, bool screen_trace, const ITexture* depth_pyramid, const PairedPrimaryRays& paired);
 	void recordSubmission(FenceValue fence);
 	~DiffuseSkyPass();
 
@@ -57,8 +62,8 @@ private:
 
 	DiffuseSkyPass(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate,
 		IPipelineState& resolve, IPipelineState& resample, IPipelineState* adaptive_resolve);
-	bool prepareFilterTarget(uint32_t width, uint32_t height, const ITexture& output);
-	bool prepareNrd(uint32_t width, uint32_t height);
+	bool prepareTargets(uint32_t width, uint32_t height, uint32_t trace_width, uint32_t trace_height);
+	bool prepareSkyUnpack();
 	void waitForLastUse();
 
 private:
@@ -69,13 +74,14 @@ private:
 	IPipelineState& resample_;
 	IPipelineState* adaptive_resolve_;
 	std::unique_ptr<AdaptiveRaySampling> adaptive_;
-	std::unique_ptr<NrdDenoiser> nrd_;
+	Denoiser denoiser_{ Denoiser::Signal::kSky };
 	std::unique_ptr<DiffuseScreenTrace> screen_trace_;
 	bool screen_trace_initialized_ = false;
 	IPipelineState* resolve_nrd_ = nullptr;
-	bool nrd_initialized_ = false;
+	bool unpack_initialized_ = false;
 	std::optional<SkyHistoryFrame> last_sky_frame_;
 	uint32_t history_sample_index_ = 0;
+	ITexture* irradiance_ = nullptr;
 	ITexture* filter_target_ = nullptr;
 	std::unique_ptr<RayBatchBuffers> trace_buffers_;
 	FenceValue last_use_ = 0;

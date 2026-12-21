@@ -4,7 +4,7 @@
 #include "raytracing/raybatch.hpp"
 #include "interface/commandlist.h"
 #include "raytracing/raytracingscene.hpp"
-#include "passes/shadows/directionalshadowpass.hpp"
+#include "passes/lighting/shadows/directionalshadowpass.hpp"
 
 #include <engine/render/renderer.h>
 
@@ -203,13 +203,7 @@ struct RayTracedGi::Execution
 	bool use_hit_cache = false;
 	bool use_screen_hits = false;
 
-	using Method = ESoftwareGiDenoiser;
-	const Method denoiser = owner.specular_ ? Method::kReblur : settings.software_gi_pixel_denoiser;
-	Denoiser& selected = owner.nrd_[denoiser == Method::kRelax ? 1 : 0];
-	const bool nrd_requested = denoiser == Method::kReblur || denoiser == Method::kRelax;
-	bool try_nrd = false;
 	bool use_history = false;
-	bool point_light_changed = false;
 	uint32_t history_sample_limit = 0;
 	float screen_distance = 0.0f;
 	bool screen_hierarchy = false;

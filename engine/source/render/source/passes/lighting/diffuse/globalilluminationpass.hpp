@@ -15,7 +15,7 @@ namespace render {
 enum class ELightingModel : uint32_t;
 class FrameTargetResize;
 class ITexture;
-struct RenderPassSettings;
+struct IndirectDiffuseSettings;
 
 
 struct GlobalIlluminationInputs
@@ -42,7 +42,7 @@ public:
 	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
 	virtual void invalidateHistory() = 0;
 	virtual void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
-		const RenderPassSettings& passes, ELightingModel lighting_model) = 0;
+		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) = 0;
 	virtual void clearOutput(bool raw) const = 0;
 	virtual void composite(ITexture& lighting_target) const = 0;
 };

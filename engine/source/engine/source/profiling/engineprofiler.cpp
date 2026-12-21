@@ -301,9 +301,9 @@ void EngineProfiler::applyRenderParameters(render::IRenderer& renderer) const
 	}
 
 	render::RenderPassSettings passes = renderer.getRenderSettings().passes;
-	passes.screen_space_reflections = request == kEnableSsr;
+	passes.indirect_specular.ssr = request == kEnableSsr;
 	renderer.setPassSettings(passes);
-	profiler_.recordMessage(passes.screen_space_reflections ? "SSR enabled" : "SSR disabled");
+	profiler_.recordMessage(passes.indirect_specular.ssr ? "SSR enabled" : "SSR disabled");
 }
 
 
