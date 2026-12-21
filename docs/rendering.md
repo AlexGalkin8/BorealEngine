@@ -183,9 +183,22 @@ FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab
 
 ## Postprocessing and inspection
 
-**Render → Anti-aliasing** offers Off, FXAA and TAA. TAA uses depth and
+Under [PostprocessSettings](../engine/include/engine/render/rendersettings.h),
+`anti_aliasing` controls TAA and FXAA, `exposure` controls EV and metering,
+and `tone_mapping.enabled` gates tone mapping, FXAA and automatic metering.
+Use `setTaaImplementation()` to switch raster and compute pipelines at runtime.
+
+**Render → Anti-aliasing** offers Off, FXAA and TAA. The
+[AntiAliasing subsystem](../engine/source/render/source/passes/postprocess/antialiasing.cpp)
+owns both passes and resets temporal history and jitter when TAA is bypassed.
+TAA uses depth and
 motion to resolve HDR history before exposure. It requires the final view,
-G-buffer and postprocessing with FXAA off. Manual EV is the default. Optional
+G-buffer and postprocessing with FXAA off.
+
+The [Exposure subsystem](../engine/source/render/source/passes/postprocess/exposure.cpp)
+uses manual EV by default. With automatic metering enabled, manual EV acts as
+compensation. Debug views pause metering and lighting views use manual EV.
+Resizing preserves adaptation. Disabling metering resets its history. The
 [histogram metering](../engine/shaders/exposure_resolve.hlsl) computes a
 target EV and adapts toward it over time using separate brightening and
 darkening rates. The first valid reading initializes the history. See the
@@ -200,8 +213,14 @@ comparing timings in **Engine → Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the
-[postprocess pass](../engine/source/render/source/passes/postprocess/postprocesspass.cpp)
+[postprocess coordinator](../engine/source/render/source/passes/postprocess/postprocesspass.cpp),
+[tone mapping pass](../engine/source/render/source/passes/postprocess/tonemappingpass.cpp)
 and [output shader](../engine/shaders/postprocess.hlsl).
+
+[Pass Map diagnostics](../engine/source/render/source/debug/passmapdiagnostics.cpp)
+uses the current frame outputs to report postprocessing stages and their dependencies.
+The [resource preview](../engine/source/render/source/debug/passresourcepreview.cpp)
+draws the selected texture after postprocessing. Both are excluded from Deploy.
 
 ## Uncommitted ray-tracing changes
 
