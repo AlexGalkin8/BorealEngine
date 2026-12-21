@@ -4,6 +4,8 @@ This proposal collects candidate technologies and their evaluation criteria.
 The [project roadmap](Roadmap.md) defines the baseline milestones and the
 [backlog](tasks/Backlog.md) tracks near-term work.
 Technology choices below are open unless covered by an existing decision.
+Consult the [rendering references](RenderingReferences.md) for comparable
+engine implementations and production techniques from Insomniac and Guerrilla.
 
 ## Current baseline
 
@@ -23,6 +25,7 @@ proposals from the baseline.
 | When | Candidate work | Evidence for proceeding |
 |---|---|---|
 | During M3–M6 | Shared pass contracts, reference scenes, capture markers and editor diagnostics | Verify the [documented formats](../docs/rendering.md#g-buffer-contract), lifetime and color conversion against a fresh capture. Record a reproducible raster baseline. |
+| Shader infrastructure | [Shader compilation and pipeline caching](tasks/Backlog.md#shader-compilation-and-pipeline-caching) | Define portable source paths and permutation identity, cache DXIL, then persistent D3D12 PSOs. Reuse compiler artifacts for diagnostics and an incremental Deploy shader cook. Evaluate background compilation and precaching from measured latency. |
 | Image quality | Directional cascades, PCF, PCSS, sky lighting, AO and IBL are available. Candidates include analytic skies, LUT atmosphere, bloom and grading. | Compare fixed reference captures. Keep the sun and directional light aligned. Check each new model independently. |
 | Local lighting and screen effects | Tiled point lights, XeGTAO, SSR, SSGI and depth pyramids are available. Spot lights remain a candidate. | Validate reconstruction after resize. Compare known radii and angles and measure light counts before further changes to light assignment. |
 | Reflection quality | [Hybrid reflections with Radeon Rays](tasks/047-hybrid-reflections.md) include SSR fallback and SSSR traversal. | Compare misses, edge stability and motion with matched settings. Evaluate denoising against the current paths. |

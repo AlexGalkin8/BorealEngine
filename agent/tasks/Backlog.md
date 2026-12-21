@@ -19,10 +19,31 @@ plans** in the working tree based on `1204218`.
 | P1 | Math tests (draft 020), then import tests (draft 021) | Exercise matrix, quaternion and normal cases from the command line. Add a glTF fixture covering hierarchy, winding, normals and tangents. Pair with actionable import validation. |
 | P1 | Resource lifetime tests (draft 022) | Extend the [render tests](../../engine/tests/render/README.md) with release and reuse after GPU completion. Keep a D3D12 validation scenario for the supported retirement paths. |
 | P1 | Capture diagnostics | Check resource names and pass markers in [PIX and RenderDoc](../../docs/gpu-capture-tools.md). Preserve [009](009-renderdoc-launch.md) coverage when completing the [startup refactor](010-capture-tool-refactor.md). |
-| P1 | [Shader profile export](043-shader-profile-export.md) | Export DXC artifacts and static metrics per shader variant; validate on RSM Gather before attaching hardware metrics. |
+| P1 | [Shader profile export](043-shader-profile-export.md) | Export DXC artifacts and static metrics per shader variant. Reuse the shader registration and artifact-cache contracts below. |
 | P1 | Reproducible build and launch | Check the [build](../../docs/build.md) and [launch examples](../../docs/command-line.md) from unrelated working directories. Test missing inputs and settings fallback in Debug and Release. Combine build helper, sample preflight and CMake script checks where appropriate. |
 | P2 | Repository and workflow hygiene | Ignore/attributes, style examples (027), task/decision/review/devlog templates and automation, renderer review checklist. Apply where concrete friction exists. |
 | P2 | [Source line length](021-line-length.md) | Bring existing first-party C++ and HLSL files within 150 characters per line. |
+
+### Shader compilation and pipeline caching
+
+The existing DXC compiler, in-process PSO cache and Hot Reload are the
+starting point. Establish reliable inputs and identities before introducing
+persistent caches. Measure cold/warm startup, first use of optional effects,
+shader-edit latency, DXC and driver PSO creation time separately.
+
+| Priority | Task | Dependency or completion check |
+|---|---|---|
+| P1 | [077 — Shader source paths and layout](077-shader-source-paths.md) | Define engine, project and vendor shader roots, explicit include resolution, logical shader names, dependency tracking and portable staging. Verify the same shader in Editor, samples and generated games. |
+| P1 | [078 — Shader registration and permutations](078-shader-permutations.md) | Build on 077. Introduce typed permutation dimensions, per-stage entry points/profiles, deterministic IDs, supported-combination rules and migration of existing define-based variants. |
+| P1 | [079 — Shader bytecode cache](079-shader-bytecode-cache.md) | Build on 077 and 078. Share memory and disk DXIL artifacts, invalidate by source and include contents plus compiler inputs, and measure hits, misses and compilation time. |
+| P1 | [080 — PSO cache](080-pso-cache.md) | Build on 078 and 079. Audit the existing in-process keys and persist compatible D3D12 native pipeline data, with ordinary PSO creation on cache failure. |
+| P1 for M6 | [082 — Offline shader cooking and Deploy](082-offline-shader-cooking.md) | Reuse 077–079 and existing Deploy packaging. Package required DXIL variants with a manifest and create target-native PSOs from them. Verify successful launch without first-party HLSL or a runtime compiler where dependencies permit. |
+| P2 | [081 — Background compilation and PSO precaching](081-shader-compilation-scheduling.md) | After 079 and 080, use the measured bottleneck to prioritize a bounded compile queue, Hot Reload publication or startup/level PSO warm-up. |
+
+The artifact contract also supports [043](043-shader-profile-export.md)
+and [062](062-editor-diagnostics.md). Coordinate offline cooking with
+[036](036-build-time-optimization.md) so no-change and incremental builds
+avoid unnecessary shader work. Tasks 081 and 082 can progress independently.
 
 ## M3–M4 — Rendering
 

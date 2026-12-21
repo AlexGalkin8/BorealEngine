@@ -16,6 +16,7 @@ It does not contain automatically launched agents. Write all materials in Englis
 | [ProjectBrief.md](ProjectBrief.md) | Confirmed goals, constraints and open questions |
 | [Roadmap.md](Roadmap.md) | Proposed milestones and acceptance criteria |
 | [TechnologyRoadmap.md](TechnologyRoadmap.md) | Rendering and infrastructure experiments with comparison criteria |
+| [RenderingReferences.md](RenderingReferences.md) | Recurring engine references and public rendering publications |
 | [EditorRoadmap.md](EditorRoadmap.md) | Uncommitted editor plan, dependencies and acceptance checks for E1–E10 |
 | [CppStyle.md](CppStyle.md) | C++ conventions and local exceptions |
 | [ChatWorkflow.md](ChatWorkflow.md) | Development, independent review, devlog and Git/GitHub roles |

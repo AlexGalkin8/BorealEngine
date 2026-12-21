@@ -29,6 +29,12 @@ metrics have an explicit unavailable status and reason.
 
 ## Plan
 
+Share variant IDs, compiler inputs and cached artifact metadata with
+[078](078-shader-permutations.md) and [079](079-shader-bytecode-cache.md).
+RSM Gather is the historical comparison fixture. Select an available GI or
+light-culling compute variant in the current tree if that shader is no longer
+present, and retain the archived RSM comparison where available.
+
 1. **Export DXC artifacts first.** Add an opt-in development export at the
    shader compiler and pipeline state manager. Save reflection, disassembly,
    the compiled shader, the actual compile settings and the shader hash. Tie
@@ -36,11 +42,11 @@ metrics have an explicit unavailable status and reason.
    only on GPU-specific records. Deduplicate repeated compiles and verify that
    hot reload associates the new hash with the replacement shader. Keep shader
    export in developer configurations and use the existing Deploy exclusions.
-2. **Compare static metrics.** Start with the Fast and Reference variants of
-   `gi/point_rsm_gather.hlsl`, then add a compute example such as tiled light
-   culling. Use the existing RSM DXIL liveness comparison to validate the
-   reported peak and the mapping to disassembly. Export a small CSV summary
-   alongside JSON if it helps compare variants across revisions.
+2. **Compare static metrics.** Start with two available variants of a GI
+   shader, then add a compute example such as tiled light culling. Use a
+   corresponding DXIL liveness comparison to validate the reported peak and
+   the mapping to disassembly. Export a small CSV summary alongside JSON if
+   it helps compare variants across revisions.
 3. **Attach GPU-specific data.** Validate an import path from an available
    vendor compiler or profiler artifact. Begin with the RTX test adapter
    through Nsight Graphics or PIX as available. Match bytecode hash and stage,
@@ -52,16 +58,16 @@ metrics have an explicit unavailable status and reason.
 ## Acceptance criteria
 
 - In Debug and Release, a selected shader produces a readable report and the
-  matching DXIL artifacts on demand. Fast and Reference RSM and their builds
+  matching DXIL artifacts on demand. The two selected variants and their builds
   after hot reload are distinguishable by the recorded settings and hash.
   A compute shader reports its reflected thread-group size. Deploy has no
   shader export entry point.
-- A comparison with the existing RSM disassembly analysis matches the
+- A comparison with the selected shader's disassembly analysis matches the
   reported static counts and peak liveness for the same compiled artifact.
   A capture example links the shader variant to the intended draw or dispatch
   and shows clearly which metrics came from the hardware and which were
   estimated. Unsupported metrics remain identifiable in the report.
-- One baseline and one changed RSM shader can be compared side by side with
+- One baseline and one changed shader can be compared side by side with
   matching settings. Static changes can be reviewed from the compiler report.
   Any claim about execution time uses a separate live timing comparison.
 

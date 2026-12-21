@@ -80,6 +80,12 @@ revisions tested there. For current commands and controls, see the
 | [074 — Material graph](074-editor-material-graph.md) | Planned. P2 · E10. Preview and validate a small PBR graph. |
 | [075 — Scene statistics and asset audit](075-editor-asset-audit.md) | Planned. P2 · E10. Trace resource usage and flag expensive or unreachable assets. |
 | [076 — Project settings and console](076-editor-project-settings.md) | Planned. P2 · E10. Manage saved project defaults and temporary commands. |
+| [077 — Shader source layout and path resolution](077-shader-source-paths.md) | Planned. P1. Explicit shader roots, includes and portable dependency identity. |
+| [078 — Shader registration and permutations](078-shader-permutations.md) | Planned. P1. Per-stage requests and typed permutation dimensions. |
+| [079 — Persistent shader bytecode and artifact cache](079-shader-bytecode-cache.md) | Planned. P1. Share validated DXIL artifacts in memory and across launches. |
+| [080 — Pipeline state keys and persistent D3D12 PSO cache](080-pso-cache.md) | Planned. P1. Audit descriptor keys and cache compatible native pipeline data. |
+| [081 — Background compilation, Hot Reload and PSO precaching](081-shader-compilation-scheduling.md) | Planned. P2. Measure latency, then evaluate worker compilation and warm-up. |
+| [082 — Offline shader compilation and Deploy packages](082-offline-shader-cooking.md) | Planned. P1 for M6. Cook required variants and package DXIL using the shared compiler. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

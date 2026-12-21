@@ -1,0 +1,72 @@
+# Rendering and engine references
+
+Use this list during BorealEngine research and planning. The project author
+specifically requested Wicked Engine as a recurring reference alongside
+Unreal Engine, Unity and Godot, with particular interest in the rendering
+technology developed by Insomniac Games and Guerrilla.
+
+## Engines with implementation references
+
+| Engine | Useful topics | Starting sources |
+|---|---|---|
+| Wicked Engine | C++ and D3D12 graphics abstraction, HLSL, resource and descriptor lifetime, GPU-driven rendering, software and hardware tracing, terrain, grass and weather, editor and sample separation. Consult early when a comparable implementation is available. | [Source](https://github.com/turanszkij/WickedEngine), [C++ documentation](https://github.com/turanszkij/WickedEngine/blob/master/Content/Documentation/WickedEngine-Documentation.md), [devblog](https://wickedengine.net/blog.html), [release notes](https://turanszkij.itch.io/wicked-engine/devlog) |
+| Unreal Engine 5 | Rendering architecture, material and editor tooling, virtual geometry, shadows, GI, atmosphere and profiling. | [Rendering documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/designing-visuals-rendering-and-graphics-with-unreal-engine), [graphics programming overview](https://dev.epicgames.com/documentation/en-us/unreal-engine/graphics-programming-overview-for-unreal-engine) |
+| Unity | HDRP and URP, render passes, shader implementations, lighting, volumetrics and temporal algorithms. | [Graphics and SRP source](https://github.com/Unity-Technologies/Graphics) |
+| Godot | C++ scene and renderer boundaries, RenderingDevice, import and LOD workflows, clustered lighting and editor tooling. | [Renderer architecture](https://docs.godotengine.org/en/stable/engine_details/architecture/internal_rendering_architecture.html), [source](https://github.com/godotengine/godot) |
+
+### Wicked Engine reading list
+
+- [Wicked Engine's graphics in 2024](https://wickedengine.net/category/devblog/2024/12/10/wicked-engines-graphics-in-2024/index.html).
+  Read for the tiled forward renderer, compute and ray-tracing features,
+  render scheduling, shadow atlas, dynamic wetness and GPU resources.
+  Compare individual techniques with BorealEngine's deferred pipeline.
+- [Budapest Graphics Forum 2026](https://wickedengine.net/category/devblog/2026/10/15/budapest-graphics-forum/index.html).
+  A technical overview from the engine author with presentation slides.
+- Use the C++ documentation to locate the current graphics device, renderer,
+  shader and scene code for the exact feature being investigated.
+  Check the source revision when using older devblog articles.
+
+## Insomniac Games
+
+Follow their production rendering, performance and content pipeline techniques.
+Include published Nixxes engineering material for PC versions of their games.
+
+| Publication | Relevance to BorealEngine |
+|---|---|
+| [Marvel's Spider-Man — A Technical Postmortem (GDC 2019)](https://www.gdcvault.com/play/1026496) | Large-scene rendering, lighting, streaming and asset scalability. |
+| [Applied Mesh Analysis — Automating Distant-City LODs in Marvel's Spider-Man 2 (GDC 2024)](https://www.gdcvault.com/play/1034212/Applied-Mesh-Analysis-Automating-Distant) | Offline simplification, geometry analysis and authoring distant representations. Relevant to scene LOD and mesh tools. |
+| [Marvel's Spider-Man Remastered — A PC Postmortem (Nixxes, GDC 2023)](https://gdcvault.com/play/1028914/Advanced-Graphics-Summit-Marvel-s) | D3D12 pipeline state management, memory management, ray tracing and device-removal diagnostics. |
+| [Marvel's Spider-Man 2 — PC graphics and ray-tracing options (Nixxes, 2025)](https://blog.playstation.com/2025/01/29/marvels-spider-man-2-pc-features-and-ray-tracing-options-detailed-out-tomorrow/) | Production quality controls for RT reflections, interiors, shadows and ambient occlusion. Use for feature behavior and quality comparison. |
+| [Recalibrating Our Limits — Lighting on Ratchet & Clank: Rift Apart (GDC 2022)](https://www.gdcvault.com/play/1027792/Recalibrating-Our-Limits-Lighting-on) | Lighting authoring, visual quality and production constraints. |
+| [Procedural Cinematic Symbiotes in Marvel's Spider-Man 2 (GDC 2024)](https://gdcvault.com/play/1034487/Visual-Effects-Summit-Procedural-Cinematic) | Procedural effects authoring and real-time meshing of dynamic geometry. |
+| [Real-time Lighting via Light Linked List (SIGGRAPH 2014)](https://advances.realtimerendering.com/s2014/index.html) | Earlier reference for assigning local lights to opaque and translucent surfaces and particles. Compare with modern tiled and clustered approaches. |
+
+## Guerrilla / Decima
+
+Follow the [Decima technology page](https://www.guerrilla-games.com/decima)
+and developer publications, especially for natural environments and dense
+scene rendering.
+
+| Publication | Relevance to BorealEngine |
+|---|---|
+| [Nubis³ (SIGGRAPH 2023)](https://www.guerrilla-games.com/read/nubis-cubed) | Voxel clouds, ray-march acceleration, cloud modeling and lighting. Build on [natural environment work](tasks/Backlog.md#natural-environments-and-weather). |
+| [Rendering Water in Horizon Forbidden West (SIGGRAPH 2022)](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Water-Malan.pdf) | Water surface deformation, breaking waves and art-directed water assets. Relevant after the [pond](tasks/039-level-population-tools.md#4-water). |
+| [GPU-Based Procedural Placement in Horizon Zero Dawn (GDC 2017)](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn) | GPU placement rules, vegetation density and artist control. Relevant to [foliage layers](tasks/069-editor-terrain-layers.md). |
+| [Between Tech and Art — The Vegetation of Horizon Zero Dawn (GDC 2018)](https://media.gdcvault.com/gdc2018/presentations/gilbert_sanders_between_tech_and.pdf) | Vegetation shading, animation and artist workflows. Use with planned thin foliage transmission and wind. |
+| [Adventures with Deferred Texturing in Horizon Forbidden West (GDC 2022)](https://www.guerrilla-games.com/read/adventures-with-deferred-texturing-in-horizon-forbidden-west) | Delayed material texturing for foliage and alpha-tested geometry. Compare after profiling the terrain and vegetation G-buffer cost. |
+| [Decima Engine — Visibility in Horizon Zero Dawn (2017)](https://www.guerrilla-games.com/read/decima-engine-visibility-in-horizon-zero-dawn) | Compute visibility queries and instanced submission for dense terrain and vegetation. Compare with current GPU culling and [046](tasks/046-hiz-occlusion-culling.md). |
+| [Decima Engine — Advances in Lighting and AA (SIGGRAPH 2017)](https://www.guerrilla-games.com/read/decima-engine-advances-in-lighting-and-aa) | Area-light approximation, atmospheric scattering, height fog and temporal AA. Relevant to outdoor lighting and motion tests. |
+
+## Applying the references
+
+- Search relevant source code and public technical presentations when planning
+  a rendering feature, choosing an architecture or investigating a bottleneck.
+- Record the source revision or publication date, the relevant algorithm and
+  its input, output and platform requirements. Separate observed production
+  features from documented implementation details.
+- Compare with the engine's current code and select the smallest applicable
+  experiment. Check the license and attribution requirements for any borrowed
+  implementation, shader or asset.
+- Establish a quality and performance baseline using the
+  [comparison procedure](tasks/064-editor-render-comparison.md).
+  Track accepted experiments in the [backlog](tasks/Backlog.md).
