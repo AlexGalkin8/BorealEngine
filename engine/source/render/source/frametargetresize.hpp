@@ -36,17 +36,20 @@ public:
 			return false;
 		}
 
+		auto& releases = resources_.deferredReleases();
+		const FenceValue last_use = releases.lastSubmission();
 		for (Replacement& replacement : replacements_)
 		{
 			if (replacement.owner)
 			{
+				releases.retire(std::move(*replacement.owner), last_use);
 				*replacement.owner = std::move(replacement.texture);
 				continue;
 			}
 			ITexture*& target = *replacement.slot;
 			if (target)
 			{
-				resources_.releaseTexture(*target);
+				resources_.retireTexture(*target, last_use);
 			}
 			target = replacement.texture.release();
 		}

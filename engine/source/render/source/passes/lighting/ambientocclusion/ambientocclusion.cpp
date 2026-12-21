@@ -37,7 +37,8 @@ bool AmbientOcclusion::setImplementation(EAmbientOcclusion method, uint32_t widt
 	replacement->resize(width, height, targets);
 	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested ambient occlusion targets");
 
-	device_.waitGpuIdle();
+	auto& releases = device_.getResourceManager().deferredReleases();
+	releases.retire(std::move(pass_), releases.lastSubmission());
 	pass_ = std::move(replacement);
 	return true;
 }

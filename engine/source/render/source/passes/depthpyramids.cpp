@@ -60,11 +60,7 @@ void DepthPyramids::release(Chain& chain)
 	{
 		return;
 	}
-	if (chain.last_use)
-	{
-		device_.waitForDirectQueue(chain.last_use);
-	}
-	device_.getResourceManager().releaseTexture(*chain.texture);
+	device_.getResourceManager().retireTexture(*chain.texture, chain.last_use);
 	chain.texture = nullptr;
 	chain.last_use = 0;
 }

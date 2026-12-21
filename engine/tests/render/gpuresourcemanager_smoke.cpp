@@ -18,6 +18,62 @@ namespace {
 using Payload = std::array<uint32_t, 4>;
 
 
+bool checkDeferredRelease(render::IRenderDevice& device)
+{
+	using namespace render;
+
+	auto& manager = device.getResourceManager();
+	auto& releases = manager.deferredReleases();
+	const auto submit = [&]()
+	{
+		ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Deferred release test");
+		device.submitCommandList(commands);
+		return device.executeCommandLists(ECommandListType::kDirect);
+	};
+
+	const FenceValue start = submit();
+	if (!start || device.executeCommandLists(ECommandListType::kDirect) || releases.lastSubmission() != start)
+	{
+		return false;
+	}
+	device.waitForDirectQueue(start);
+
+	// Future fence values keep this deterministic even when the GPU finishes immediately.
+	struct Probe
+	{
+		std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+	};
+	auto retire = [&](FenceValue fence)
+	{
+		auto probe = std::make_unique<Probe>();
+		std::weak_ptr<int> observer = probe->lifetime;
+		releases.retire(std::move(probe), fence);
+		return observer;
+	};
+	const auto second = retire(start + 2);
+	const auto first = retire(start + 1);
+	const auto same_batch = retire(start + 1);
+	if (!retire(start).expired() || !retire(0).expired())
+	{
+		return false;
+	}
+	releases.collect();
+	if (first.expired() || same_batch.expired() || second.expired() || submit() != start + 1)
+	{
+		return false;
+	}
+	device.waitForDirectQueue(start + 1);
+	releases.collect();
+	if (!first.expired() || !same_batch.expired() || second.expired() || submit() != start + 2)
+	{
+		return false;
+	}
+	device.waitForDirectQueue(start + 2);
+	releases.collect();
+	return second.expired();
+}
+
+
 bool checkCpuAssetCache(const render::IRenderDevice& device, render::FenceValue completed)
 {
 	render::ResourceCache cache;
@@ -325,6 +381,11 @@ int main()
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
 		if (!checkFrameResources(manager)) return 7;
 		if (!checkResourceCache(*device)) return 8;
+		if (!checkDeferredRelease(*device)) return 9;
+		// Leave manager-owned objects queued to exercise the device shutdown drain.
+		const auto pending = manager.deferredReleases().lastSubmission() + 1;
+		manager.retireTexture(*first_texture, pending);
+		manager.retireBuffer(*first_buffer, pending);
 		device.reset();
 		std::printf("PASS: resource lifetime and upload allocator checks; device teardown %d\n", iteration + 1);
 	}

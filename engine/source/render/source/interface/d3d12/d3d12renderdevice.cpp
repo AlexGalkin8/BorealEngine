@@ -401,7 +401,14 @@ FenceValue D3D12RenderDevice::executeCommandLists(ECommandListType type)
 	switch (type)
 	{
 	case ECommandListType::kDirect:
-		return direct_queue_->executePendingCommandLists();
+	{
+		const FenceValue fence = direct_queue_->executePendingCommandLists();
+		if (resource_manager_ && fence)
+		{
+			resource_manager_->deferredReleases().recordSubmission(fence);
+		}
+		return fence;
+	}
 	case ECommandListType::kCompute:
 		return compute_queue_->executePendingCommandLists();
 	case ECommandListType::kCopy:
@@ -626,6 +633,11 @@ D3D12RenderDevice::~D3D12RenderDevice()
 {
 	// Destroy queue pools and cached PSOs before reporting live device objects.
 	waitGpuIdle();
+	if (resource_manager_)
+	{
+		// Pass destructors still need access to the device and its resource manager.
+		resource_manager_->deferredReleases().drainAfterIdle();
+	}
 	pipeline_state_manager_.reset();
 	direct_queue_.reset();
 	compute_queue_.reset();

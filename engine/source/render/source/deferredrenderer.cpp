@@ -52,6 +52,7 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	float delta_seconds)
 {
 	PROFILE_CPU("Deferred renderer");
+	render_device_.getResourceManager().deferredReleases().collect();
 	PROFILE_GPU_TIMING_FRAME();
 
 	const auto& passes = render_settings_.passes;
@@ -339,10 +340,10 @@ DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSet
 bool DeferredRenderer::resizeFrameTargets(uint32_t width, uint32_t height)
 {
 	// Publish shared and pass-local textures together, or keep the complete previous frame set.
+	render_device_.getResourceManager().deferredReleases().collect();
 	FrameTargetResize targets(render_device_.getResourceManager());
 	resources_.stageResize(width, height, targets);
 	passes_.resize(width, height, targets);
-	waitForLastFrame();
 	return resources_.applyResize(targets);
 }
 

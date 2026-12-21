@@ -148,17 +148,8 @@ RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle
 
 
 TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, const scene::TerrainMaterial& material, const scene::TerrainMaterial& cover,
-	IRenderDevice& render_device, FenceValue last_use)
+	FenceValue last_use)
 {
-	std::erase_if(retired_buffers_, [&](const RetiredBuffer& retired)
-	{
-		if (retired.last_use != 0 && !render_device.isDirectQueueComplete(retired.last_use))
-		{
-			return false;
-		}
-		resources_.releaseBuffer(*retired.buffer);
-		return true;
-	});
 	if (!terrain)
 	{
 		if (terrain_material_file_)
@@ -238,7 +229,6 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 		terrain_meshes_.reserve(chunk_count);
 		terrain_chunk_revisions_.reserve(chunk_count);
 	}
-	retired_buffers_.reserve(retired_buffers_.size() + (initialize ? terrain_meshes_.size() : dirty_count));
 	class TerrainBufferReplacements
 	{
 	public:
@@ -322,7 +312,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 	{
 		for (const RenderMesh& previous : terrain_meshes_)
 		{
-			retired_buffers_.push_back({ previous.vertex_buffer, last_use });
+			resources_.retireBuffer(*previous.vertex_buffer, last_use);
 		}
 		RenderMesh mesh;
 		mesh.index_buffer = terrain_index_buffer_;
@@ -336,7 +326,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 		RenderMesh& mesh = terrain_meshes_[chunk];
 		if (mesh.vertex_buffer)
 		{
-			retired_buffers_.push_back({ mesh.vertex_buffer, last_use });
+			resources_.retireBuffer(*mesh.vertex_buffer, last_use);
 		}
 		mesh.vertex_buffer = replacements.take(chunk);
 		terrain_chunk_revisions_[chunk] = revisions[chunk];
@@ -404,7 +394,7 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 
 	if (foliage_instances_buffer_)
 	{
-		retired_buffers_.push_back({ foliage_instances_buffer_, last_use });
+		resources_.retireBuffer(*foliage_instances_buffer_, last_use);
 	}
 	const bool changed = foliage_instance_count_ != 0 || !instances.empty();
 	foliage_instances_buffer_ = replacement;

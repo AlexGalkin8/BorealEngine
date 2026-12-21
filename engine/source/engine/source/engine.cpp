@@ -655,7 +655,6 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 	render::ITexture* replacement = resources.createTexture(desc);
 	ASSERT_MSG_RETURN_VOID(replacement, "Failed to allocate the viewport texture");
 
-	render_device_->waitGpuIdle();
 	renderer_->resize(width, height);
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	if (settings.render_width != width || settings.render_height != height)
@@ -666,7 +665,7 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 
 	if (viewport_texture_)
 	{
-		resources.releaseTexture(*viewport_texture_);
+		resources.retireTexture(*viewport_texture_, resources.deferredReleases().lastSubmission());
 	}
 	viewport_texture_ = replacement;
 	const float aspect = static_cast<float>(width) / static_cast<float>(height);

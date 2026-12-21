@@ -41,11 +41,21 @@ It gives no guarantee about GPU completion or concurrent texture access.
    `waitGpuIdle()` waits for submitted direct, compute and copy work.
    Pending lists still need to be executed or discarded safely.
 
-For example, the [deferred renderer](../engine/source/render/source/deferredrenderer.cpp)
-records the last direct submission that drew terrain or foliage. When a
-terrain vertex buffer or foliage instance buffer changes, the mesh cache
-keeps the old buffer with that fence. A later collection releases it once
-the direct queue has finished.
+## Deferred release
+
+The [release queue](../engine/include/engine/render/interface/deferredreleasequeue.h)
+belongs to the GPU resource manager. On the render thread, transfer an owner
+with `retire(std::move(owner), last_use)` after submitting its final direct
+command list. For raw manager registrations use `retireBuffer` or
+`retireTexture` exactly once. Zero means unused. Completed resources are
+destroyed immediately. Others retain their original deleter until collection
+at frame start or before target resize.
+
+Terrain, foliage and depth pyramids use explicit last-use fences. Frame
+targets, editor viewport textures and replaced AO and TAA passes use the
+latest direct submission, including UI work submitted after scene rendering.
+An empty submission does not advance this fence. Pending work and independent
+compute or copy queues require their own synchronization before retirement.
 
 ## Shared model resources
 
@@ -211,12 +221,9 @@ sharing between different model files.
    The 189 MiB teardown delta is not a prediction of runtime savings.
    Keep history pairs separate while the previous frame is read. SSGI binds
    history SRVs even with temporal accumulation disabled.
-2. Measure waits during live viewport resizing, AO or TAA replacement and
-   picking. The first three paths use device-wide waits. Picking submits
-   pending direct work and waits for its readback fence. Separate resize
-   latency from steady-frame time. Retire replaced offscreen resources on
-   their last-use fences before narrowing waits. Treat swap-chain resize
-   separately.
+2. Measure peak memory during rapid viewport resizing and AO or TAA
+   replacement. Multiple generations can coexist until the GPU catches up.
+   Picking still waits for its readback fence.
 3. Start barrier batching at the [G-buffer](../engine/source/render/source/passes/geometry/gbufferpass.cpp).
    Seven color targets transition together before and after the draw phase.
    The [D3D12 backend](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
@@ -230,16 +237,17 @@ sharing between different model files.
 ## Resize and shutdown
 
 [Engine](../engine/source/engine/source/engine.cpp) waits for GPU work before
-resizing active targets. [FrameTargetResize](../engine/source/render/source/frametargetresize.hpp)
+resizing the swap chain. [FrameTargetResize](../engine/source/render/source/frametargetresize.hpp)
 stages replacement textures. If allocation fails, it releases the staged
 textures on destruction and leaves the original set intact. A successful
-`apply()` releases the old textures immediately and installs the new ones.
+`apply()` retires the previous textures and installs the new ones.
 The [D3D12 swap chain](../engine/source/render/source/interface/d3d12/d3d12swapchain.cpp)
 drops its back-buffer references before `ResizeBuffers` and obtains fresh
 buffers afterward.
 
 On shutdown the engine stops its job manager and waits for the GPU. The
-D3D12 device waits again, then releases pipeline states, queues and their
+D3D12 device waits again and drains deferred owners while the resource
+manager is live. It then releases pipeline states, queues and their
 lists, managed resources, descriptor heaps and the native device. The debug
 path can report live DXGI objects at teardown.
 

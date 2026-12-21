@@ -96,6 +96,9 @@
     <ClInclude Include="source\debug\passresourcepreview.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\interface\deferredreleasequeue.h">
+      <Filter>include\interface</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -781,6 +784,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12texturereadback.cpp">
       <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\deferredreleasequeue.cpp">
+      <Filter>source\interface</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\gpuresourcemanager.cpp">
       <Filter>source\interface</Filter>

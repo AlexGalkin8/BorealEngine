@@ -86,7 +86,7 @@ RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 	}
 #endif
 	frame.terrain = mesh_cache_.prepareTerrain(
-		terrain, inputs.scene.getTerrainMaterial(), inputs.scene.getTerrainCover(), device_, terrain_last_use_);
+		terrain, inputs.scene.getTerrainMaterial(), inputs.scene.getTerrainCover(), terrain_last_use_);
 	const std::shared_ptr<const scene::FoliageLayer>& foliage = inputs.scene.getFoliage();
 	frame.foliage = mesh_cache_.prepareFoliage(
 		frame.terrain.meshes.empty() ? nullptr : inputs.scene.getTerrainSnapshot(), foliage, foliage_last_use_);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "buffer.h"
+#include "deferredreleasequeue.h"
 #include "texture.h"
 
 #include <memory>
@@ -41,6 +42,10 @@ public:
 	void releaseBuffer(IBuffer& buffer);
 	void releaseTexture(ITexture& texture);
 
+	DeferredReleaseQueue& deferredReleases() { return deferred_releases_; }
+	void retireBuffer(IBuffer& buffer, FenceValue last_use);
+	void retireTexture(ITexture& texture, FenceValue last_use);
+
 	~GpuResourceManager();
 
 private:
@@ -50,6 +55,7 @@ private:
 	std::mutex buffers_mutex_;
 	std::vector<std::unique_ptr<IBuffer>> buffers_;
 	std::vector<std::unique_ptr<ITexture>> textures_;
+	DeferredReleaseQueue deferred_releases_;
 };
 
 }  // namespace render

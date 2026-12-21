@@ -58,7 +58,8 @@ bool AntiAliasing::setTaaImplementation(
 	replacement->resize(width, height, targets);
 	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
 
-	render_device_.waitGpuIdle();
+	auto& releases = render_device_.getResourceManager().deferredReleases();
+	releases.retire(std::move(taa_pass_), releases.lastSubmission());
 	taa_pass_ = std::move(replacement);
 	return true;
 }

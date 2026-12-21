@@ -104,6 +104,7 @@
     <ClInclude Include="..\..\include\engine\render\interface\raytracing.h" />
     <ClInclude Include="..\..\include\engine\render\interface\renderdevice.h" />
     <ClInclude Include="..\..\include\engine\render\debug\gpuframecapturer.h" />
+    <ClInclude Include="..\..\include\engine\render\interface\deferredreleasequeue.h" />
     <ClInclude Include="..\..\include\engine\render\interface\gpuresourcemanager.h" />
     <ClInclude Include="..\..\include\engine\render\interface\swapchain.h" />
     <ClInclude Include="..\..\include\engine\render\interface\texture.h" />
@@ -350,6 +351,7 @@
     <ClCompile Include="source\interface\pipelinestate.cpp" />
     <ClCompile Include="source\interface\raytracing.cpp" />
     <ClCompile Include="source\interface\renderdevice.cpp" />
+    <ClCompile Include="source\interface\deferredreleasequeue.cpp" />
     <ClCompile Include="source\interface\gpuresourcemanager.cpp" />
     <ClCompile Include="source\interface\shader.cpp" />
     <ClCompile Include="source\interface\swapchain.cpp" />

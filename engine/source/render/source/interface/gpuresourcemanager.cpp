@@ -70,6 +70,18 @@ void GpuResourceManager::releaseTexture(ITexture& texture)
 }
 
 
+void GpuResourceManager::retireBuffer(IBuffer& buffer, FenceValue last_use)
+{
+	deferred_releases_.retire(OwnedBuffer(&buffer, GpuResourceDeleter{ this }), last_use);
+}
+
+
+void GpuResourceManager::retireTexture(ITexture& texture, FenceValue last_use)
+{
+	deferred_releases_.retire(OwnedTexture(&texture, GpuResourceDeleter{ this }), last_use);
+}
+
+
 GpuResourceManager::~GpuResourceManager()
 {
 	render_device_.waitGpuIdle();
@@ -78,6 +90,7 @@ GpuResourceManager::~GpuResourceManager()
 
 GpuResourceManager::GpuResourceManager(IRenderDevice& render_device)
 	: render_device_(render_device)
+	, deferred_releases_(render_device)
 {
 }
 

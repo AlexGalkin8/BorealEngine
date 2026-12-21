@@ -75,19 +75,13 @@ public:
 	void endFrame(FenceValue fence);
 	MeshResult getOrCreate(const scene::MeshHandle& mesh);
 	TerrainMeshes prepareTerrain(const scene::Terrain* terrain, const scene::TerrainMaterial& material, const scene::TerrainMaterial& cover,
-		IRenderDevice& render_device, FenceValue last_use);
+		FenceValue last_use);
 	FoliageInstances prepareFoliage(const std::shared_ptr<const scene::Terrain>& terrain,
 		const std::shared_ptr<const scene::FoliageLayer>& layer, FenceValue last_use);
 
 private:
 	using FileEntry = ResourceCache::Model;
 	using MaterialTextures = ResourceCache::MaterialTextures;
-
-	struct RetiredBuffer
-	{
-		IBuffer* buffer;
-		FenceValue last_use;
-	};
 
 	bool prepareTerrainIndexBuffer();
 	void applyTerrainMaterial(const std::shared_ptr<FileEntry>& file);
@@ -114,7 +108,6 @@ private:
 	std::shared_ptr<const scene::FoliageLayer> foliage_layer_;
 	IBuffer* foliage_instances_buffer_ = nullptr;
 	uint32_t foliage_instance_count_ = 0;
-	std::vector<RetiredBuffer> retired_buffers_;
 };
 
 }  // namespace render
