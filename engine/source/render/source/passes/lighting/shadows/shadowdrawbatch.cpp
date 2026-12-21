@@ -2,7 +2,7 @@
 
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
-#include "passes/gpucullingpass.hpp"
+#include "passes/geometry/culling/gpucullingpass.hpp"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
 

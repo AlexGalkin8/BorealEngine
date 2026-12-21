@@ -10,7 +10,7 @@
 
 #include <engine/scene/camera.h>
 #include "pipelinestatemanager.hpp"
-#include "passes/gpucullingpass.hpp"
+#include "passes/geometry/culling/gpucullingpass.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/math/projection.h>

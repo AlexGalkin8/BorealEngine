@@ -2,7 +2,7 @@
 
 #include "deferredrenderformats.hpp"
 #include "passes/lighting/shadows/directionalshadowpass.hpp"
-#include "gpumeshcullingpass.hpp"
+#include "culling/gpumeshcullingpass.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"

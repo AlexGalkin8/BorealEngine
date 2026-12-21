@@ -40,6 +40,12 @@
     <Filter Include="source\passes\lighting\direct">
       <UniqueIdentifier>{aa417ba9-0568-48ad-b42b-b070f7cd02d8}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\passes\geometry">
+      <UniqueIdentifier>{e042791d-5e58-4e8d-8631-3ae2731b14be}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="source\passes\geometry\culling">
+      <UniqueIdentifier>{e720c887-8f76-443e-a702-12b87becc2c1}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\passes\postprocess">
       <UniqueIdentifier>{9154AB64-1181-4058-810C-AE4A43DC12E5}</UniqueIdentifier>
     </Filter>
@@ -159,11 +165,14 @@
     <ClInclude Include="source\frameresources.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\depthprepass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\geometry\geometry.hpp">
+      <Filter>source\passes\geometry</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gbufferpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\geometry\depthprepass.hpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\geometry\gbufferpass.hpp">
+      <Filter>source\passes\geometry</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\direct\deferredlightingpass.hpp">
       <Filter>source\passes\lighting\direct</Filter>
@@ -213,8 +222,8 @@
     <ClInclude Include="source\passes\postprocess\exposure.hpp">
       <Filter>source\passes\postprocess</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\forwardtranslucencypass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\geometry\forwardtranslucencypass.hpp">
+      <Filter>source\passes\geometry</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\diffuse\globalilluminationpass.hpp">
       <Filter>source\passes\lighting\diffuse</Filter>
@@ -288,11 +297,11 @@
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.hpp">
       <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gpucullingpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\geometry\culling\gpucullingpass.hpp">
+      <Filter>source\passes\geometry\culling</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\gpumeshcullingpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\geometry\culling\gpumeshcullingpass.hpp">
+      <Filter>source\passes\geometry\culling</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionconstants.hpp">
       <Filter>source\passes\lighting\ambientocclusion</Filter>
@@ -443,11 +452,14 @@
     <ClCompile Include="source\frameresources.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\depthprepass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\geometry\geometry.cpp">
+      <Filter>source\passes\geometry</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gbufferpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\geometry\depthprepass.cpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\geometry\gbufferpass.cpp">
+      <Filter>source\passes\geometry</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\direct\deferredlightingpass.cpp">
       <Filter>source\passes\lighting\direct</Filter>
@@ -488,17 +500,17 @@
     <ClCompile Include="source\passes\postprocess\computetaapass.cpp">
       <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gpucullingpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\geometry\culling\gpucullingpass.cpp">
+      <Filter>source\passes\geometry\culling</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\gpumeshcullingpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\geometry\culling\gpumeshcullingpass.cpp">
+      <Filter>source\passes\geometry\culling</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\postprocess\exposure.cpp">
       <Filter>source\passes\postprocess</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\forwardtranslucencypass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\geometry\forwardtranslucencypass.cpp">
+      <Filter>source\passes\geometry</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.cpp">
       <Filter>source\passes\lighting\diffuse</Filter>

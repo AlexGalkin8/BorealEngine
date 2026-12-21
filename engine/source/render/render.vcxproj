@@ -127,8 +127,9 @@
     <ClInclude Include="source\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
     <ClInclude Include="source\frameresources.hpp" />
-    <ClInclude Include="source\passes\depthprepass.hpp" />
-    <ClInclude Include="source\passes\gbufferpass.hpp" />
+    <ClInclude Include="source\passes\geometry\geometry.hpp" />
+    <ClInclude Include="source\passes\geometry\depthprepass.hpp" />
+    <ClInclude Include="source\passes\geometry\gbufferpass.hpp" />
     <ClInclude Include="source\passes\lighting\direct\deferredlightingpass.hpp" />
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusion.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\indirectdiffuse.hpp" />
@@ -145,7 +146,7 @@
     <ClInclude Include="source\passes\postprocess\fxaapass.hpp" />
     <ClInclude Include="source\passes\postprocess\taapass.hpp" />
     <ClInclude Include="source\passes\postprocess\exposure.hpp" />
-    <ClInclude Include="source\passes\forwardtranslucencypass.hpp" />
+    <ClInclude Include="source\passes\geometry\forwardtranslucencypass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\globalilluminationpass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\softwaregipass.hpp" />
@@ -170,8 +171,8 @@
     <ClInclude Include="source\passes\lighting\diffuse\adaptiveraysampling.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\hitlightingcache.hpp" />
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.hpp" />
-    <ClInclude Include="source\passes\gpucullingpass.hpp" />
-    <ClInclude Include="source\passes\gpumeshcullingpass.hpp" />
+    <ClInclude Include="source\passes\geometry\culling\gpucullingpass.hpp" />
+    <ClInclude Include="source\passes\geometry\culling\gpumeshcullingpass.hpp" />
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\debug\gpuframecapturebackends.hpp" />
@@ -219,8 +220,9 @@
     <ClCompile Include="source\passes\lighting\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
     <ClCompile Include="source\frameresources.cpp" />
-    <ClCompile Include="source\passes\depthprepass.cpp" />
-    <ClCompile Include="source\passes\gbufferpass.cpp" />
+    <ClCompile Include="source\passes\geometry\geometry.cpp" />
+    <ClCompile Include="source\passes\geometry\depthprepass.cpp" />
+    <ClCompile Include="source\passes\geometry\gbufferpass.cpp" />
     <ClCompile Include="source\passes\lighting\direct\deferredlightingpass.cpp" />
     <ClCompile Include="source\passes\lighting\ambientocclusion\ambientocclusion.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\indirectdiffuse.cpp" />
@@ -234,10 +236,10 @@
     <ClCompile Include="source\passes\postprocess\taapass.cpp" />
     <ClCompile Include="source\passes\postprocess\rastertaapass.cpp" />
     <ClCompile Include="source\passes\postprocess\computetaapass.cpp" />
-    <ClCompile Include="source\passes\gpucullingpass.cpp" />
-    <ClCompile Include="source\passes\gpumeshcullingpass.cpp" />
+    <ClCompile Include="source\passes\geometry\culling\gpucullingpass.cpp" />
+    <ClCompile Include="source\passes\geometry\culling\gpumeshcullingpass.cpp" />
     <ClCompile Include="source\passes\postprocess\exposure.cpp" />
-    <ClCompile Include="source\passes\forwardtranslucencypass.cpp" />
+    <ClCompile Include="source\passes\geometry\forwardtranslucencypass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\screenspaceglobalilluminationpass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\softwaregipass.cpp" />
     <ClCompile Include="source\raytracing\raybatch.cpp" />

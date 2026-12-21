@@ -4,7 +4,7 @@
 #include "interface/commandlist.h"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
-#include "passes/gpumeshcullingpass.hpp"
+#include "passes/geometry/culling/gpumeshcullingpass.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/scene/actor.h>

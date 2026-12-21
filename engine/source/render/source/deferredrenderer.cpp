@@ -14,10 +14,8 @@
 #include "passes/lighting/shadows/shadows.hpp"
 #include "passes/lighting/specular/indirectspecular.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
-#include "passes/forwardtranslucencypass.hpp"
-#include "passes/depthprepass.hpp"
-#include "passes/gbufferpass.hpp"
-#include "passes/gpumeshcullingpass.hpp"
+#include "passes/geometry/forwardtranslucencypass.hpp"
+#include "passes/geometry/geometry.hpp"
 #include "passes/skypass.hpp"
 #include "passes/postprocess/postprocesspass.hpp"
 #include "raytracing/raytracingscene.hpp"
@@ -95,8 +93,7 @@ struct DeferredRenderer::FrameContext
 	bool render_terrain_in_gbuffer = false;
 	bool render_foliage_in_gbuffer = false;
 	math::Vector2 jitter_pixels{};
-	bool use_gpu_culling = false;
-	std::optional<GpuMeshCullingOutput> culling;
+	GeometryFrame geometry{};
 
 	EnvironmentTextures environment{};
 	const ITexture* specular_brdf_lut = nullptr;
@@ -111,11 +108,6 @@ struct DeferredRenderer::FrameContext
 	const ITexture* screen_depth_pyramid = nullptr;
 	AmbientOcclusionFrame ao{};
 	const ITexture* sky_radiance = nullptr;
-
-	const GpuMeshCullingOutput* gpuMeshes() const
-	{
-		return culling ? &*culling : nullptr;
-	}
 };
 
 
@@ -332,66 +324,23 @@ void DeferredRenderer::updateMeshDraws(FrameContext& frame, FenceValue upload_fe
 
 void DeferredRenderer::renderGeometry(FrameContext& frame)
 {
-	const math::Matrix4x4& view_projection = frame.camera.getViewProjectionMatrix();
-	const math::Matrix4x4& view = frame.camera.getViewMatrix();
-	const math::Matrix4x4& projection = frame.camera.getProjectionMatrix();
-	const float projection_scale_x = std::abs(projection.m00) * static_cast<float>(frame.gbuffer.depth.getWidth());
-	const float projection_scale_y = std::abs(projection.m11) * static_cast<float>(frame.gbuffer.depth.getHeight());
-	const auto& geometry = frame.passes.geometry;
-	// CPU and GPU LOD selection compare projected error against a unit threshold.
-	const float lod_scale = 0.5f * std::max(projection_scale_x, projection_scale_y) / std::clamp(geometry.lod_error_pixels, 1.0f, 4.0f);
-	const MeshLodView lod_view{ { view.m20, view.m21, view.m22, view.m23 }, lod_scale, frame.camera.getNearPlane() };
-
-	const std::span<const StaticMeshDraw> opaque = frame.draws.opaque;
-	frame.use_gpu_culling = passes_.mesh_culling && geometry.gpu_mesh_culling &&
-		(geometry.depth_prepass || geometry.gbuffer || (geometry.forward_translucency && !frame.draws.translucent.empty()));
+	passes_.geometry->execute({
+		.camera = frame.camera,
+		.settings = frame.passes.geometry,
+		.gbuffer = frame.gbuffer,
+		.draws = frame.draws,
+		.terrain = frame.terrain_draws,
+		.motion = frame.motion_frame,
+		.fallback_depth = resources_.white(),
+		.opaque_mesh_count = opaque_mesh_count_,
+		.snapshot_version = mesh_snapshot_version_,
+		.instance_version = mesh_instance_version_,
+		.transform_updates = mesh_transform_updates_
+	}, frame.geometry);
 #ifndef BOREAL_DEPLOY
-	if (passes_.mesh_culling && !frame.use_gpu_culling)
+	if (pick_x_ != UINT32_MAX && frame.passes.geometry.gbuffer)
 	{
-		passes_.mesh_culling->resetStats();
-	}
-#endif
-	const GpuMeshDrawSettings draw_settings{
-		.sort_depth = geometry.gpu_sorting && (geometry.depth_prepass || geometry.gbuffer),
-		.batch_depth = geometry.depth_prepass,
-		.batch_gbuffer = geometry.gbuffer && passes_.gbuffer->supportsBatching(),
-	};
-	if (frame.use_gpu_culling)
-	{
-		const auto result = passes_.mesh_culling->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
-			view_projection, lod_view, frame.motion_frame, mesh_snapshot_version_, mesh_instance_version_, mesh_transform_updates_,
-			draw_settings, resources_.white());
-		if (result)
-		{
-			frame.culling.emplace(*result);
-		}
-	}
-	const std::span<const StaticMeshDraw> camera_draws = frame.gpuMeshes() ? opaque.subspan(opaque_mesh_count_) : opaque;
-	if (geometry.depth_prepass)
-	{
-		passes_.depth->execute(frame.gbuffer.depth, camera_draws, view_projection, frame.gpuMeshes(), lod_view);
-	}
-	if (frame.gpuMeshes() && geometry.depth_prepass && geometry.gbuffer && geometry.gpu_occlusion_culling)
-	{
-		auto* pyramid = passes_.getDepthPyramid(render_device_, true);
-		const ITexture* hierarchy = pyramid ? pyramid->execute(frame.gbuffer.depth, "GPU occlusion depth hierarchy") : nullptr;
-		if (hierarchy)
-		{
-			const auto filtered = passes_.mesh_culling->execute(opaque.first(opaque_mesh_count_), frame.draws.translucent,
-				view_projection, lod_view, frame.motion_frame, mesh_snapshot_version_, mesh_instance_version_, mesh_transform_updates_,
-				draw_settings, resources_.white(), hierarchy);
-			if (filtered)
-			{
-				frame.culling.emplace(*filtered);
-			}
-		}
-	}
-	passes_.gbuffer->execute(frame.gbuffer, camera_draws, frame.terrain_draws, view_projection, frame.gpuMeshes(), frame.motion_frame,
-		lod_view, geometry);
-#ifndef BOREAL_DEPLOY
-	if (pick_x_ != UINT32_MAX && geometry.gbuffer)
-	{
-		pickMesh(frame.scene, frame.draws.opaque, view_projection, lod_view);
+		pickMesh(frame.scene, frame.draws.opaque, frame.camera.getViewProjectionMatrix(), frame.geometry.lod_view);
 	}
 #endif
 }
@@ -415,7 +364,7 @@ void DeferredRenderer::renderShadows(FrameContext& frame)
 		!frame.plan.isolate_lighting && !frame.draws.translucent.empty();
 	frame.shadows = passes_.shadows->execute({
 		frame.scene, frame.camera, frame.gbuffer.depth, frame.gbuffer.normal, frame.draws.opaque,
-		opaque_mesh_count_, mesh_instance_version_, frame.gpuMeshes(),
+		opaque_mesh_count_, mesh_instance_version_, frame.geometry.gpuMeshes(),
 		frame.draw_translucency ? static_cast<uint32_t>(frame.draws.translucent.size()) : 0u
 	}, frame.passes, frame.plan.view);
 }
@@ -425,7 +374,7 @@ SoftwareGiReceivers DeferredRenderer::prepareLightingInputs(FrameContext& frame)
 {
 	if (frame.paths.ssgi_hierarchy || frame.paths.ssr_hierarchy)
 	{
-		if (auto* pyramid = passes_.getDepthPyramid(render_device_, false))
+		if (auto* pyramid = passes_.getScreenDepthPyramid(render_device_))
 		{
 			const char* name = frame.paths.ssgi_hierarchy ? (frame.paths.hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
 				: "SSR depth hierarchy";
@@ -529,7 +478,7 @@ void DeferredRenderer::renderTranslucency(const FrameContext& frame, ITexture& s
 			frame.shadows.atlasOr(resources_.white()), frame.shadows.sampling()
 		};
 		passes_.translucency->execute(frame.draws.translucent, frame.camera, frame.scene.getDirectionalLight(), inputs,
-			frame.passes.geometry.gpu_sorting ? frame.gpuMeshes() : nullptr, mesh_snapshot_version_, translucent_version_);
+			frame.passes.geometry.gpu_sorting ? frame.geometry.gpuMeshes() : nullptr, mesh_snapshot_version_, translucent_version_);
 	}
 }
 
@@ -566,10 +515,10 @@ void DeferredRenderer::renderPostprocess(const FrameContext& frame, ITexture& sc
 		.direct_lighting = *passes_.direct_lighting,
 		.lighting = *passes_.lighting,
 		.indirect_diffuse = *passes_.indirect_diffuse,
-		.gpu_meshes = frame.gpuMeshes(),
+		.gpu_meshes = frame.geometry.gpuMeshes(),
 		.mesh_instance_count = opaque_mesh_count_,
-		.gpu_culling_available = passes_.mesh_culling != nullptr,
-		.use_gpu_culling = frame.use_gpu_culling,
+		.gpu_culling_available = passes_.geometry->supportsGpuCulling(),
+		.use_gpu_culling = frame.geometry.use_gpu_culling,
 		.has_translucent_draws = !frame.draws.translucent.empty(),
 		.draw_translucency = frame.draw_translucency,
 		.sorted_translucent = frame.draw_translucency && passes_.translucency->scheduledGpuSort(),
@@ -725,7 +674,7 @@ std::span<const DirectionalShadowVolume> DeferredRenderer::getDirectionalShadowV
 
 std::optional<GpuMeshCullingStats> DeferredRenderer::getGpuMeshCullingStats() const
 {
-	return passes_.mesh_culling ? passes_.mesh_culling->getStats() : std::nullopt;
+	return passes_.geometry->getCullingStats();
 }
 
 

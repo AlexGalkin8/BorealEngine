@@ -1,6 +1,6 @@
 #include "shadows.hpp"
 
-#include "passes/gpumeshcullingpass.hpp"
+#include "passes/geometry/culling/gpumeshcullingpass.hpp"
 #include "pointlightorder.hpp"
 
 #include <engine/scene/camera.h>

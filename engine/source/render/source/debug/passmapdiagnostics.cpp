@@ -7,7 +7,7 @@
 #include "passes/lighting/shadows/shadows.hpp"
 #include "passes/lighting/specular/indirectspecular.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
-#include "passes/gpumeshcullingpass.hpp"
+#include "passes/geometry/culling/gpumeshcullingpass.hpp"
 #include "passes/postprocess/postprocessinputs.hpp"
 
 #include <engine/render/interface/buffer.h>

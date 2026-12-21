@@ -3,16 +3,14 @@
 #include "frametargetresize.hpp"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
-#include "passes/forwardtranslucencypass.hpp"
+#include "passes/geometry/forwardtranslucencypass.hpp"
 #include "passes/lighting/ambientocclusion/ambientocclusion.hpp"
 #include "passes/lighting/diffuse/indirectdiffuse.hpp"
 #include "passes/lighting/direct/directlighting.hpp"
 #include "passes/lighting/shadows/shadows.hpp"
 #include "passes/lighting/specular/indirectspecular.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
-#include "passes/depthprepass.hpp"
-#include "passes/gbufferpass.hpp"
-#include "passes/gpumeshcullingpass.hpp"
+#include "passes/geometry/geometry.hpp"
 #include "passes/skypass.hpp"
 #include "passes/postprocess/postprocesspass.hpp"
 #include "raytracing/raytracingscene.hpp"
@@ -31,8 +29,8 @@ DeferredPasses::~DeferredPasses() = default;
 
 bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pipeline_state_manager, const RenderSettings& settings)
 {
-	depth = DepthPrepass::create(device, pipeline_state_manager);
-	if (!depth)
+	geometry = Geometry::create(device, pipeline_state_manager);
+	if (!geometry)
 	{
 		return false;
 	}
@@ -48,16 +46,6 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 		return false;
 	}
 #endif
-
-	gbuffer = GBufferPass::create(device, pipeline_state_manager);
-	if (!gbuffer)
-	{
-		return false;
-	}
-	if (depth->supportsGpuInstances() && gbuffer->supportsGpuInstances())
-	{
-		mesh_culling = GpuMeshCullingPass::create(device, pipeline_state_manager);
-	}
 
 	ao = AmbientOcclusion::create(device, pipeline_state_manager, settings.ambient_occlusion);
 	if (!ao)
@@ -104,16 +92,14 @@ bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pi
 }
 
 
-ScreenSpaceDepthPyramid* DeferredPasses::getDepthPyramid(IRenderDevice& device, bool occlusion)
+ScreenSpaceDepthPyramid* DeferredPasses::getScreenDepthPyramid(IRenderDevice& device)
 {
-	auto& pyramid = occlusion ? occlusion_depth : screen_depth;
-	bool& initialized = occlusion ? occlusion_depth_initialized_ : screen_depth_initialized_;
-	if (!initialized)
+	if (!screen_depth_initialized_)
 	{
-		pyramid = ScreenSpaceDepthPyramid::create(device, occlusion);
-		initialized = true;
+		screen_depth = ScreenSpaceDepthPyramid::create(device);
+		screen_depth_initialized_ = true;
 	}
-	return pyramid.get();
+	return screen_depth.get();
 }
 
 
@@ -129,10 +115,7 @@ void DeferredPasses::forEach(Visitor visit)
 		}
 	};
 	optional(screen_depth);
-	optional(occlusion_depth);
-	optional(mesh_culling);
-	visit(*depth);
-	visit(*gbuffer);
+	visit(*geometry);
 	visit(*shadows);
 	visit(*ao);
 	optional(ray_scene);
