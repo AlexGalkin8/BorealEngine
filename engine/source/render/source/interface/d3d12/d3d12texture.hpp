@@ -1,5 +1,7 @@
 #pragma once
 
+#include "d3d12resource.hpp"
+
 #include "interface/texture.h"
 #include "d3d12descriptorheap.hpp"
 
@@ -25,7 +27,7 @@ public:
 	static std::unique_ptr<D3D12Texture> create(D3D12RenderDevice& render_device, const ITexture::Desc& desc);
 	static std::unique_ptr<D3D12Texture> createBackBuffer(D3D12RenderDevice& render_device, const ITexture::Desc& desc, ID3D12Resource2* resource);
 
-	ID3D12Resource2* getResource() const { return resource_; }
+	ID3D12Resource2* getResource() const { return resource_.get(); }
 
 	D3D12_CPU_DESCRIPTOR_HANDLE getSrvHandle() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE getUavHandle(uint32_t mip_level = 0) const;
@@ -43,7 +45,7 @@ public:
 private:
 	D3D12Texture(
 		const Desc& desc,
-		ID3D12Resource2* resource,
+		D3D12Resource&& resource,
 		D3D12OwnedDescriptor&& srv_descriptor = {},
 		std::vector<D3D12OwnedDescriptor>&& rtv_descriptors = {},
 		std::vector<D3D12OwnedDescriptor>&& dsv_descriptors = {},
@@ -53,8 +55,9 @@ private:
 
 private:
 	// State at the tail of the submitted direct queue, including pending lists.
-	std::atomic<D3D12_RESOURCE_STATES> direct_state_{ D3D12_RESOURCE_STATE_PRESENT };
-	ID3D12Resource2* resource_ = nullptr;
+	mutable std::atomic_bool needs_initialization_ = false;
+	mutable std::atomic<D3D12_RESOURCE_STATES> direct_state_{ D3D12_RESOURCE_STATE_PRESENT };
+	D3D12Resource resource_;
 	D3D12RenderDevice* render_device_ = nullptr;
 	bool uploaded_ = false;
 	D3D12OwnedDescriptor srv_descriptor_;

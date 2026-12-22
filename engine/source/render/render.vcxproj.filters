@@ -70,6 +70,9 @@
     <Filter Include="third_party">
       <UniqueIdentifier>{80649efc-af50-44a6-a54c-fa7099e9a5d3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="third_party\d3d12ma">
+      <UniqueIdentifier>{dc25f6e8-0892-47d3-86a9-d08d399ff09b}</UniqueIdentifier>
+    </Filter>
     <Filter Include="third_party\imgui">
       <UniqueIdentifier>{c8bc85ab-e646-4bba-a485-331dcf84509f}</UniqueIdentifier>
     </Filter>
@@ -328,6 +331,12 @@
       <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h">
+      <Filter>third_party\d3d12ma</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12resource.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp">
@@ -730,6 +739,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp">
       <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\d3d12ma\src\D3D12MemAlloc.cpp">
+      <Filter>third_party\d3d12ma</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12renderdevice.cpp">
       <Filter>source\interface\d3d12</Filter>

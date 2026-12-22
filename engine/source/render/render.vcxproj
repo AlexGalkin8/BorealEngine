@@ -184,6 +184,8 @@
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\debug\gpuframecapturebackends.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
+    <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h" />
+    <ClInclude Include="source\interface\d3d12\d3d12resource.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
@@ -320,7 +322,12 @@
     <ClCompile Include="source\interface\d3d12\d3d12fence.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestatemanager.cpp" />
-    <ClCompile Include="source\interface\d3d12\d3d12renderdevice.cpp" />
+    <ClCompile Include="..\..\third_party\d3d12ma\src\D3D12MemAlloc.cpp">
+      <AdditionalIncludeDirectories>..\..\third_party\d3d12ma\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12renderdevice.cpp">
+      <AdditionalIncludeDirectories>..\..\third_party\d3d12ma\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12radeonrays.cpp">
       <AdditionalIncludeDirectories>..\..\third_party\radeonrays\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>

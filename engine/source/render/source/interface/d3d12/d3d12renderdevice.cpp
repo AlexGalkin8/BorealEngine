@@ -15,6 +15,8 @@
 #include <engine/core/utility/utility.h>
 #include <engine/platform/window.h>
 
+#include <D3D12MemAlloc.h>
+
 #ifndef BOREAL_DEPLOY
 #include "d3d12pipelinestatemanager.hpp"
 
@@ -30,7 +32,20 @@
 
 namespace render {
 
-#ifndef BOREAL_DEPLOY
+D3D12Resource::D3D12Resource() = default;
+D3D12Resource::D3D12Resource(ID3D12Resource2* back_buffer) : resource_(back_buffer) {}
+D3D12Resource::D3D12Resource(const D3D12Resource&) = default;
+D3D12Resource::D3D12Resource(D3D12Resource&&) noexcept = default;
+D3D12Resource::~D3D12Resource() = default;
+
+
+uint64_t D3D12Resource::getAllocationSize() const
+{
+	return allocation_ ? allocation_->GetSize() : 0;
+}
+
+
+#ifdef BOREAL_PROFILING
 namespace {
 
 constexpr GUID kMemoryProfileData = { 0xb7f4a187, 0xdf88, 0x4626, { 0xba, 0xad, 0x96, 0xd2, 0xc4, 0x83, 0xe7, 0x9c } };
@@ -43,56 +58,29 @@ struct MemorySegmentPlots
 };
 
 constexpr MemorySegmentPlots kMemorySegmentPlots[] = {
-	{ &VideoMemoryStatistics::local, "DXGI/Local usage", "DXGI/Local budget" },
-	{ &VideoMemoryStatistics::non_local, "DXGI/Non-local usage", "DXGI/Non-local budget" },
+	{ &VideoMemoryStatistics::local, "D3D12MA/Local usage", "D3D12MA/Local budget" },
+	{ &VideoMemoryStatistics::non_local, "D3D12MA/Non-local usage", "D3D12MA/Non-local budget" },
 };
 
-class D3D12MemoryAllocation final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IUnknown>
+class ResourceProfileMarker final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IUnknown>
 {
 public:
-	void recordAllocation([[maybe_unused]] core::IProfiler* profiler, const char* pool, uint64_t size, bool cpu_visible)
+	ResourceProfileMarker(core::IProfiler& profiler, const char* pool, uint64_t size)
+		: profiler_(profiler)
 	{
-		if (cpu_visible)
-		{
-			stat_ = &core::DebugStats::registerStat("CPU memory for GPU resources", pool, core::EDebugStatType::kMemory);
-			size_ = static_cast<int64_t>(size);
-			stat_->add(size_);
-		}
-#ifdef BOREAL_PROFILING
-		profiler_ = profiler;
-		if (profiler_)
-		{
-			profiler_->recordMemoryAllocation(pool, this, size);
-		}
-#endif
+		profiler_.recordMemoryAllocation(pool, this, size);
 	}
 
-	~D3D12MemoryAllocation() override
-	{
-		if (stat_)
-		{
-			stat_->add(-size_);
-		}
-#ifdef BOREAL_PROFILING
-		if (profiler_)
-		{
-			profiler_->recordMemoryFree(this);
-		}
-#endif
-	}
+	~ResourceProfileMarker() override { profiler_.recordMemoryFree(this); }
 
 private:
-	core::DebugStat* stat_ = nullptr;
-	int64_t size_ = 0;
-#ifdef BOREAL_PROFILING
-	core::IProfiler* profiler_ = nullptr;
-#endif
+	core::IProfiler& profiler_;
 };
 
 
-const char* getCommittedResourceMemoryPool(const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap)
+const char* getResourceMemoryPool(const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TYPE heap)
 {
-	switch (heap.Type)
+	switch (heap)
 	{
 	case D3D12_HEAP_TYPE_UPLOAD: return "D3D12 upload";
 	case D3D12_HEAP_TYPE_READBACK: return "D3D12 readback";
@@ -273,6 +261,12 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	render_device->adapter_ = adapter.Detach();
 	render_device->device_ = device.Detach();
 
+	D3D12MA::ALLOCATOR_DESC allocator_desc{};
+	allocator_desc.pDevice = render_device->device_;
+	allocator_desc.pAdapter = render_device->adapter_;
+	allocator_desc.Flags = D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED;
+	D3D12_ASSERT_RETURN_NULL(D3D12MA::CreateAllocator(&allocator_desc, render_device->allocator_.GetAddressOf()));
+
 	render_device->rtv_descriptor_heap_ = D3D12DescriptorHeap::create(
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
@@ -327,6 +321,24 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 std::unique_ptr<ISwapChain> D3D12RenderDevice::createSwapChain(const platform::IWindow& window)
 {
 	return D3D12SwapChain::create(*this, window);
+}
+
+
+HRESULT D3D12RenderDevice::allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
+	D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear_value) const
+{
+	if (output.get()) return E_INVALIDARG;
+	D3D12MA::ALLOCATION_DESC allocation{};
+	allocation.HeapType = heap;
+	const HRESULT result = allocator_->CreateResource(&allocation, &desc, initial_state, clear_value,
+		output.allocation_.GetAddressOf(), IID_PPV_ARGS(output.resource_.GetAddressOf()));
+#ifdef BOREAL_PROFILING
+	if (SUCCEEDED(result) && profiler_)
+	{
+		profileResource(*output.get(), desc, heap, output.getAllocationSize());
+	}
+#endif
+	return result;
 }
 
 
@@ -488,13 +500,12 @@ VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
 	const uint64_t now_ms = GetTickCount64();
 	if (now_ms >= next_video_memory_sample_ms_)
 	{
-		const auto query_segment = [this](DXGI_MEMORY_SEGMENT_GROUP group)
-		{
-			DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
-			const HRESULT result = adapter_->QueryVideoMemoryInfo(0, group, &info);
-			return VideoMemorySegment{ info.CurrentUsage, info.Budget, SUCCEEDED(result) };
-		};
-		video_memory_statistics_ = { query_segment(DXGI_MEMORY_SEGMENT_GROUP_LOCAL), query_segment(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) };
+		// Refresh the allocator's cached OS budget even when allocation traffic is low.
+		allocator_->SetCurrentFrameIndex(++budget_sample_index_);
+		D3D12MA::Budget local{}, non_local{};
+		allocator_->GetBudget(&local, &non_local);
+		video_memory_statistics_.local = { local.UsageBytes, local.BudgetBytes, local.BudgetBytes != 0 };
+		video_memory_statistics_.non_local = { non_local.UsageBytes, non_local.BudgetBytes, non_local.BudgetBytes != 0 };
 		next_video_memory_sample_ms_ = now_ms + 250;
 	}
 	return video_memory_statistics_;
@@ -505,6 +516,24 @@ VideoMemoryStatistics D3D12RenderDevice::getVideoMemoryStatistics()
 void D3D12RenderDevice::reloadChangedShaders()
 {
 	static_cast<D3D12PipelineStateManager&>(*pipeline_state_manager_).reloadChangedShaders();
+}
+
+
+GpuAllocatorStatistics D3D12RenderDevice::getGpuAllocatorStatistics() const
+{
+	D3D12MA::TotalStatistics stats{};
+	allocator_->CalculateStatistics(&stats);
+	const auto summarize = [](const D3D12MA::DetailedStatistics& heap)
+	{
+		const auto& values = heap.Stats;
+		return GpuHeapStatistics{ values.AllocationBytes, values.BlockBytes, values.AllocationCount, values.BlockCount };
+	};
+	return {
+		summarize(stats.HeapType[D3D12_HEAP_TYPE_DEFAULT - 1]),
+		summarize(stats.HeapType[D3D12_HEAP_TYPE_UPLOAD - 1]),
+		summarize(stats.HeapType[D3D12_HEAP_TYPE_READBACK - 1]),
+		summarize(stats.Total)
+	};
 }
 
 
@@ -579,38 +608,21 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDe
 }
 
 
-#ifndef BOREAL_DEPLOY
-void D3D12RenderDevice::profileCommittedResource(
-	ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap) const
-{
-	const bool cpu_visible = heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK;
-	core::IProfiler* profiler = nullptr;
 #ifdef BOREAL_PROFILING
-	profiler = profiler_;
-#endif
-	if (!cpu_visible && !profiler)
+void D3D12RenderDevice::profileResource(
+	ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TYPE heap, uint64_t size) const
+{
+	// Keep Tracy allocation events paired with native resource lifetime, including retained uploads.
+	const auto marker = Microsoft::WRL::Make<ResourceProfileMarker>(*profiler_, getResourceMemoryPool(desc, heap), size);
+	if (marker)
 	{
-		return;
+		D3D12_ASSERT_RETURN_VOID(resource.SetPrivateDataInterface(kMemoryProfileData, marker.Get()), "Failed to attach memory profiling data");
 	}
-
-	const uint64_t size = device_->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-	if (size == 0 || size == (std::numeric_limits<uint64_t>::max)())
-	{
-		return;
-	}
-
-	const Microsoft::WRL::ComPtr<D3D12MemoryAllocation> allocation = Microsoft::WRL::Make<D3D12MemoryAllocation>();
-	if (!allocation)
-	{
-		return;
-	}
-
-	// The native resource releases this marker after its final reference, including references held by upload commands.
-	D3D12_ASSERT_RETURN_VOID(resource.SetPrivateDataInterface(kMemoryProfileData, allocation.Get()), "Failed to attach memory profiling data");
-	allocation->recordAllocation(profiler, getCommittedResourceMemoryPool(desc, heap), size, cpu_visible);
 }
+#endif
 
 
+#ifndef BOREAL_DEPLOY
 void D3D12RenderDevice::recordGpuWork(ECommandListType type, uint64_t microseconds)
 {
 	const size_t index = static_cast<size_t>(type);
@@ -649,6 +661,7 @@ D3D12RenderDevice::~D3D12RenderDevice()
 	rtv_descriptor_heap_.reset();
 
 	D3D12_SAFE_RELEASE(draw_indexed_signature_);
+	allocator_.Reset();
 	D3D12_SAFE_RELEASE(device_);
 	D3D12_SAFE_RELEASE(adapter_);
 	D3D12_SAFE_RELEASE(dxgi_factory_);
@@ -671,8 +684,6 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	ASSERT_MSG_RETURN(texture.getDesc().format == ETextureFormat::kR32_Float && x < texture.getWidth() && y < texture.getHeight(),
 		0.0f, "Readback requires a valid R32_FLOAT texel");
 
-	D3D12_HEAP_PROPERTIES heap = {};
-	heap.Type = D3D12_HEAP_TYPE_READBACK;
 	D3D12_RESOURCE_DESC desc = {};
 	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
 	desc.Width = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
@@ -681,10 +692,8 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	desc.MipLevels = 1;
 	desc.SampleDesc.Count = 1;
 	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
-	D3D12_ASSERT_RETURN(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)), 0.0f);
-	profileCommittedResource(*readback.Get(), desc, heap);
+	D3D12Resource readback;
+	D3D12_ASSERT_RETURN(allocateResource(readback, D3D12_HEAP_TYPE_READBACK, desc, D3D12_RESOURCE_STATE_COPY_DEST), 0.0f);
 
 	ICommandList& commands = acquireCommandList(ECommandListType::kDirect, "Read viewport object ID");
 	D3D12CommandList& d3d12_commands = static_cast<D3D12CommandList&>(commands);
@@ -692,7 +701,7 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	source.pResource = static_cast<D3D12Texture&>(texture).getResource();
 	source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	D3D12_TEXTURE_COPY_LOCATION destination = {};
-	destination.pResource = readback.Get();
+	destination.pResource = readback.get();
 	destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 	destination.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_FLOAT, 1, 1, 1, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT };
 	const D3D12_BOX box = { x, y, 0, x + 1, y + 1, 1 };

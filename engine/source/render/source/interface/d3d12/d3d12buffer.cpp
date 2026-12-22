@@ -22,8 +22,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	ASSERT_MSG_RETURN_NULL(!is_readback || desc.usage == EBufferUsage::kCpuRead,
 		"D3D12Buffer: readback buffers cannot be used as shader, upload or input buffers");
 
-	D3D12_HEAP_PROPERTIES heap_props = {};
-	heap_props.Type = is_readback ? D3D12_HEAP_TYPE_READBACK : (is_cpu_writable ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT);
+	const auto heap = is_readback ? D3D12_HEAP_TYPE_READBACK : (is_cpu_writable ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT);
 
 	D3D12_RESOURCE_FLAGS resource_flags = D3D12_RESOURCE_FLAG_NONE;
 	if ((desc.usage & EBufferUsage::kUnorderedAccess) != EBufferUsage(0))
@@ -43,17 +42,8 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	const D3D12_RESOURCE_STATES initial_state = is_readback ? D3D12_RESOURCE_STATE_COPY_DEST
 		: (is_cpu_writable ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON);
 
-	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
-	ID3D12Device9* device = render_device.getD3D12Device();
-	const D3D12_HEAP_FLAGS heap_flags = is_copy_upload ? D3D12_HEAP_FLAG_CREATE_NOT_ZEROED : D3D12_HEAP_FLAG_NONE;
-	HRESULT result = device->CreateCommittedResource(&heap_props, heap_flags, &resource_desc, initial_state, nullptr, IID_PPV_ARGS(&resource));
-	if (is_copy_upload && result == E_INVALIDARG)
-	{
-		result = device->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &resource_desc,
-			initial_state, nullptr, IID_PPV_ARGS(&resource));
-	}
-	D3D12_ASSERT_RETURN_NULL(result);
-	render_device.profileCommittedResource(*resource.Get(), resource_desc, heap_props);
+	D3D12Resource resource;
+	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(resource, heap, resource_desc, initial_state));
 
 	D3D12OwnedDescriptor srv_descriptor;
 	D3D12OwnedDescriptor cbv_descriptor;
@@ -77,7 +67,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		srv_desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
 
 		render_device.getD3D12Device()->CreateShaderResourceView(
-			resource.Get(), &srv_desc, alloc.cpu);
+			resource.get(), &srv_desc, alloc.cpu);
 		srv_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), alloc);
 	}
 	// SRV РІР‚вЂќ raw byte address buffer
@@ -96,7 +86,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		srv_desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
 
 		render_device.getD3D12Device()->CreateShaderResourceView(
-			resource.Get(), &srv_desc, alloc.cpu);
+			resource.get(), &srv_desc, alloc.cpu);
 		srv_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), alloc);
 	}
 
@@ -136,12 +126,12 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
 
 		render_device.getD3D12Device()->CreateUnorderedAccessView(
-			resource.Get(), nullptr, &uav_desc, alloc.cpu);
+			resource.get(), nullptr, &uav_desc, alloc.cpu);
 		uav_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), alloc);
 	}
 
 	return std::unique_ptr<D3D12Buffer>(new D3D12Buffer(
-		desc, resource.Detach(),
+		desc, std::move(resource),
 		std::move(srv_descriptor),
 		std::move(cbv_descriptor),
 		std::move(uav_descriptor)));
@@ -174,20 +164,17 @@ bool D3D12Buffer::read(void* data, size_t size) const
 }
 
 
-D3D12Buffer::~D3D12Buffer()
-{
-	D3D12_SAFE_RELEASE(resource_);
-}
+D3D12Buffer::~D3D12Buffer() = default;
 
 
 D3D12Buffer::D3D12Buffer(
 	const Desc& desc,
-	ID3D12Resource2* resource,
+	D3D12Resource&& resource,
 	D3D12OwnedDescriptor&& srv_descriptor,
 	D3D12OwnedDescriptor&& cbv_descriptor,
 	D3D12OwnedDescriptor&& uav_descriptor)
 	: IBuffer(desc)
-	, resource_(resource)
+	, resource_(std::move(resource))
 	, srv_descriptor_(std::move(srv_descriptor))
 	, cbv_descriptor_(std::move(cbv_descriptor))
 	, uav_descriptor_(std::move(uav_descriptor))
@@ -214,7 +201,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Buffer::getUavHandle() const
 
 void D3D12Buffer::setGpuDebugName()
 {
-	SET_D3D12_RESOURCE_DEBUG_NAME(resource_, getName());
+	SET_D3D12_RESOURCE_DEBUG_NAME(resource_.get(), getName());
 }
 
 }  // namespace render

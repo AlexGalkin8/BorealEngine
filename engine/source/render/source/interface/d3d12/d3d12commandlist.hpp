@@ -1,5 +1,7 @@
 #pragma once
 
+#include "d3d12resource.hpp"
+
 #include "interface/commandlist.h"
 #include "interface/fence.hpp"
 #include "interface/resourcelayoutstate.hpp"
@@ -62,7 +64,7 @@ public:
 
 	void beginRecording();
 	void endRecording();
-	void retainUploadResource(ID3D12Resource& resource);
+	void retainUploadResource(const D3D12Resource& resource);
 
 	ECommandListType getType() const { return type_; }
 	// Reacquire before native work if a cached pointer spans RHI transitions.
@@ -164,13 +166,13 @@ private:
 
 	struct TextureState
 	{
-		D3D12Texture* texture;
+		const D3D12Texture* texture;
 		D3D12_RESOURCE_STATES initial;
 		D3D12_RESOURCE_STATES current;
 		bool automatic_entry;
 	};
 
-	TextureState& textureState(D3D12Texture& texture, bool automatic_entry);
+	TextureState& textureState(const D3D12Texture& texture, bool automatic_entry);
 	struct BufferState
 	{
 		D3D12_RESOURCE_STATES initial;
@@ -180,14 +182,14 @@ private:
 
 	void queueBarrier(const D3D12_RESOURCE_BARRIER& barrier);
 	void queueBufferTransition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
-	void queueTextureTransition(ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
-	void publishTextureStates(std::vector<D3D12_RESOURCE_BARRIER>& corrections);
+	void queueTextureTransition(const ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
+	void publishTextureStates(std::vector<D3D12_RESOURCE_BARRIER>& corrections, std::vector<const D3D12Texture*>& targets);
+	void initializeTargets(const std::vector<const D3D12Texture*>& targets);
 
 	D3D12RenderDevice& getRenderDevice();
 	D3D12_GPU_DESCRIPTOR_HANDLE allocateDescriptorTable(std::span<const DescriptorResource> resources);
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
-	void releaseUploadResources();
 
 #ifndef BOREAL_DEPLOY
 	void recordDrawStats(uint32_t element_count_per_instance, uint32_t instance_count);
@@ -208,7 +210,7 @@ private:
 	UINT pending_barrier_count_ = 0;
 	std::unordered_map<ID3D12Resource*, BufferState> buffer_states_;
 	std::vector<TextureState> texture_states_;
-	std::vector<ID3D12Resource*> upload_resources_;
+	std::vector<D3D12Resource> upload_resources_;
 	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
 	static constexpr size_t kMaxCachedTextureDescriptors = 8;
 	using TextureSrvTableKey = std::array<SIZE_T, kMaxCachedTextureDescriptors>;
@@ -234,7 +236,7 @@ private:
 #ifdef BOREAL_PROFILING
 	static constexpr uint32_t kTimestampsPerQuery = 2;
 	ID3D12QueryHeap* timestamp_heap_ = nullptr;
-	ID3D12Resource* timestamp_readback_ = nullptr;
+	D3D12Resource timestamp_readback_;
 	uint64_t timestamp_frequency_ = 0;
 	uint32_t time_query_count_ = 0;
 	std::bitset<kMaxTimeQueries> open_time_queries_;

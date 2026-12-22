@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d12descriptorheap.hpp"
+#include "d3d12resource.hpp"
 #include "d3d12commandqueue.hpp"
 #include "interface/renderdevice.h"
 
@@ -50,6 +51,7 @@ public:
 	VideoMemoryStatistics getVideoMemoryStatistics() override;
 #ifndef BOREAL_DEPLOY
 	void reloadChangedShaders() override;
+	GpuAllocatorStatistics getGpuAllocatorStatistics() const override;
 	DescriptorStatistics getDescriptorStatistics() const override;
 	uint64_t getAdapterIdentifier() const override;
 	GpuWorkStatistics getGpuWorkStatistics() const override;
@@ -75,18 +77,22 @@ public:
 
 	D3D12ShaderVisibleDescriptorHeap::Allocation allocateShaderDescriptors(uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion);
 
+	HRESULT allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
+		D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear_value = nullptr) const;
+
 #ifndef BOREAL_DEPLOY
-	void profileCommittedResource(ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& heap) const;
 	bool isGpuWorkCollectionEnabled() const { return collect_gpu_work_.load(std::memory_order_relaxed); }
 	void recordGpuWork(ECommandListType type, uint64_t microseconds);
-#else
-	void profileCommittedResource(ID3D12Resource&, const D3D12_RESOURCE_DESC&, const D3D12_HEAP_PROPERTIES&) const {}
 #endif
 
 	~D3D12RenderDevice() override;
 
 private:
 	D3D12RenderDevice();
+
+#ifdef BOREAL_PROFILING
+	void profileResource(ID3D12Resource& resource, const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TYPE heap, uint64_t size) const;
+#endif
 
 	std::unique_ptr<ITexture> createTexture(const ITexture::Desc& desc) override;
 	std::unique_ptr<IBuffer> createBuffer(const IBuffer::Desc& desc) override;
@@ -97,6 +103,7 @@ private:
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;
+	Microsoft::WRL::ComPtr<D3D12MA::Allocator> allocator_;
 	ID3D12CommandSignature* draw_indexed_signature_ = nullptr;
 #ifdef BOREAL_PROFILING
 	core::IProfiler* profiler_ = nullptr;
@@ -104,6 +111,7 @@ private:
 #endif
 	VideoMemoryStatistics video_memory_statistics_;
 	uint64_t next_video_memory_sample_ms_ = 0;
+	uint32_t budget_sample_index_ = 0;
 #ifndef BOREAL_DEPLOY
 	std::atomic_bool collect_gpu_work_ = false;
 	// Each queue serializes its timestamp collection. The menu can read these counters concurrently.

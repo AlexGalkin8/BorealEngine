@@ -270,6 +270,7 @@ public:
 		if (mark_baseline || now >= next_cache_sample_)
 		{
 			cache_stats_ = renderer.getResourceCacheStats();
+			allocator_stats_ = render_device.getGpuAllocatorStatistics();
 			next_cache_sample_ = now + std::chrono::milliseconds(250);
 		}
 		const render::VideoMemoryStatistics video_memory = render_device.getVideoMemoryStatistics();
@@ -278,7 +279,7 @@ public:
 		if (mark_baseline)
 		{
 			process_memory_ = readProcessMemory(GetCurrentProcess());
-			memory_baseline_ = { process_memory_, video_memory, cache_stats_, allocations, scene_name, true };
+			memory_baseline_ = { process_memory_, video_memory, cache_stats_, allocator_stats_, allocations, scene_name, true };
 		}
 		ImGui::SetItemTooltip("Save the displayed memory readings for comparison.");
 		if (memory_baseline_.marked)
@@ -313,7 +314,7 @@ public:
 			ImGui::EndTable();
 		}
 
-		ImGui::SeparatorText("GPU memory / DXGI budgets");
+		ImGui::SeparatorText("GPU memory / adapter budgets");
 		if (ImGui::BeginTable("GPU memory", 4 + delta_column, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 		{
 			ImGui::TableSetupColumn("Segment", ImGuiTableColumnFlags_WidthStretch);
@@ -329,6 +330,7 @@ public:
 			drawVideoMemory("Non-local", video_memory.non_local, memory_baseline_.video.non_local);
 			ImGui::EndTable();
 		}
+		drawAllocatorMemory();
 		drawResourceCache();
 		drawTrackedMemory(allocations);
 	}
@@ -364,6 +366,7 @@ private:
 		ProcessMemory process;
 		render::VideoMemoryStatistics video;
 		render::ResourceCacheStats cache;
+		render::GpuAllocatorStatistics allocator;
 		std::vector<core::DebugStatSample> allocations;
 		std::string scene_name;
 		bool marked = false;
@@ -912,7 +915,7 @@ private:
 		drawMemoryMeter("RAM", process_memory_.working_set, process_memory_.available ? physical_memory_ : 0, bar_left,
 			"Showcase working set relative to total system RAM.");
 		const render::VideoMemorySegment local = render_device.getVideoMemoryStatistics().local;
-		drawMemoryMeter("GPU local", local.usage, local.available ? local.budget : 0, bar_left, "Local GPU memory usage relative to the DXGI budget.");
+		drawMemoryMeter("GPU local", local.usage, local.available ? local.budget : 0, bar_left, "Local GPU memory usage relative to the adapter budget.");
 	}
 
 	static void drawMemoryChange(double bytes, double baseline_bytes, bool comparable)
@@ -1059,9 +1062,59 @@ private:
 	}
 
 
+	void drawAllocatorMemory() const
+	{
+		ImGui::SeparatorText("D3D12MA / allocator memory");
+		ImGui::SetItemTooltip("Live allocations are part of reserved blocks. Free space includes alignment gaps and retained blocks.");
+		const int columns = memory_baseline_.marked ? 7 : 6;
+		if (!ImGui::BeginTable("Allocator memory", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+		{
+			return;
+		}
+		ImGui::TableSetupColumn("Heap", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Allocs");
+		ImGui::TableSetupColumn("Blocks");
+		ImGui::TableSetupColumn("Live MiB");
+		if (memory_baseline_.marked)
+		{
+			ImGui::TableSetupColumn("Delta MiB");
+		}
+		ImGui::TableSetupColumn("Reserved MiB");
+		ImGui::TableSetupColumn("Free MiB");
+		ImGui::TableHeadersRow();
+
+		const auto row = [this](const char* name, const render::GpuHeapStatistics& heap, const render::GpuHeapStatistics& baseline)
+		{
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(name);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.allocation_count);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", heap.block_count);
+			ImGui::TableNextColumn();
+			drawMemorySize(heap.allocation_bytes, true);
+			if (memory_baseline_.marked)
+			{
+				ImGui::TableNextColumn();
+				drawMemoryChange(static_cast<double>(heap.allocation_bytes), static_cast<double>(baseline.allocation_bytes), true);
+			}
+			ImGui::TableNextColumn();
+			drawMemorySize(heap.block_bytes, true);
+			ImGui::TableNextColumn();
+			drawMemorySize(heap.block_bytes - heap.allocation_bytes, true);
+		};
+		const auto& baseline = memory_baseline_.allocator;
+		row("Default", allocator_stats_.gpu, baseline.gpu);
+		row("Upload", allocator_stats_.upload, baseline.upload);
+		row("Readback", allocator_stats_.readback, baseline.readback);
+		row("Total", allocator_stats_.total, baseline.total);
+		ImGui::EndTable();
+	}
+
 	void drawTrackedMemory(const std::vector<core::DebugStatSample>& allocations) const
 	{
-		ImGui::SeparatorText("CPU allocations for GPU resources");
+		ImGui::SeparatorText("CPU asset allocations");
 		if (allocations.empty())
 		{
 			ImGui::TextDisabled("No tracked allocations.");
@@ -1234,6 +1287,7 @@ private:
 	ProcessMemory process_memory_;
 	MemoryBaseline memory_baseline_;
 	render::ResourceCacheStats cache_stats_;
+	render::GpuAllocatorStatistics allocator_stats_;
 	std::chrono::steady_clock::time_point next_cache_sample_{};
 	uint64_t physical_memory_ = 0;
 	double cpu_usage_ = -1.0;

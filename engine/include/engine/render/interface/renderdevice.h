@@ -47,6 +47,22 @@ struct VideoMemoryStatistics
 };
 
 #ifndef BOREAL_DEPLOY
+struct GpuHeapStatistics
+{
+	uint64_t allocation_bytes = 0;
+	uint64_t block_bytes = 0;
+	uint32_t allocation_count = 0;
+	uint32_t block_count = 0;
+};
+
+struct GpuAllocatorStatistics
+{
+	GpuHeapStatistics gpu;
+	GpuHeapStatistics upload;
+	GpuHeapStatistics readback;
+	GpuHeapStatistics total;
+};
+
 struct DescriptorHeapStatistics
 {
 	uint32_t capacity = 0;
@@ -129,6 +145,8 @@ public:
 #ifndef BOREAL_DEPLOY
 	// Call on the render owner between frames, with no command lists being recorded or awaiting submission.
 	virtual void reloadChangedShaders() = 0;
+	// Detailed heap walk. Sample only while the memory inspector is open.
+	virtual GpuAllocatorStatistics getGpuAllocatorStatistics() const = 0;
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
 	virtual uint64_t getAdapterIdentifier() const = 0;
 	virtual GpuWorkStatistics getGpuWorkStatistics() const = 0;

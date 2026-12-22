@@ -1,5 +1,7 @@
 #pragma once
 
+#include "d3d12resource.hpp"
+
 #include "interface/texture.h"
 #include "interface/texturereadback.h"
 
@@ -28,10 +30,10 @@ public:
 	~D3D12TextureReadback() override;
 
 private:
-	D3D12TextureReadback(ID3D12Resource* buffer, const ITexture::Desc& texture_desc, uint32_t row_pitch, size_t size);
+	D3D12TextureReadback(D3D12Resource&& buffer, const ITexture::Desc& texture_desc, uint32_t row_pitch, size_t size);
 
 private:
-	ID3D12Resource* buffer_;
+	D3D12Resource buffer_;
 	ITexture::Desc texture_desc_;
 	uint32_t row_pitch_;
 	size_t size_;

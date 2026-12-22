@@ -21,6 +21,38 @@ namespace {
 using Payload = std::array<uint32_t, 4>;
 
 
+bool checkGpuAllocator(render::IRenderDevice& device)
+{
+	using namespace render;
+	const auto before = device.getGpuAllocatorStatistics();
+	{
+		auto& resources = device.getResourceManager();
+		constexpr size_t size = 256 * 1024;
+		auto gpu = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kVertex });
+		auto upload = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kCopyUpload });
+		auto readback = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kCpuRead });
+		ITexture::Desc desc{};
+		desc.width = desc.height = 128;
+		desc.format = ETextureFormat::kRGBA8_Unorm;
+		desc.render_target = true;
+		auto texture = resources.createOwnedTexture(desc);
+		if (!gpu || !upload || !readback || !texture) return false;
+
+		const auto live = device.getGpuAllocatorStatistics();
+		if (live.gpu.allocation_count != before.gpu.allocation_count + 2 ||
+			live.upload.allocation_count != before.upload.allocation_count + 1 ||
+			live.readback.allocation_count != before.readback.allocation_count + 1 ||
+			live.total.allocation_count != before.total.allocation_count + 4 ||
+			live.total.allocation_bytes < before.total.allocation_bytes + 3 * size + 128 * 128 * 4 ||
+			live.total.block_count == 0 || live.total.block_bytes < live.total.allocation_bytes) return false;
+	}
+
+	// Empty blocks can stay reserved for reuse. Only live allocations must return to baseline.
+	const auto after = device.getGpuAllocatorStatistics();
+	return before.total.allocation_bytes == after.total.allocation_bytes && before.total.allocation_count == after.total.allocation_count;
+}
+
+
 bool checkDeferredRelease(render::IRenderDevice& device)
 {
 	using namespace render;
@@ -273,8 +305,8 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	core::DebugStats::endFrame();
 	const auto stats = core::DebugStats::getSnapshot();
 	if (barrierCounter(stats, "Buffer transitions") != 3 || barrierCounter(stats, "Buffer transitions skipped") != 2 ||
-		barrierCounter(stats, "Buffer state corrections") != 1 || barrierCounter(stats, "Texture transitions") != 2 ||
-		barrierCounter(stats, "UAV barriers") != 1 || barrierCounter(stats, "Resource barrier batches") != 4) return false;
+		barrierCounter(stats, "Buffer state corrections") != 1 || barrierCounter(stats, "Texture transitions") != 3 ||
+		barrierCounter(stats, "UAV barriers") != 1 || barrierCounter(stats, "Resource barrier batches") != 5) return false;
 
 	std::array<uint32_t, 4> result{};
 	const std::array expected{ value, value, value, value };
@@ -344,8 +376,8 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 
 	core::DebugStats::endFrame();
 	const auto stats = core::DebugStats::getSnapshot();
-	// Three batches of 16 + 1 transitions, plus one submission prologue for all 17 textures.
-	if (barrierCounter(stats, "Texture transitions") != 68 || barrierCounter(stats, "Resource barrier batches") != 7 ||
+	// Four batches of 16 + 1 transitions including first-use initialization, plus one submission prologue for all 17 textures.
+	if (barrierCounter(stats, "Texture transitions") != 85 || barrierCounter(stats, "Resource barrier batches") != 9 ||
 		barrierCounter(stats, "Texture transitions skipped") != 35 || barrierCounter(stats, "Texture state corrections") != 17)
 	{
 		std::fprintf(stderr, "Unexpected texture barrier counters.\n");
@@ -530,6 +562,7 @@ int main()
 		render::IRenderDevice::CreationDesc settings{};
 		auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(settings);
 		if (!device) return 1;
+		if (!checkGpuAllocator(*device)) return 13;
 		auto& manager = device->getResourceManager();
 
 		const render::IBuffer::Desc buffer_desc{ sizeof(Payload), 0, sizeof(uint32_t), render::EBufferUsage::kStructured };

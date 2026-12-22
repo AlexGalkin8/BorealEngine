@@ -36,12 +36,12 @@ constexpr uint32_t kDisableSsr = 0;
 constexpr uint32_t kEnableSsr = 1;
 constexpr uint32_t kDisableFrameImages = 2;
 constexpr uint32_t kEnableFrameImages = 3;
-constexpr uint32_t kDxgiMemoryPlots = 4;
+constexpr uint32_t kAllocatorMemoryPlots = 4;
 constexpr uint32_t kFrameImageFps = 5;
 constexpr uint32_t kNoSsrRequest = UINT32_MAX;
 std::atomic<uint32_t> profiler_ssr_request{kNoSsrRequest};
 std::atomic<bool> frame_images_enabled{true};
-std::atomic<bool> dxgi_memory_plots_enabled{true};
+std::atomic<bool> allocator_memory_plots_enabled{true};
 std::atomic<int32_t> frame_image_fps{kDefaultFrameImageFps};
 
 }  // namespace
@@ -266,7 +266,7 @@ void EngineProfiler::prepareRun()
 		profiler_.registerParameters({
 			{ kDisableSsr, "Disable SSR" }, { kEnableSsr, "Enable SSR" },
 			{ kDisableFrameImages, "Disable Frame Images" }, { kEnableFrameImages, "Enable Frame Images" },
-			{ kDxgiMemoryPlots, "DXGI Memory Plots", core::EProfileParameterType::kBool, 1 },
+			{ kAllocatorMemoryPlots, "D3D12MA Memory Plots", core::EProfileParameterType::kBool, 1 },
 			{ kFrameImageFps, "Frame Image FPS (1-10)", core::EProfileParameterType::kInt, kDefaultFrameImageFps, 1, 10 }
 		}, [](uint32_t id, int32_t value)
 		{
@@ -280,8 +280,8 @@ void EngineProfiler::prepareRun()
 			case kEnableFrameImages:
 				frame_images_enabled.store(id == kEnableFrameImages, std::memory_order_relaxed);
 				break;
-			case kDxgiMemoryPlots:
-				dxgi_memory_plots_enabled.store(value != 0, std::memory_order_relaxed);
+			case kAllocatorMemoryPlots:
+				allocator_memory_plots_enabled.store(value != 0, std::memory_order_relaxed);
 				break;
 			case kFrameImageFps:
 				frame_image_fps.store(value, std::memory_order_relaxed);
@@ -333,7 +333,7 @@ void EngineProfiler::captureFrame(render::ITexture& back_buffer)
 
 void EngineProfiler::collectMemoryStatistics() const
 {
-	if (dxgi_memory_plots_enabled.load(std::memory_order_relaxed))
+	if (allocator_memory_plots_enabled.load(std::memory_order_relaxed))
 	{
 		render_device_.collectMemoryStatistics();
 	}

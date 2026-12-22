@@ -145,15 +145,6 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	ASSERT_MSG_RETURN_NULL(!desc.cube || (desc.width == desc.height && desc.depth == 1 &&
 		(!is_depth_texture || shader_readable_depth)), "Invalid cubemap descriptor");
 
-	Microsoft::WRL::ComPtr<ID3D12Resource2> resource;
-
-	D3D12_HEAP_PROPERTIES HeapProps;
-	HeapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
-	HeapProps.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-	HeapProps.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
-	HeapProps.CreationNodeMask = 1;
-	HeapProps.VisibleNodeMask = 1;
-
 	D3D12_RESOURCE_DESC resource_desc;
 	resource_desc.Alignment = 0;
 	resource_desc.Width = static_cast<UINT64>(desc.width);
@@ -208,9 +199,10 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		initial_state = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	}
 
-	D3D12_ASSERT_RETURN_NULL(render_device.getD3D12Device()->CreateCommittedResource(
-		&HeapProps, D3D12_HEAP_FLAG_NONE, &resource_desc, initial_state, clear_value_ptr, IID_PPV_ARGS(&resource)));
-	render_device.profileCommittedResource(*resource.Get(), resource_desc, HeapProps);
+	D3D12Resource resource;
+	// The direct queue initializes new targets before exposing their logical entry state.
+	const auto creation_state = desc.render_target && !is_depth_texture ? D3D12_RESOURCE_STATE_RENDER_TARGET : initial_state;
+	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(resource, D3D12_HEAP_TYPE_DEFAULT, resource_desc, creation_state, clear_value_ptr));
 
 	std::vector<D3D12OwnedDescriptor> rtv_descriptors;
 	std::vector<D3D12OwnedDescriptor> dsv_descriptors;
@@ -222,12 +214,12 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		dsv_descriptors.resize(dsv_count);
 		for (uint32_t array_slice = 0; array_slice < dsv_count; ++array_slice)
 		{
-			ASSERT_MSG_RETURN_NULL(createDsvDescriptor(render_device, resource.Get(), view_format, desc.cube, array_slice,
+			ASSERT_MSG_RETURN_NULL(createDsvDescriptor(render_device, resource.get(), view_format, desc.cube, array_slice,
 				dsv_descriptors[array_slice]), "Failed to create DSV descriptor for depth texture");
 		}
 		if (shader_readable_depth)
 		{
-			ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, DXGI_FORMAT_R32_FLOAT,
+			ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.get(), resource_desc, DXGI_FORMAT_R32_FLOAT,
 				srv_descriptor, desc.cube), "Failed to create depth SRV descriptor");
 		}
 	}
@@ -239,11 +231,11 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 			rtv_descriptors.resize(rtv_count);
 			for (uint32_t slice = 0; slice < rtv_count; ++slice)
 			{
-				ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.Get(), desc.cube, slice, rtv_descriptors[slice]),
+				ASSERT_MSG_RETURN_NULL(createRtvDescriptor(render_device, resource.get(), desc.cube, slice, rtv_descriptors[slice]),
 					"Failed to create RTV descriptor for texture");
 			}
 		}
-		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.Get(), resource_desc, view_format, srv_descriptor, desc.cube),
+		ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource.get(), resource_desc, view_format, srv_descriptor, desc.cube),
 			"Failed to create SRV descriptor for texture");
 	}
 
@@ -253,19 +245,20 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		uav_descriptors.resize(desc.mipCount);
 		for (uint32_t mip_level = 0; mip_level < desc.mipCount; ++mip_level)
 		{
-			ASSERT_MSG_RETURN_NULL(createUavDescriptor(render_device, *resource.Get(), view_format, mip_level, uav_descriptors[mip_level]),
+			ASSERT_MSG_RETURN_NULL(createUavDescriptor(render_device, *resource.get(), view_format, mip_level, uav_descriptors[mip_level]),
 				"Failed to create texture UAV");
 		}
 	}
 
 	std::unique_ptr<D3D12Texture> texture(new D3D12Texture(
 		desc,
-		resource.Detach(),
+		std::move(resource),
 		std::move(srv_descriptor),
 		std::move(rtv_descriptors),
 		std::move(dsv_descriptors),
 		std::move(uav_descriptors)));
 	texture->direct_state_ = initial_state;
+	texture->needs_initialization_ = desc.render_target || is_depth_texture;
 	texture->render_device_ = &render_device;
 	return texture;
 }
@@ -284,7 +277,8 @@ std::unique_ptr<D3D12Texture> D3D12Texture::createBackBuffer(D3D12RenderDevice& 
 	ASSERT_MSG_RETURN_NULL(createSrvDescriptor(render_device, resource, resource->GetDesc(), resource->GetDesc().Format, srv_descriptor),
 		"Failed to create SRV descriptor for texture");
 
-	return std::unique_ptr<D3D12Texture>(new D3D12Texture(desc, resource, std::move(srv_descriptor), std::move(rtv_descriptors)));
+	return std::unique_ptr<D3D12Texture>(new D3D12Texture(desc, D3D12Resource(resource),
+		std::move(srv_descriptor), std::move(rtv_descriptors)));
 }
 
 
@@ -317,13 +311,13 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3D12Texture::getDsvHandle(uint32_t array_slice) con
 
 D3D12Texture::D3D12Texture(
 	const Desc& desc,
-	ID3D12Resource2* resource,
+	D3D12Resource&& resource,
 	D3D12OwnedDescriptor&& srv_descriptor,
 	std::vector<D3D12OwnedDescriptor>&& rtv_descriptors,
 	std::vector<D3D12OwnedDescriptor>&& dsv_descriptors,
 	std::vector<D3D12OwnedDescriptor>&& uav_descriptors)
 	: ITexture(desc)
-	, resource_(resource)
+	, resource_(std::move(resource))
 	, srv_descriptor_(std::move(srv_descriptor))
 	, rtv_descriptors_(std::move(rtv_descriptors))
 	, dsv_descriptors_(std::move(dsv_descriptors))
@@ -332,10 +326,7 @@ D3D12Texture::D3D12Texture(
 }
 
 
-D3D12Texture::~D3D12Texture()
-{
-	D3D12_SAFE_RELEASE(resource_);
-}
+D3D12Texture::~D3D12Texture() = default;
 
 
 void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands)
@@ -404,12 +395,12 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 	{
 		PROFILE_CPU("Record texture copy commands");
 		ID3D12GraphicsCommandList* commands = command_list.getD3D12CommandList();
-		command_list.retainUploadResource(*resource_);
+		command_list.retainUploadResource(resource_);
 		D3D12_TEXTURE_COPY_LOCATION source = {};
 		source.pResource = static_cast<const D3D12Buffer&>(*staging.buffer).getResource();
 		source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 		D3D12_TEXTURE_COPY_LOCATION destination = {};
-		destination.pResource = resource_;
+		destination.pResource = resource_.get();
 		destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		for (uint32_t index = 0; index < subresource_count; ++index)
 		{
@@ -434,7 +425,7 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 
 void D3D12Texture::setGpuDebugName()
 {
-	SET_D3D12_RESOURCE_DEBUG_NAME(resource_, getName());
+	SET_D3D12_RESOURCE_DEBUG_NAME(resource_.get(), getName());
 }
 
 }  // namespace render

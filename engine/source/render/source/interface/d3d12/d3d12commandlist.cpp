@@ -92,7 +92,7 @@ void D3D12CommandList::beginRecording()
 	ASSERT_MSG_RETURN_VOID(!is_recording_, "CommandList: begin() called while already recording");
 	ASSERT_MSG_RETURN_VOID(descriptor_tables_.empty() && texture_srv_tables_.empty(), "CommandList: descriptor tables were not retired");
 
-	releaseUploadResources();
+	upload_resources_.clear();
 	D3D12_ASSERT_RETURN_VOID(command_allocator_->Reset());
 	D3D12_ASSERT_RETURN_VOID(command_list_->Reset(command_allocator_, nullptr));
 	// The queue's pool only reacquires a submitted list after its fence completes.
@@ -160,7 +160,7 @@ void D3D12CommandList::endRecording()
 	if (time_query_count_ != 0)
 	{
 		const uint32_t timestamp_count = time_query_count_ * kTimestampsPerQuery;
-		command_list_->ResolveQueryData(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0, timestamp_count, timestamp_readback_, 0);
+		command_list_->ResolveQueryData(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0, timestamp_count, timestamp_readback_.get(), 0);
 	}
 #endif
 	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
@@ -171,10 +171,9 @@ void D3D12CommandList::endRecording()
 }
 
 
-void D3D12CommandList::retainUploadResource(ID3D12Resource& resource)
+void D3D12CommandList::retainUploadResource(const D3D12Resource& resource)
 {
-	upload_resources_.push_back(&resource);
-	resource.AddRef();
+	upload_resources_.push_back(resource);
 }
 
 
@@ -239,16 +238,16 @@ void D3D12CommandList::endDebugGroup()
 
 // Resource barriers ---------------------------------------------------------
 
-static D3D12_RESOURCE_BARRIER textureTransition(ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
+static D3D12_RESOURCE_BARRIER textureTransition(const ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
 {
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-	barrier.Transition = { static_cast<D3D12Texture&>(texture).getResource(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after };
+	barrier.Transition = { static_cast<const D3D12Texture&>(texture).getResource(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after };
 	return barrier;
 }
 
 
-D3D12CommandList::TextureState& D3D12CommandList::textureState(D3D12Texture& texture, bool automatic_entry)
+D3D12CommandList::TextureState& D3D12CommandList::textureState(const D3D12Texture& texture, bool automatic_entry)
 {
 	for (auto& entry : texture_states_)
 	{
@@ -262,11 +261,46 @@ D3D12CommandList::TextureState& D3D12CommandList::textureState(D3D12Texture& tex
 }
 
 
-void D3D12CommandList::publishTextureStates(std::vector<D3D12_RESOURCE_BARRIER>& corrections)
+void D3D12CommandList::initializeTargets(const std::vector<const D3D12Texture*>& targets)
+{
+	// Placed RT/DS resources require a full initialization before their first draw or shader read.
+	// Clear history surfaces deterministically even when the first use only binds an SRV.
+	constexpr float black[4]{};
+	for (const auto* texture : targets)
+	{
+		if (texture->getDesc().mipCount != 1)
+		{
+			command_list_->DiscardResource(texture->getResource(), nullptr);
+		}
+		for (uint32_t slice = 0; slice < texture->rtv_descriptors_.size(); ++slice)
+		{
+			command_list_->ClearRenderTargetView(texture->getRtvHandle(slice), black, 0, nullptr);
+		}
+		for (uint32_t slice = 0; slice < texture->dsv_descriptors_.size(); ++slice)
+		{
+			command_list_->ClearDepthStencilView(texture->getDsvHandle(slice), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+		}
+	}
+	for (const auto* texture : targets)
+	{
+		if (texture->hasRtv())
+		{
+			queueTextureTransition(*texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+		}
+	}
+}
+
+
+void D3D12CommandList::publishTextureStates(std::vector<D3D12_RESOURCE_BARRIER>& corrections, std::vector<const D3D12Texture*>& targets)
 {
 	// Serialized by the direct queue. A list recorded concurrently may have assumed an older entry state.
 	for (const auto& entry : texture_states_)
 	{
+		if (entry.texture->needs_initialization_.load(std::memory_order_relaxed))
+		{
+			targets.push_back(entry.texture);
+			entry.texture->needs_initialization_.store(false, std::memory_order_relaxed);
+		}
 		const auto submitted = entry.texture->direct_state_.load(std::memory_order_relaxed);
 		if (entry.automatic_entry && submitted != entry.initial)
 		{
@@ -316,7 +350,7 @@ void D3D12CommandList::flushBarriers()
 }
 
 
-void D3D12CommandList::queueTextureTransition(ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
+void D3D12CommandList::queueTextureTransition(const ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
 {
 	queueBarrier(textureTransition(texture, before, after));
 #ifndef BOREAL_DEPLOY
@@ -484,7 +518,7 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	}
 	std::memcpy(staging.data, data, size);
 
-	retainUploadResource(resource);
+	retainUploadResource(destination.resource_);
 	// The buffer promotes from COMMON to COPY_DEST on its first copy.
 	const auto& upload_buffer = static_cast<const D3D12Buffer&>(*staging.buffer);
 	flushBarriers();
@@ -976,9 +1010,8 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 
 D3D12CommandList::~D3D12CommandList()
 {
-	releaseUploadResources();
+	upload_resources_.clear();
 #ifdef BOREAL_PROFILING
-	D3D12_SAFE_RELEASE(timestamp_readback_);
 	D3D12_SAFE_RELEASE(timestamp_heap_);
 #endif
 	D3D12_SAFE_RELEASE(command_list_);
@@ -1039,6 +1072,10 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12CommandList::allocateDescriptorTable(std::span<
 		{
 			ASSERT_MSG_RETURN_EMPTY(res.texture != nullptr, "Descriptor set contains null texture");
 			const D3D12Texture& tex = static_cast<const D3D12Texture&>(*res.texture);
+			if (type_ == ECommandListType::kDirect && tex.needs_initialization_.load(std::memory_order_relaxed))
+			{
+				textureState(tex, true);
+			}
 			if (res.view_type == DescriptorResource::EViewType::kUAV)
 			{
 				ASSERT_MSG_RETURN_EMPTY(tex.hasUav(res.mip_level), "Texture has no UAV descriptor for mip %u", res.mip_level);
@@ -1128,15 +1165,6 @@ void D3D12CommandList::recordDescriptorTableUsage(FenceValue fence_value)
 }
 
 
-void D3D12CommandList::releaseUploadResources()
-{
-	for (ID3D12Resource* resource : upload_resources_)
-	{
-		resource->Release();
-	}
-	upload_resources_.clear();
-}
-
 
 #ifndef BOREAL_DEPLOY
 void D3D12CommandList::recordDrawStats(uint32_t element_count_per_instance, uint32_t instance_count)
@@ -1174,11 +1202,6 @@ void D3D12CommandList::initGpuTimestamps()
 	Microsoft::WRL::ComPtr<ID3D12QueryHeap> query_heap;
 	D3D12_ASSERT_RETURN_VOID(device.getD3D12Device()->CreateQueryHeap(&query_desc, IID_PPV_ARGS(&query_heap)));
 
-	D3D12_HEAP_PROPERTIES heap_desc = {};
-	heap_desc.Type = D3D12_HEAP_TYPE_READBACK;
-	heap_desc.CreationNodeMask = 1;
-	heap_desc.VisibleNodeMask = 1;
-
 	D3D12_RESOURCE_DESC readback_desc = {};
 	readback_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
 	readback_desc.Width = query_desc.Count * sizeof(uint64_t);
@@ -1187,12 +1210,8 @@ void D3D12CommandList::initGpuTimestamps()
 	readback_desc.MipLevels = 1;
 	readback_desc.SampleDesc.Count = 1;
 	readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	Microsoft::WRL::ComPtr<ID3D12Resource> readback;
-	D3D12_ASSERT_RETURN_VOID(device.getD3D12Device()->CreateCommittedResource(&heap_desc, D3D12_HEAP_FLAG_NONE,
-		&readback_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
-	device.profileCommittedResource(*readback.Get(), readback_desc, heap_desc);
-
-	timestamp_readback_ = readback.Detach();
+	D3D12_ASSERT_RETURN_VOID(device.allocateResource(timestamp_readback_, D3D12_HEAP_TYPE_READBACK, readback_desc,
+		D3D12_RESOURCE_STATE_COPY_DEST));
 	timestamp_heap_ = query_heap.Detach();
 }
 

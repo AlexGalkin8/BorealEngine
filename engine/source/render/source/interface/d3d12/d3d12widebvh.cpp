@@ -167,9 +167,8 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	{
 		if (buffer)
 		{
-			const auto desc = static_cast<const D3D12Buffer&>(*buffer).getResource()->GetDesc();
 			result->memory_.buffer_bytes += buffer->getDesc().size;
-			result->memory_.allocated_bytes += device.getD3D12Device()->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+			result->memory_.allocated_bytes += static_cast<const D3D12Buffer&>(*buffer).getAllocationSize();
 		}
 	}
 	result->stats_readback_ = resources.createBuffer({ counter_bytes, 0, 0, EBufferUsage::kCpuRead });

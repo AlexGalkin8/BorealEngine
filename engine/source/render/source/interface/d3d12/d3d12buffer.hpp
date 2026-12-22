@@ -1,11 +1,11 @@
 #pragma once
 
+#include "d3d12resource.hpp"
+
 #include "interface/buffer.h"
 #include "d3d12descriptorheap.hpp"
 
 #include <memory>
-
-struct ID3D12Resource2;
 
 
 namespace render {
@@ -23,8 +23,10 @@ public:
 	void upload(const void* data, size_t size, size_t offset = 0) override;
 	bool read(void* data, size_t size) const override;
 
-	ID3D12Resource2* getResource() { return resource_; }
-	ID3D12Resource2* getResource() const { return resource_; }
+	ID3D12Resource2* getResource() { return resource_.get(); }
+	ID3D12Resource2* getResource() const { return resource_.get(); }
+
+	uint64_t getAllocationSize() const { return resource_.getAllocationSize(); }
 
 	bool hasSrv() const { return srv_descriptor_.isValid(); }
 	bool hasCbv() const { return cbv_descriptor_.isValid(); }
@@ -37,9 +39,10 @@ public:
 	~D3D12Buffer() override;
 
 private:
+	friend class D3D12CommandList;
 	D3D12Buffer(
 		const Desc& desc,
-		ID3D12Resource2* resource,
+		D3D12Resource&& resource,
 		D3D12OwnedDescriptor&& srv_descriptor,
 		D3D12OwnedDescriptor&& cbv_descriptor,
 		D3D12OwnedDescriptor&& uav_descriptor);
@@ -47,7 +50,7 @@ private:
 	void setGpuDebugName() override;
 
 private:
-	ID3D12Resource2* resource_;
+	D3D12Resource resource_;
 	D3D12OwnedDescriptor srv_descriptor_;
 	D3D12OwnedDescriptor cbv_descriptor_;
 	D3D12OwnedDescriptor uav_descriptor_;

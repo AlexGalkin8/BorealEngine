@@ -138,7 +138,6 @@ bool D3D12SwapChain::acquireBackBuffers()
 			LOG_ERROR("D3D12SwapChain", "Failed to create views for back buffer {}.", i);
 		}
 		ASSERT_MSG_RETURN(back_buffers[i] != nullptr, false, "Failed to create views for back buffer %u", i);
-		resource.Detach();
 		SET_RENDER_OBJECT_DEBUG_NAME(*back_buffers[i], "BackBuffer_{}", i);
 	}
 

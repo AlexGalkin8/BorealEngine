@@ -86,7 +86,7 @@ the displayed history while the engine keeps collecting frames. **Resume**
 returns to the latest history. The GPU bar shows the largest time among the
 timed queues.
 Expand **Memory** to see the Showcase working set
-against physical RAM and local GPU memory usage against the DXGI budget.
+against physical RAM and local GPU memory usage against the D3D12MA budget.
 Select **Advanced** for a frame, CPU, and GPU summary that stays visible across
 the detail tabs. **P95** and **P99** use the nearest-rank method across every
 completed frame interval in the last ten seconds. The values update twice per
@@ -103,12 +103,17 @@ second, including while the five-second graph is frozen.
   Hover over the colored markers above the plot for scene load and activation
   events, render-target resizes, and GPU captures started through the engine.
   Freeze also holds these markers.
-- **Memory** shows process RAM, local and non-local DXGI usage and budgets,
-  and tracked CPU allocations for GPU resources. The views can overlap.
+- **Memory** shows process RAM, local and non-local usage and budgets from
+  D3D12MA, and CPU asset allocations. The allocator table shows live bytes,
+  reserved blocks and unused block space by Default, Upload and Readback.
+  Live allocations are part of reserved memory. Pools may retain empty
+  blocks after release. Adapter usage also includes other allocations.
+  Detailed heap statistics are sampled only while this tab is open.
   Select **Mark Baseline** before changing scenes to compare current readings
   with that snapshot in **Change (MiB)**. The label shows the baseline scene.
   Mark again to replace the snapshot, or use **Clear Baseline** to remove it.
-  DXGI changes compare usage per segment. Newly registered pools compare
+  Adapter changes compare usage per segment. Allocator deltas compare live
+  allocation bytes per heap. Newly registered pools compare
   against zero, and unavailable readings show a dash.
 - **Counters** shows descriptor heap usage, the largest contiguous free
   shader-visible range, and engine counters. **Reset Peaks** sets each
@@ -192,7 +197,7 @@ Tracy adds an **SSR disabled** or **SSR enabled** message when the engine applie
 the request. At a fixed camera position, compare the GPU timeline around these
 messages to see when the SSR passes stop and resume.
 
-The same menu includes **DXGI Memory Plots**, a checkbox that controls DXGI
+The same menu includes **D3D12MA Memory Plots**, a checkbox that controls budget
 sampling, and **Frame Image FPS (1-10)**, an integer limit for preview capture.
 The preview defaults to 10 FPS. Inputs are clamped to the range shown, and a
 new connection receives the last applied values. The SSR and frame image
@@ -213,7 +218,7 @@ or the engine restarts.
 ### Memory
 
 Open **Memory** in Tracy and select a pool. The **D3D12 textures** and
-**D3D12 buffers** pools contain committed resources on default heaps.
+**D3D12 buffers** pools contain allocations on default heaps.
 **D3D12 upload** includes staging buffers and CPU-writable buffers, and
 **D3D12 readback** includes buffers used for GPU-to-CPU copies.
 
@@ -224,11 +229,10 @@ texture preparation code.
 
 Each capture starts with the live allocations, then records changes as
 resources are created and destroyed. Resource sizes come from
-`GetResourceAllocationInfo` and include D3D12 allocation alignment. The
-D3D12 pools cover committed resources created by the engine and use synthetic
-IDs in the allocation table.
+`D3D12MA::Allocation::GetSize()` and include alignment. The pools track
+placed and committed allocations with synthetic IDs in the allocation table.
 
-The **DXGI/** plots show process usage and the OS-provided budget for the local
+The **D3D12MA/** plots show estimated process usage and budget for the local
 and non-local adapter memory segments, sampled every 250 ms during a capture.
 They publish bytes and use Tracy's memory format for display.
 Use these plots alongside the D3D12 allocation lifetimes to inspect memory

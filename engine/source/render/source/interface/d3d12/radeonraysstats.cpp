@@ -242,9 +242,7 @@ void RadeonRaysStats::recordSubmission(FenceValue fence)
 
 BvhMemoryStats RadeonRaysStats::getBufferMemory(const IBuffer& buffer) const
 {
-	const auto desc = static_cast<const D3D12Buffer&>(buffer).getResource()->GetDesc();
-	const auto allocation = device_.getD3D12Device()->GetResourceAllocationInfo(0, 1, &desc);
-	return { buffer.getDesc().size, allocation.SizeInBytes };
+	return { buffer.getDesc().size, static_cast<const D3D12Buffer&>(buffer).getAllocationSize() };
 }
 
 }  // namespace render

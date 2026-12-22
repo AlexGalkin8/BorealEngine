@@ -69,10 +69,14 @@ exercises scene and handle retention, the 90% threshold, unavailable
 budgets, shared textures and retirement across two real queue submissions.
 The CPU asset check shares a synthetic primitive across two managers,
 checks protection during import and verifies retirement after cancellation.
+The allocator check creates GPU-local, upload and readback buffers and
+a render target. It verifies heap counts, reserved capacity and release
+back to the initial live allocation count and size.
 The barrier check covers empty ranges and 17 render targets across the
 native batch boundary. It records a reader before a writer, submits the
-writer first, then reads back the last texture. It checks 68 transitions in
-seven native calls, including 17 corrections, and 35 skipped requests.
+writer first, then reads back the last texture. It checks 85 transitions in
+nine native calls, including 17 first-use transitions, 17 corrections
+and 35 skipped requests.
 The buffer check combines transitions with UAV ordering, reads a cleared
 buffer, verifies stale state correction and checks decay across executions.
 Run with the D3D12 debug layer to validate the actual resource states.

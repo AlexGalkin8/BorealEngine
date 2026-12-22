@@ -206,7 +206,8 @@ void D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
 	if constexpr (kType == ECommandListType::kDirect)
 	{
 		std::vector<D3D12_RESOURCE_BARRIER> corrections;
-		d3d12_command_list.publishTextureStates(corrections);
+		std::vector<const D3D12Texture*> targets;
+		d3d12_command_list.publishTextureStates(corrections, targets);
 #ifndef BOREAL_DEPLOY
 		const auto texture_count = static_cast<int64_t>(corrections.size());
 #endif
@@ -222,18 +223,23 @@ void D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
 			}
 			submitted = entry.current;
 		}
-		if (!corrections.empty())
+		if (!corrections.empty() || !targets.empty())
 		{
 			// Keep the prologue adjacent to its list and retire both on the same fence.
-			auto& prologue = acquireLocked("Resource state corrections");
+			auto& prologue = acquireLocked("Resource initialization and transitions");
 			prologue.beginRecording();
-			prologue.getD3D12CommandList()->ResourceBarrier(static_cast<UINT>(corrections.size()), corrections.data());
+			prologue.initializeTargets(targets);
+			if (!corrections.empty())
+			{
+				prologue.getD3D12CommandList()->ResourceBarrier(static_cast<UINT>(corrections.size()), corrections.data());
 #ifndef BOREAL_DEPLOY
-			auto& stats = prologue.barrier_stats_;
-			stats.batches = 1;
-			stats.transitions = stats.corrections = texture_count;
-			stats.buffer_transitions = stats.buffer_corrections = static_cast<int64_t>(corrections.size()) - texture_count;
+				auto& stats = prologue.barrier_stats_;
+				++stats.batches;
+				stats.corrections = texture_count;
+				stats.transitions += texture_count;
+				stats.buffer_transitions = stats.buffer_corrections = static_cast<int64_t>(corrections.size()) - texture_count;
 #endif
+			}
 			prologue.endRecording();
 			pending_command_lists_.push_back(prologue);
 			d3d12_pending_command_lists_.push_back(prologue.getD3D12CommandList());

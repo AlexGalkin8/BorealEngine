@@ -24,8 +24,6 @@ std::unique_ptr<D3D12TextureReadback> D3D12TextureReadback::create(D3D12RenderDe
 	device.GetCopyableFootprints(&source_desc, 0, 1, 0, &layout, nullptr, nullptr, &size);
 	ASSERT_MSG_RETURN_NULL(size > 0 && size < (std::numeric_limits<size_t>::max)(), "Texture readback footprint is invalid");
 
-	D3D12_HEAP_PROPERTIES heap = {};
-	heap.Type = D3D12_HEAP_TYPE_READBACK;
 	D3D12_RESOURCE_DESC buffer_desc = {};
 	buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
 	buffer_desc.Width = size;
@@ -34,11 +32,9 @@ std::unique_ptr<D3D12TextureReadback> D3D12TextureReadback::create(D3D12RenderDe
 	buffer_desc.MipLevels = 1;
 	buffer_desc.SampleDesc.Count = 1;
 	buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	Microsoft::WRL::ComPtr<ID3D12Resource> buffer;
-	D3D12_ASSERT_RETURN_NULL(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
-		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(buffer.GetAddressOf())));
-	render_device.profileCommittedResource(*buffer.Get(), buffer_desc, heap);
-	return std::unique_ptr<D3D12TextureReadback>(new D3D12TextureReadback(buffer.Detach(), texture_desc, layout.Footprint.RowPitch, size));
+	D3D12Resource buffer;
+	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(buffer, D3D12_HEAP_TYPE_READBACK, buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST));
+	return std::unique_ptr<D3D12TextureReadback>(new D3D12TextureReadback(std::move(buffer), texture_desc, layout.Footprint.RowPitch, size));
 }
 
 
@@ -52,7 +48,7 @@ void D3D12TextureReadback::copyFrom(ICommandList& commands, const ITexture& text
 	source.pResource = static_cast<const D3D12Texture&>(texture).getResource();
 	source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	D3D12_TEXTURE_COPY_LOCATION destination = {};
-	destination.pResource = buffer_;
+	destination.pResource = buffer_.get();
 	destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 	const DXGI_FORMAT format = internal::translateTextureFormatToDxgiFormat(desc.format);
 	destination.PlacedFootprint.Footprint = { format, desc.width, desc.height, 1, row_pitch_ };
@@ -76,14 +72,11 @@ void D3D12TextureReadback::unmap()
 }
 
 
-D3D12TextureReadback::~D3D12TextureReadback()
-{
-	D3D12_SAFE_RELEASE(buffer_);
-}
+D3D12TextureReadback::~D3D12TextureReadback() = default;
 
 
-D3D12TextureReadback::D3D12TextureReadback(ID3D12Resource* buffer, const ITexture::Desc& texture_desc, uint32_t row_pitch, size_t size)
-	: buffer_(buffer)
+D3D12TextureReadback::D3D12TextureReadback(D3D12Resource&& buffer, const ITexture::Desc& texture_desc, uint32_t row_pitch, size_t size)
+	: buffer_(std::move(buffer))
 	, texture_desc_(texture_desc)
 	, row_pitch_(row_pitch)
 	, size_(size)

@@ -23,6 +23,29 @@ erase the owner immediately. Clear borrowed pointers and cached bindings when
 replacing a resource. The buffer storage mutex protects collection updates.
 It gives no guarantee about GPU completion or concurrent texture access.
 
+## D3D12 memory allocation
+
+The render device owns one [D3D12MA v3.3.1](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/releases/tag/v3.3.1)
+allocator for its device and adapter. The render project builds the
+unmodified source in [engine/third_party/d3d12ma](../engine/third_party/d3d12ma/LICENSE.txt).
+D3D12MA chooses placement or dedicated allocation for DEFAULT, UPLOAD and
+READBACK resources, including upload pages, timestamp data and picking.
+DXGI supplies swap-chain buffers. Descriptor and query heaps use their
+own native APIs.
+
+[D3D12Resource](../engine/source/render/source/interface/d3d12/d3d12resource.hpp)
+holds the native object together with its allocation. A command list that
+retains an upload destination keeps both references through fence completion.
+Release the extra native reference before the allocation. Drain deferred
+releases and destroy command pools and the resource manager before
+releasing the allocator.
+
+New render and depth targets start in writable states. The direct queue
+initializes them in submission order before their first tracked use,
+including history textures first encountered through shader descriptors.
+It transitions color targets to their expected shader-readable state.
+This initialization excludes back buffers.
+
 ## From recording to completion
 
 1. Call `acquireCommandList(type, name)`. The [queue's pool](../engine/source/render/source/interface/d3d12/d3d12commandlistpool.cpp)
