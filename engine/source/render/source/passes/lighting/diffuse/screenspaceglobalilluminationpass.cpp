@@ -94,16 +94,33 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 
 void ScreenSpaceGlobalIlluminationPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	ITexture::Desc desc = {};
-	desc.width = width;
-	desc.height = height;
-	desc.format = kSceneLightingFormat;
-	desc.render_target = true;
-	targets.allocate(raw_indirect_lighting_, desc, "ScreenSpaceIndirectLightingRaw");
-	targets.allocate(indirect_lighting_[0], desc, "ScreenSpaceIndirectLighting0");
-	targets.allocate(indirect_lighting_[1], desc, "ScreenSpaceIndirectLighting1");
-	targets.allocate(history_surface_[0], desc, "SsgiHistorySurface0");
-	targets.allocate(history_surface_[1], desc, "SsgiHistorySurface1");
+	if (raw_indirect_lighting_)
+	{
+		stageTargets(width, height, targets, true);
+	}
+}
+
+
+bool ScreenSpaceGlobalIlluminationPass::prepareTargets(const ITexture& lighting, bool needed)
+{
+	if (needed == static_cast<bool>(raw_indirect_lighting_))
+	{
+		return true;
+	}
+	invalidateHistory();
+	FrameTargetResize targets(render_device_.getResourceManager());
+	stageTargets(lighting.getWidth(), lighting.getHeight(), targets, needed);
+	return targets.apply();
+}
+
+
+void ScreenSpaceGlobalIlluminationPass::stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
+{
+	targets.requireColorTarget(raw_indirect_lighting_, needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLightingRaw");
+	targets.requireColorTarget(indirect_lighting_[0], needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLighting0");
+	targets.requireColorTarget(indirect_lighting_[1], needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLighting1");
+	targets.requireColorTarget(history_surface_[0], needed, width, height, kSceneLightingFormat, "SsgiHistorySurface0");
+	targets.requireColorTarget(history_surface_[1], needed, width, height, kSceneLightingFormat, "SsgiHistorySurface1");
 }
 
 
@@ -197,19 +214,7 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 		sequence_frame_ = (sequence_frame_ + 1) % kSequenceFrameCount;
 		history_valid_ = true;
 	}
-
 	render_device_.submitCommandList(filter_commands);
-}
-
-
-void ScreenSpaceGlobalIlluminationPass::clearOutput(bool raw) const
-{
-	ITexture& output = *(raw ? raw_indirect_lighting_ : indirect_lighting_[output_index_]);
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Clear indirect lighting");
-	commands.requireTextureState(output, EResourceState::kRenderTarget);
-	commands.clearRenderTarget(output, 0.0f, 0.0f, 0.0f, 0.0f);
-	commands.requireTextureState(output, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
 }
 
 

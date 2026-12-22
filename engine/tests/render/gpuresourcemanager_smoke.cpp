@@ -361,6 +361,41 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 }
 
 
+bool checkOptionalTargets(render::GpuResourceManager& manager)
+{
+	using namespace render;
+
+	OwnedTexture hits;
+	OwnedTexture composite;
+	const auto stage = [&](FrameTargetResize& targets, bool trace, bool resolve, uint32_t width)
+	{
+		targets.requireColorTarget(hits, trace, width, 32, ETextureFormat::kRGBA16_Float, "TestHits");
+		targets.requireColorTarget(composite, resolve, width, 32, ETextureFormat::kRGBA16_Float, "TestComposite");
+	};
+
+	FrameTargetResize targets(manager);
+	stage(targets, false, false, 64);
+	if (!targets.apply() || hits || composite) return false;
+	stage(targets, true, true, 64);
+	if (!targets.apply() || !hits || !composite) return false;
+	auto* original_hits = hits.get();
+	auto* original_composite = composite.get();
+
+	// Cancelling a batch must preserve both a pending removal and a pending resize.
+	{
+		FrameTargetResize cancelled(manager);
+		stage(cancelled, false, true, 128);
+	}
+	if (hits.get() != original_hits || composite.get() != original_composite) return false;
+	stage(targets, false, true, 64);
+	if (!targets.apply() || hits || composite.get() != original_composite) return false;
+	stage(targets, true, false, 128);
+	if (!targets.apply() || !hits || hits->getWidth() != 128 || composite) return false;
+	stage(targets, false, false, 128);
+	return targets.apply() && !hits && !composite;
+}
+
+
 bool checkFrameResources(render::GpuResourceManager& manager)
 {
 	using namespace render;
@@ -523,6 +558,7 @@ int main()
 		if (!checkFrameResources(manager)) return 7;
 		if (!checkResourceCache(*device)) return 8;
 		if (!checkDeferredRelease(*device)) return 9;
+		if (!checkOptionalTargets(manager)) return 10;
 		if (!checkTextureTransitions(*device)) return 11;
 		if (!checkBufferTransitions(*device)) return 12;
 		// Leave manager-owned objects queued to exercise the device shutdown drain.

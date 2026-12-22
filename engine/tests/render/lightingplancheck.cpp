@@ -33,6 +33,21 @@ int main()
 	{
 		return 1;
 	}
+	auto without_reflections = full;
+	without_reflections.disableReflections();
+	if (without_reflections.output_reflection_inputs || without_reflections.trace_software_specular || without_reflections.trace_reflections ||
+		without_reflections.hybrid_specular || without_reflections.ssr_hierarchy || without_reflections.pair_primary_rays ||
+		!without_reflections.output_ssgi_source || !without_reflections.hybrid_diffuse || !without_reflections.share_primary_rays)
+	{
+		return 21;
+	}
+	auto without_source = full;
+	without_source.disableScreenDiffuse();
+	if (without_source.output_ssgi_source || without_source.use_ssgi || without_source.hybrid_diffuse || without_source.ssgi_hierarchy ||
+		!without_source.use_software_gi || !without_source.output_reflection_inputs || !without_source.hybrid_specular)
+	{
+		return 22;
+	}
 	const auto no_scene = resolveLightingPaths(plan(View::kFinal), passes, false, false);
 	if (!no_scene.use_ssgi || !no_scene.trace_reflections || no_scene.trace_software_specular || no_scene.pair_primary_rays)
 	{
@@ -64,6 +79,18 @@ int main()
 	inputs.isolated_actor = false;
 	passes.indirect_specular.ssr = false;
 	passes.indirect_specular.software_specular = false;
+	const auto software_only = resolve(View::kFinal);
+	if (software_only.output_ssgi_source || software_only.output_reflection_inputs || !software_only.use_software_gi)
+	{
+		return 23;
+	}
+	passes.indirect_diffuse.software_gi = false;
+	const auto screen_only = resolve(View::kFinal);
+	if (!screen_only.output_ssgi_source || screen_only.output_reflection_inputs)
+	{
+		return 24;
+	}
+	passes.indirect_diffuse.software_gi = true;
 	const auto hits = resolve(View::kScreenSpaceReflectionHits);
 	if (!hits.ssr_hierarchy || hits.output_reflection_inputs || resolve(View::kFinal).trace_reflections)
 	{

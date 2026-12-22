@@ -34,6 +34,7 @@ struct IndirectSpecularFrame
 	const ITexture* hits = nullptr;
 	const ITexture* software_output = nullptr;
 	ITexture* composite_output = nullptr;
+	bool targets_ready = false;
 	bool early_ssr = false;
 	bool composite_ssr = false;
 };

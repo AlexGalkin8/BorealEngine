@@ -43,7 +43,7 @@ public:
 	virtual void invalidateHistory() = 0;
 	virtual void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
 		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) = 0;
-	virtual void clearOutput(bool raw) const = 0;
+	virtual bool prepareTargets(const ITexture& lighting, bool needed) = 0;
 	virtual void composite(ITexture& lighting_target) const = 0;
 };
 

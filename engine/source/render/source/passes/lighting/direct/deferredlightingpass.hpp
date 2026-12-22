@@ -54,18 +54,21 @@ class DeferredLightingPass
 public:
 	static std::unique_ptr<DeferredLightingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	const ITexture& getSpecularIbl() const { return *specular_ibl_; }
-	const ITexture& getSpecularResponse() const { return *specular_response_; }
-	const ITexture& getSsgiSourceLighting() const { return *ssgi_source_lighting_; }
+	const ITexture* getSpecularIbl() const { return specular_ibl_.get(); }
+	const ITexture* getSpecularResponse() const { return specular_response_.get(); }
+	const ITexture* getSsgiSourceLighting() const { return ssgi_source_lighting_.get(); }
 
+	void prepareTargets(const ITexture& lighting, bool reflections, bool ssgi);
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void execute(const scene::Camera& camera,
-		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, bool output_specular,
-		bool output_ssgi_source, EDebugRenderView debug_view);
+		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, EDebugRenderView debug_view);
 	void recordSubmission(FenceValue fence);
 	~DeferredLightingPass();
 
 private:
+	void stageReflections(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
+	void stageSsgiSource(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
+
 	struct PipelineStates
 	{
 		IPipelineState& lighting;

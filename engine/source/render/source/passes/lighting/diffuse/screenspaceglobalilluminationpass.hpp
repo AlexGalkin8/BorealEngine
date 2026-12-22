@@ -27,10 +27,12 @@ public:
 	void invalidateHistory() override;
 	void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
 		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) override;
-	void clearOutput(bool raw) const override;
+	bool prepareTargets(const ITexture& lighting, bool needed) override;
 	void composite(ITexture& lighting_target) const override;
 
 private:
+	void stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
+
 	struct HistorySettings
 	{
 		EScreenSpaceNoisePattern noise_pattern;

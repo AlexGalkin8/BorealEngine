@@ -4,6 +4,8 @@
 #include "passes/lighting/diffuse/softwaregipass.hpp"
 #include "screenspacereflectionspass.hpp"
 
+#include <engine/core/utility/log.h>
+
 #include <utility>
 
 
@@ -47,6 +49,14 @@ const ITexture* IndirectSpecular::traceScreen(const IndirectSpecularFrame& frame
 
 void IndirectSpecular::preparePrimary(IndirectSpecularFrame& frame, SoftwareGiReceivers& receivers, const ITexture* depth_pyramid) const
 {
+	// Software-only reflections need the composite target but no screen hit texture.
+	const bool composite = frame.paths.output_reflection_inputs || frame.plan.show_reflection_debug;
+	frame.targets_ready = screen_->prepareTargets(frame.lighting, frame.paths.trace_reflections, composite);
+	if (!frame.targets_ready)
+	{
+		LOG_WARNING("Reflections", "Failed to allocate screen-space targets. Skipping reflections.");
+		return;
+	}
 	// SSR and SSGI can select different traversal methods even when they share the same pyramid.
 	frame.depth_pyramid = frame.paths.ssr_hierarchy ? depth_pyramid : nullptr;
 	frame.hits = frame.paths.hybrid_specular ? traceScreen(frame, receivers) : nullptr;
@@ -60,12 +70,17 @@ void IndirectSpecular::preparePrimary(IndirectSpecularFrame& frame, SoftwareGiRe
 ITexture& IndirectSpecular::resolve(IndirectSpecularFrame& frame, const SoftwareGiReceivers& receivers,
 	const SpecularTraceInputs& trace, const ITexture& specular_ibl, const ITexture& specular_response) const
 {
-	frame.software_output = frame.paths.trace_software_specular && trace.software
+	frame.software_output = frame.targets_ready && frame.paths.trace_software_specular && trace.software
 		? trace.software->resolveSpecular(frame.camera, receivers, trace.lights, trace.environment, frame.passes, trace.primary)
 		: nullptr;
 	if (trace.software && !frame.software_output)
 	{
 		trace.software->invalidateSpecularHistory();
+	}
+
+	if (!frame.targets_ready)
+	{
+		return frame.lighting;
 	}
 
 	// Hybrid rays already consumed the early hit confidence. Only standalone SSR needs a late trace.

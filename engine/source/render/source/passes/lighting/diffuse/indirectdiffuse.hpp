@@ -32,6 +32,7 @@ struct IndirectDiffuseFrame
 	SoftwareGiSky environment{};
 	PairedPrimaryRays paired{};
 	DiffuseSkyResult sky_result{};
+	const ITexture* screen_output = nullptr;
 	const ITexture* software_output = nullptr;
 
 	void setLights(const scene::Scene& scene, const ITexture* radiance);
@@ -46,13 +47,13 @@ public:
 	static std::unique_ptr<IndirectDiffuse> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 	~IndirectDiffuse();
 
-	LightingPaths prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white);
+	LightingPaths prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white, const ITexture& lighting);
 	void preparePrimary(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers, RayTracingScene* scene);
 	void resolve(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers,
 		const ITexture& screen_source, ITexture& lighting, ELightingModel model);
 
 	const ITexture& screenOutput(bool raw) const;
-	const ITexture& debugOutput(const IndirectDiffuseFrame& frame, const ITexture& lighting) const;
+	const ITexture& debugOutput(const IndirectDiffuseFrame& frame, const ITexture& fallback) const;
 	bool usedScreenTrace() const;
 	SoftwareGiPass* sharedSoftwarePass() const { return software_.get(); }
 

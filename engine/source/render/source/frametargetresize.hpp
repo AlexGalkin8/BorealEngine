@@ -23,6 +23,28 @@ public:
 		stage({ .owner = &target }, desc, name);
 	}
 
+	// An empty replacement retires the previous generation only when the whole batch succeeds.
+	void requireColorTarget(OwnedTexture& target, bool needed, uint32_t width, uint32_t height, ETextureFormat format, const char* name)
+	{
+		if (!needed)
+		{
+			if (target)
+			{
+				replacements_.push_back({ .owner = &target });
+			}
+			return;
+		}
+		if (!target || target->getWidth() != width || target->getHeight() != height || target->getDesc().format != format)
+		{
+			ITexture::Desc desc{};
+			desc.width = width;
+			desc.height = height;
+			desc.format = format;
+			desc.render_target = true;
+			allocate(target, desc, name);
+		}
+	}
+
 	// Legacy targets still release their last generation explicitly.
 	void allocate(ITexture*& target, const ITexture::Desc& desc, const char* name)
 	{

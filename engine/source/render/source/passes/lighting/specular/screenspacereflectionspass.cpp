@@ -79,14 +79,26 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 
 void ScreenSpaceReflectionsPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	ITexture::Desc desc = {};
-	desc.width = width;
-	desc.height = height;
-	desc.render_target = true;
-	desc.format = kScreenSpaceReflectionHitFormat;
-	targets.allocate(hit_texture_, desc, "ScreenSpaceReflectionHits");
-	desc.format = kSceneLightingFormat;
-	targets.allocate(composited_color_, desc, "SsrCompositedColor");
+	stageTargets(width, height, targets, hit_texture_ != nullptr, composited_color_ != nullptr);
+}
+
+
+bool ScreenSpaceReflectionsPass::prepareTargets(const ITexture& lighting, bool trace, bool composite)
+{
+	if (trace == static_cast<bool>(hit_texture_) && composite == static_cast<bool>(composited_color_))
+	{
+		return true;
+	}
+	FrameTargetResize targets(render_device_.getResourceManager());
+	stageTargets(lighting.getWidth(), lighting.getHeight(), targets, trace, composite);
+	return targets.apply();
+}
+
+
+void ScreenSpaceReflectionsPass::stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool trace, bool composite)
+{
+	targets.requireColorTarget(hit_texture_, trace, width, height, kScreenSpaceReflectionHitFormat, "ScreenSpaceReflectionHits");
+	targets.requireColorTarget(composited_color_, composite, width, height, kSceneLightingFormat, "SsrCompositedColor");
 }
 
 
@@ -119,7 +131,6 @@ bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ReflectionConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 	commands.requireTextureState(hits, EResourceState::kShaderResource);
-
 	const bool succeeded = !commands.hasDescriptorBindingFailure();
 	render_device_.submitCommandList(commands);
 	return succeeded;

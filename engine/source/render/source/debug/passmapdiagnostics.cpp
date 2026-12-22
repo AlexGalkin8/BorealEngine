@@ -55,18 +55,15 @@ PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflec
 	add_texture(Resource::kPointShadowDepth, frame.lighting.shadows.points.maps.front().texture);
 	add_texture(Resource::kSsao, frame.lighting.ao.visibility);
 	add_texture(Resource::kDiffuseSkyIrradiance, debug.sky_irradiance);
-	add_texture(Resource::kSsgiSource, paths.output_ssgi_source ? &debug.deferred.getSsgiSourceLighting() : nullptr);
+	add_texture(Resource::kSsgiSource, debug.deferred.getSsgiSourceLighting());
 	add_texture(Resource::kLightingHdr, &debug.lighting_hdr);
 	add_texture(Resource::kSsgiIndirect, paths.use_ssgi && !frame.lighting.plan.show_ssgi_raw ? &debug.indirect_diffuse.screenOutput(false) : nullptr);
 	add_texture(Resource::kSsgiRaw, paths.use_ssgi ? &debug.indirect_diffuse.screenOutput(true) : nullptr);
 	add_texture(Resource::kSoftwareGiIndirect, debug.software_gi_output);
 	add_texture(Resource::kReflectionHits, debug.reflection_hits);
 	add_texture(Resource::kSoftwareSpecular, debug.software_specular);
-	if (paths.output_reflection_inputs)
-	{
-		add_texture(Resource::kSpecularIbl, &debug.deferred.getSpecularIbl());
-		add_texture(Resource::kSpecularResponse, &debug.deferred.getSpecularResponse());
-	}
+	add_texture(Resource::kSpecularIbl, debug.deferred.getSpecularIbl());
+	add_texture(Resource::kSpecularResponse, debug.deferred.getSpecularResponse());
 	add_texture(reflection_color, debug.reflection_composite);
 
 	return textures;

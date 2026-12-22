@@ -98,6 +98,25 @@ struct LightingPaths
 	bool trace_sky_irradiance;
 	bool share_primary_rays;
 	bool pair_primary_rays;
+
+	// Preserve independent software diffuse and sky paths on target allocation failure.
+	void disableReflections()
+	{
+		output_reflection_inputs = false;
+		trace_software_specular = false;
+		trace_reflections = false;
+		hybrid_specular = false;
+		ssr_hierarchy = false;
+		pair_primary_rays = false;
+	}
+
+	void disableScreenDiffuse()
+	{
+		output_ssgi_source = false;
+		use_ssgi = false;
+		hybrid_diffuse = false;
+		ssgi_hierarchy = false;
+	}
 };
 
 

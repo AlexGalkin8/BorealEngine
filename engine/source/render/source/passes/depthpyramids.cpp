@@ -90,6 +90,7 @@ ScreenSpaceDepth DepthPyramids::buildScreenSpace(ITexture& depth, const Lighting
 {
 	if (!paths.ssgi_hierarchy && !paths.ssr_hierarchy)
 	{
+		release(screen_);
 		return {};
 	}
 

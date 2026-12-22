@@ -250,8 +250,8 @@ per-frame leak.
 
 SSGI, SSR, deferred lighting and directional shadows use `OwnedTexture`
 and `OwnedBuffer` for their managed allocations. The renderer waits for its
-last submitted frame before resizing or destroying frame resources. The
-handles release immediately and do not track GPU completion themselves.
+last submitted frame at teardown. Replacement targets go through the
+deferred release queue. The handles alone do not track GPU completion.
 
 Repeating the recreate test returned to 17.25 MiB after each of the three
 destructions with zero live descriptors. The 1080p and 540p allocations
@@ -263,6 +263,55 @@ In a separate test, two successive scenes used the same renderer and
 `cornell_box.glb` path. Only the first submitted a GPU upload. This checks
 mesh reuse across scenes. It does not test CPU deduplication or texture
 sharing between different model files.
+
+### On-demand SSGI and SSR targets
+
+Standalone SSGI allocates five RGBA16F textures together. Keep both history
+pairs even with temporal filtering off because the filter binds their SRVs.
+Hybrid diffuse uses the deferred source without those five targets. With
+no indirect output, the indirect view falls back to black. Reflection hits
+and composite color are independent. A hit preview can use just the hit
+texture, while software-only specular uses just the composite target.
+The screen depth hierarchy retires when neither trace needs it.
+
+Release D3D12, RTX 3070 Ti Laptop GPU, 1920 x 1080 offscreen Cornell Box
+with studio_sky.hdr and a fixed camera. Disable software GI, software
+specular, ray-traced sky, AO and TAA. Use linear traces to isolate the
+seven color targets. Run both, neither, SSGI, SSR, then reverse the order.
+Check scheduled passes, wait for the GPU after each of six frames per
+mode, collect retired resources and sample local process usage after
+350 ms. The table uses the second half of each run after warm-up.
+
+| Active screen passes | Before (MiB) | After (MiB) | Live RTVs after |
+|---|---:|---:|---:|
+| Both | 436.363 | 436.363 | 25 |
+| SSR only | 436.363 | 351.988 | 20 |
+| SSGI only | 436.363 | 402.613 | 23 |
+| Neither | 436.363 | 318.238 | 18 |
+
+These are steady-state measurements. In-flight generations can overlap
+during a switch.
+
+### On-demand deferred lighting outputs
+
+The [lighting plan](../engine/source/render/source/lightingplan.hpp) requests
+SSGI Source for standalone SSGI and hybrid diffuse. The reflection MRT
+variant writes Specular IBL and Specular Response together for SSR
+composition, software specular and reflection source inspection. An SSR
+hit preview alone needs neither. The two groups allocate independently
+before receiver preparation and retire through the direct queue.
+
+Repeating the same 1080p test with the screen-pass changes already enabled
+gave the following process-local usage. The baseline is the previous
+table's After column. Each additional RGBA16F target cost 16.875 MiB on
+this device including allocation overhead.
+
+| Active screen passes | Before (MiB) | After (MiB) | Saved (MiB) | Live RTVs after |
+|---|---:|---:|---:|---:|
+| Both | 436.363 | 436.363 | 0 | 25 |
+| SSR only | 351.988 | 335.113 | 16.875 | 19 |
+| SSGI only | 402.613 | 368.863 | 33.750 | 21 |
+| Neither | 318.238 | 267.613 | 50.625 | 15 |
 
 ### G-buffer transition batches
 
@@ -293,22 +342,10 @@ paths or the nine-target readback test.
 
 ### Priorities before a render graph
 
-1. Allocate optional targets on demand. Start with SSGI and SSR, then evaluate
-   the three auxiliary deferred outputs. Check actual consumers, including
-   hybrid traces, software reflections, debug views and Pass Map previews.
-   The 189 MiB teardown delta is not a prediction of runtime savings.
-   Keep history pairs separate while the previous frame is read. SSGI binds
-   history SRVs even with temporal accumulation disabled.
-2. Measure peak memory during rapid viewport resizing and AO or TAA
+1. Measure peak memory during rapid viewport resizing and AO or TAA
    replacement. Multiple generations can coexist until the GPU catches up.
    Picking still waits for its readback fence.
-3. Start barrier batching at the [G-buffer](../engine/source/render/source/passes/geometry/gbufferpass.cpp).
-   Seven color targets transition together before and after the draw phase.
-   The [D3D12 backend](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
-   emits one call per transition. Test two batches preserving all fourteen
-   transitions. Compare CPU recording time and GPU time, check the D3D12
-   debug layer and compare identical frames before expanding the change.
-4. Audit the mesh and environment caches separately with repeated scene
+2. Audit the mesh and environment caches separately with repeated scene
    switches. Measure the peak while
    both scenes are live and the steady state after budget-based eviction.
 

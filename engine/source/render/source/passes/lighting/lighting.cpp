@@ -100,7 +100,9 @@ LightingResult Lighting::execute(const FrameContext& inputs, const GpuMeshCullin
 	renderShadows(frame, gpu_meshes);
 	const SoftwareGiReceivers receivers = prepareReceivers(frame);
 	renderDeferred(frame);
-	diffuse_->resolve(frame.diffuse, frame.paths, receivers, deferred_->getSsgiSourceLighting(), frame.lighting, inputs.settings.lighting_model);
+	const ITexture* source = deferred_->getSsgiSourceLighting();
+	diffuse_->resolve(frame.diffuse, frame.paths, receivers, source ? *source : inputs.resources.black(),
+		frame.lighting, inputs.settings.lighting_model);
 	renderSky(frame);
 	ITexture& color = renderReflections(frame, receivers);
 #ifndef BOREAL_DEPLOY
@@ -112,7 +114,8 @@ LightingResult Lighting::execute(const FrameContext& inputs, const GpuMeshCullin
 
 	return {
 		.scene_color = color,
-		.postprocess_color = frame.plan.show_indirect ? diffuse_->debugOutput(frame.diffuse, frame.lighting) : color,
+		.postprocess_color = frame.plan.show_indirect ?
+			diffuse_->debugOutput(frame.diffuse, frame.plan.show_gi_sky ? frame.lighting : inputs.resources.black()) : color,
 		.reflection_preview = frame.plan.show_reflections && frame.specular.hits ? *frame.specular.hits : frame.lighting,
 		.plan = frame.plan,
 		.paths = frame.paths,
@@ -157,7 +160,19 @@ void Lighting::prepare(Frame& frame)
 	diffuse.geometry_version = inputs.prepared.ray_geometry_version;
 	diffuse.mesh_snapshot = inputs.prepared.snapshot_version;
 	diffuse.setLights(inputs.scene, inputs.prepared.environment.radiance);
-	frame.paths = diffuse_->prepare(diffuse, diffuse.needsSoftwareScene() ? getRayTracingScene(inputs) : nullptr, inputs.resources.white());
+	frame.paths = diffuse_->prepare(diffuse, diffuse.needsSoftwareScene() ? getRayTracingScene(inputs) : nullptr,
+		inputs.resources.white(), frame.lighting);
+
+	auto& paths = frame.paths;
+	deferred_->prepareTargets(frame.lighting, paths.output_reflection_inputs, paths.output_ssgi_source);
+	if (paths.output_reflection_inputs && !deferred_->getSpecularIbl())
+	{
+		paths.disableReflections();
+	}
+	if (paths.output_ssgi_source && !deferred_->getSsgiSourceLighting())
+	{
+		paths.disableScreenDiffuse();
+	}
 }
 
 
@@ -182,10 +197,10 @@ SoftwareGiReceivers Lighting::prepareReceivers(Frame& frame)
 	SoftwareGiReceivers gi_receivers{
 		inputs.gbuffer.depth, inputs.gbuffer.normal, inputs.gbuffer.base_color, inputs.gbuffer.material,
 		inputs.gbuffer.emissive, inputs.gbuffer.specular, inputs.gbuffer.motion,
-		&inputs.gbuffer.geometric_normal, &deferred_->getSpecularResponse(),
+		&inputs.gbuffer.geometric_normal, deferred_->getSpecularResponse(),
 		frame.passes.ray_tracing.sun_csm ? frame.shadows.sun : nullptr,
 	};
-	gi_receivers.diffuse_screen_source = frame.paths.hybrid_diffuse ? &deferred_->getSsgiSourceLighting() : nullptr;
+	gi_receivers.diffuse_screen_source = frame.paths.hybrid_diffuse ? deferred_->getSsgiSourceLighting() : nullptr;
 	gi_receivers.depth_pyramid = depth.ssgi;
 	specular_->preparePrimary(frame.specular, gi_receivers, depth.ssr);
 	diffuse_->preparePrimary(frame.diffuse, frame.paths, gi_receivers,
@@ -220,15 +235,15 @@ void Lighting::renderDeferred(const Frame& frame)
 
 		deferred_->execute(
 			inputs.view.camera, lighting_inputs,
-			frame.lighting, frame.passes, frame.paths.output_reflection_inputs, frame.paths.output_ssgi_source, frame.plan.view);
+			frame.lighting, frame.passes, frame.plan.view);
 	}
 	else
 	{
 		ITexture& lighting = frame.lighting;
 		ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Clear Scene Lighting");
-		commands.transitionTexture(lighting, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.requireTextureState(lighting, EResourceState::kRenderTarget);
 		commands.clearRenderTarget(lighting, 0.0f, 0.0f, 0.0f, 0.0f);
-		commands.transitionTexture(lighting, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		commands.requireTextureState(lighting, EResourceState::kShaderResource);
 		device_.submitCommandList(commands);
 	}
 }
@@ -258,9 +273,10 @@ ITexture& Lighting::renderReflections(Frame& frame, const SoftwareGiReceivers& g
 	const SpecularTraceInputs trace{
 		diffuse_->sharedSoftwarePass(), frame.diffuse.lights, frame.diffuse.environment, frame.diffuse.paired.specular
 	};
-	const ITexture& reflection_ibl = frame.paths.output_reflection_inputs ? deferred_->getSpecularIbl() : inputs.resources.black();
+	const ITexture* ibl = deferred_->getSpecularIbl();
+	const ITexture* response = deferred_->getSpecularResponse();
 	return specular_->resolve(frame.specular, gi_receivers, trace,
-		reflection_ibl, deferred_->getSpecularResponse());
+		ibl ? *ibl : inputs.resources.black(), response ? *response : inputs.resources.black());
 }
 
 

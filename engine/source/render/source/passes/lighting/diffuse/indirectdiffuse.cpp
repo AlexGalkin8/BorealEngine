@@ -59,7 +59,7 @@ IndirectDiffuse::IndirectDiffuse(IRenderDevice& device, IPipelineStateManager& p
 IndirectDiffuse::~IndirectDiffuse() = default;
 
 
-LightingPaths IndirectDiffuse::prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white)
+LightingPaths IndirectDiffuse::prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white, const ITexture& lighting)
 {
 	bool scene_ready = false;
 	if (frame.needsSoftwareScene() && scene)
@@ -73,7 +73,13 @@ LightingPaths IndirectDiffuse::prepare(IndirectDiffuseFrame& frame, RayTracingSc
 			frame.passes.ray_tracing.geometry_lod);
 	}
 	const bool diffuse_ready = scene_ready && frame.needsDiffuse() && software_->prepareDiffuse();
-	const auto paths = resolveLightingPaths(frame.plan, frame.passes, scene_ready, diffuse_ready);
+	auto paths = resolveLightingPaths(frame.plan, frame.passes, scene_ready, diffuse_ready);
+	// Hybrid GI traces into software buffers and only needs the deferred source.
+	if (!screen_->prepareTargets(lighting, paths.use_ssgi))
+	{
+		LOG_WARNING("SSGI", "Failed to allocate screen-space targets. Skipping SSGI.");
+		paths.disableScreenDiffuse();
+	}
 	if (software_ && !paths.use_software_gi)
 	{
 		software_->invalidatePixelHistory();
@@ -140,14 +146,7 @@ void IndirectDiffuse::resolve(IndirectDiffuseFrame& frame, const LightingPaths& 
 		{
 			screen_->composite(lighting);
 		}
-	}
-	else
-	{
-		screen_->invalidateHistory();
-		if (frame.plan.show_indirect)
-		{
-			screen_->clearOutput(frame.plan.show_ssgi_raw);
-		}
+		frame.screen_output = &screenOutput(frame.plan.show_ssgi_raw);
 	}
 
 	auto primary = frame.sky_result.primary ? frame.sky_result.primary : frame.paired.diffuse;
@@ -169,13 +168,13 @@ const ITexture& IndirectDiffuse::screenOutput(bool raw) const
 }
 
 
-const ITexture& IndirectDiffuse::debugOutput(const IndirectDiffuseFrame& frame, const ITexture& lighting) const
+const ITexture& IndirectDiffuse::debugOutput(const IndirectDiffuseFrame& frame, const ITexture& fallback) const
 {
-	if (frame.plan.show_gi_sky)
+	if (frame.software_output && !frame.plan.show_gi_sky)
 	{
-		return lighting;
+		return *frame.software_output;
 	}
-	return frame.software_output ? *frame.software_output : screenOutput(frame.plan.show_ssgi_raw);
+	return frame.screen_output ? *frame.screen_output : fallback;
 }
 
 
