@@ -17,7 +17,7 @@ RadeonRaysResources::RadeonRaysResources(D3D12RenderDevice& device)
 
 UniqueBuffer RadeonRaysResources::allocate(const IBuffer::Desc& desc, [[maybe_unused]] const char* name, EGpuMemoryGroup group)
 {
-	auto buffer = device_.getResourceManager().createUniqueBuffer(desc);
+	auto buffer = device_.getResourceManager().createUniqueBuffer(desc, group);
 	if (buffer)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
@@ -30,24 +30,14 @@ IBuffer* RadeonRaysResources::allocateTemporary(const IBuffer::Desc& desc, const
 {
 	auto buffer = allocate(desc, name);
 	auto* borrowed = buffer.get();
-	retire(std::move(buffer));
+	retired_.retire(std::move(buffer));
 	return borrowed;
-}
-
-
-void RadeonRaysResources::retire(UniqueBuffer buffer)
-{
-	if (buffer)
-	{
-		// Earlier command lists in this frame may still reference the old allocation.
-		retired_.push_back({ std::move(buffer) });
-	}
 }
 
 
 void RadeonRaysResources::replace(UniqueBuffer& current, UniqueBuffer next)
 {
-	retire(std::move(current));
+	retired_.retire(std::move(current));
 	current = std::move(next);
 }
 
@@ -68,7 +58,7 @@ IBuffer* RadeonRaysResources::reserveTraceScratch(const RadeonRaysContext& sdk, 
 	{
 		return nullptr;
 	}
-	retire(std::move(trace_scratch_));
+	retired_.retire(std::move(trace_scratch_));
 	trace_scratch_ = std::move(next);
 	trace_capacity_ = ray_count;
 	return trace_scratch_.get();
@@ -93,10 +83,10 @@ bool RadeonRaysResources::reserveCompaction(uint32_t ray_count)
 	{
 		return false;
 	}
-	retire(std::move(compaction_.rays));
-	retire(std::move(compaction_.hits));
-	retire(std::move(compaction_.indices));
-	retire(std::move(compaction_.count));
+	retired_.retire(std::move(compaction_.rays));
+	retired_.retire(std::move(compaction_.hits));
+	retired_.retire(std::move(compaction_.indices));
+	retired_.retire(std::move(compaction_.count));
 	compaction_ = std::move(next);
 	compaction_capacity_ = ray_count;
 	return true;
@@ -116,18 +106,7 @@ bool RadeonRaysResources::reserveSorting()
 
 void RadeonRaysResources::recordSubmission(FenceValue fence)
 {
-	if (fence != 0)
-	{
-		last_fence_ = fence;
-	}
-	std::erase_if(retired_, [this, fence](RetiredBuffer& entry)
-	{
-		if (entry.fence == 0)
-		{
-			entry.fence = fence;
-		}
-		return entry.fence != 0 && device_.isDirectQueueComplete(entry.fence);
-	});
+	retired_.recordSubmission(device_, fence);
 }
 
 }  // namespace render

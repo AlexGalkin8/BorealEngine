@@ -183,6 +183,7 @@
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionconstants.hpp" />
     <ClInclude Include="source\environmentlighting.hpp" />
     <ClInclude Include="source\debug\gpuframecapturebackends.hpp" />
+    <ClInclude Include="source\interface\submissionretirement.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
     <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h" />
     <ClInclude Include="source\interface\d3d12\d3d12resource.hpp" />

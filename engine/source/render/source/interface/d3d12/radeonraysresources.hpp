@@ -1,9 +1,10 @@
 #pragma once
 
+#include "interface/submissionretirement.hpp"
+
 #include <engine/render/interface/gpuresourcemanager.h>
 
 #include <array>
-#include <vector>
 
 
 namespace render {
@@ -43,25 +44,16 @@ public:
 	void replace(UniqueBuffer& current, UniqueBuffer next);
 
 	void recordSubmission(FenceValue fence);
-	FenceValue getLastFence() const { return last_fence_; }
+	FenceValue getLastFence() const { return retired_.lastSubmission(); }
 
 private:
-	void retire(UniqueBuffer buffer);
-
-	struct RetiredBuffer
-	{
-		UniqueBuffer buffer;
-		FenceValue fence = 0;
-	};
-
 	D3D12RenderDevice& device_;
 	UniqueBuffer trace_scratch_;
 	uint32_t trace_capacity_ = 0;
 	CompactionBuffers compaction_;
 	uint32_t compaction_capacity_ = 0;
 	UniqueBuffer sort_buckets_;
-	std::vector<RetiredBuffer> retired_;
-	FenceValue last_fence_ = 0;
+	SubmissionRetirement<UniqueBuffer> retired_;
 };
 
 }  // namespace render

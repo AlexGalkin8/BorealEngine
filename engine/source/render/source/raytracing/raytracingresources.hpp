@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raytracinggeometry.hpp"
+#include "interface/submissionretirement.hpp"
 #include "interface/gpuresourcemanager.h"
 
 #include <memory>
@@ -33,6 +34,7 @@ public:
 		Buffers& operator=(const Buffers&) = delete;
 
 		IBuffer* allocate(size_t size, uint32_t stride, EBufferUsage usage, const char* name);
+		void markRetired(FenceValue fence);
 		void transferTo(Buffers& destination, IBuffer& buffer);
 
 		IBuffer* registered_bvh = nullptr;
@@ -88,20 +90,11 @@ public:
 	}
 
 private:
-	struct RetiredBuffers
-	{
-		std::unique_ptr<Buffers> buffers;
-		FenceValue fence = 0;
-	};
-
-	void retire(std::unique_ptr<Buffers> buffers);
-
 	IRenderDevice& device_;
 	IRayTracing& tracer_;
 	std::unique_ptr<Buffers> hierarchy_;
 	std::unique_ptr<Buffers> surface_;
-	std::vector<RetiredBuffers> retired_;
-	FenceValue last_fence_ = 0;
+	SubmissionRetirement<std::unique_ptr<Buffers>> retired_;
 };
 
 }  // namespace render

@@ -330,6 +330,9 @@
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionconstants.hpp">
       <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\submissionretirement.hpp">
+      <Filter>source\interface</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>

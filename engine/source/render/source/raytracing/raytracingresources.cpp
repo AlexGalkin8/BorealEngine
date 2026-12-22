@@ -50,6 +50,15 @@ IBuffer* RayTracingResources::Buffers::allocate(size_t size, uint32_t stride, EB
 	return buffers_.emplace_back(std::move(buffer)).get();
 }
 
+void RayTracingResources::Buffers::markRetired(FenceValue fence)
+{
+	for (const auto& buffer : buffers_)
+	{
+		if (buffer) buffer->markRetired(fence);
+	}
+}
+
+
 void RayTracingResources::Buffers::transferTo(Buffers& destination, IBuffer& buffer)
 {
 	const auto owner = std::find_if(buffers_.begin(), buffers_.end(), [&buffer](const UniqueBuffer& entry) {
@@ -121,9 +130,9 @@ RayTracingResources::RayTracingResources(IRenderDevice& device, IRayTracing& tra
 
 RayTracingResources::~RayTracingResources()
 {
-	if (last_fence_)
+	if (const auto last_fence = retired_.lastSubmission())
 	{
-		device_.waitForDirectQueue(last_fence_);
+		device_.waitForDirectQueue(last_fence);
 	}
 }
 
@@ -140,57 +149,34 @@ void RayTracingResources::submit(ICommandList& commands, Build build, Result res
 {
 	device_.submitCommandList(commands);
 	// Even a failed build may have recorded uploads or partial BLAS work.
-	retire(std::move(build.temporary));
+	retired_.retire(std::move(build.temporary));
 	if (result == Result::kFailed)
 	{
-		retire(std::move(build.hierarchy));
-		retire(std::move(build.surface));
+		retired_.retire(std::move(build.hierarchy));
+		retired_.retire(std::move(build.surface));
 		return;
 	}
 	if (result == Result::kReplaceHierarchy)
 	{
-		retire(std::move(hierarchy_));
+		retired_.retire(std::move(hierarchy_));
 		hierarchy_ = std::move(build.hierarchy);
 	}
-	retire(std::move(surface_));
+	retired_.retire(std::move(surface_));
 	surface_ = std::move(build.surface);
-}
-
-
-void RayTracingResources::retire(std::unique_ptr<Buffers> buffers)
-{
-	if (buffers)
-	{
-		retired_.push_back({ std::move(buffers) });
-	}
 }
 
 
 void RayTracingResources::clear()
 {
-	retire(std::move(hierarchy_));
-	retire(std::move(surface_));
+	retired_.retire(std::move(hierarchy_));
+	retired_.retire(std::move(surface_));
 }
 
 
 void RayTracingResources::recordSubmission(FenceValue fence)
 {
 	tracer_.recordSubmission(fence);
-	if (fence != 0)
-	{
-		last_fence_ = fence;
-		for (auto& entry : retired_)
-		{
-			if (entry.fence == 0)
-			{
-				entry.fence = fence;
-			}
-		}
-	}
-	std::erase_if(retired_, [this](const auto& entry)
-	{
-		return entry.fence != 0 && device_.isDirectQueueComplete(entry.fence);
-	});
+	retired_.recordSubmission(device_, fence);
 }
 
 }  // namespace render

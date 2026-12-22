@@ -524,7 +524,8 @@ void RadeonRaysBLAS::pollWideCounts(Shared& hierarchy)
 
 void RadeonRaysBLAS::tryCompact(D3D12CommandList& commands, Shared& hierarchy)
 {
-	pollWideCounts(hierarchy);
+	// Only consume counts polled at submission. Both retirement queues have then
+	// collected the completed build before we allocate the compact arena.
 	if (hierarchy.node_counts.empty() || hierarchy.compaction_attempt_fence == buffers_.getLastFence())
 	{
 		return;
