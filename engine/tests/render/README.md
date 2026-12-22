@@ -55,8 +55,13 @@ available for this PowerShell session and run the check.
 ```powershell
 $debugOutput = Resolve-Path samples/borealshowcase/build/bin/x64/Debug
 $env:PATH = "$debugOutput;$env:PATH"
-.\engine\build\checks\gpumanagercheck.exe
+.\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/data/environments/studio_sky.hdr
 ```
+
+The optional HDR path enables an environment cache check. It verifies that
+a cache hit reuses all four textures and cache destruction restores the
+original GPU allocation count and byte total. Omit the argument when running
+without Showcase assets.
 
 The check repeats device creation and destruction three times. It verifies managed
 pointer stability after resource storage grows, aligned upload suballocations
@@ -72,11 +77,18 @@ checks protection during import and verifies retirement after cancellation.
 The allocator check creates GPU-local, upload and readback buffers and
 a render target. It verifies heap counts, reserved capacity and release
 back to the initial live allocation count and size.
+The terrain check shrinks a 128 m terrain to 64 m, removes terrain and foliage,
+and verifies that the previous buffers survive until the supplied fence. It
+also destroys a populated cache and checks live UPLOAD bytes and allocations
+against the baseline after collection.
 The barrier check covers empty ranges and 17 render targets across the
 native batch boundary. It records a reader before a writer, submits the
 writer first, then reads back the last texture. It checks 85 transitions in
 nine native calls, including 17 first-use transitions, 17 corrections
 and 35 skipped requests.
+The queue check submits two lists per batch on direct, compute and copy queues.
+It checks empty batches, monotonic per-queue fences and readback contents over three rounds.
+The descriptor check reuses a typed UAV table for two clears and verifies reclamation across three recordings.
 The buffer check combines transitions with UAV ordering, reads a cleared
 buffer, verifies stale state correction and checks decay across executions.
 Run with the D3D12 debug layer to validate the actual resource states.

@@ -1,6 +1,8 @@
+#include "../../source/render/source/environmentlightingcache.hpp"
 #include "../../source/render/source/frameresources.hpp"
 #include "../../source/render/source/frametargetresize.hpp"
 #include "../../source/render/source/resourcecache.hpp"
+#include "../../source/render/source/rendermeshcache.hpp"
 
 #include <engine/core/utility/debugstats.h>
 #include <engine/render/interface/commandlist.h>
@@ -8,7 +10,11 @@
 #include <engine/render/interface/texturereadback.h>
 #include <engine/render/interface/gpuresourcemanager.h>
 
+#include <engine/scene/actor.h>
+#include <engine/scene/foliage.h>
 #include <engine/scene/resourcemanager.h>
+#include <engine/scene/scene.h>
+#include <engine/scene/terrain.h>
 
 #include <array>
 #include <cstdio>
@@ -19,6 +25,25 @@
 namespace {
 
 using Payload = std::array<uint32_t, 4>;
+
+
+bool checkEnvironmentCache(render::IRenderDevice& device, const char* path)
+{
+	const auto before = device.getGpuAllocatorStatistics().gpu;
+	{
+		render::EnvironmentLightingCache cache(device.getResourceManager());
+		const auto first = cache.getOrCreate(path);
+		const auto* lut = cache.getSpecularBrdfLut();
+		if (!first.radiance || !first.diffuse_irradiance || !first.specular_radiance || !lut) return false;
+
+		const auto hit = cache.getOrCreate(path);
+		if (first.radiance != hit.radiance || first.diffuse_irradiance != hit.diffuse_irradiance ||
+			first.specular_radiance != hit.specular_radiance || lut != cache.getSpecularBrdfLut()) return false;
+		if (device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count + 4) return false;
+	}
+	const auto after = device.getGpuAllocatorStatistics().gpu;
+	return after.allocation_count == before.allocation_count && after.allocation_bytes == before.allocation_bytes;
+}
 
 
 bool checkGpuAllocator(render::IRenderDevice& device)
@@ -265,6 +290,134 @@ int64_t barrierCounter(const std::vector<core::DebugStatSample>& stats, const ch
 }
 
 
+bool checkTerrainBuffers(render::IRenderDevice& device, render::ITexture& white)
+{
+	using namespace render;
+	auto& releases = device.getResourceManager().deferredReleases();
+	const auto submit = [&]()
+	{
+		auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Terrain lifetime");
+		device.submitCommandList(commands);
+		return device.executeCommandLists(ECommandListType::kDirect);
+	};
+
+	const FenceValue start = submit();
+	if (!start || start == UINT64_MAX) return false;
+	device.waitForDirectQueue(start);
+	releases.collect();
+	const auto baseline = device.getGpuAllocatorStatistics().upload;
+	const auto live = [&]() { return device.getGpuAllocatorStatistics().upload.allocation_count - baseline.allocation_count; };
+
+	const auto terrain = std::make_shared<scene::Terrain>(scene::Terrain::ESize::k128Meters);
+	const auto grass = std::make_shared<scene::FoliageLayer>();
+	grass->model = std::make_shared<scene::StaticMeshActor>();
+	grass->instances.push_back({ { 1.0f, 1.0f } });
+	const scene::TerrainMaterial material{};
+	{
+		RenderMeshCache cache(device, white);
+		const auto meshes = cache.prepareTerrain(terrain.get(), material, material, 0);
+		if (meshes.meshes.size() != 64 || live() != 65) return false;
+		if (cache.prepareFoliage(terrain, grass, 0).count != 1 || live() != 66) return false;
+		if (cache.prepareTerrain(terrain.get(), material, material, start).changed || live() != 66) return false;
+
+		// Hold both generations through a future fence, even on a fast GPU.
+		const scene::Terrain smaller;
+		if (cache.prepareTerrain(&smaller, material, material, start + 1).meshes.size() != 16) return false;
+		cache.prepareFoliage(nullptr, nullptr, start + 1);
+		cache.prepareTerrain(nullptr, material, material, start + 1);
+		releases.collect();
+		if (live() != 82 || submit() != start + 1) return false;
+		device.waitForDirectQueue(start + 1);
+		releases.collect();
+		if (live() != 0) return false;
+
+		// Destroy the cache while it still owns the current terrain and grass.
+		if (cache.prepareTerrain(terrain.get(), material, material, 0).meshes.size() != 64) return false;
+		if (cache.prepareFoliage(terrain, grass, 0).count != 1 || live() != 66) return false;
+	}
+	releases.collect();
+	const auto after = device.getGpuAllocatorStatistics().upload;
+	return after.allocation_count == baseline.allocation_count && after.allocation_bytes == baseline.allocation_bytes;
+}
+
+
+bool checkCommandQueues(render::IRenderDevice& device)
+{
+	using namespace render;
+	auto& resources = device.getResourceManager();
+	const IBuffer::Desc desc{ sizeof(uint32_t), 0, 0, EBufferUsage::kCpuRead };
+	std::array readbacks{ resources.createUniqueBuffer(desc), resources.createUniqueBuffer(desc) };
+	if (!readbacks[0] || !readbacks[1]) return false;
+
+	for (const auto type : { ECommandListType::kDirect, ECommandListType::kCompute, ECommandListType::kCopy })
+	{
+		FenceValue previous = 0;
+		for (uint32_t round = 0; round < 3; ++round)
+		{
+			if (device.executeCommandLists(type) != 0) return false;
+			const uint32_t base = 100 * (1 + static_cast<uint32_t>(type)) + 10 * round;
+			for (uint32_t index = 0; index < readbacks.size(); ++index)
+			{
+				auto& list = device.acquireCommandList(type, "Queue batch smoke");
+				const uint32_t value = base + index;
+				const auto upload = list.allocateUpload(sizeof(value));
+				if (!upload.isValid()) return false;
+				std::memcpy(upload.data, &value, sizeof(value));
+				list.copyBufferToReadback(*upload.buffer, *readbacks[index], sizeof(value), upload.offset);
+				device.submitCommandList(list);
+			}
+
+			const FenceValue fence = device.executeCommandLists(type);
+			if (fence <= previous || fence == UINT64_MAX) return false;
+			previous = fence;
+			if (type == ECommandListType::kDirect)
+			{
+				device.waitForDirectQueue(fence);
+				if (!device.isDirectQueueComplete(fence)) return false;
+			}
+			else
+			{
+				device.waitGpuIdle();
+			}
+			for (uint32_t index = 0; index < readbacks.size(); ++index)
+			{
+				uint32_t actual = 0;
+				if (!readbacks[index]->read(&actual, sizeof(actual)) || actual != base + index) return false;
+			}
+		}
+	}
+	return true;
+}
+
+
+bool checkDescriptorTables(render::IRenderDevice& device)
+{
+	using namespace render;
+	device.waitGpuIdle();
+	const auto used = [&device]() { return device.getDescriptorStatistics().shader_visible_cbv_srv_uav.used; };
+	const auto baseline = used();
+	constexpr auto usage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
+	auto buffer = device.getResourceManager().createUniqueBuffer({ 16, 0, 0, usage });
+	if (!buffer) return false;
+
+	for (uint32_t index = 0; index < 3; ++index)
+	{
+		auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Descriptor reuse");
+		if (used() != baseline) return false;
+		commands.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+		if (!commands.clearBufferUavUint(*buffer, 0)) return false;
+		commands.bufferUavBarrier(*buffer);
+		if (!commands.clearBufferUavUint(*buffer, index + 1) || used() != baseline + 1) return false;
+		device.submitCommandList(commands);
+		const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+		if (!fence) return false;
+		device.waitForDirectQueue(fence);
+	}
+	device.waitGpuIdle();
+	return used() == baseline;
+}
+
+
 bool checkBufferTransitions(render::IRenderDevice& device)
 {
 	using namespace render;
@@ -428,11 +581,10 @@ bool checkOptionalTargets(render::GpuResourceManager& manager)
 }
 
 
-bool checkFrameResources(render::GpuResourceManager& manager)
+bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager& manager)
 {
 	using namespace render;
 
-	FrameResources frame(manager);
 	FrameTargetResize initial(manager);
 	frame.stageResize(64, 48, initial);
 	if (!frame.applyResize(initial))
@@ -475,15 +627,33 @@ bool checkFrameResources(render::GpuResourceManager& manager)
 }
 
 
+bool checkFrameResources(render::IRenderDevice& device)
+{
+	auto& manager = device.getResourceManager();
+	device.waitGpuIdle();
+	manager.deferredReleases().collect();
+	const auto before = device.getGpuAllocatorStatistics().gpu;
+	{
+		render::FrameResources frame;
+		if (!checkFrameResize(frame, manager)) return false;
+		manager.deferredReleases().collect();
+		// Nine size-dependent targets and three persistent defaults.
+		if (device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count + 12) return false;
+	}
+	const auto after = device.getGpuAllocatorStatistics().gpu;
+	return after.allocation_count == before.allocation_count && after.allocation_bytes == before.allocation_bytes;
+}
+
+
 bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destination)
 {
 	using namespace render;
 
 	GpuResourceManager& resources = device.getResourceManager();
-	std::array<IBuffer*, 2> readbacks{};
-	for (IBuffer*& buffer : readbacks)
+	std::array<UniqueBuffer, 2> readbacks{};
+	for (auto& buffer : readbacks)
 	{
-		buffer = resources.createBuffer({ sizeof(Payload), 0, 0, EBufferUsage::kCpuRead });
+		buffer = resources.createUniqueBuffer({ sizeof(Payload), 0, 0, EBufferUsage::kCpuRead });
 		if (!buffer)
 		{
 			return false;
@@ -555,50 +725,63 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 }  // namespace
 
 
-int main()
+int main(int argc, char** argv)
 {
-	for (int iteration = 0; iteration < 3; ++iteration)
+	auto check_device = [argc, argv]()
 	{
 		render::IRenderDevice::CreationDesc settings{};
 		auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(settings);
 		if (!device) return 1;
 		if (!checkGpuAllocator(*device)) return 13;
+		if (argc > 1 && !checkEnvironmentCache(*device, argv[1])) return 17;
 		auto& manager = device->getResourceManager();
 
 		const render::IBuffer::Desc buffer_desc{ sizeof(Payload), 0, sizeof(uint32_t), render::EBufferUsage::kStructured };
-		auto* first_buffer = manager.createBuffer(buffer_desc);
+		auto first_buffer = manager.createUniqueBuffer(buffer_desc);
 		render::ITexture::Desc texture_desc{};
 		texture_desc.width = 1;
 		texture_desc.height = 1;
 		texture_desc.format = render::ETextureFormat::kRGBA8_Unorm;
-		auto* first_texture = manager.createTexture(texture_desc);
+		auto first_texture = manager.createUniqueTexture(texture_desc);
 		if (!first_buffer || !first_texture) return 2;
 		const unsigned char pixel[] = {32, 64, 128, 255};
 		first_texture->uploadPixels(pixel, sizeof(pixel));
 
-		for (int i = 0; i < 80; ++i)
+		std::array<render::UniqueBuffer, 80> buffers;
+		for (auto& buffer : buffers)
 		{
-			if (!manager.createBuffer(buffer_desc)) return 3;
+			buffer = manager.createUniqueBuffer(buffer_desc);
+			if (!buffer) return 3;
 		}
-		for (int i = 0; i < 20; ++i)
+		std::array<render::UniqueTexture, 20> textures;
+		for (auto& texture : textures)
 		{
-			if (!manager.createTexture(texture_desc)) return 4;
+			texture = manager.createUniqueTexture(texture_desc);
+			if (!texture) return 4;
 		}
 
 		// Borrowed pointers must still refer to the original heap objects.
 		if (first_buffer->getDesc().size != sizeof(Payload) || first_texture->getDesc().width != 1) return 5;
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
-		if (!checkFrameResources(manager)) return 7;
+		if (!checkFrameResources(*device)) return 7;
 		if (!checkResourceCache(*device)) return 8;
 		if (!checkDeferredRelease(*device)) return 9;
 		if (!checkOptionalTargets(manager)) return 10;
 		if (!checkTextureTransitions(*device)) return 11;
 		if (!checkBufferTransitions(*device)) return 12;
+		if (!checkDescriptorTables(*device)) return 14;
+		if (!checkCommandQueues(*device)) return 15;
+		if (!checkTerrainBuffers(*device, *first_texture)) return 16;
 		// Leave manager-owned objects queued to exercise the device shutdown drain.
 		const auto pending = manager.deferredReleases().lastSubmission() + 1;
-		manager.retireTexture(*first_texture, pending);
-		manager.retireBuffer(*first_buffer, pending);
-		device.reset();
+		manager.deferredReleases().retire(std::move(first_texture), pending);
+		manager.deferredReleases().retire(std::move(first_buffer), pending);
+		return 0;
+	};
+
+	for (int iteration = 0; iteration < 3; ++iteration)
+	{
+		if (const int result = check_device()) return result;
 		std::printf("PASS: resource lifetime and upload allocator checks; device teardown %d\n", iteration + 1);
 	}
 }

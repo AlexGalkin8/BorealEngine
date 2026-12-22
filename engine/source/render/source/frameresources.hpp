@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/utility/utility.h>
+#include "interface/gpuresourcemanager.h"
 
 #include <cstdint>
 
@@ -8,8 +9,6 @@
 namespace render {
 
 class FrameTargetResize;
-class GpuResourceManager;
-class ITexture;
 
 
 // A borrowed view of the current targets. Reacquire it after a successful resize.
@@ -26,13 +25,10 @@ struct GBufferTargets
 };
 
 
-// Shared textures are managed by the device and must outlive all passes borrowing them.
+// Owns the shared targets for passes that borrow them during the frame.
 class FrameResources final : public utility::NonCopyable
 {
 public:
-	explicit FrameResources(GpuResourceManager& resources) : resources_(resources) {}
-	~FrameResources();
-
 	void stageResize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool applyResize(FrameTargetResize& targets);
 
@@ -44,19 +40,18 @@ public:
 	ITexture& blackCube() const { return *default_black_cube_; }
 
 private:
-	GpuResourceManager& resources_;
-	ITexture* depth_texture_ = nullptr;
-	ITexture* gbuffer_base_color_ = nullptr;
-	ITexture* gbuffer_normal_ = nullptr;
-	ITexture* gbuffer_material_ = nullptr;
-	ITexture* gbuffer_motion_ = nullptr;
-	ITexture* gbuffer_emissive_ = nullptr;
-	ITexture* gbuffer_specular_ = nullptr;
-	ITexture* gbuffer_geometric_normal_ = nullptr;
-	ITexture* scene_lighting_hdr_ = nullptr;
-	ITexture* default_white_texture_ = nullptr;
-	ITexture* default_black_texture_ = nullptr;
-	ITexture* default_black_cube_ = nullptr;
+	UniqueTexture depth_texture_;
+	UniqueTexture gbuffer_base_color_;
+	UniqueTexture gbuffer_normal_;
+	UniqueTexture gbuffer_material_;
+	UniqueTexture gbuffer_motion_;
+	UniqueTexture gbuffer_emissive_;
+	UniqueTexture gbuffer_specular_;
+	UniqueTexture gbuffer_geometric_normal_;
+	UniqueTexture scene_lighting_hdr_;
+	UniqueTexture default_white_texture_;
+	UniqueTexture default_black_texture_;
+	UniqueTexture default_black_cube_;
 };
 
 }  // namespace render

@@ -6,20 +6,6 @@
 
 namespace render {
 
-FrameResources::~FrameResources()
-{
-	for (ITexture* texture : { depth_texture_, gbuffer_base_color_, gbuffer_normal_, gbuffer_material_, gbuffer_motion_,
-		gbuffer_geometric_normal_, gbuffer_emissive_, gbuffer_specular_, scene_lighting_hdr_, default_white_texture_,
-		default_black_texture_, default_black_cube_ })
-	{
-		if (texture)
-		{
-			resources_.releaseTexture(*texture);
-		}
-	}
-}
-
-
 GBufferTargets FrameResources::getGBuffer() const
 {
 	return { *depth_texture_, *gbuffer_base_color_, *gbuffer_normal_, *gbuffer_material_, *gbuffer_motion_,

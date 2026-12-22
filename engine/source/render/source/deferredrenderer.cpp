@@ -329,7 +329,6 @@ void DeferredRenderer::waitForLastFrame()
 
 DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings)
 	: IRenderer(render_device, render_settings)
-	, resources_(render_device.getResourceManager())
 	, passes_(render_device)
 #ifndef BOREAL_DEPLOY
 	, editor_(render_device, pipeline_state_manager_)
