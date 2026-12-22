@@ -4,7 +4,7 @@
 #include <engine/core/time/time.h>
 #include <engine/core/jobs/jobmanager.h>
 #include <engine/settings.h>
-#include <engine/render/interface/common.h>
+#include <engine/render/interface/gpuresourcemanager.h>
 
 #include <functional>
 #include <memory>
@@ -26,7 +26,6 @@ class Scene;
 namespace render {
 struct FrameCaptureSettings;
 class IRenderDevice;
-class ITexture;
 class IRenderer;
 class ISwapChain;
 class ImGuiBackend;
@@ -134,7 +133,7 @@ private:
 	std::unique_ptr<engine::EngineProfiler> profiler_;
 #endif
 	engine::IViewportHost* viewport_host_ = nullptr;
-	render::ITexture* viewport_texture_ = nullptr;
+	render::UniqueTexture viewport_texture_;
 	std::unique_ptr<scene::FpsCamera> viewport_camera_;
 	std::unique_ptr<scene::Scene> play_scene_;
 	std::string play_scene_name_;

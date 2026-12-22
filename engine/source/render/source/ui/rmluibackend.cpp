@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <utility>
 #include <vector>
 
 
@@ -42,23 +43,18 @@ public:
 
 	struct Geometry
 	{
-		IBuffer* vertices;
-		IBuffer* indices;
+		UniqueBuffer vertices;
+		UniqueBuffer indices;
 		uint32_t index_count;
 	};
 
-	struct ReleasedResources
-	{
-		FenceValue fence = 0;
-		std::vector<IBuffer*> buffers;
-		std::vector<ITexture*> textures;
-	};
+	static UniqueTexture createTexture(IRenderDevice& device, Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions);
 
 	IRenderDevice& device;
 	IPipelineState& pipeline_state;
 	Rml::Context* context = nullptr;
 	Rml::ElementDocument* document = nullptr;
-	ITexture* white_texture = nullptr;
+	UniqueTexture white_texture;
 	ICommandList* commands = nullptr;
 	const ITexture* bound_texture = nullptr;
 	Rml::Vector2i size = {};
@@ -69,8 +65,8 @@ public:
 	bool visible = false;
 	bool initialized = false;
 	FenceValue last_fence = 0;
-	ReleasedResources released;
-	std::vector<ReleasedResources> retired;
+	std::vector<UniqueBuffer> released_buffers;
+	std::vector<UniqueTexture> released_textures;
 };
 
 
@@ -87,7 +83,7 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 	IBuffer::Desc desc = {};
 	desc.size = vertices.size() * sizeof(Rml::Vertex);
 	desc.usage = EBufferUsage::kVertex | EBufferUsage::kCpuWrite;
-	IBuffer* vertex_buffer = resources.createBuffer(desc);
+	auto vertex_buffer = resources.createUniqueBuffer(desc);
 	if (!vertex_buffer)
 	{
 		return 0;
@@ -95,16 +91,16 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 
 	desc.size = indices.size() * sizeof(int);
 	desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
-	IBuffer* index_buffer = resources.createBuffer(desc);
+	auto index_buffer = resources.createUniqueBuffer(desc);
 	if (!index_buffer)
 	{
-		resources.releaseBuffer(*vertex_buffer);
 		return 0;
 	}
 
 	vertex_buffer->upload(vertices.data(), vertices.size() * sizeof(Rml::Vertex));
 	index_buffer->upload(indices.data(), desc.size);
-	return reinterpret_cast<Rml::CompiledGeometryHandle>(new Geometry{ vertex_buffer, index_buffer, static_cast<uint32_t>(indices.size()) });
+	auto* geometry = new Geometry{ std::move(vertex_buffer), std::move(index_buffer), static_cast<uint32_t>(indices.size()) };
+	return reinterpret_cast<Rml::CompiledGeometryHandle>(geometry);
 }
 
 
@@ -125,7 +121,7 @@ void RmlUiBackend::Implementation::RenderGeometry(Rml::CompiledGeometryHandle ha
 	const float scale_y = -2.0f / static_cast<float>(size.y);
 	const float transform[] = { scale_x, scale_y, -1.0f + translation.x * scale_x, 1.0f + translation.y * scale_y };
 	commands->setGraphicsRoot32BitConstants(0, 4, transform);
-	const ITexture* source = texture ? reinterpret_cast<const ITexture*>(texture) : white_texture;
+	const ITexture* source = texture ? reinterpret_cast<const UniqueTexture*>(texture)->get() : white_texture.get();
 	if (source != bound_texture)
 	{
 		commands->setDescriptorSet(1, { DescriptorResource::textureSRV(source) });
@@ -141,8 +137,8 @@ void RmlUiBackend::Implementation::RenderGeometry(Rml::CompiledGeometryHandle ha
 void RmlUiBackend::Implementation::ReleaseGeometry(Rml::CompiledGeometryHandle handle)
 {
 	const std::unique_ptr<Geometry> geometry(reinterpret_cast<Geometry*>(handle));
-	released.buffers.push_back(geometry->vertices);
-	released.buffers.push_back(geometry->indices);
+	released_buffers.push_back(std::move(geometry->vertices));
+	released_buffers.push_back(std::move(geometry->indices));
 }
 
 
@@ -170,28 +166,39 @@ Rml::TextureHandle RmlUiBackend::Implementation::LoadTexture(Rml::Vector2i& dime
 
 Rml::TextureHandle RmlUiBackend::Implementation::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions)
 {
+	auto texture = createTexture(device, source, dimensions);
+	return texture ? reinterpret_cast<Rml::TextureHandle>(new UniqueTexture(std::move(texture))) : 0;
+}
+
+
+UniqueTexture RmlUiBackend::Implementation::createTexture(IRenderDevice& device, Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions)
+{
 	if (dimensions.x <= 0 || dimensions.y <= 0 || source.size() > std::numeric_limits<uint32_t>::max() ||
 		source.size() != static_cast<size_t>(dimensions.x) * dimensions.y * 4)
 	{
-		return 0;
+		return {};
 	}
 
 	ITexture::Desc desc = {};
 	desc.width = static_cast<uint32_t>(dimensions.x);
 	desc.height = static_cast<uint32_t>(dimensions.y);
 	desc.format = ETextureFormat::kRGBA8_Unorm;
-	ITexture* texture = device.getResourceManager().createTexture(desc);
+	auto texture = device.getResourceManager().createUniqueTexture(desc);
 	if (texture)
 	{
 		texture->uploadPixels(source.data(), static_cast<uint32_t>(source.size()));
 	}
-	return reinterpret_cast<Rml::TextureHandle>(texture);
+	return texture;
 }
 
 
 void RmlUiBackend::Implementation::ReleaseTexture(Rml::TextureHandle texture)
 {
-	released.textures.push_back(reinterpret_cast<ITexture*>(texture));
+	std::unique_ptr<UniqueTexture> owner(reinterpret_cast<UniqueTexture*>(texture));
+	if (owner)
+	{
+		released_textures.push_back(std::move(*owner));
+	}
 }
 
 
@@ -222,31 +229,18 @@ void RmlUiBackend::Implementation::ProcessEvent(Rml::Event& event)
 
 void RmlUiBackend::Implementation::collectResources()
 {
-	if (!released.buffers.empty() || !released.textures.empty())
+	// RmlUi can release handles during Render, before the draw has a submission fence.
+	auto& releases = device.getResourceManager().deferredReleases();
+	for (auto& buffer : released_buffers)
 	{
-		// Release callbacks can run during Render, before the current draw is submitted.
-		released.fence = last_fence;
-		retired.push_back(std::move(released));
-		released = {};
+		releases.retire(std::move(buffer), last_fence);
 	}
-
-	GpuResourceManager& resources = device.getResourceManager();
-	std::erase_if(retired, [&](const ReleasedResources& batch)
+	for (auto& texture : released_textures)
 	{
-		if (batch.fence && !device.isDirectQueueComplete(batch.fence))
-		{
-			return false;
-		}
-		for (IBuffer* buffer : batch.buffers)
-		{
-			resources.releaseBuffer(*buffer);
-		}
-		for (ITexture* texture : batch.textures)
-		{
-			resources.releaseTexture(*texture);
-		}
-		return true;
-	});
+		releases.retire(std::move(texture), last_fence);
+	}
+	released_buffers.clear();
+	released_textures.clear();
 }
 
 
@@ -279,7 +273,7 @@ std::unique_ptr<RmlUiBackend> RmlUiBackend::create(IRenderDevice& render_device,
 	impl.context = Rml::CreateContext("game", { 1, 1 });
 	ASSERT_MSG_RETURN_NULL(impl.context, "Failed to create game UI context");
 	static constexpr Rml::byte kWhitePixel[] = { 255, 255, 255, 255 };
-	impl.white_texture = reinterpret_cast<ITexture*>(impl.GenerateTexture({ kWhitePixel, sizeof(kWhitePixel) }, { 1, 1 }));
+	impl.white_texture = Implementation::createTexture(impl.device, { kWhitePixel, sizeof(kWhitePixel) }, { 1, 1 });
 	ASSERT_MSG_RETURN_NULL(impl.white_texture, "Failed to create default UI texture");
 	return backend;
 }
@@ -445,10 +439,6 @@ RmlUiBackend::~RmlUiBackend()
 		Rml::Shutdown();
 	}
 	Rml::SetRenderInterface(nullptr);
-	if (impl.white_texture)
-	{
-		impl.ReleaseTexture(reinterpret_cast<Rml::TextureHandle>(impl.white_texture));
-	}
 	impl.collectResources();
 }
 

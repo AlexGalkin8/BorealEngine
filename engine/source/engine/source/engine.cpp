@@ -652,22 +652,19 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 	desc.height = height;
 	desc.format = render::ETextureFormat::kRGBA8_Unorm;
 	desc.render_target = true;
-	render::ITexture* replacement = resources.createTexture(desc);
+	auto replacement = resources.createUniqueTexture(desc);
 	ASSERT_MSG_RETURN_VOID(replacement, "Failed to allocate the viewport texture");
 
 	renderer_->resize(width, height);
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	if (settings.render_width != width || settings.render_height != height)
 	{
-		resources.releaseTexture(*replacement);
 		return;
 	}
 
-	if (viewport_texture_)
-	{
-		resources.retireTexture(*viewport_texture_, resources.deferredReleases().lastSubmission());
-	}
-	viewport_texture_ = replacement;
+	auto& releases = resources.deferredReleases();
+	releases.retire(std::move(viewport_texture_), releases.lastSubmission());
+	viewport_texture_ = std::move(replacement);
 	const float aspect = static_cast<float>(width) / static_cast<float>(height);
 	viewport_camera_->setAspect(aspect);
 	if (play_scene_)
@@ -857,7 +854,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		}
 
 		scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
-		const bool camera_active = viewport_host_->drawViewport(viewport_visible ? viewport_texture_ : nullptr, *current_scene_,
+		const bool camera_active = viewport_host_->drawViewport(viewport_visible ? viewport_texture_.get() : nullptr, *current_scene_,
 			camera, play_scene_ != nullptr) && window_->isActive();
 		if (play_scene_)
 		{

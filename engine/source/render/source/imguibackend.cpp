@@ -1,7 +1,6 @@
 #include <engine/render/imguibackend.h>
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
@@ -14,6 +13,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 
@@ -242,7 +242,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 				continue;
 			}
 
-			const ITexture* texture = draw.GetTexID() ? reinterpret_cast<const ITexture*>(draw.GetTexID()) : font_texture_;
+			const ITexture* texture = draw.GetTexID() ? reinterpret_cast<const ITexture*>(draw.GetTexID()) : font_texture_.get();
 			if (texture != bound_texture)
 			{
 				commands.setDescriptorSet(1, { DescriptorResource::textureSRV(texture) });
@@ -283,25 +283,12 @@ ImFont* ImGuiBackend::getFontForScale(ImFont* font, float scale)
 
 ImGuiBackend::~ImGuiBackend()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
 	for (const FrameBuffers& frame : frames_)
 	{
 		if (frame.fence != 0)
 		{
 			render_device_.waitForDirectQueue(frame.fence);
 		}
-		if (frame.vertices)
-		{
-			resources.releaseBuffer(*frame.vertices);
-		}
-		if (frame.indices)
-		{
-			resources.releaseBuffer(*frame.indices);
-		}
-	}
-	if (font_texture_)
-	{
-		resources.releaseTexture(*font_texture_);
 	}
 	if (context_)
 	{
@@ -456,7 +443,7 @@ bool ImGuiBackend::uploadFontAtlas()
 	texture_desc.height = static_cast<uint32_t>(height);
 	texture_desc.format = ETextureFormat::kRGBA8_Unorm;
 	GpuResourceManager& resources = render_device_.getResourceManager();
-	ITexture* replacement = resources.createTexture(texture_desc);
+	auto replacement = resources.createUniqueTexture(texture_desc);
 	if (!replacement)
 	{
 		return false;
@@ -472,17 +459,16 @@ bool ImGuiBackend::uploadFontAtlas()
 				render_device_.waitForDirectQueue(frame.fence);
 			}
 		}
-		resources.releaseTexture(*font_texture_);
 	}
-	font_texture_ = replacement;
-	atlas.SetTexID(reinterpret_cast<ImTextureID>(font_texture_));
+	font_texture_ = std::move(replacement);
+	atlas.SetTexID(reinterpret_cast<ImTextureID>(font_texture_.get()));
 	atlas.ClearTexData();
 	font_atlas_dirty_ = false;
 	return true;
 }
 
 
-bool ImGuiBackend::ensureBuffer(IBuffer*& buffer, size_t required_size, bool index_buffer)
+bool ImGuiBackend::ensureBuffer(UniqueBuffer& buffer, size_t required_size, bool index_buffer)
 {
 	if (buffer && buffer->getDesc().size >= required_size)
 	{
@@ -492,16 +478,12 @@ bool ImGuiBackend::ensureBuffer(IBuffer*& buffer, size_t required_size, bool ind
 	desc.size = required_size + required_size / 2;
 	desc.usage = (index_buffer ? EBufferUsage::kIndex : EBufferUsage::kVertex) | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device_.getResourceManager();
-	IBuffer* replacement = resources.createBuffer(desc);
+	auto replacement = resources.createUniqueBuffer(desc);
 	if (!replacement)
 	{
 		return false;
 	}
-	if (buffer)
-	{
-		resources.releaseBuffer(*buffer);
-	}
-	buffer = replacement;
+	buffer = std::move(replacement);
 	return true;
 }
 

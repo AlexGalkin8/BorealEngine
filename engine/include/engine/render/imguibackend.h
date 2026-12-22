@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/render/interface/common.h>
+#include <engine/render/interface/gpuresourcemanager.h>
 
 #include <array>
 #include <bitset>
@@ -19,11 +19,9 @@ class IInput;
 
 namespace render {
 
-class IBuffer;
 class IRenderDevice;
 class ICommandList;
 class IPipelineState;
-class ITexture;
 
 
 // Scale fonts in the current ImGui window for the lifetime of the scope.
@@ -66,8 +64,8 @@ private:
 
 	struct FrameBuffers
 	{
-		IBuffer* vertices = nullptr;
-		IBuffer* indices = nullptr;
+		UniqueBuffer vertices;
+		UniqueBuffer indices;
 		FenceValue fence = 0;
 	};
 
@@ -78,13 +76,13 @@ private:
 	ImFont* selectFont(ImFont* font, float scale);
 	void buildFontVariants();
 	bool uploadFontAtlas();
-	bool ensureBuffer(IBuffer*& buffer, size_t required_size, bool index_buffer);
+	bool ensureBuffer(UniqueBuffer& buffer, size_t required_size, bool index_buffer);
 
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	ImGuiContext* context_ = nullptr;
-	ITexture* font_texture_ = nullptr;
+	UniqueTexture font_texture_;
 	std::vector<FontFamily> font_families_;
 	float reserved_font_scale_ = 1.0f;
 	bool font_atlas_dirty_ = true;
