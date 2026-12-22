@@ -146,9 +146,28 @@ struct IndexedGeometryDraw
 	uint32_t first_instance;
 };
 
+// Optional recording policy for resources bound dynamically inside a pass.
+// Native extensions declare the accesses not visible through descriptor tables.
+class ICommandAccessTracker
+{
+public:
+	virtual void descriptors(std::span<const DescriptorResource> resources) = 0;
+	virtual void texture(ITexture& texture, EResourceState state, bool clear_depth = false) = 0;
+	// Native ray dispatches bind read-only inputs through UAV views.
+	virtual void buffer(IBuffer& buffer, EResourceState state, bool read_only_uav = false) = 0;
+	virtual void dispatched() = 0;
+
+protected:
+	~ICommandAccessTracker() = default;
+};
+
+
 class ICommandList : public internal::RenderObject
 {
 public:
+	void setAccessTracker(ICommandAccessTracker* tracker) { access_tracker_ = tracker; }
+	ICommandAccessTracker* getAccessTracker() const { return access_tracker_; }
+
 	void setFullscreenViewport(const ITexture& target);
 
 #ifdef BOREAL_PROFILING
@@ -193,7 +212,7 @@ public:
 	virtual void setRenderTarget(ITexture& render_target, ITexture* depth_stencil = nullptr) = 0;
 	virtual void setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil = nullptr, uint32_t array_slice = 0) = 0;
 	virtual void setDepthStencil(ITexture& depth_stencil, uint32_t array_slice = 0) = 0;
-	// Clears a typed uint buffer already in the UAV state. Ordering with other UAV accesses is the caller's responsibility.
+	// Clears a typed uint UAV and orders the clear before subsequent UAV accesses.
 	virtual bool clearBufferUavUint(IBuffer& buffer, uint32_t value) = 0;
 	virtual void clearRenderTarget(ITexture& render_target, float r, float g, float b, float a, uint32_t array_slice = 0) = 0;
 	virtual void clearDepthStencil(ITexture& depth_stencil, float depth = 1.0f, uint8_t stencil = 0, uint32_t array_slice = 0) = 0;
@@ -240,6 +259,7 @@ protected:
 	ICommandList(IRenderDevice& render_device, ECommandListType type);
 
 protected:
+	ICommandAccessTracker* access_tracker_ = nullptr;
 	IRenderDevice& render_device_;
 	bool is_recording_;
 	ECommandListType type_;

@@ -35,6 +35,8 @@ public:
 		uint32_t     alignment = 0;
 		uint32_t     stride = 0;
 		EBufferUsage usage = EBufferUsage::kVertex;
+
+		bool operator==(const Desc&) const = default;
 	};
 
 public:

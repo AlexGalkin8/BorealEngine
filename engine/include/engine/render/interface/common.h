@@ -194,6 +194,15 @@ private:
 class IResource : public RenderObject
 {
 public:
+	uint64_t defaultHeapBytes() const
+	{
+#ifndef BOREAL_DEPLOY
+		return default_heap_bytes_;
+#else
+		return 0;
+#endif
+	}
+
 	void markRetired([[maybe_unused]] FenceValue fence)
 	{
 #ifndef BOREAL_DEPLOY

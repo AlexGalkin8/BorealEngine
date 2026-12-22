@@ -293,6 +293,10 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 
 void D3D12CommandList::copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset)
 {
+	if (access_tracker_)
+	{
+		access_tracker_->buffer(const_cast<IBuffer&>(source), EResourceState::kCopySrc);
+	}
 	const size_t source_size = source.getDesc().size;
 	ASSERT_MSG_RETURN_VOID(is_recording_ && destination.getDesc().usage == EBufferUsage::kCpuRead && &source != &destination &&
 		size != 0 && source_offset <= source_size && size <= source_size - source_offset && size <= destination.getDesc().size,
@@ -313,6 +317,12 @@ void D3D12CommandList::setRenderTarget(ITexture& render_target, ITexture* depth_
 
 void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_targets, ITexture* depth_stencil, uint32_t array_slice)
 {
+	if (access_tracker_)
+	{
+		for (auto* color : render_targets)
+			if (color) access_tracker_->texture(*color, EResourceState::kRenderTarget);
+		if (depth_stencil) access_tracker_->texture(*depth_stencil, EResourceState::kDepthWrite);
+	}
 	ASSERT_MSG_RETURN_VOID(render_targets.size() <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT, "Too many render targets");
 	D3D12_CPU_DESCRIPTOR_HANDLE rtv_handles[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
 	UINT count = 0;
@@ -345,6 +355,7 @@ void D3D12CommandList::setRenderTargets(std::initializer_list<ITexture*> render_
 
 void D3D12CommandList::setDepthStencil(ITexture& depth_stencil, uint32_t array_slice)
 {
+	if (access_tracker_) access_tracker_->texture(depth_stencil, EResourceState::kDepthWrite);
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(depth_stencil);
 	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(array_slice), "Depth texture has no DSV for array slice %u", array_slice);
 
@@ -356,6 +367,7 @@ void D3D12CommandList::setDepthStencil(ITexture& depth_stencil, uint32_t array_s
 
 bool D3D12CommandList::clearBufferUavUint(IBuffer& buffer, uint32_t value)
 {
+	if (access_tracker_) access_tracker_->buffer(buffer, EResourceState::kUnorderedAccess);
 	ASSERT_MSG_RETURN(is_recording_ && getType() != ECommandListType::kCopy, false,
 		"Buffer UAV clear requires a direct or compute list");
 	D3D12Buffer& d3d12_buffer = static_cast<D3D12Buffer&>(buffer);
@@ -372,12 +384,14 @@ bool D3D12CommandList::clearBufferUavUint(IBuffer& buffer, uint32_t value)
 	const UINT values[] = { value, value, value, value };
 	flushBarriers();
 	command_list_->ClearUnorderedAccessViewUint(gpu_handle, d3d12_buffer.getUavHandle(), d3d12_buffer.getResource(), values, 0, nullptr);
+	bufferUavBarrier(buffer);
 	return true;
 }
 
 
 void D3D12CommandList::clearRenderTarget(ITexture& render_target, float r, float g, float b, float a, uint32_t array_slice)
 {
+	if (access_tracker_) access_tracker_->texture(render_target, EResourceState::kRenderTarget);
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(render_target);
 	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasRtv(array_slice), "Render target texture has no RTV for array slice %u", array_slice);
 
@@ -389,6 +403,7 @@ void D3D12CommandList::clearRenderTarget(ITexture& render_target, float r, float
 
 void D3D12CommandList::clearDepthStencil(ITexture& depth_stencil, float depth, uint8_t stencil, uint32_t array_slice)
 {
+	if (access_tracker_) access_tracker_->texture(depth_stencil, EResourceState::kDepthWrite, true);
 	D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(depth_stencil);
 	ASSERT_MSG_RETURN_VOID(d3d12_texture.hasDsv(array_slice), "Depth texture has no DSV for array slice %u", array_slice);
 
@@ -485,6 +500,7 @@ void D3D12CommandList::setComputeRootConstantBuffer(uint32_t root_parameter_inde
 
 void D3D12CommandList::setDescriptorSet(uint32_t root_parameter_index, std::span<const DescriptorResource> resources)
 {
+	if (access_tracker_) access_tracker_->descriptors(resources);
 	ASSERT_MSG_RETURN_VOID(is_recording_, "Called while not recording");
 	context_.setDescriptorSet(*this, *command_list_, root_parameter_index, resources);
 }
@@ -555,6 +571,7 @@ void D3D12CommandList::drawIndexed(uint32_t index_count, uint32_t start_index_lo
 
 void D3D12CommandList::drawIndexedIndirect(const IBuffer& arguments, size_t byte_offset)
 {
+	if (access_tracker_) access_tracker_->buffer(const_cast<IBuffer&>(arguments), EResourceState::kIndirectArgument);
 	ASSERT_MSG_RETURN_VOID(is_recording_ && context_.graphicsBound(),
 		"Indirect draw requires a bound graphics pipeline");
 	const size_t size = arguments.getDesc().size;
@@ -573,6 +590,7 @@ void D3D12CommandList::drawIndexedIndirect(const IBuffer& arguments, size_t byte
 
 void D3D12CommandList::drawIndexedGeometryIndirect(const IBuffer& arguments, uint32_t draw_count, size_t range_offset)
 {
+	if (access_tracker_) access_tracker_->buffer(const_cast<IBuffer&>(arguments), EResourceState::kIndirectArgument);
 	ASSERT_MSG_RETURN_VOID(is_recording_ && context_.graphicsBound() && context_.indirectSignature(),
 		"Indexed geometry draws require a graphics pipeline with an indirect command signature");
 	const size_t size = arguments.getDesc().size;
@@ -629,6 +647,7 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 	{
 		flushBarriers();
 		command_list_->Dispatch(group_count_x, group_count_y, group_count_z);
+		if (access_tracker_) access_tracker_->dispatched();
 #ifndef BOREAL_DEPLOY
 		++compute_dispatch_count_;
 #endif

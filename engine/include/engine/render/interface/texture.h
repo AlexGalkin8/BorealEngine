@@ -24,6 +24,8 @@ public:
 		bool render_target = false;
 		bool cube = false;
 		bool unordered_access = false;
+
+		bool operator==(const Desc&) const = default;
 	};
 
 public:

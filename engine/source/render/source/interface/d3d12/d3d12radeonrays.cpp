@@ -213,7 +213,22 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 		return false;
 	}
 	// SDK dispatches are ordered on the direct queue and finish with a UAV barrier.
+	if (auto* tracker = commands.getAccessTracker())
+	{
+		tracker->buffer(geometry, EResourceState::kUnorderedAccess, true);
+		tracker->buffer(rays, EResourceState::kUnorderedAccess, true);
+		tracker->buffer(hits, EResourceState::kUnorderedAccess);
+		if (csm_results) tracker->buffer(*csm_results, EResourceState::kCommon);
+	}
 	auto& native = static_cast<D3D12CommandList&>(commands);
+	// SDK dispatches use native root views and manage their internal scratch barriers.
+	struct NativeScope
+	{
+		ICommandList& commands;
+		ICommandAccessTracker* tracker;
+		~NativeScope() { commands.setAccessTracker(tracker); }
+	} scope{ commands, commands.getAccessTracker() };
+	commands.setAccessTracker(nullptr);
 	// Radeon Rays 4.1 dispatches 64 rays per group along the X dimension.
 	constexpr uint32_t kMaxDispatchRays = 64 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 	const size_t ray_offset = size_t{first_ray} * rays.getDesc().stride;
