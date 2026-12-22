@@ -1,7 +1,7 @@
 #include "shadows.hpp"
 
 #include "passes/geometry/culling/gpumeshcullingpass.hpp"
-#include "pointlightorder.hpp"
+#include "passes/lighting/pointlightorder.hpp"
 
 #include <engine/scene/camera.h>
 

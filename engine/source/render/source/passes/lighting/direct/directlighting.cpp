@@ -1,7 +1,7 @@
 #include "directlighting.hpp"
 
 #include "passes/pointlightcullingpass.hpp"
-#include "pointlightorder.hpp"
+#include "passes/lighting/pointlightorder.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"

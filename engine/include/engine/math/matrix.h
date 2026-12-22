@@ -8,6 +8,9 @@
 #include <type_traits>
 #include <utility>
 #include <algorithm>
+#include <array>
+#include <limits>
+#include <optional>
 
 // Use index_sequence + fold expressions (guaranteed compile-time unroll).
 #define USE_FAST_MATH_MATRIX
@@ -495,5 +498,40 @@ static_assert(sizeof(Matrix3x3) == sizeof(float) * 9,  "Matrix3x3 size mismatch"
 static_assert(sizeof(Matrix4x4) == sizeof(float) * 16, "Matrix4x4 size mismatch");
 static_assert(sizeof(Matrix3x4) == sizeof(float) * 12, "Matrix3x4 size mismatch");
 static_assert(sizeof(Matrix4x3) == sizeof(float) * 12, "Matrix4x3 size mismatch");
+
+
+// Returns no inverse for singular or non-representable affine transforms.
+inline std::optional<Matrix4x4> invertAffineTransform(const Matrix4x4& world)
+{
+	using Vector3d = detail::Vector<double, 3>;
+	const Vector3d column_x(world.at(0, 0), world.at(1, 0), world.at(2, 0));
+	const Vector3d column_y(world.at(0, 1), world.at(1, 1), world.at(2, 1));
+	const Vector3d column_z(world.at(0, 2), world.at(1, 2), world.at(2, 2));
+	const Vector3d translation(world.at(0, 3), world.at(1, 3), world.at(2, 3));
+	const std::array<Vector3d, 3> cofactors{ column_y.cross(column_z), column_z.cross(column_x), column_x.cross(column_y) };
+	const double determinant = column_x.dot(cofactors[0]);
+	if (determinant == 0.0 || !std::isfinite(determinant))
+	{
+		return std::nullopt;
+	}
+
+	Matrix4x4 world_to_local = Matrix4x4::identity();
+	const double inverse_determinant = 1.0 / determinant;
+	constexpr double kMaxFloat = std::numeric_limits<float>::max();
+	for (uint32_t row = 0; row < 3; ++row)
+	{
+		const Vector3d axis = cofactors[row] * inverse_determinant;
+		const std::array<double, 4> elements{ axis.x, axis.y, axis.z, -axis.dot(translation) };
+		for (uint32_t column = 0; column < 4; ++column)
+		{
+			if (!(std::abs(elements[column]) <= kMaxFloat))
+			{
+				return std::nullopt;
+			}
+			world_to_local.at(row, column) = static_cast<float>(elements[column]);
+		}
+	}
+	return world_to_local;
+}
 
 } // namespace math

@@ -1,5 +1,5 @@
 #include "rendermeshcache.hpp"
-#include "modeluploadtimings.hpp"
+#include "debug/modeluploadtimings.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"

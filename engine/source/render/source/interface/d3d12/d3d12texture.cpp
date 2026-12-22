@@ -3,7 +3,7 @@
 #include "d3d12common.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12renderdevice.hpp"
-#include "modeluploadtimings.hpp"
+#include "debug/modeluploadtimings.hpp"
 
 #include <cstring>
 #include <vector>

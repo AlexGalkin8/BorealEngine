@@ -1,7 +1,7 @@
 #include "renderscene.hpp"
 
 #include "interface/renderdevice.h"
-#include "modeluploadtimings.hpp"
+#include "debug/modeluploadtimings.hpp"
 
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>

@@ -1,7 +1,7 @@
 #include "indirectdiffuse.hpp"
 
 #include "screenspaceglobalilluminationpass.hpp"
-#include "pointlightorder.hpp"
+#include "passes/lighting/pointlightorder.hpp"
 #include "staticmeshdraw.hpp"
 
 #include <engine/core/utility/log.h>

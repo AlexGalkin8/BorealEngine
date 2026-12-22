@@ -1,6 +1,6 @@
 #pragma once
 
-#include "lightingplan.hpp"
+#include "passes/lighting/lightingplan.hpp"
 #include "diffuseskypass.hpp"
 #include "softwaregipass.hpp"
 

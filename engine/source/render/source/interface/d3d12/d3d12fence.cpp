@@ -1,7 +1,7 @@
 #include "d3d12fence.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
-#include "modeluploadtimings.hpp"
+#include "debug/modeluploadtimings.hpp"
 
 namespace render {
 

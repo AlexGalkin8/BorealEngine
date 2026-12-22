@@ -17,7 +17,7 @@ depth hierarchy selection or sky ray sharing. Replace `/DBOREAL_RELEASE` with
 `/DBOREAL_DEPLOY` to check the shipping configuration.
 
 ```powershell
-cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Fo"$env:TEMP\lightingplancheck.obj" /Fe"$env:TEMP\lightingplancheck.exe" engine\tests\render\lightingplancheck.cpp
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Fo"$env:TEMP\\" /Fe"$env:TEMP\lightingplancheck.exe" engine\tests\render\lightingplancheck.cpp engine\source\render\source\passes\lighting\lightingplan.cpp
 if ($LASTEXITCODE -eq 0) { & "$env:TEMP\lightingplancheck.exe" }
 ```
 

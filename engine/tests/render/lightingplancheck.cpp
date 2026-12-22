@@ -1,4 +1,4 @@
-#include "../../source/render/source/lightingplan.hpp"
+#include "../../source/render/source/passes/lighting/lightingplan.hpp"
 
 #include <cstdio>
 

@@ -2,7 +2,6 @@
 #include "raytracingbuilder.hpp"
 #include "raytracingresources.hpp"
 
-#include "affinetransform.hpp"
 #include "interface/commandlist.h"
 #include "interface/raytracing.h"
 #include "interface/renderdevice.h"
@@ -11,6 +10,7 @@
 
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
+#include <engine/math/aabb.h>
 #include <engine/render/renderer.h>
 
 #include <algorithm>
@@ -222,7 +222,7 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 			return false;
 		}
 		const math::AABB local = math::AABB::fromCenterExtent(mesh.bounds_center, mesh.bounds_half_extents);
-		const math::AABB world = transformBounds(local, draw.world);
+		const math::AABB world = math::transformBounds(local, draw.world);
 		if (!world.isValid() || !std::isfinite(world.size().lengthSq()))
 		{
 			return false;

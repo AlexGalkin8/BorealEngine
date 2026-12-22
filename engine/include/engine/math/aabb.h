@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/math/matrix.h>
 #include <engine/math/vector.h>
 #include <engine/math/transform.h>
 
@@ -99,5 +100,24 @@ struct AABB
 
 static_assert(sizeof(AABB) == sizeof(Vector3) * 2, "AABB size mismatch");
 
-} // namespace math
 
+inline AABB transformBounds(const AABB& local, const Matrix4x4& world)
+{
+	// Contributions of each local axis give the extrema of the transformed box.
+	AABB result;
+	for (uint32_t row = 0; row < 3; ++row)
+	{
+		result.min[row] = world.at(row, 3);
+		result.max[row] = world.at(row, 3);
+		for (uint32_t column = 0; column < 3; ++column)
+		{
+			const float low = world.at(row, column) * local.min[column];
+			const float high = world.at(row, column) * local.max[column];
+			result.min[row] += std::min(low, high);
+			result.max[row] += std::max(low, high);
+		}
+	}
+	return result;
+}
+
+} // namespace math

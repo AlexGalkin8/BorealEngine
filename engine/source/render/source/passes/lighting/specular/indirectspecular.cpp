@@ -1,6 +1,6 @@
 #include "indirectspecular.hpp"
 
-#include "lightingplan.hpp"
+#include "passes/lighting/lightingplan.hpp"
 #include "passes/lighting/diffuse/softwaregipass.hpp"
 #include "screenspacereflectionspass.hpp"
 

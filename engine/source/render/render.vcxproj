@@ -119,17 +119,17 @@
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\renderscene.hpp" />
     <ClInclude Include="source\renderview.hpp" />
-    <ClInclude Include="source\lightingplan.hpp" />
+    <ClInclude Include="source\passes\lighting\lightingplan.hpp" />
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
     <ClInclude Include="source\debug\passresourcepreview.hpp" />
     <ClInclude Include="source\passes\skypass.hpp" />
-    <ClInclude Include="source\modeluploadtimings.hpp" />
+    <ClInclude Include="source\debug\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\resourcecache.hpp" />
     <ClInclude Include="source\staticmeshdraw.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\shadowdrawbatch.hpp" />
-    <ClInclude Include="source\pointlightorder.hpp" />
+    <ClInclude Include="source\passes\lighting\pointlightorder.hpp" />
     <ClInclude Include="source\environmentlightingcache.hpp" />
     <ClInclude Include="source\framecontext.hpp" />
     <ClInclude Include="source\frameresources.hpp" />
@@ -144,7 +144,6 @@
     <ClInclude Include="source\passes\lighting\specular\indirectspecular.hpp" />
     <ClInclude Include="source\passes\lighting\lighting.hpp" />
     <ClInclude Include="source\passes\lighting\direct\directlighting.hpp" />
-    <ClInclude Include="source\affinetransform.hpp" />
     <ClInclude Include="source\deferredrenderformats.hpp" />
     <ClInclude Include="source\frametargetresize.hpp" />
     <ClInclude Include="source\passes\postprocess\postprocesspass.hpp" />
@@ -241,6 +240,7 @@
     <ClCompile Include="source\passes\lighting\shadows\shadows.cpp" />
     <ClCompile Include="source\passes\lighting\specular\indirectspecular.cpp" />
     <ClCompile Include="source\passes\lighting\lighting.cpp" />
+    <ClCompile Include="source\passes\lighting\lightingplan.cpp" />
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp" />
     <ClCompile Include="source\passes\postprocess\postprocesspass.cpp" />
     <ClCompile Include="source\passes\postprocess\tonemappingpass.cpp" />

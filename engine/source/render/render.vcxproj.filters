@@ -150,14 +150,14 @@
     <ClInclude Include="source\renderview.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\lightingplan.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\lighting\lightingplan.hpp">
+      <Filter>source\passes\lighting</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\skypass.hpp">
       <Filter>source\passes</Filter>
     </ClInclude>
-    <ClInclude Include="source\modeluploadtimings.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\debug\modeluploadtimings.hpp">
+      <Filter>source\debug</Filter>
     </ClInclude>
     <ClInclude Include="source\rendermeshcache.hpp">
       <Filter>source</Filter>
@@ -171,8 +171,8 @@
     <ClInclude Include="source\passes\lighting\shadows\shadowdrawbatch.hpp">
       <Filter>source\passes\lighting\shadows</Filter>
     </ClInclude>
-    <ClInclude Include="source\pointlightorder.hpp">
-      <Filter>source</Filter>
+    <ClInclude Include="source\passes\lighting\pointlightorder.hpp">
+      <Filter>source\passes\lighting</Filter>
     </ClInclude>
     <ClInclude Include="source\environmentlightingcache.hpp">
       <Filter>source</Filter>
@@ -215,9 +215,6 @@
     </ClInclude>
     <ClInclude Include="source\passes\lighting\direct\directlighting.hpp">
       <Filter>source\passes\lighting\direct</Filter>
-    </ClInclude>
-    <ClInclude Include="source\affinetransform.hpp">
-      <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\deferredrenderformats.hpp">
       <Filter>source</Filter>
@@ -513,6 +510,9 @@
       <Filter>source\passes\lighting\specular</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\lighting.cpp">
+      <Filter>source\passes\lighting</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\lighting\lightingplan.cpp">
       <Filter>source\passes\lighting</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\direct\directlighting.cpp">

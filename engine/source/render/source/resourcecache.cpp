@@ -1,5 +1,5 @@
 #include "resourcecache.hpp"
-#include "modeluploadtimings.hpp"
+#include "debug/modeluploadtimings.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>

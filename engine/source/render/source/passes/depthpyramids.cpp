@@ -1,6 +1,6 @@
 #include "depthpyramids.hpp"
 
-#include "lightingplan.hpp"
+#include "passes/lighting/lightingplan.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"

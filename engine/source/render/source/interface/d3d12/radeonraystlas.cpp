@@ -1,16 +1,16 @@
 #include "radeonraystlas.hpp"
 
-#include "affinetransform.hpp"
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
-#include <engine/render/interface/raytracing.h>
 #include "d3d12renderdevice.hpp"
 #include "radeonraysstats.hpp"
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/log.h>
+#include <engine/math/matrix.h>
 #include <engine/render/debug/gpuprofiler.h>
+#include <engine/render/interface/raytracing.h>
 
 #include <algorithm>
 #include <cstring>
@@ -426,7 +426,7 @@ bool RadeonRaysTLAS::updateWideScene(ICommandList& commands, IBuffer& scene, std
 	for (size_t i = 0; i < local_instances.size(); ++i)
 	{
 		const math::Matrix4x4& world = local_instances[i].world;
-		const std::optional<math::Matrix4x4> inverse = invertAffineTransform(world);
+		const std::optional<math::Matrix4x4> inverse = math::invertAffineTransform(world);
 		if (!inverse || remap[i].triangle_count != roots[i].triangle_count)
 		{
 			return false;

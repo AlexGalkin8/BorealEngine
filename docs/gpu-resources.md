@@ -294,7 +294,7 @@ during a switch.
 
 ### On-demand deferred lighting outputs
 
-The [lighting plan](../engine/source/render/source/lightingplan.hpp) requests
+The [lighting plan](../engine/source/render/source/passes/lighting/lightingplan.hpp) requests
 SSGI Source for standalone SSGI and hybrid diffuse. The reflection MRT
 variant writes Specular IBL and Specular Response together for SSR
 composition, software specular and reflection source inspection. An SSR

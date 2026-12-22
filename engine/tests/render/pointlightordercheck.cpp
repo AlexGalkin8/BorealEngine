@@ -1,4 +1,4 @@
-#include "../../source/render/source/pointlightorder.hpp"
+#include "../../source/render/source/passes/lighting/pointlightorder.hpp"
 
 #include <array>
 #include <cstdio>
