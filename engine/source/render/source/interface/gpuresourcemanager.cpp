@@ -18,15 +18,15 @@ void GpuResourceDeleter::operator()(ITexture* texture) const noexcept
 }
 
 
-OwnedBuffer GpuResourceManager::createOwnedBuffer(const IBuffer::Desc& desc)
+UniqueBuffer GpuResourceManager::createUniqueBuffer(const IBuffer::Desc& desc)
 {
-	return OwnedBuffer(createBuffer(desc), GpuResourceDeleter{ this });
+	return UniqueBuffer(createBuffer(desc), GpuResourceDeleter{ this });
 }
 
 
-OwnedTexture GpuResourceManager::createOwnedTexture(const ITexture::Desc& desc)
+UniqueTexture GpuResourceManager::createUniqueTexture(const ITexture::Desc& desc)
 {
-	return OwnedTexture(createTexture(desc), GpuResourceDeleter{ this });
+	return UniqueTexture(createTexture(desc), GpuResourceDeleter{ this });
 }
 
 
@@ -72,13 +72,13 @@ void GpuResourceManager::releaseTexture(ITexture& texture)
 
 void GpuResourceManager::retireBuffer(IBuffer& buffer, FenceValue last_use)
 {
-	deferred_releases_.retire(OwnedBuffer(&buffer, GpuResourceDeleter{ this }), last_use);
+	deferred_releases_.retire(UniqueBuffer(&buffer, GpuResourceDeleter{ this }), last_use);
 }
 
 
 void GpuResourceManager::retireTexture(ITexture& texture, FenceValue last_use)
 {
-	deferred_releases_.retire(OwnedTexture(&texture, GpuResourceDeleter{ this }), last_use);
+	deferred_releases_.retire(UniqueTexture(&texture, GpuResourceDeleter{ this }), last_use);
 }
 
 

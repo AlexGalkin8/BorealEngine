@@ -186,7 +186,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	desc.width = kShadowMapSize;
 	desc.height = desc.width;
 	desc.format = kDirectionalShadowMapFormat;
-	auto shadow_map = render_device.getResourceManager().createOwnedTexture(desc);
+	auto shadow_map = render_device.getResourceManager().createUniqueTexture(desc);
 	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
 	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
 
@@ -378,7 +378,7 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	if (!frame.receiver_rows)
 	{
 		constexpr EBufferUsage kMaskUsage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-		frame.receiver_rows = render_device_.getResourceManager().createOwnedBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage });
+		frame.receiver_rows = render_device_.getResourceManager().createUniqueBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage });
 		if (!frame.receiver_rows)
 		{
 			return nullptr;
@@ -405,7 +405,7 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	if (!frame.arguments || frame.arguments->getDesc().size < size)
 	{
 		constexpr EBufferUsage kCullOutputUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-		auto arguments = resources.createOwnedBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage });
+		auto arguments = resources.createUniqueBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage });
 		if (!arguments)
 		{
 			return nullptr;
@@ -517,7 +517,7 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture
 
 
 DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-	IPipelineState& resolve_pipeline, OwnedTexture shadow_map, IPipelineState* culling_pipeline,
+	IPipelineState& resolve_pipeline, UniqueTexture shadow_map, IPipelineState* culling_pipeline,
 	IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline)
 	: render_device_(render_device)
 	, depth_pipelines_(depth_pipelines)

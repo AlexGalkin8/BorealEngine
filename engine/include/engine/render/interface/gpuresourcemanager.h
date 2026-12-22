@@ -23,8 +23,8 @@ struct GpuResourceDeleter
 
 
 // Release through the creating manager. The owner must outlive GPU use and must not outlive the device.
-using OwnedBuffer = std::unique_ptr<IBuffer, GpuResourceDeleter>;
-using OwnedTexture = std::unique_ptr<ITexture, GpuResourceDeleter>;
+using UniqueBuffer = std::unique_ptr<IBuffer, GpuResourceDeleter>;
+using UniqueTexture = std::unique_ptr<ITexture, GpuResourceDeleter>;
 
 
 // Owns GPU resources. Returned pointers are borrowed until release or device shutdown.
@@ -33,8 +33,8 @@ class GpuResourceManager final : public utility::NonCopyable
 	friend class IRenderDevice;
 
 public:
-	[[nodiscard]] OwnedBuffer createOwnedBuffer(const IBuffer::Desc& desc);
-	[[nodiscard]] OwnedTexture createOwnedTexture(const ITexture::Desc& desc);
+	[[nodiscard]] UniqueBuffer createUniqueBuffer(const IBuffer::Desc& desc);
+	[[nodiscard]] UniqueTexture createUniqueTexture(const ITexture::Desc& desc);
 
 	IBuffer* createBuffer(const IBuffer::Desc& desc);
 	ITexture* createTexture(const ITexture::Desc& desc);

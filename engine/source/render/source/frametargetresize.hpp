@@ -18,13 +18,13 @@ public:
 	FrameTargetResize(const FrameTargetResize&) = delete;
 	FrameTargetResize& operator=(const FrameTargetResize&) = delete;
 
-	void allocate(OwnedTexture& target, const ITexture::Desc& desc, const char* name)
+	void allocate(UniqueTexture& target, const ITexture::Desc& desc, const char* name)
 	{
 		stage({ .owner = &target }, desc, name);
 	}
 
 	// An empty replacement retires the previous generation only when the whole batch succeeds.
-	void requireColorTarget(OwnedTexture& target, bool needed, uint32_t width, uint32_t height, ETextureFormat format, const char* name)
+	void requireColorTarget(UniqueTexture& target, bool needed, uint32_t width, uint32_t height, ETextureFormat format, const char* name)
 	{
 		if (!needed)
 		{
@@ -82,9 +82,9 @@ public:
 private:
 	struct Replacement
 	{
-		OwnedTexture* owner = nullptr;
+		UniqueTexture* owner = nullptr;
 		ITexture** slot = nullptr;
-		OwnedTexture texture;
+		UniqueTexture texture;
 	};
 
 	void stage(Replacement replacement, const ITexture::Desc& desc, const char* name)
@@ -94,7 +94,7 @@ private:
 			return;
 		}
 
-		replacement.texture = resources_.createOwnedTexture(desc);
+		replacement.texture = resources_.createUniqueTexture(desc);
 		if (!replacement.texture)
 		{
 			failed_ = true;

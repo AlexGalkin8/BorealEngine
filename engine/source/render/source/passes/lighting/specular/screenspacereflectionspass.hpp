@@ -60,8 +60,8 @@ private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	IPipelineState& composite_pipeline_state_;
-	OwnedTexture composited_color_;
-	OwnedTexture hit_texture_;
+	UniqueTexture composited_color_;
+	UniqueTexture hit_texture_;
 };
 
 }  // namespace render

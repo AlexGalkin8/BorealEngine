@@ -106,7 +106,7 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
 		auto& buffer = pass->lighting_buffers_[index];
-		buffer = resources.createOwnedBuffer(buffer_desc);
+		buffer = resources.createUniqueBuffer(buffer_desc);
 		ASSERT_MSG_RETURN_NULL(buffer, "Failed to allocate deferred lighting constants");
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "DeferredLightingConstants");
 	}

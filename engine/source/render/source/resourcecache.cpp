@@ -194,7 +194,7 @@ TextureHandle ResourceCache::getOrCreateTexture(
 	{
 		PROFILE_CPU("Create GPU material texture");
 		const ModelUploadTimer creation_timer(&ModelUploadTimings::texture_creation_ms);
-		resource = resources.createOwnedTexture(texture_desc);
+		resource = resources.createUniqueTexture(texture_desc);
 	}
 	ASSERT_MSG_RETURN_NULL(resource != nullptr, "Failed to create material texture");
 	resource->uploadPixels(mips.pixels.data(), static_cast<uint32_t>(mips.pixels.size()), &commands);

@@ -28,14 +28,14 @@ bool checkGpuAllocator(render::IRenderDevice& device)
 	{
 		auto& resources = device.getResourceManager();
 		constexpr size_t size = 256 * 1024;
-		auto gpu = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kVertex });
-		auto upload = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kCopyUpload });
-		auto readback = resources.createOwnedBuffer({ size, 0, 0, EBufferUsage::kCpuRead });
+		auto gpu = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kVertex });
+		auto upload = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kCopyUpload });
+		auto readback = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kCpuRead });
 		ITexture::Desc desc{};
 		desc.width = desc.height = 128;
 		desc.format = ETextureFormat::kRGBA8_Unorm;
 		desc.render_target = true;
-		auto texture = resources.createOwnedTexture(desc);
+		auto texture = resources.createUniqueTexture(desc);
 		if (!gpu || !upload || !readback || !texture) return false;
 
 		const auto live = device.getGpuAllocatorStatistics();
@@ -270,13 +270,13 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	using namespace render;
 	auto& resources = device.getResourceManager();
 	constexpr auto usage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-	auto buffer = resources.createOwnedBuffer({ 16, 0, 0, usage });
-	auto readback = resources.createOwnedBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
+	auto buffer = resources.createUniqueBuffer({ 16, 0, 0, usage });
+	auto readback = resources.createUniqueBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
 	ITexture::Desc desc{};
 	desc.width = desc.height = 1;
 	desc.format = ETextureFormat::kRGBA8_Unorm;
 	desc.render_target = true;
-	auto texture = resources.createOwnedTexture(desc);
+	auto texture = resources.createUniqueTexture(desc);
 	if (!buffer || !readback || !texture) return false;
 
 	core::DebugStats::endFrame();
@@ -334,7 +334,7 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 	using namespace render;
 
 	// Cross the D3D12 stack batch boundary and check the final texture via readback.
-	std::array<OwnedTexture, 17> owners{};
+	std::array<UniqueTexture, 17> owners{};
 	std::array<ITexture*, 17> textures{};
 	ITexture::Desc desc{};
 	desc.width = 1;
@@ -343,7 +343,7 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 	desc.render_target = true;
 	for (size_t i = 0; i < owners.size(); ++i)
 	{
-		owners[i] = device.getResourceManager().createOwnedTexture(desc);
+		owners[i] = device.getResourceManager().createUniqueTexture(desc);
 		if (!owners[i]) return false;
 		textures[i] = owners[i].get();
 	}
@@ -397,8 +397,8 @@ bool checkOptionalTargets(render::GpuResourceManager& manager)
 {
 	using namespace render;
 
-	OwnedTexture hits;
-	OwnedTexture composite;
+	UniqueTexture hits;
+	UniqueTexture composite;
 	const auto stage = [&](FrameTargetResize& targets, bool trace, bool resolve, uint32_t width)
 	{
 		targets.requireColorTarget(hits, trace, width, 32, ETextureFormat::kRGBA16_Float, "TestHits");

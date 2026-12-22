@@ -79,8 +79,8 @@ public:
 private:
 	struct CullingFrame
 	{
-		OwnedBuffer arguments;
-		OwnedBuffer receiver_rows;
+		UniqueBuffer arguments;
+		UniqueBuffer receiver_rows;
 		FenceValue fence = 0;
 	};
 
@@ -94,14 +94,14 @@ private:
 	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 
 	DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-		IPipelineState& resolve_pipeline, OwnedTexture shadow_map, IPipelineState* culling_pipeline,
+		IPipelineState& resolve_pipeline, UniqueTexture shadow_map, IPipelineState* culling_pipeline,
 		IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline);
 
 private:
 	IRenderDevice& render_device_;
 	ShadowDepthPipelines depth_pipelines_;
 	IPipelineState& resolve_pipeline_;
-	OwnedTexture shadow_map_;
+	UniqueTexture shadow_map_;
 	IPipelineState* culling_pipeline_;
 	IPipelineState* receiver_mask_pipeline_;
 	IPipelineState* translucent_receiver_pipeline_;
@@ -109,7 +109,7 @@ private:
 	CullingFrame* active_culling_frame_ = nullptr;
 	IBuffer* receiver_coverage_ = nullptr;
 	DirectionalShadowSamplingConstants sampling_constants_{};
-	OwnedTexture output_;
+	UniqueTexture output_;
 #ifndef BOREAL_DEPLOY
 	std::array<DirectionalShadowVolume, kDirectionalShadowCascadeCount> volumes_;
 	size_t volume_count_ = 0;

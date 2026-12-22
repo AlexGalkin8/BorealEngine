@@ -110,8 +110,8 @@ public:
 	struct Geometry
 	{
 		RenderMesh mesh;
-		OwnedBuffer vertices;
-		OwnedBuffer indices;
+		UniqueBuffer vertices;
+		UniqueBuffer indices;
 	};
 
 	struct Model

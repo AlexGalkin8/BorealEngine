@@ -56,9 +56,9 @@ private:
 private:
 	IRenderDevice& render_device_;
 	PipelineStates pipelines_;
-	OwnedTexture raw_indirect_lighting_;
-	std::array<OwnedTexture, 2> indirect_lighting_{};
-	std::array<OwnedTexture, 2> history_surface_{};
+	UniqueTexture raw_indirect_lighting_;
+	std::array<UniqueTexture, 2> indirect_lighting_{};
+	std::array<UniqueTexture, 2> history_surface_{};
 	HistorySettings history_settings_{};
 	uint32_t output_index_ = 0;
 	uint32_t sequence_frame_ = 0;

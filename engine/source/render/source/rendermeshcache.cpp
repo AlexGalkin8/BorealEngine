@@ -617,12 +617,12 @@ const RenderMesh* RenderMeshCache::uploadMesh(uint64_t key, FileEntry& file, con
 	const size_t vertex_bytes = mesh.vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
 	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
 	const IBuffer::Desc vertex_desc{ vertex_bytes, 0, 0, EBufferUsage::kVertex };
-	OwnedBuffer vertex_buffer = resources_.createOwnedBuffer(vertex_desc);
+	UniqueBuffer vertex_buffer = resources_.createUniqueBuffer(vertex_desc);
 	if (!vertex_buffer)
 	{
 		return nullptr;
 	}
-	OwnedBuffer index_buffer = resources_.createOwnedBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex });
+	UniqueBuffer index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex });
 	if (!index_buffer && !combined.empty())
 	{
 		indices = mesh.indices;

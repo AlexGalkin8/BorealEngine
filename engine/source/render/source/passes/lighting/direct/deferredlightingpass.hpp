@@ -82,13 +82,13 @@ private:
 private:
 	IRenderDevice& render_device_;
 	PipelineStates pipelines_;
-	std::array<OwnedBuffer, kBackBufferCount> lighting_buffers_{};
+	std::array<UniqueBuffer, kBackBufferCount> lighting_buffers_{};
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
 	bool used_this_frame_ = false;
-	OwnedTexture specular_ibl_;
-	OwnedTexture specular_response_;
-	OwnedTexture ssgi_source_lighting_;
+	UniqueTexture specular_ibl_;
+	UniqueTexture specular_response_;
+	UniqueTexture ssgi_source_lighting_;
 };
 
 }  // namespace render
