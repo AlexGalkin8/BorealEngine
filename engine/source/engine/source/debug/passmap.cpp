@@ -3,6 +3,9 @@
 #include "passprofile.hpp"
 #include "widgets.hpp"
 #include <engine/render/imguibackend.h>
+#include <engine/render/interface/renderdevice.h>
+#include <engine/render/interface/gpuresourcemanager.h>
+#include <unordered_map>
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
@@ -1300,7 +1303,104 @@ static void drawPassMapToolbar(PassMapNavigation& navigation, PassMapFocus& focu
 }
 
 
-const PassControls* drawPassMap(render::IRenderer& renderer, bool& open, bool& pinned, PassMapFrameState& frame,
+static void drawRecordedGraph(const render::GraphRecording& frame, render::IRenderDevice& device)
+{
+	if (frame.nodes.empty())
+	{
+		ImGui::TextDisabled("Waiting for a recorded frame");
+		return;
+	}
+	std::unordered_map<uint64_t, uint64_t> allocations;
+	for (const auto& entry : device.getResourceManager().getGpuMemoryBreakdown())
+	{
+		allocations[entry.id] = entry.bytes;
+	}
+	const auto& stats = frame.stats;
+	ImGui::TextDisabled("%zu nodes    %zu resources    %zu culled    %zu skipped by guard",
+		frame.nodes.size(), frame.resources.size(), frame.culled, stats.guarded);
+	ImGui::Text("CPU (ms)   Declare %.3f    Compile %.3f    Bind %.3f    Record %.3f",
+		stats.declare_ms, stats.compile_ms, stats.bind_ms, stats.record_ms);
+	ImGui::Text("Graph states   %zu requested    %zu reused    %zu UAV barriers",
+		stats.state_requests, stats.reused_states, stats.uav_barriers);
+	constexpr double mib = 1024.0 * 1024.0;
+	ImGui::Text("Transient plan (DEFAULT)   %zu resources / %.2f MiB    %zu slots / %.2f MiB    Saved %.2f MiB",
+		stats.logical_count, stats.logical_bytes / mib, stats.slot_count, stats.physical_bytes / mib,
+		(stats.logical_bytes - stats.physical_bytes) / mib);
+	if (!frame.issues.empty() && ImGui::TreeNode("Access issues", "Access issues (%zu)", frame.issues.size()))
+	{
+		for (const auto& issue : frame.issues)
+			ImGui::TextColored(ImVec4(1.f, .55f, .3f, 1.f), "%s / %s - %s", frame.nodes[issue.node].name.c_str(),
+				issue.resource.c_str(), issue.reason.c_str());
+		ImGui::TreePop();
+	}
+	if (!ImGui::BeginTable("Recorded passes", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+		ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV))
+	{
+		return;
+	}
+	ImGui::TableSetupScrollFreeze(0, 1);
+	ImGui::TableSetupColumn("Pass / resource", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+	ImGui::TableSetupColumn("Access");
+	ImGui::TableSetupColumn("Producer");
+	ImGui::TableSetupColumn("First - last");
+	ImGui::TableSetupColumn("Physical ID");
+	ImGui::TableSetupColumn("Memory");
+	ImGui::TableHeadersRow();
+	std::vector<size_t> producer(frame.resources.size());
+	for (size_t i = 0; i < frame.nodes.size(); ++i)
+	{
+		const auto& node = frame.nodes[i];
+		ImGui::PushID(static_cast<int>(i));
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		const bool open = ImGui::TreeNodeEx("Pass", ImGuiTreeNodeFlags_SpanFullWidth, "%03zu   %s", i + 1, node.name.c_str());
+		ImGui::TableSetColumnIndex(1);
+		ImGui::TextDisabled("%s", node.group ? "Group" : "GPU");
+		for (const auto& access : node.accesses)
+		{
+			const auto& resource = frame.resources[access.resource];
+			auto& writer = producer[access.resource];
+			if (open)
+			{
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::TextUnformatted(resource.name.c_str());
+				if (ImGui::IsItemHovered())
+				{
+					if (resource.width) ImGui::SetTooltip("%u x %u", resource.width, resource.height);
+					else if (resource.bytes) ImGui::SetTooltip("%zu bytes", resource.bytes);
+				}
+				ImGui::TableSetColumnIndex(1);
+				ImGui::TextUnformatted(access.write ? (access.read ? "Read + write" : "Write") : "Read");
+				ImGui::TableSetColumnIndex(2);
+				if (access.read && writer)
+				{
+					ImGui::Text("%03zu", writer);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", frame.nodes[writer - 1].name.c_str());
+				}
+				else if (access.read) ImGui::TextDisabled("External");
+				ImGui::TableSetColumnIndex(3);
+				ImGui::Text("%zu - %zu", resource.first + 1, resource.last + 1);
+				if (resource.id != render::internal::kInvalidResourceID)
+				{
+					ImGui::TableSetColumnIndex(4);
+					ImGui::Text("%llu%s", static_cast<unsigned long long>(resource.id), resource.transient ? " (pool)" : "");
+					ImGui::TableSetColumnIndex(5);
+					if (const auto it = allocations.find(resource.id); it != allocations.end())
+						ImGui::Text("%.2f MiB", double(it->second) / 1048576.0);
+					else ImGui::TextDisabled("--");
+				}
+			}
+			if (access.write) writer = i + 1;
+		}
+		if (open) ImGui::TreePop();
+		ImGui::PopID();
+	}
+	ImGui::EndTable();
+}
+
+
+const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevice& device, bool& open, bool& pinned, PassMapFrameState& frame,
 	PassMapFocus& focus, PassMapNavigation& navigation, ImFont* title_font)
 {
 	const PassControls* selection = nullptr;
@@ -1381,6 +1481,11 @@ const PassControls* drawPassMap(render::IRenderer& renderer, bool& open, bool& p
 			};
 			draw_tab(EPassMapTab::kFrame, "Frame", "Frame Passes", kFrameMapColumns, kFrameMapNodes);
 			draw_tab(EPassMapTab::kPostprocess, "Postprocess", "Postprocess Passes", kPostprocessMapColumns, kPostprocessMapNodes);
+			if (ImGui::BeginTabItem("Render Graph"))
+			{
+				drawRecordedGraph(graph.recording, device);
+				ImGui::EndTabItem();
+			}
 			ImGui::EndTabBar();
 		}
 		if (changed)

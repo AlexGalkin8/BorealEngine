@@ -217,16 +217,20 @@ PassMapGpuTiming getGiGpuTiming(const render::RenderPassFrameStatus& statuses, c
 static std::span<const char* const> getPassTimingPaths(const PassControls& pass, const render::RenderSettings& settings,
 	const render::RenderPassFrameStatus& frame)
 {
-	static constexpr const char* kComputeSsao[] = { "/Deferred renderer/Compute SSAO" };
-	static constexpr const char* kXeGtao[] = { "/Deferred renderer/XeGTAO" };
-	static constexpr const char* kComputeTaa[] = { "/Deferred renderer/Postprocess/Compute TAA" };
+	static constexpr const char* kComputeSsao[] = { "/Deferred renderer/Compute SSAO", "/Deferred renderer/Compute SSAO blur" };
+	static constexpr const char* kRasterSsao[] = { "/Deferred renderer/Raster SSAO", "/Deferred renderer/Raster SSAO blur" };
+	static constexpr const char* kXeGtao[] = { "/Deferred renderer/XeGTAO", "/Deferred renderer/XeGTAO horizons",
+		"/Deferred renderer/XeGTAO NRD", "/Deferred renderer/XeGTAO spatial", "/Deferred renderer/XeGTAO resolve" };
+	static constexpr const char* kExposure[] = { "/Deferred renderer/Exposure histogram", "/Deferred renderer/Exposure" };
+	static constexpr const char* kComputeTaa[] = { "/Deferred renderer/Compute TAA" };
 	static constexpr const char* kSorting[] = {
-		"/Deferred renderer/GPU mesh culling/Sort opaque instances by depth",
+		"/Deferred renderer/Sort opaque instances",
 		"/Deferred renderer/Forward translucency/Sort visible translucent draws",
 		"/Deferred renderer/Point light sort/Sort point lights by distance",
 	};
 	static constexpr const char* kMeshCulling[] = {
-		"/Deferred renderer/GPU mesh culling/Frustum culling", "/Deferred renderer/GPU occlusion depth hierarchy",
+		"/Deferred renderer/Scatter mesh transforms", "/Deferred renderer/Upload mesh instances",
+		"/Deferred renderer/Build opaque draw commands", "/Deferred renderer/Finalize indirect arguments", "/Deferred renderer/GPU mesh culling", "/Deferred renderer/GPU occlusion depth hierarchy",
 		"/Deferred renderer/GPU occlusion culling",
 	};
 	static constexpr const char* kSsr[] = {
@@ -234,19 +238,33 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	};
 	static constexpr const char* kSsgi[] = {
 		"/Deferred renderer/SSGI depth hierarchy",
-		"/Deferred renderer/Screen-space global illumination", "/Deferred renderer/Screen-space global illumination/SSGI filter",
+		"/Deferred renderer/Screen-space global illumination", "/Deferred renderer/SSGI filter",
 		"/Deferred renderer/SSGI composite",
 	};
 	static constexpr const char* kIndirectDiffusePixels[] = {
 		"/Deferred renderer/Indirect Diffuse/Depth hierarchy", "/Deferred renderer/Indirect Diffuse/Primary Rays",
-		"/Deferred renderer/Indirect Diffuse/Surface Lighting",
+		"/Deferred renderer/Diffuse closest hits", "/Deferred renderer/Sky misses", "/Deferred renderer/Sky denoise and resample",
+		"/Deferred renderer/Indirect Diffuse/Surface Lighting", "/Deferred renderer/Diffuse bounce",
+		"/Deferred renderer/Diffuse visibility", "/Deferred renderer/Diffuse shading", "/Deferred renderer/Diffuse filter",
+		"/Deferred renderer/Diffuse resolve", "/Deferred renderer/Diffuse composite",
+		"/Deferred renderer/Indirect Diffuse + Specular/Paired Primary",
+		"/Deferred renderer/Trace paired sun shadows", "/Deferred renderer/Trace paired point shadows",
+	};
+	static constexpr const char* kIndirectSpecular[] = {
+		"/Deferred renderer/Indirect Specular", "/Deferred renderer/Specular bounce", "/Deferred renderer/Specular visibility",
+		"/Deferred renderer/Specular shading", "/Deferred renderer/Specular filter", "/Deferred renderer/Specular resolve",
+	};
+	static constexpr const char* kDirectional[] = {
+		"/Deferred renderer/CSM receivers", "/Deferred renderer/CSM casters", "/Deferred renderer/DirectionalShadow",
+		"/Deferred renderer/Shadow resolve",
 	};
 	static constexpr const char* kDeferredLighting[] = {
 		"/Deferred renderer/DeferredLighting", "/Deferred renderer/Indirect Diffuse/Primary Rays",
+		"/Deferred renderer/Diffuse closest hits", "/Deferred renderer/Sky misses", "/Deferred renderer/Sky denoise and resample",
 	};
 	static constexpr const char* kPostprocess[] = {
-		"/Deferred renderer/Postprocess", "/Deferred renderer/Postprocess/Raster TAA", "/Deferred renderer/Postprocess/Compute TAA",
-		"/Deferred renderer/Postprocess/Exposure", "/Deferred renderer/Postprocess/FXAA",
+		"/Deferred renderer/Postprocess", "/Deferred renderer/Raster TAA", "/Deferred renderer/Compute TAA",
+		"/Deferred renderer/Exposure", "/Deferred renderer/Exposure histogram", "/Deferred renderer/FXAA",
 	};
 
 	switch (pass.pass)
@@ -255,6 +273,8 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	case Pass::kSsr: return kSsr;
 	case Pass::kGpuSorting: return kSorting;
 	case Pass::kSsgi: return kSsgi;
+	case Pass::kDirectionalShadows: return kDirectional;
+	case Pass::kSoftwareSpecular: return kIndirectSpecular;
 	case Pass::kSoftwareGi:
 		return kIndirectDiffusePixels;
 	case Pass::kDeferredLighting:
@@ -262,6 +282,7 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 		return isSoftwarePixelGi(frame.gi_method)
 			? std::span<const char* const>(kDeferredLighting).first(1) : std::span<const char* const>(kDeferredLighting);
 	case Pass::kPostprocess: return kPostprocess;
+	case Pass::kExposure: return kExposure;
 	case Pass::kSsao:
 		if (settings.ambient_occlusion == render::EAmbientOcclusion::kXeGtao)
 		{
@@ -271,7 +292,7 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 		{
 			return kComputeSsao;
 		}
-		break;
+		return kRasterSsao;
 	case Pass::kTaa:
 		if (settings.taa_implementation == render::ETaaImplementation::kCompute)
 		{
@@ -357,17 +378,11 @@ static std::span<const char* const> getPassProfilePaths(const PassControls& pass
 {
 	static constexpr const char* kMeshCulling[] = { "/Deferred renderer/GPU mesh culling", "/Deferred renderer/GPU occlusion depth hierarchy",
 		"/Deferred renderer/GPU occlusion culling" };
-	static constexpr const char* kDeferredLighting[] = {
-		"/Deferred renderer/Indirect Diffuse/Primary Rays",
-		"/Deferred renderer/DeferredLighting",
-	};
 	static constexpr const char* kTranslucency[] = { "/Deferred renderer/Forward translucency" };
 	const auto& frame = renderer.getPassFrameStatus();
 	switch (pass.pass)
 	{
 	case Pass::kGpuMeshCulling: return kMeshCulling;
-	case Pass::kDeferredLighting:
-		return std::span<const char* const>(kDeferredLighting).subspan(isSoftwarePixelGi(frame.gi_method) ? 1 : 0);
 	case Pass::kForwardTranslucency: return kTranslucency;
 	default: break;
 	}

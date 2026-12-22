@@ -7,7 +7,7 @@
 #include <string_view>
 
 struct ImFont;
-namespace render { class IRenderer; }
+namespace render { class IRenderer; class IRenderDevice; }
 
 
 namespace engine {
@@ -110,7 +110,7 @@ struct PassMapFrameState
 };
 
 
-const PassControls* drawPassMap(render::IRenderer& renderer, bool& open, bool& pinned, PassMapFrameState& frame,
+const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevice& device, bool& open, bool& pinned, PassMapFrameState& frame,
 	PassMapFocus& focus, PassMapNavigation& navigation, ImFont* title_font);
 
 }  // namespace engine

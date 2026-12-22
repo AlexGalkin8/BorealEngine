@@ -59,13 +59,13 @@ inline constexpr PassControls kPasses[] = {
 	{ "Postprocess", [](RenderPassSettings& s) -> bool& { return s.postprocess.enabled; }, Pass::kPostprocess
 		PASS_TIMING_PATH("Postprocess") },
 	{ "TAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.anti_aliasing.taa; }, Pass::kTaa
-		PASS_TIMING_PATH("Postprocess/Raster TAA") },
+		PASS_TIMING_PATH("Raster TAA") },
 	{ "Exposure", [](RenderPassSettings& s) -> bool& { return s.postprocess.exposure.enabled; }, Pass::kExposure
-		PASS_TIMING_PATH("Postprocess/Exposure") },
+		PASS_TIMING_PATH("Exposure") },
 	{ "Tone mapping", [](RenderPassSettings& s) -> bool& { return s.postprocess.tone_mapping.enabled; }, Pass::kToneMapping
 		PASS_TIMING_PATH("Postprocess/Tone mapping") },
 	{ "FXAA", [](RenderPassSettings& s) -> bool& { return s.postprocess.anti_aliasing.fxaa; }, Pass::kFxaa
-		PASS_TIMING_PATH("Postprocess/FXAA") },
+		PASS_TIMING_PATH("FXAA") },
 };
 
 static_assert(std::size(kPasses) == render::kRenderPassCount);

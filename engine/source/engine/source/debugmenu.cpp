@@ -111,7 +111,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 	const PassControls* selected_pass = nullptr;
 	if (map_visible)
 	{
-		selected_pass = drawPassMap(renderer, pass_map_.open, pass_map_.pinned, pass_map_frame_, pass_map_focus_, pass_map_navigation_,
+		selected_pass = drawPassMap(renderer, render_device_, pass_map_.open, pass_map_.pinned, pass_map_frame_, pass_map_focus_, pass_map_navigation_,
 			pass_map_title_font_);
 		pass_map_.pinned &= pass_map_.open;
 		if (selected_pass)
