@@ -3,6 +3,7 @@
 #include "interface/texture.h"
 #include "d3d12descriptorheap.hpp"
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -18,6 +19,8 @@ class D3D12SwapChain;
 
 class D3D12Texture final : public ITexture
 {
+	friend class D3D12CommandList;
+
 public:
 	static std::unique_ptr<D3D12Texture> create(D3D12RenderDevice& render_device, const ITexture::Desc& desc);
 	static std::unique_ptr<D3D12Texture> createBackBuffer(D3D12RenderDevice& render_device, const ITexture::Desc& desc, ID3D12Resource2* resource);
@@ -49,6 +52,8 @@ private:
 	void setGpuDebugName() override;
 
 private:
+	// State at the tail of the submitted direct queue, including pending lists.
+	std::atomic<D3D12_RESOURCE_STATES> direct_state_{ D3D12_RESOURCE_STATE_PRESENT };
 	ID3D12Resource2* resource_ = nullptr;
 	D3D12RenderDevice* render_device_ = nullptr;
 	bool uploaded_ = false;

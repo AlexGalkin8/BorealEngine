@@ -41,6 +41,57 @@ It gives no guarantee about GPU completion or concurrent texture access.
    `waitGpuIdle()` waits for submitted direct, compute and copy work.
    Pending lists still need to be executed or discarded safely.
 
+## Resource state tracking
+
+On direct command lists use `requireTextureState(texture, state)` or
+`requireTextureStates(textures, state)` before the first access and whenever
+the required state changes. The request covers all subresources. Equal
+states emit no transition. Keep explicit UAV barriers for ordering UAV
+accesses. Passes that sample depth leave it shader-readable. Each pass
+that binds a writable depth stencil requests depth write before binding
+or clearing it, including sky, translucency and editor overlays.
+
+Use `requireBufferState(buffer, state)` on direct lists for DEFAULT buffers.
+UPLOAD and READBACK buffers have fixed states. The queue remembers buffer
+states across lists in one pending batch and forgets them at
+`ExecuteCommandLists` because buffers decay to COMMON between executions.
+The first tracked request takes a snapshot under the queue lock. Declare
+the first use before any implicit promotion. The upload helper assumes
+COMMON and records the resulting read bindings in the local tracker.
+
+Texture and buffer transitions share an ordered batch with UAV barriers.
+A batch flushes at 16 barriers, before another barrier on the same
+resource, and before consuming commands, timestamps or closing the list.
+Native interop must reacquire `getD3D12CommandList()` or call
+`flushBarriers()` before issuing native work through a cached pointer.
+
+Profile Stats > Advanced > Counters > Engine counters > RHI reports
+per-frame totals from executed command lists.
+
+- Texture and buffer transitions include explicit transitions and
+  submission corrections. Skipped counts repeated tracked requests.
+- Resource barrier batches counts native calls including mixed batches.
+- UAV barriers counts individual ordering barriers.
+- State corrections counts transitions inserted for stale initial states.
+
+Native barriers recorded outside the RHI are excluded.
+
+The D3D12 texture owns the state at the queue tail, initialized from the
+native creation state or PRESENT for a swap-chain buffer. Each recording
+list snapshots the first state and tracks its own transitions. At submission,
+under the queue lock, the list publishes its final states in submission
+order. If the first automatic request used a stale snapshot, the queue
+inserts a correction list immediately before the recorded list. Both
+retire on the same fence. The queue tail includes pending lists and says
+nothing about completion or resource lifetime.
+
+Explicit buffer and texture transitions on direct lists update local state too.
+When the first transition is explicit the caller owns its before-state
+and any earlier accesses. Native barriers outside the RHI bypass tracking.
+Use explicit transitions and synchronization for individual subresources
+and other queues. Restore the expected direct state before
+handing a texture back from another queue.
+
 ## Deferred release
 
 The [release queue](../engine/include/engine/render/interface/deferredreleasequeue.h)

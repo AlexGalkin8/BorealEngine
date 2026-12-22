@@ -2,8 +2,10 @@
 #include "../../source/render/source/frametargetresize.hpp"
 #include "../../source/render/source/resourcecache.hpp"
 
+#include <engine/core/utility/debugstats.h>
 #include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/renderdevice.h>
+#include <engine/render/interface/texturereadback.h>
 #include <engine/render/interface/gpuresourcemanager.h>
 
 #include <engine/scene/resourcemanager.h>
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -220,6 +223,144 @@ bool checkResourceCache(render::IRenderDevice& device)
 }
 
 
+int64_t barrierCounter(const std::vector<core::DebugStatSample>& stats, const char* name)
+{
+	for (const auto& stat : stats)
+	{
+		if (stat.group == "RHI" && stat.name == name) return stat.value;
+	}
+	return -1;
+}
+
+
+bool checkBufferTransitions(render::IRenderDevice& device)
+{
+	using namespace render;
+	auto& resources = device.getResourceManager();
+	constexpr auto usage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
+	auto buffer = resources.createOwnedBuffer({ 16, 0, 0, usage });
+	auto readback = resources.createOwnedBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
+	ITexture::Desc desc{};
+	desc.width = desc.height = 1;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	auto texture = resources.createOwnedTexture(desc);
+	if (!buffer || !readback || !texture) return false;
+
+	core::DebugStats::endFrame();
+	auto& reader = device.acquireCommandList(ECommandListType::kDirect, "Stale buffer reader");
+	reader.requireBufferState(*buffer, EResourceState::kCopySrc);
+	reader.copyBufferToReadback(*buffer, *readback, 16);
+
+	auto& writer = device.acquireCommandList(ECommandListType::kDirect, "Mixed barriers");
+	writer.requireTextureState(*texture, EResourceState::kRenderTarget);
+	writer.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+	writer.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+	constexpr uint32_t value = 0x12345678;
+	if (!writer.clearBufferUavUint(*buffer, value)) return false;
+	writer.bufferUavBarrier(*buffer);
+	writer.requireTextureState(*texture, EResourceState::kShaderResource);
+	device.submitCommandList(writer);
+	device.submitCommandList(reader);
+
+	// Lists in the same execution share state, even if the last list emits no work.
+	auto& tail = device.acquireCommandList(ECommandListType::kDirect, "Pending buffer state");
+	tail.requireBufferState(*buffer, EResourceState::kCopySrc);
+	device.submitCommandList(tail);
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	device.waitForDirectQueue(fence);
+	core::DebugStats::endFrame();
+	const auto stats = core::DebugStats::getSnapshot();
+	if (barrierCounter(stats, "Buffer transitions") != 3 || barrierCounter(stats, "Buffer transitions skipped") != 2 ||
+		barrierCounter(stats, "Buffer state corrections") != 1 || barrierCounter(stats, "Texture transitions") != 2 ||
+		barrierCounter(stats, "UAV barriers") != 1 || barrierCounter(stats, "Resource barrier batches") != 4) return false;
+
+	std::array<uint32_t, 4> result{};
+	const std::array expected{ value, value, value, value };
+	if (!readback->read(result.data(), sizeof(result)) || result != expected) return false;
+
+	// After execution the same buffer must start in COMMON.
+	auto& next = device.acquireCommandList(ECommandListType::kDirect, "Buffer decay");
+	next.requireBufferState(*buffer, EResourceState::kCommon);
+	next.requireBufferState(*buffer, EResourceState::kCopySrc);
+	next.copyBufferToReadback(*buffer, *readback, 16);
+	device.submitCommandList(next);
+	const auto next_fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!next_fence) return false;
+	device.waitForDirectQueue(next_fence);
+	core::DebugStats::endFrame();
+	const auto decay = core::DebugStats::getSnapshot();
+	result.fill(0);
+	return barrierCounter(decay, "Buffer transitions skipped") == 1 && barrierCounter(decay, "Buffer transitions") == 1 &&
+		readback->read(result.data(), sizeof(result)) && result == expected;
+}
+
+
+bool checkTextureTransitions(render::IRenderDevice& device)
+{
+	using namespace render;
+
+	// Cross the D3D12 stack batch boundary and check the final texture via readback.
+	std::array<OwnedTexture, 17> owners{};
+	std::array<ITexture*, 17> textures{};
+	ITexture::Desc desc{};
+	desc.width = 1;
+	desc.height = 1;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	for (size_t i = 0; i < owners.size(); ++i)
+	{
+		owners[i] = device.getResourceManager().createOwnedTexture(desc);
+		if (!owners[i]) return false;
+		textures[i] = owners[i].get();
+	}
+	auto readback = device.createTextureReadback(*textures.back());
+	if (!readback) return false;
+
+	core::DebugStats::endFrame();
+	// Record the reader before the writer. Its initial SRV assumption is stale at submission.
+	ICommandList& reader = device.acquireCommandList(ECommandListType::kDirect, "Tracked texture readback");
+	reader.requireTextureStates({}, EResourceState::kCopySrc);
+	reader.requireTextureStates(textures, EResourceState::kShaderResource);
+	reader.requireTextureStates(textures, EResourceState::kCopySrc);
+	reader.requireTextureState(*textures.back(), EResourceState::kCopySrc);
+	device.copyTextureToReadback(reader, *textures.back(), *readback);
+	reader.transitionTextures(textures, EResourceState::kCopySrc, EResourceState::kShaderResource);
+
+	ICommandList& writer = device.acquireCommandList(ECommandListType::kDirect, "Texture transition batches");
+	writer.transitionTextures({}, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	writer.transitionTextures(textures, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	writer.requireTextureStates(textures, EResourceState::kRenderTarget);
+	for (auto* texture : textures)
+	{
+		writer.clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
+	}
+	device.submitCommandList(writer);
+	device.submitCommandList(reader);
+	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	device.waitForDirectQueue(fence);
+
+	core::DebugStats::endFrame();
+	const auto stats = core::DebugStats::getSnapshot();
+	// Three batches of 16 + 1 transitions, plus one submission prologue for all 17 textures.
+	if (barrierCounter(stats, "Texture transitions") != 68 || barrierCounter(stats, "Resource barrier batches") != 7 ||
+		barrierCounter(stats, "Texture transitions skipped") != 35 || barrierCounter(stats, "Texture state corrections") != 17)
+	{
+		std::fprintf(stderr, "Unexpected texture barrier counters.\n");
+		return false;
+	}
+
+	const auto mapping = readback->map();
+	if (!mapping.data) return false;
+	const unsigned char expected[] = { 0, 0, 0, 0 };
+	const bool matches = std::memcmp(mapping.data, expected, sizeof(expected)) == 0;
+	readback->unmap();
+	return matches;
+}
+
+
 bool checkFrameResources(render::GpuResourceManager& manager)
 {
 	using namespace render;
@@ -330,7 +471,7 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 	const bool uploaded = reused_page && reused.uploadBuffer(destination, expected.data(), sizeof(expected));
 	if (uploaded)
 	{
-		reused.transitionBuffer(destination, EResourceState::kShaderResource, EResourceState::kCopySrc);
+		reused.requireBufferState(destination, EResourceState::kCopySrc);
 		reused.copyBufferToReadback(destination, *readbacks[0], sizeof(expected));
 	}
 	device.submitCommandList(reused);
@@ -382,6 +523,8 @@ int main()
 		if (!checkFrameResources(manager)) return 7;
 		if (!checkResourceCache(*device)) return 8;
 		if (!checkDeferredRelease(*device)) return 9;
+		if (!checkTextureTransitions(*device)) return 11;
+		if (!checkBufferTransitions(*device)) return 12;
 		// Leave manager-owned objects queued to exercise the device shutdown drain.
 		const auto pending = manager.deferredReleases().lastSubmission() + 1;
 		manager.retireTexture(*first_texture, pending);

@@ -150,6 +150,7 @@ bool RadeonRaysTraversal::execute(const Dispatch& trace) const
 		else
 		{
 			const auto* handle = trace.scene ? &trace.scene->handle : nullptr;
+			commands.flushBarriers();
 			success = sdk_.trace(trace.bindings, handle, trace.count, trace.closest_hit);
 		}
 	}

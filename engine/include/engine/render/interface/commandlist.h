@@ -161,8 +161,22 @@ public:
 	virtual void endDebugGroup() = 0;
 #endif
 
+	// Direct queue, whole textures. Declare the first use before accessing the texture.
+	// Repeated state requests are redundant. UAV ordering still needs an explicit UAV barrier.
+	virtual void requireTextureStates(std::span<ITexture* const> textures, EResourceState state) = 0;
+	void requireTextureState(ITexture& texture, EResourceState state)
+	{
+		ITexture* target = &texture;
+		requireTextureStates({ &target, 1 }, state);
+	}
+
+	// Direct queue, DEFAULT buffers. Declare the first access before use.
+	// Transitions are batched until a consuming command or list close.
+	virtual void requireBufferState(IBuffer& buffer, EResourceState state) = 0;
+
 	// Resource barriers
 	virtual void transitionTexture(ITexture& texture, EResourceState from, EResourceState to) = 0;
+	virtual void transitionTextures(std::span<ITexture* const> textures, EResourceState from, EResourceState to) = 0;
 	virtual void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) = 0;
 	virtual void bufferUavBarrier(const IBuffer& buffer) = 0;
 	virtual void textureUavBarrier(const ITexture& texture) = 0;

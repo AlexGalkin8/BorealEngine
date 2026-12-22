@@ -47,15 +47,40 @@ static std::atomic<uint64_t> next_gpu_queue_id{1};
 
 
 #ifndef BOREAL_DEPLOY
-static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_count, int64_t compute_dispatch_count)
+static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_count, int64_t compute_dispatch_count,
+	const BarrierStats& barriers)
 {
 	static core::DebugStat& draw_calls = core::DebugStats::registerStat("RHI", "Draw calls", core::EDebugStatType::kFrameCounter, "RHI/Draw calls");
 	static core::DebugStat& triangles =
 		core::DebugStats::registerStat("RHI", "Triangles submitted", core::EDebugStatType::kFrameCounter, "RHI/Triangles submitted");
 	static core::DebugStat& compute_dispatches =
 		core::DebugStats::registerStat("RHI", "Compute dispatches", core::EDebugStatType::kFrameCounter, "RHI/Compute dispatches");
+	static core::DebugStat& transitions =
+		core::DebugStats::registerStat("RHI", "Texture transitions", core::EDebugStatType::kFrameCounter, "RHI/Texture transitions");
+	static core::DebugStat& skipped =
+		core::DebugStats::registerStat("RHI", "Texture transitions skipped", core::EDebugStatType::kFrameCounter, "RHI/Texture transitions skipped");
+	static core::DebugStat& batches =
+		core::DebugStats::registerStat("RHI", "Resource barrier batches", core::EDebugStatType::kFrameCounter, "RHI/Resource barrier batches");
+	static core::DebugStat& corrections =
+		core::DebugStats::registerStat("RHI", "Texture state corrections", core::EDebugStatType::kFrameCounter, "RHI/Texture state corrections");
+	static core::DebugStat& buffer_transitions =
+		core::DebugStats::registerStat("RHI", "Buffer transitions", core::EDebugStatType::kFrameCounter, "RHI/Buffer transitions");
+	static core::DebugStat& buffer_skipped =
+		core::DebugStats::registerStat("RHI", "Buffer transitions skipped", core::EDebugStatType::kFrameCounter, "RHI/Buffer transitions skipped");
+	static core::DebugStat& buffer_corrections =
+		core::DebugStats::registerStat("RHI", "Buffer state corrections", core::EDebugStatType::kFrameCounter, "RHI/Buffer state corrections");
+	static core::DebugStat& uav =
+		core::DebugStats::registerStat("RHI", "UAV barriers", core::EDebugStatType::kFrameCounter, "RHI/UAV barriers");
 	draw_calls.add(draw_call_count);
 	triangles.add(triangle_count);
+	transitions.add(barriers.transitions);
+	skipped.add(barriers.skipped);
+	batches.add(barriers.batches);
+	corrections.add(barriers.corrections);
+	buffer_transitions.add(barriers.buffer_transitions);
+	buffer_skipped.add(barriers.buffer_skipped);
+	buffer_corrections.add(barriers.buffer_corrections);
+	uav.add(barriers.uav);
 	compute_dispatches.add(compute_dispatch_count);
 }
 #endif
@@ -88,6 +113,13 @@ template<ECommandListType kType>
 ICommandList& D3D12CommandQueue<kType>::acquireCommandList(const std::string& name)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
+	return acquireLocked(name);
+}
+
+
+template<ECommandListType kType>
+D3D12CommandList& D3D12CommandQueue<kType>::acquireLocked(const std::string& name)
+{
 	const FenceValue completed_value = fence_->getCompletedValue();
 #ifdef BOREAL_PROFILING
 	updateGpuCalibration();
@@ -112,11 +144,16 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 
 	command_queue_->ExecuteCommandLists(static_cast<UINT>(d3d12_pending_command_lists_.size()), d3d12_pending_command_lists_.data());
 	
+	if constexpr (kType == ECommandListType::kDirect)
+	{
+		pending_buffer_states_.clear();
+	}
 	const FenceValue signal_value = fence_->signalOnGpu(command_queue_);
 #ifndef BOREAL_DEPLOY
 	int64_t draw_call_count = 0;
 	int64_t triangle_count = 0;
 	int64_t compute_dispatch_count = 0;
+	BarrierStats barriers;
 #endif
 	for (D3D12CommandList& command_list : pending_command_lists_)
 	{
@@ -126,14 +163,22 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 #ifndef BOREAL_DEPLOY
 		draw_call_count += command_list.draw_call_count_;
 		triangle_count += command_list.triangle_count_;
+		barriers.transitions += command_list.barrier_stats_.transitions;
+		barriers.skipped += command_list.barrier_stats_.skipped;
+		barriers.batches += command_list.barrier_stats_.batches;
+		barriers.corrections += command_list.barrier_stats_.corrections;
+		barriers.buffer_transitions += command_list.barrier_stats_.buffer_transitions;
+		barriers.buffer_skipped += command_list.barrier_stats_.buffer_skipped;
+		barriers.buffer_corrections += command_list.barrier_stats_.buffer_corrections;
+		barriers.uav += command_list.barrier_stats_.uav;
 		compute_dispatch_count += command_list.compute_dispatch_count_;
 #endif
 		command_list.recordDescriptorTableUsage(signal_value);
 	}
 #ifndef BOREAL_DEPLOY
-	if (draw_call_count != 0 || compute_dispatch_count != 0)
+	if (draw_call_count != 0 || compute_dispatch_count != 0 || barriers.batches != 0 || barriers.skipped != 0 || barriers.buffer_skipped != 0)
 	{
-		recordSubmissionStats(draw_call_count, triangle_count, compute_dispatch_count);
+		recordSubmissionStats(draw_call_count, triangle_count, compute_dispatch_count, barriers);
 	}
 #endif
 	command_list_pool_->release(pending_command_lists_, signal_value);
@@ -145,10 +190,55 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
 
 
 template<ECommandListType kType>
+D3D12_RESOURCE_STATES D3D12CommandQueue<kType>::pendingBufferState(ID3D12Resource* resource)
+{
+	const std::lock_guard<std::mutex> lock(submission_mutex_);
+	const auto it = pending_buffer_states_.find(resource);
+	return it == pending_buffer_states_.end() ? D3D12_RESOURCE_STATE_COMMON : it->second;
+}
+
+
+template<ECommandListType kType>
 void D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	D3D12CommandList& d3d12_command_list = static_cast<D3D12CommandList&>(command_list);
+	if constexpr (kType == ECommandListType::kDirect)
+	{
+		std::vector<D3D12_RESOURCE_BARRIER> corrections;
+		d3d12_command_list.publishTextureStates(corrections);
+#ifndef BOREAL_DEPLOY
+		const auto texture_count = static_cast<int64_t>(corrections.size());
+#endif
+		for (const auto& [resource, entry] : d3d12_command_list.buffer_states_)
+		{
+			auto& submitted = pending_buffer_states_[resource];
+			if (entry.automatic_entry && submitted != entry.initial)
+			{
+				D3D12_RESOURCE_BARRIER barrier{};
+				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+				barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, submitted, entry.initial };
+				corrections.push_back(barrier);
+			}
+			submitted = entry.current;
+		}
+		if (!corrections.empty())
+		{
+			// Keep the prologue adjacent to its list and retire both on the same fence.
+			auto& prologue = acquireLocked("Resource state corrections");
+			prologue.beginRecording();
+			prologue.getD3D12CommandList()->ResourceBarrier(static_cast<UINT>(corrections.size()), corrections.data());
+#ifndef BOREAL_DEPLOY
+			auto& stats = prologue.barrier_stats_;
+			stats.batches = 1;
+			stats.transitions = stats.corrections = texture_count;
+			stats.buffer_transitions = stats.buffer_corrections = static_cast<int64_t>(corrections.size()) - texture_count;
+#endif
+			prologue.endRecording();
+			pending_command_lists_.push_back(prologue);
+			d3d12_pending_command_lists_.push_back(prologue.getD3D12CommandList());
+		}
+	}
 	pending_command_lists_.push_back(d3d12_command_list);
 	d3d12_pending_command_lists_.push_back(d3d12_command_list.getD3D12CommandList());
 }

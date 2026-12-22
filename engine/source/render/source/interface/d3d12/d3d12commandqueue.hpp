@@ -2,6 +2,8 @@
 
 #include "interface/common.h"
 #include "d3d12commandlistpool.hpp"
+#include "d3d12common.hpp"
+#include <unordered_map>
 #ifdef BOREAL_PROFILING
 #include <engine/core/utility/gputiming.h>
 #endif
@@ -55,6 +57,9 @@ public:
 	~D3D12CommandQueue();
 
 private:
+	friend class D3D12RenderDevice;
+	D3D12_RESOURCE_STATES pendingBufferState(ID3D12Resource* resource);
+
 	D3D12CommandQueue(
 		ID3D12CommandQueue* command_queue,
 		std::unique_ptr<D3D12Fence>&& fence,
@@ -63,6 +68,7 @@ private:
 #ifdef BOREAL_PROFILING
 	void updateGpuCalibration();
 #endif
+	D3D12CommandList& acquireLocked(const std::string& name);
 	void setGpuDebugName() override;
 
 private:
@@ -77,6 +83,8 @@ private:
 #endif
 
 	std::mutex submission_mutex_;
+	// DEFAULT buffers decay to COMMON between ExecuteCommandLists calls.
+	std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES> pending_buffer_states_;
 	std::vector<std::reference_wrapper<D3D12CommandList>> pending_command_lists_;
 	std::vector<ID3D12CommandList*> d3d12_pending_command_lists_;
 };

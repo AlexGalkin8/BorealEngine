@@ -265,6 +265,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		std::move(rtv_descriptors),
 		std::move(dsv_descriptors),
 		std::move(uav_descriptors)));
+	texture->direct_state_ = initial_state;
 	texture->render_device_ = &render_device;
 	return texture;
 }
@@ -418,13 +419,7 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 			destination.SubresourceIndex = index;
 			commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
 		}
-		D3D12_RESOURCE_BARRIER barrier = {};
-		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		barrier.Transition.pResource = resource_;
-		barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		commands->ResourceBarrier(1, &barrier);
+		command_list.transitionTexture(*this, EResourceState::kCopyDest, EResourceState::kShaderResource);
 	}
 	if (!upload_commands)
 	{

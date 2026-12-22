@@ -422,6 +422,7 @@ bool RadeonRaysBLAS::recordSharedWideBuild(D3D12CommandList& commands, IBuffer& 
 			if (result.counts_readback)
 			{
 				commands.transitionBuffer(*counter, State::kUnorderedAccess, State::kCopySrc);
+				commands.flushBarriers();
 				native->CopyBufferRegion(static_cast<D3D12Buffer&>(*result.counts_readback).getResource(),
 					size_t{ i } * sizeof(zero), static_cast<D3D12Buffer&>(*counter).getResource(), 0, sizeof(zero));
 				commands.transitionBuffer(*counter, State::kCopySrc, State::kCommon);
@@ -577,6 +578,7 @@ void RadeonRaysBLAS::tryCompact(D3D12CommandList& commands, Shared& hierarchy)
 	commands.transitionBuffer(*roots, State::kShaderResource, State::kCommon);
 	commands.transitionBuffer(*hierarchy.arena, State::kCommon, State::kCopySrc);
 	commands.transitionBuffer(*arena, State::kCommon, State::kCopyDest);
+	commands.flushBarriers();
 	for (size_t i = 0; i < hierarchy.node_counts.size(); ++i)
 	{
 		const size_t bytes = size_t{ hierarchy.node_counts[i] } * kSharedWideNodeStride;

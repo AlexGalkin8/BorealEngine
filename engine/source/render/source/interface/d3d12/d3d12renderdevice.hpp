@@ -63,6 +63,7 @@ public:
 	IDXGIFactory6* const getD3D12DxgiFactory() const { return dxgi_factory_; }
 	ID3D12CommandSignature* getDrawIndexedCommandSignature() const { return draw_indexed_signature_; }
 
+	D3D12_RESOURCE_STATES pendingBufferState(ID3D12Resource* resource) { return direct_queue_->pendingBufferState(resource); }
 	ID3D12CommandQueue* const getDirectCommandQueue() const { return direct_queue_->getD3D12CommandQueue(); }
 	ID3D12CommandQueue* const getComputeCommandQueue() const { return compute_queue_->getD3D12CommandQueue(); }
 	ID3D12CommandQueue* const getCopyCommandQueue() const { return copy_queue_->getD3D12CommandQueue(); }
