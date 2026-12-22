@@ -20,34 +20,22 @@ void GpuResourceDeleter::operator()(ITexture* texture) const noexcept
 
 UniqueBuffer GpuResourceManager::createUniqueBuffer(const IBuffer::Desc& desc)
 {
-	return UniqueBuffer(createBuffer(desc), GpuResourceDeleter{ this });
-}
-
-
-UniqueTexture GpuResourceManager::createUniqueTexture(const ITexture::Desc& desc)
-{
-	return UniqueTexture(createTexture(desc), GpuResourceDeleter{ this });
-}
-
-
-IBuffer* GpuResourceManager::createBuffer(const IBuffer::Desc& desc)
-{
 	auto buffer = render_device_.createBuffer(desc);
 	if (!buffer) return nullptr;
 	auto* result = buffer.get();
 	const std::lock_guard<std::mutex> lock(buffers_mutex_);
 	buffers_.push_back(std::move(buffer));
-	return result;
+	return { result, GpuResourceDeleter{ this } };
 }
 
 
-ITexture* GpuResourceManager::createTexture(const ITexture::Desc& desc)
+UniqueTexture GpuResourceManager::createUniqueTexture(const ITexture::Desc& desc)
 {
 	auto texture = render_device_.createTexture(desc);
 	if (!texture) return nullptr;
 	auto* result = texture.get();
 	textures_.push_back(std::move(texture));
-	return result;
+	return { result, GpuResourceDeleter{ this } };
 }
 
 
@@ -67,18 +55,6 @@ void GpuResourceManager::releaseTexture(ITexture& texture)
 		[&texture](const std::unique_ptr<ITexture>& owned) { return owned.get() == &texture; });
 	ASSERT_MSG_RETURN_VOID(it != textures_.end(), "Texture is not owned by this manager");
 	textures_.erase(it);
-}
-
-
-void GpuResourceManager::retireBuffer(IBuffer& buffer, FenceValue last_use)
-{
-	deferred_releases_.retire(UniqueBuffer(&buffer, GpuResourceDeleter{ this }), last_use);
-}
-
-
-void GpuResourceManager::retireTexture(ITexture& texture, FenceValue last_use)
-{
-	deferred_releases_.retire(UniqueTexture(&texture, GpuResourceDeleter{ this }), last_use);
 }
 
 

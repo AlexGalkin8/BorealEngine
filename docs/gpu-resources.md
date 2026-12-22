@@ -11,15 +11,15 @@ the resource itself.
 | Object | Owner and lifetime |
 |---|---|
 | CPU model data | The scene resource manager caches imported models. [RenderMeshCache](../engine/source/render/source/rendermeshcache.cpp) prepares and reuses their GPU data. |
-| Managed GPU buffer or texture | The [render device](../engine/include/engine/render/interface/renderdevice.h) owns a [GpuResourceManager](../engine/include/engine/render/interface/gpuresourcemanager.h). Raw creation returns a borrowed pointer. Owned creation returns a move-only handle that releases the entry on destruction. The manager must outlive the handle. |
+| Managed GPU buffer or texture | The [render device](../engine/include/engine/render/interface/renderdevice.h) owns a [GpuResourceManager](../engine/include/engine/render/interface/gpuresourcemanager.h). Its factories return move-only `UniqueBuffer` and `UniqueTexture` handles. The manager must outlive the handles. |
 | Swap-chain back buffer | The [swap chain](../engine/include/engine/render/interface/swapchain.h) owns its back buffers separately. Reacquire the current buffer after resizing. |
 | Command list | A pool on the corresponding queue owns the list. The recording caller borrows it until submission. |
 | Descriptor table and upload allocation | The recording list tracks the table and the upload pages. Reuse depends on the queue fence for that submission. |
 
 The [manager implementation](../engine/source/render/source/interface/gpuresourcemanager.cpp)
 stores separately allocated objects in vectors of owning pointers. Vector
-growth preserves the object addresses. `releaseBuffer` and `releaseTexture`
-erase the owner immediately. Clear borrowed pointers and cached bindings when
+growth preserves the object addresses. Resetting a handle calls the private
+release method immediately. Clear borrowed pointers and cached bindings when
 replacing a resource. The buffer storage mutex protects collection updates.
 It gives no guarantee about GPU completion or concurrent texture access.
 
@@ -64,7 +64,25 @@ This initialization excludes back buffers.
    `waitGpuIdle()` waits for submitted direct, compute and copy work.
    Pending lists still need to be executed or discarded safely.
 
+A [command batch](../engine/source/render/source/interface/d3d12/d3d12commandbatch.cpp)
+keeps native lists, their recording owners and pending buffer states together.
+The queue serializes execution and the following fence signal with submission.
+CPU waits release the submission lock before blocking. After a wait, when
+acquiring a list or collecting timings, the pool processes completed lists in
+submission order. One fence sample gates timestamps, descriptor reclamation,
+release of temporary resource references and list reuse. Upload pages remain
+owned by their list and reset on the next recording.
+
 ## Resource state tracking
+
+Each D3D12 command list owns a
+[resource state tracker](../engine/source/render/source/interface/d3d12/d3d12resourcestatetracker.cpp).
+It batches barriers and tracks local states while the list records.
+Under the direct queue submission lock, the tracker compares the recorded
+entry states with the latest submitted states and publishes the final states.
+If initialization or corrections are needed, the queue inserts a prologue
+immediately before the list. The prologue tracker initializes placed targets
+before applying state corrections. Both lists retire on the same fence.
 
 On direct command lists use `requireTextureState(texture, state)` or
 `requireTextureStates(textures, state)` before the first access and whenever
@@ -120,12 +138,28 @@ handing a texture back from another queue.
 The [release queue](../engine/include/engine/render/interface/deferredreleasequeue.h)
 belongs to the GPU resource manager. On the render thread, transfer an owner
 with `retire(std::move(owner), last_use)` after submitting its final direct
-command list. For raw manager registrations use `retireBuffer` or
-`retireTexture` exactly once. Zero means unused. Completed resources are
+command list. Zero means unused. Completed resources are
 destroyed immediately. Others retain their original deleter until collection
 at frame start or before target resize.
 
-Terrain, foliage and depth pyramids use explicit last-use fences. Frame
+The editor retires the previous viewport texture after a successful resize.
+ImGui waits for the frame slot before replacing its buffers and for all slots
+before replacing the font atlas. RmlUi can release geometry and textures
+during recording. The backend holds those owners until it knows the draw
+fence and then transfers them to the release queue.
+
+Each D3D12 upload page owns its buffer and unmaps it before destruction.
+Allocation views borrow the mapped range until the command list is recycled.
+
+[RenderMeshCache](../engine/source/render/source/rendermeshcache.cpp) holds
+the shared terrain index buffer, per-chunk vertex buffers and foliage instance
+buffer as `UniqueBuffer` handles. Meshes borrow the current buffers. Replacements
+are staged before publication. Removing terrain retires every chunk and the
+shared indices. Removing foliage retires its instance buffer. Replacement and
+removal use the respective last-use fences supplied by the render scene.
+Cache destruction retires any remaining buffers at the latest direct submission.
+
+Depth pyramids also use explicit last-use fences. Frame
 targets, editor viewport textures and replaced AO and TAA passes use the
 latest direct submission, including UI work submitted after scene rendering.
 An empty submission does not advance this fence. Pending work and independent
@@ -159,6 +193,10 @@ selects the unreferenced model with the oldest retirement fence. It releases
 one model per check only if that fence has completed. Missing or zero budgets
 disable eviction. This soft threshold cannot limit the active working set
 or the peak during level uploads. Environment maps have a separate cache.
+Each cached HDR path owns radiance, diffuse irradiance and prefiltered
+specular textures. A single BRDF LUT belongs to the cache. Render frames
+borrow these textures until renderer teardown, which waits for GPU use to
+finish. Changing scenes does not evict individual HDR paths.
 
 Shared material textures remain alive until their last handle is dropped.
 A handle must never outlive its device. The renderer waits for the last
@@ -207,13 +245,20 @@ Resource views have CPU descriptors in the appropriate RTV, DSV or
 CBV/SRV/UAV heap. Their handles depend on the owning view. For shader access,
 [`setDescriptorSet`](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
 copies descriptors into a contiguous range in the shader-visible heap and
-binds the table. The list can reuse eligible texture SRV tables within a
-recording.
+binds the table. Each recording has a [command context](../engine/source/render/source/interface/d3d12/d3d12commandcontext.hpp)
+with independent graphics and compute root bindings. Its
+[descriptor context](../engine/source/render/source/interface/d3d12/d3d12descriptorcontext.cpp)
+reuses identical ordered tables of texture and buffer views, including
+mixed tables and typed UAV clears. Keys include view type, mip level and
+structured buffer range. Rebinding a root signature does not invalidate
+the table contents.
 
 After execution, the queue associates each table with its submission fence.
 The command list clears its table cache when it records that fence.
 The [shader-visible heap](../engine/source/render/source/interface/d3d12/d3d12descriptorheap.cpp)
-tracks retired ranges by queue. On allocation pressure the
+tracks retired ranges by queue. When the command list pool collects completed
+lists, it reclaims that queue's ranges through the same completed fence without
+waiting. A device idle wait also drains completed ranges. On allocation pressure the
 [device](../engine/source/render/source/interface/d3d12/d3d12renderdevice.cpp)
 checks completed direct and compute fences, reclaims eligible ranges and
 retries. A copied descriptor does not extend the resource's lifetime.
@@ -271,8 +316,70 @@ per-frame leak.
 
 ### Scoped ownership results
 
-SSGI, SSR, deferred lighting and directional shadows use `OwnedTexture`
-and `OwnedBuffer` for their managed allocations. The renderer waits for its
+FrameResources owns nine size-dependent targets and three persistent
+default textures through `UniqueTexture`. A successful resize retires the old
+targets at the last submission fence and preserves the defaults. Reacquire
+borrowed G-buffer views after resize.
+
+Direct Lighting, GPU Mesh Culling and Shadow Draw Batch own their buffers
+through `UniqueBuffer`. Frame-local buffers can grow once their slot fence
+has completed. The shared mesh instance buffer can grow while earlier
+frames are still running. Its previous allocation moves to the deferred
+release queue with the last fence that used it.
+
+Point Light Culling owns per-slot tile masks and optional statistics
+readbacks. The lighting pass waits for the slot fence before reuse. Mask
+growth preserves the previous buffer if allocation fails.
+
+Forward Translucency owns per-slot lighting constants, draw templates,
+materials and indirect arguments. It waits for the latest slot fence before
+destroying these buffers.
+
+Depth Pyramids owns separate textures for occlusion and screen-space
+tracing. Each chain retires its texture at its own last submission fence.
+Editor picking reuses the object ID target until the viewport size changes.
+
+Point Shadows lazily creates depth cubemaps and keeps them for reuse until
+the pass is destroyed. The pass waits for its last submission before its
+texture owners release the maps. Frame outputs only borrow the maps.
+
+NRD owns its inputs, filtered output and both texture pools through
+`UniqueTexture`. Resize builds a replacement set before waiting for the
+previous fence and swapping sets. Failed allocations discard only the new
+set. NRD dispatch descriptors and consumers borrow the textures.
+
+`RayBufferStorage` and `RayTracingResources` own buffers through `UniqueBuffer`.
+Ray batches and scene bindings borrow the underlying objects. Compressing
+a flat BVH moves its binary input into the temporary build set. The set
+remains live through the build submission fence. A registered hierarchy is
+unregistered with the tracer before the buffer owners are destroyed.
+
+The Radeon Rays backend also spans multiple submissions. `D3D12WideBvh`,
+`RadeonRaysStats` and `RadeonRaysResources` use `UniqueBuffer` for hierarchy,
+counter, readback and scratch storage. Temporary and replaced buffers stay
+in the backend retirement list until the next submission assigns a fence
+and the direct queue completes it. The wide BVH releases its build readback
+after reading the counts successfully.
+
+Adaptive Ray Sampling and Diffuse Screen Trace allocate replacement
+buffers before retiring the previous owners at the supplied fence. Hit
+Lighting Cache and Sky Bounce Cache own their fixed-size buffers directly
+through `UniqueBuffer`. The enclosing pass waits for its last GPU use
+before destroying the caches.
+
+Each Software GI trace path owns its output texture. Diffuse Sky owns the
+irradiance and optional filter target. Each Ray Traced GI buffer set owns
+two light and two surface history textures. A failed allocation destroys
+the incomplete set without replacing the active history. Denoiser outputs
+remain borrowed.
+
+TAA owns two color and depth history pairs. FXAA owns its input texture.
+Exposure owns the histogram and both adaptation textures. Its current
+exposure pointer only selects which history texture to read.
+
+Raster SSAO, compute SSAO, XeGTAO, SSGI, SSR, deferred lighting and
+directional shadows use `UniqueTexture`
+and `UniqueBuffer` for their managed allocations. The renderer waits for its
 last submitted frame at teardown. Replacement targets go through the
 deferred release queue. The handles alone do not track GPU completion.
 
@@ -280,7 +387,7 @@ Repeating the recreate test returned to 17.25 MiB after each of the three
 destructions with zero live descriptors. The 1080p and 540p allocations
 were unchanged. Each isolated pass returned to 17.18 MiB with zero live
 descriptors. A failed resize with a non-square cubemap preserved the old
-target and released all staged textures, including a legacy raw slot.
+target and released all staged textures.
 
 In a separate test, two successive scenes used the same renderer and
 `cornell_box.glb` path. Only the first submitted a GPU upload. This checks
@@ -340,7 +447,7 @@ this device including allocation overhead.
 
 The [G-buffer](../engine/source/render/source/passes/geometry/gbufferpass.cpp)
 transitions seven color targets before clearing and after drawing. The
-[D3D12 backend](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
+[D3D12 tracker](../engine/source/render/source/interface/d3d12/d3d12resourcestatetracker.cpp)
 can batch these fourteen transitions with nearby barriers. Empty spans emit
 no calls. The measurements below predate automatic mixed batching.
 
@@ -376,7 +483,8 @@ paths or the nine-target readback test.
 
 [Engine](../engine/source/engine/source/engine.cpp) waits for GPU work before
 resizing the swap chain. [FrameTargetResize](../engine/source/render/source/frametargetresize.hpp)
-stages replacement textures. If allocation fails, it releases the staged
+stages replacements for `UniqueTexture` owners. The owners must stay at
+stable addresses until the batch is applied. If allocation fails, it releases the staged
 textures on destruction and leaves the original set intact. A successful
 `apply()` retires the previous textures and installs the new ones.
 The [D3D12 swap chain](../engine/source/render/source/interface/d3d12/d3d12swapchain.cpp)

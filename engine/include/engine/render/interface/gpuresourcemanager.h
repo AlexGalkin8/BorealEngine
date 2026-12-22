@@ -22,34 +22,34 @@ struct GpuResourceDeleter
 };
 
 
-// Release through the creating manager. The owner must outlive GPU use and must not outlive the device.
+// Move-only owner that releases the buffer through its creating manager on reset or destruction.
+// It does not wait for the GPU. Move it into DeferredReleaseQueue if submitted work still uses the buffer.
 using UniqueBuffer = std::unique_ptr<IBuffer, GpuResourceDeleter>;
+
+// Move-only owner that releases the texture through its creating manager on reset or destruction.
+// It does not wait for the GPU. Move it into DeferredReleaseQueue if submitted work still uses the texture.
 using UniqueTexture = std::unique_ptr<ITexture, GpuResourceDeleter>;
 
 
-// Owns GPU resources. Returned pointers are borrowed until release or device shutdown.
+// Resource owners must be destroyed before the manager. Raw pointers are borrowed views.
 class GpuResourceManager final : public utility::NonCopyable
 {
 	friend class IRenderDevice;
+	friend struct GpuResourceDeleter;
 
 public:
 	[[nodiscard]] UniqueBuffer createUniqueBuffer(const IBuffer::Desc& desc);
 	[[nodiscard]] UniqueTexture createUniqueTexture(const ITexture::Desc& desc);
 
-	IBuffer* createBuffer(const IBuffer::Desc& desc);
-	ITexture* createTexture(const ITexture::Desc& desc);
-
-	void releaseBuffer(IBuffer& buffer);
-	void releaseTexture(ITexture& texture);
-
 	DeferredReleaseQueue& deferredReleases() { return deferred_releases_; }
-	void retireBuffer(IBuffer& buffer, FenceValue last_use);
-	void retireTexture(ITexture& texture, FenceValue last_use);
 
 	~GpuResourceManager();
 
 private:
 	explicit GpuResourceManager(IRenderDevice& render_device);
+
+	void releaseBuffer(IBuffer& buffer);
+	void releaseTexture(ITexture& texture);
 
 	IRenderDevice& render_device_;
 	std::mutex buffers_mutex_;

@@ -2,12 +2,12 @@
 
 #include "d3d12buffer.hpp"
 #include "d3d12common.hpp"
-#include "interface/gpuresourcemanager.h"
 
 #include <engine/core/utility/profiler.h>
 
 #include <algorithm>
 #include <bit>
+#include <utility>
 
 
 namespace render {
@@ -29,11 +29,28 @@ D3D12UploadAllocator::D3D12UploadAllocator(GpuResourceManager& resources)
 {}
 
 
-D3D12UploadAllocator::~D3D12UploadAllocator()
+D3D12UploadAllocator::Page::Page(UniqueBuffer buffer, std::byte* data, size_t used)
+	: buffer(std::move(buffer))
+	, data(data)
+	, used(used)
+{}
+
+
+D3D12UploadAllocator::Page& D3D12UploadAllocator::Page::operator=(Page&& other) noexcept
 {
-	for (const Page& page : pages_)
+	// Keep each mapping paired with its buffer when erase_if compacts the page list.
+	buffer.swap(other.buffer);
+	std::swap(data, other.data);
+	std::swap(used, other.used);
+	return *this;
+}
+
+
+D3D12UploadAllocator::Page::~Page()
+{
+	if (buffer)
 	{
-		releasePage(page);
+		static_cast<D3D12Buffer&>(*buffer).getResource()->Unmap(0, nullptr);
 	}
 }
 
@@ -60,7 +77,7 @@ UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment, E
 		{
 			const size_t offset = page.used + padding;
 			page.used = offset + size;
-			return { page.buffer, page.data + offset, offset, size };
+			return { page.buffer.get(), page.data + offset, offset, size };
 		}
 	}
 
@@ -69,36 +86,31 @@ UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment, E
 	const size_t minimum_size = std::max(kPageSize, (size + kRawElementSize - 1) & ~(kRawElementSize - 1));
 	size_t page_size = texture_batch ? std::max(texture_page_size_, minimum_size) : minimum_size;
 	const EBufferUsage usage = texture_upload ? EBufferUsage::kCopyUpload : (EBufferUsage::kRaw | EBufferUsage::kCpuWrite);
-	IBuffer* buffer = resources_.createBuffer({ page_size, 0, 0, usage });
+	auto buffer = resources_.createUniqueBuffer({ page_size, 0, 0, usage });
 	if (!buffer && page_size > minimum_size)
 	{
 		page_size = minimum_size;
-		buffer = resources_.createBuffer({ page_size, 0, 0, usage });
+		buffer = resources_.createUniqueBuffer({ page_size, 0, 0, usage });
 	}
 	if (!buffer)
 	{
 		return {};
 	}
 
-	auto* page_buffer = static_cast<D3D12Buffer*>(buffer);
+	auto* page_buffer = static_cast<D3D12Buffer*>(buffer.get());
 	void* mapped = nullptr;
 	const D3D12_RANGE read_range{ 0, 0 };
-	const HRESULT result = page_buffer->getResource()->Map(0, &read_range, &mapped);
-	if (FAILED(result))
-	{
-		resources_.releaseBuffer(*buffer);
-		D3D12_ASSERT_RETURN(result, UploadAllocation{});
-	}
+	D3D12_ASSERT_RETURN(page_buffer->getResource()->Map(0, &read_range, &mapped), UploadAllocation{});
 
 	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "CommandList Upload Page");
 	std::byte* data = static_cast<std::byte*>(mapped);
-	pages_.push_back({ page_buffer, data, size });
+	pages_.push_back(Page(std::move(buffer), data, size));
 	if (texture_batch)
 	{
 		// Grow pages within the batch so subsequent textures share the same upload resources.
 		texture_page_size_ = 2 * std::min(page_size, kMaxTexturePageSize / 2);
 	}
-	return { buffer, data, 0, size };
+	return { page_buffer, data, 0, size };
 }
 
 
@@ -106,26 +118,11 @@ void D3D12UploadAllocator::reset()
 {
 	texture_page_size_ = kInitialTexturePageSize;
 	// Large resource uploads can be infrequent. Keep only regular pages in the command list pool.
-	std::erase_if(pages_, [this](const Page& page)
-	{
-		if (page.buffer->getDesc().size <= kPageSize)
-		{
-			return false;
-		}
-		releasePage(page);
-		return true;
-	});
+	std::erase_if(pages_, [](const Page& page) { return page.buffer->getDesc().size > kPageSize; });
 	for (Page& page : pages_)
 	{
 		page.used = 0;
 	}
-}
-
-
-void D3D12UploadAllocator::releasePage(const Page& page)
-{
-	page.buffer->getResource()->Unmap(0, nullptr);
-	resources_.releaseBuffer(*page.buffer);
 }
 
 }  // namespace render
