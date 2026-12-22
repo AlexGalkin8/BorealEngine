@@ -41,11 +41,20 @@ struct RayBatchBuffers
 	static bool prepare(std::unique_ptr<RayBatchBuffers>& batch, IRenderDevice& device, uint64_t last_use,
 		uint32_t count, bool closest_hit, const char* ray_name, const char* hit_name);
 
+	static void recordSubmission(std::unique_ptr<RayBatchBuffers>& batch, IRenderDevice& device, FenceValue fence);
+
 	RayBufferStorage storage;
 	IBuffer* rays = nullptr;
 	IBuffer* hits = nullptr;
 	uint32_t capacity = 0;
 	uint32_t hit_stride = 0;
+
+private:
+	static constexpr uint32_t kRetentionFrames = 30;
+	FenceValue last_use_ = 0;
+	uint32_t requested_ = 0;
+	uint32_t idle_frames_ = 0;
+	uint32_t oversized_frames_ = 0;
 };
 
 // Standalone dispatches start and finish in Common. Sky keeps UAVs live across multiple dispatches.

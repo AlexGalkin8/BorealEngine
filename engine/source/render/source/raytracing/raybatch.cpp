@@ -3,6 +3,7 @@
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 
+#include <algorithm>
 #include <utility>
 
 
@@ -29,25 +30,49 @@ bool RayBatchBuffers::prepare(std::unique_ptr<RayBatchBuffers>& batch, IRenderDe
 	uint32_t count, bool closest_hit, const char* ray_name, const char* hit_name)
 {
 	const uint32_t stride = closest_hit ? kRayHitStride : kRayAnyHitStride;
-	if (batch && batch->capacity >= count && batch->hit_stride == stride)
+	const bool fits = batch && batch->capacity >= count && batch->hit_stride == stride;
+	if (fits)
 	{
-		return true;
+		batch->requested_ = std::max(batch->requested_, count);
+		if (batch->oversized_frames_ < kRetentionFrames || count > batch->capacity / 2)
+		{
+			return true;
+		}
 	}
 	auto next = std::make_unique<RayBatchBuffers>(device.getResourceManager());
 	next->rays = next->storage.allocate(count, kRayStride, ray_name);
 	next->hits = next->storage.allocate(count, stride, hit_name);
 	if (!next->rays || !next->hits)
 	{
-		return false;
+		// A failed opportunistic shrink must not interrupt tracing.
+		if (fits) batch->oversized_frames_ = 0;
+		return fits;
 	}
-	if (batch && last_use && !device.isDirectQueueComplete(last_use))
-	{
-		device.waitForDirectQueue(last_use);
-	}
+	device.getResourceManager().deferredReleases().retire(std::move(batch), last_use);
+	next->requested_ = count;
 	next->capacity = count;
 	next->hit_stride = stride;
 	batch = std::move(next);
 	return true;
+}
+
+
+void RayBatchBuffers::recordSubmission(std::unique_ptr<RayBatchBuffers>& batch, IRenderDevice& device, FenceValue fence)
+{
+	if (!batch || !fence) return;
+
+	if (batch->requested_)
+	{
+		batch->last_use_ = fence;
+		batch->idle_frames_ = 0;
+		batch->oversized_frames_ = batch->requested_ <= batch->capacity / 2 ? batch->oversized_frames_ + 1 : 0;
+		batch->requested_ = 0;
+	}
+	else if (++batch->idle_frames_ >= kRetentionFrames)
+	{
+		const auto last_use = batch->last_use_;
+		device.getResourceManager().deferredReleases().retire(std::move(batch), last_use);
+	}
 }
 
 

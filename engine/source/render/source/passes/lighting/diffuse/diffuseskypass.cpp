@@ -20,6 +20,7 @@
 #include <engine/scene/camera.h>
 
 #include <algorithm>
+#include <utility>
 
 
 namespace render {
@@ -305,6 +306,8 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 
 void DiffuseSkyPass::recordSubmission(FenceValue fence)
 {
+	denoiser_.recordSubmission(fence);
+	RayBatchBuffers::recordSubmission(trace_buffers_, device_, fence);
 	if (used_this_frame_ && fence != 0)
 	{
 		last_use_ = fence;
@@ -333,7 +336,12 @@ DiffuseSkyPass::DiffuseSkyPass(IRenderDevice& device, IRayTracing& tracer,
 bool DiffuseSkyPass::prepareTargets(uint32_t width, uint32_t height, uint32_t trace_width, uint32_t trace_height)
 {
 	const bool resize_output = !irradiance_ || irradiance_->getWidth() != width || irradiance_->getHeight() != height;
-	const bool resize_filter = (width != trace_width || height != trace_height) &&
+	const bool resample = width != trace_width || height != trace_height;
+	if (!resample && filter_target_)
+	{
+		device_.getResourceManager().deferredReleases().retire(std::move(filter_target_), last_use_);
+	}
+	const bool resize_filter = resample &&
 		(!filter_target_ || filter_target_->getWidth() != trace_width || filter_target_->getHeight() != trace_height);
 	if (!resize_output && !resize_filter)
 	{
@@ -356,7 +364,6 @@ bool DiffuseSkyPass::prepareTargets(uint32_t width, uint32_t height, uint32_t tr
 		desc.height = trace_height;
 		targets.allocate(filter_target_, desc, "DiffuseSkyFilterSource", EGpuMemoryGroup::kGI);
 	}
-	waitForLastUse();
 	return targets.apply();
 }
 

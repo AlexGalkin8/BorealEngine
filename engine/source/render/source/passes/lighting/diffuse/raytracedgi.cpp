@@ -155,9 +155,9 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 	const bool use_sky_cache = trace_sky && sky_cache && sky_cache_pipelines_;
 	const uint32_t bounce_count = !specular_ && (trace_sky || lights.sun_direction.lengthSq() > 0.0f)
 		? std::clamp(settings.indirect_diffuse.bounces, kSoftwareGiMinDiffuseBounces, kSoftwareGiMaxDiffuseBounces) : 1u;
-	const uint32_t bounce_segments = bounce_count - 1 + (merge_sky_bounces ? 1u : 0u);
+	const bool trace_bounces = bounce_count > 1 || merge_sky_bounces;
 	const uint32_t ray_capacity = std::max(pixel_count * rays_per_batch, separate_sky ? kSkySamplesPerHit : 1u);
-	if (!resize(trace_width, trace_height, ray_capacity, bounce_segments, separate_sky, previous_fence))
+	if (!resize(trace_width, trace_height, ray_capacity, trace_bounces, separate_sky, previous_fence))
 	{
 		return {};
 	}
@@ -324,6 +324,20 @@ bool RayTracedGi::execute(const scene::Camera& camera, const SoftwareGiReceivers
 }
 
 
+void RayTracedGi::recordSubmission(FenceValue fence)
+{
+	denoiser_.recordSubmission(fence);
+	if (buffers_)
+	{
+		RayBatchBuffers::recordSubmission(buffers_->local_primary, device_, fence);
+		for (auto& batch : buffers_->bounces)
+		{
+			RayBatchBuffers::recordSubmission(batch, device_, fence);
+		}
+	}
+}
+
+
 void RayTracedGi::invalidateHistory()
 {
 	history_valid_ = false;
@@ -362,11 +376,11 @@ RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineSt
 }
 
 
-bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint32_t bounce_segments, bool trace_sky,
+bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity, bool trace_bounces, bool trace_sky,
 	uint64_t previous_fence)
 {
 	if (buffers_ && buffers_->width == width && buffers_->height == height && buffers_->ray_capacity == ray_capacity &&
-		(buffers_->bounce_paths != nullptr) == (bounce_segments != 0) && (buffers_->bounce_rays[1] != nullptr) == (bounce_segments > 1) &&
+		(buffers_->bounce_paths != nullptr) == trace_bounces &&
 		(buffers_->sky_irradiance != nullptr) == trace_sky)
 	{
 		return true;
@@ -379,8 +393,6 @@ bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity,
 	next->width = width;
 	next->height = height;
 	next->ray_capacity = ray_capacity;
-	next->rays = next->allocateRayBuffer(kRayStride, "PixelGiRays");
-	next->hits = next->allocateRayBuffer(kRayHitStride, "PixelGiHits");
 	next->shadow_rays = next->allocateRayBuffer(kRayStride, "PixelGiShadowRays");
 	next->shadow_hits = next->allocateRayBuffer(kRayAnyHitStride, "PixelGiShadowHits");
 	next->sun_shadow_hits = next->allocateRayBuffer(kRayAnyHitStride, "PixelGiSunShadowHits");
@@ -389,7 +401,7 @@ bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity,
 	next->light[1] = next->allocateTexture("PixelGiHistoryLight1");
 	next->surface[0] = next->allocateTexture("PixelGiHistorySurface0");
 	next->surface[1] = next->allocateTexture("PixelGiHistorySurface1");
-	if (!next->rays || !next->hits || !next->shadow_rays || !next->shadow_hits || !next->sun_shadow_hits || !next->radiance ||
+	if (!next->shadow_rays || !next->shadow_hits || !next->sun_shadow_hits || !next->radiance ||
 		!next->light[0] || !next->light[1] || !next->surface[0] || !next->surface[1])
 	{
 		return false;
@@ -402,23 +414,12 @@ bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity,
 			return false;
 		}
 	}
-	if (bounce_segments != 0)
+	if (trace_bounces)
 	{
-		next->bounce_rays[0] = next->allocateRayBuffer(kRayStride, "PixelGiBounceRays0");
-		next->bounce_hits[0] = next->allocateRayBuffer(kRayHitStride, "PixelGiBounceHits0");
 		next->bounce_paths = next->allocateRayBuffer(6 * sizeof(float), "PixelGiBouncePaths");
-		if (!next->bounce_rays[0] || !next->bounce_hits[0] || !next->bounce_paths)
+		if (!next->bounce_paths)
 		{
 			return false;
-		}
-		if (bounce_segments > 1)
-		{
-			next->bounce_rays[1] = next->allocateRayBuffer(kRayStride, "PixelGiBounceRays1");
-			next->bounce_hits[1] = next->allocateRayBuffer(kRayHitStride, "PixelGiBounceHits1");
-			if (!next->bounce_rays[1] || !next->bounce_hits[1])
-			{
-				return false;
-			}
 		}
 	}
 	if (trace_sky)
@@ -429,10 +430,7 @@ bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity,
 			return false;
 		}
 	}
-	if (buffers_ && previous_fence != 0)
-	{
-		device_.waitForDirectQueue(previous_fence);
-	}
+	device_.getResourceManager().deferredReleases().retire(std::move(buffers_), previous_fence);
 	buffers_ = std::move(next);
 	invalidateHistory();
 	return true;

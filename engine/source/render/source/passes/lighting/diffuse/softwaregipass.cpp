@@ -385,10 +385,6 @@ bool SoftwareGiPass::ensureOutput(UniqueTexture& output, const ITexture& depth, 
 	{
 		return true;
 	}
-	if (output && last_use_ != 0)
-	{
-		device_.waitForDirectQueue(last_use_);
-	}
 	ITexture::Desc desc{};
 	desc.width = depth.getWidth();
 	desc.height = depth.getHeight();
@@ -427,6 +423,11 @@ bool SoftwareGiPass::usedScreenTrace() const
 
 void SoftwareGiPass::recordSubmission(uint64_t fence)
 {
+	RayBatchBuffers::recordSubmission(primary_buffers_, device_, fence);
+	RayBatchBuffers::recordSubmission(paired_sun_buffers_, device_, fence);
+	RayBatchBuffers::recordSubmission(paired_point_buffers_, device_, fence);
+	if (diffuse_.trace) diffuse_.trace->recordSubmission(fence);
+	if (specular_.trace) specular_.trace->recordSubmission(fence);
 	hit_lighting_cache_ready_ = false;
 	if (sky_bounce_cache_)
 	{

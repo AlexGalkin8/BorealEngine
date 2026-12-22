@@ -48,6 +48,7 @@ public:
 	bool generateShadowRays(ICommandList& commands, const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights,
 		const SharedRayRange& input, const SharedRayRange& output, bool sun);
 	void invalidateHistory();
+	void recordSubmission(FenceValue fence);
 	bool usedScreenTrace() const { return used_screen_trace_; }
 	bool usedHitCache() const { return used_hit_cache_; }
 
@@ -87,7 +88,7 @@ private:
 		IPipelineState& resolve,
 		IPipelineState& composite, IPipelineState* csm_shadow, IPipelineState* csm_merge, bool specular);
 
-	bool resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint32_t bounce_segments, bool trace_sky, uint64_t previous_fence);
+	bool resize(uint32_t width, uint32_t height, uint32_t ray_capacity, bool trace_bounces, bool trace_sky, uint64_t previous_fence);
 	TraceFrame prepareFrame(const SoftwareGiReceivers& receivers, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence, SkyBounceCache* sky_cache);
 	bool generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,

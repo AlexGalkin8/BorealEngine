@@ -490,6 +490,13 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 }
 
 
+void NrdDenoiser::releaseTextures(uint64_t last_use)
+{
+	impl_->device.getResourceManager().deferredReleases().retire(std::move(impl_->textures), last_use);
+	impl_->history_valid = false;
+}
+
+
 bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fence)
 {
 	if (impl_->textures && impl_->textures->width == width && impl_->textures->height == height)
@@ -518,12 +525,8 @@ bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fenc
 	{
 		return false;
 	}
-	if (impl_->textures && previous_fence != 0)
-	{
-		impl_->device.waitForDirectQueue(previous_fence);
-	}
+	releaseTextures(previous_fence);
 	impl_->textures = std::move(next);
-	impl_->history_valid = false;
 	return true;
 }
 
@@ -678,6 +681,7 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::createForPixelGi(IRenderDevice&, ESoft
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForXeGtao(IRenderDevice&) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice&) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice&) { return nullptr; }
+void NrdDenoiser::releaseTextures(uint64_t) {}
 bool NrdDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
 	IBuffer&, ITexture&, uint32_t, History, const SoftwareGiLights&, const SoftwareGiLights&, bool) { return nullptr; }

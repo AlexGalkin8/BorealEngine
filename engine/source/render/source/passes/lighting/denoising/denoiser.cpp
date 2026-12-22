@@ -28,6 +28,30 @@ Method selectMethod(Denoiser::Signal signal, const RenderPassSettings& settings)
 }  // namespace
 
 
+void Denoiser::recordSubmission(uint64_t fence)
+{
+	if (!fence) return;
+
+	// Keep shader pipelines and the NRD instance warm across debug view changes.
+	constexpr uint32_t kIdleFrames = 30;
+	for (auto* slot : { &reblur_, &relax_ })
+	{
+		if (slot->prepared)
+		{
+			slot->last_use = fence;
+			slot->idle_frames = 0;
+			slot->prepared = false;
+		}
+		else if (slot->last_use && ++slot->idle_frames >= kIdleFrames)
+		{
+			if (active_ == slot->instance.get()) active_ = nullptr;
+			slot->instance->releaseTextures(slot->last_use);
+			slot->last_use = 0;
+		}
+	}
+}
+
+
 bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, uint64_t previous_fence,
 	const RenderPassSettings& settings, bool inputs_ready)
 {
@@ -57,6 +81,7 @@ bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, u
 	}
 	if (inputs_ready && slot.instance && slot.instance->resize(width, height, previous_fence))
 	{
+		slot.prepared = true;
 		active_ = slot.instance.get();
 	}
 	return active_ != nullptr;

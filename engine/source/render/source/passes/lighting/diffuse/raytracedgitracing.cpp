@@ -304,8 +304,15 @@ bool RayTracedGi::Execution::traceSecondaryBounces(ICommandList& commands, IBuff
 		{
 			return traceSkyAtHit(commands, *incoming_rays, *incoming_hits, bounce, true);
 		}
-		IBuffer& next_rays = *buffers.bounce_rays[slot];
-		IBuffer& next_hits = *buffers.bounce_hits[slot];
+		// The terminal sky cache path above uses the shadow batch and needs no extra ray pair.
+		auto& batch = buffers.bounces[slot];
+		if (!RayBatchBuffers::prepare(batch, owner.device_, previous_fence, buffers.ray_capacity, true,
+			slot ? "PixelGiBounceRays1" : "PixelGiBounceRays0", slot ? "PixelGiBounceHits1" : "PixelGiBounceHits0"))
+		{
+			return false;
+		}
+		IBuffer& next_rays = *batch->rays;
+		IBuffer& next_hits = *batch->hits;
 		const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce };
 		// The terminal segment contributes only environment radiance on a miss. No hit attributes are needed.
 		IBuffer& trace_hits = terminal_bounce ? *buffers.sun_shadow_hits : next_hits;
@@ -331,8 +338,15 @@ bool RayTracedGi::Execution::traceSecondaryBounces(ICommandList& commands, IBuff
 bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples)
 {
 	const bool shared_batch = first_sample < shared_samples;
-	IBuffer& rays = shared_batch ? *primary.rays : *buffers.rays;
-	IBuffer& hits = shared_batch ? *primary.hits : *buffers.hits;
+	// A partial shared batch may still need local storage for later samples.
+	auto& local = buffers.local_primary;
+	if (!shared_batch && !RayBatchBuffers::prepare(local, owner.device_, previous_fence, buffers.ray_capacity, true,
+		owner.specular_ ? "SoftwareSpecularRays" : "PixelGiRays", owner.specular_ ? "SoftwareSpecularHits" : "PixelGiHits"))
+	{
+		return false;
+	}
+	IBuffer& rays = shared_batch ? *primary.rays : *local->rays;
+	IBuffer& hits = shared_batch ? *primary.hits : *local->hits;
 	const uint32_t remaining_samples = (shared_batch ? shared_samples : config.rays_per_pixel) - first_sample;
 	sample_count = std::min(config.rays_per_batch, remaining_samples);
 	sample_offset = owner.sample_offset_ + first_sample;

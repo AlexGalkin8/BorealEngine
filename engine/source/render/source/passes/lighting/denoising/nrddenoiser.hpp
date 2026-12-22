@@ -33,6 +33,7 @@ public:
 	static std::unique_ptr<NrdDenoiser> createForSoftwareSpecular(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForXeGtao(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForSky(IRenderDevice& device);
+	void releaseTextures(uint64_t last_use);
 	bool resize(uint32_t width, uint32_t height, uint64_t previous_fence);
 	ITexture* execute(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		IBuffer& radiance, ITexture& surface, uint32_t sample_count, History history,

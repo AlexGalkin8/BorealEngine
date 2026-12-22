@@ -242,6 +242,7 @@ public:
 
 	void recordSubmission(FenceValue fence) override
 	{
+		denoiser_.recordSubmission(fence);
 		if (recorded_nrd_)
 		{
 			if (fence)

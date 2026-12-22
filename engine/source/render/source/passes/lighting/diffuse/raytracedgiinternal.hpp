@@ -151,8 +151,7 @@ struct RayTracedGi::Buffers
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t ray_capacity = 0;
-	IBuffer* rays = nullptr;
-	IBuffer* hits = nullptr;
+	std::unique_ptr<RayBatchBuffers> local_primary;
 	IBuffer* shadow_rays = nullptr;
 	IBuffer* shadow_hits = nullptr;
 	IBuffer* sun_shadow_hits = nullptr;
@@ -161,8 +160,7 @@ struct RayTracedGi::Buffers
 	IBuffer* radiance = nullptr;
 	IBuffer* sky_irradiance = nullptr;
 	IBuffer* specular_weights = nullptr;
-	IBuffer* bounce_rays[2]{};
-	IBuffer* bounce_hits[2]{};
+	std::unique_ptr<RayBatchBuffers> bounces[2];
 	IBuffer* bounce_paths = nullptr;
 	UniqueTexture light[2];
 	UniqueTexture surface[2];
