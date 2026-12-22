@@ -46,6 +46,35 @@ including history textures first encountered through shader descriptors.
 It transitions color targets to their expected shader-readable state.
 This initialization excludes back buffers.
 
+### GPU Memory Breakdown
+
+Open **Profile Stats > Advanced > Memory** to inspect live DEFAULT allocations.
+The table refreshes every 250 ms while the tab is visible. Expand a subsystem
+or search for a resource name. Groups and resources are ordered by size.
+Mark Baseline tracks changes per subsystem, including groups that fall to zero.
+Search filters the rows and keeps full group totals.
+
+**At peak** shows the membership of the first highest combined DEFAULT
+allocation total since startup or **Reset Peaks**. The manager counts changes
+as resources enter and leave its registry, even between UI samples. It retains
+metadata for released peak members and reconstructs the remaining set by
+registration serial. It never retains a GPU owner for diagnostics.
+**Peak MiB** is the independent maximum of each subsystem. Do not sum these
+values. Reset starts at live usage and leaves Mark Baseline intact.
+
+Names and retirement fences are resolved at inspection or destruction.
+F numbers identify known direct queue retirement fences, which can be
+assigned after the peak. A blank field does not imply the GPU was idle.
+The last submission shown in the peak tooltip is context, not a last-use
+fence for every allocation. Released is relative to the latest live sample.
+
+Pass the owning `EGpuMemoryGroup` at resource creation. Shared resources count
+once and deferred releases remain visible until destruction. Resource IDs
+distinguish repeated names. The allocator gap compares live D3D12MA DEFAULT
+bytes with the resource snapshot. Concurrent changes or allocations outside
+the registry can cause a difference. Free block space, UPLOAD and READBACK
+are reported separately. DXGI usage also includes memory outside D3D12MA.
+
 ## From recording to completion
 
 1. Call `acquireCommandList(type, name)`. The [queue's pool](../engine/source/render/source/interface/d3d12/d3d12commandlistpool.cpp)
@@ -344,9 +373,12 @@ the pass is destroyed. The pass waits for its last submission before its
 texture owners release the maps. Frame outputs only borrow the maps.
 
 NRD owns its inputs, filtered output and both texture pools through
-`UniqueTexture`. Resize builds a replacement set before waiting for the
-previous fence and swapping sets. Failed allocations discard only the new
-set. NRD dispatch descriptors and consumers borrow the textures.
+`UniqueTexture`. Resize builds a replacement set and retires the previous
+one through the device release queue at its last use. Failed allocations
+discard only the new set. Each signal and method tracks submitted frames
+independently. After 30 unused submissions, release its textures and
+invalidate history. Retain the NRD instance and pipeline states.
+NRD dispatch descriptors and consumers borrow the textures.
 
 `RayBufferStorage` and `RayTracingResources` own buffers through `UniqueBuffer`.
 Ray batches and scene bindings borrow the underlying objects. Compressing
@@ -357,7 +389,7 @@ unregistered with the tracer before the buffer owners are destroyed.
 The Radeon Rays backend also spans multiple submissions. `D3D12WideBvh`,
 `RadeonRaysStats` and `RadeonRaysResources` use `UniqueBuffer` for hierarchy,
 counter, readback and scratch storage. Temporary and replaced buffers stay
-in the backend retirement list until the next submission assigns a fence
+in a local `SubmissionRetirement` queue until the next submission assigns a fence
 and the direct queue completes it. The wide BVH releases its build readback
 after reading the counts successfully.
 
@@ -470,14 +502,166 @@ produced byte-identical RGBA8 output with the prepass on, off and in the
 clear-only case. D3D12 validation reported no warnings or errors for those
 paths or the nine-target readback test.
 
-### Priorities before a render graph
+### Resource lifetime audit, 2026-12-22
 
-1. Measure peak memory during rapid viewport resizing and AO or TAA
-   replacement. Multiple generations can coexist until the GPU catches up.
-   Picking still waits for its readback fence.
-2. Audit the mesh and environment caches separately with repeated scene
-   switches. Measure the peak while
-   both scenes are live and the steady state after budget-based eviction.
+Revision `c66784a`, Release x64, RTX 3070 Ti Laptop GPU. An offscreen
+D3D12 harness used `renderViewport` with Showcase assets, default render
+settings, a 1920 x 1080 RGBA8 output and warm disk caches. It omitted the
+editor shell and swap chain. A test-only resource manager hook sampled
+D3D12MA after successful buffer and texture creation. DXGI local process
+usage was sampled at those boundaries and on a background thread requesting
+1 ms sleeps. The normal 250 ms budget cache would miss short peaks.
+These are observed high-water marks, not timing measurements.
+
+All values are MiB. Live and peak count DEFAULT allocations. DXGI includes
+reserved space and other local process allocations. Peaks in the two columns
+can occur at different times. UPLOAD is separate. At each scene change the
+old scene stayed alive until the new upload fence completed. After the first
+frame, render five more frames, wait for idle, collect and wait 350 ms.
+Repeat with three more frames to allow delayed BLAS compaction and retirement.
+
+| Operation | Live before | Peak | Live after | DXGI peak | DXGI after |
+|---|---:|---:|---:|---:|---:|
+| First Intel Sponza load | 230.9 | 5198.8 | 4425.5 | 5328.3 | 4615.1 |
+| Four 1080p to 540p round trips | 4425.5 | 4525.2 | 4425.5 | 4871.2 | 4807.2 |
+| Three combined AO and AA cycles with traced sky | 4425.5 | 4476.1 | 4425.5 | 4807.3 | 4807.3 |
+| Disable and restore GI and reflections three times | 4425.5 | 4575.3 | 4575.3 | 4935.3 | 4935.3 |
+| Sponza to Village after pass tests | 4575.3 | 5450.7 | 4757.1 | 5557.9 | 4869.4 |
+| Village to Sponza after pass tests | 4757.1 | 5990.2 | 5076.7 | 6091.8 | 5192.8 |
+| Control, Sponza to Village without pass tests | 4425.5 | 5300.9 | 4607.2 | 5429.5 | 4741.0 |
+| Control, Village to Sponza without pass tests | 4607.2 | 5840.4 | 4926.9 | 5963.5 | 5064.4 |
+
+**Resize.** Allocate the new viewport target, call `resize`, retire the old
+target and draw one frame per size without explicit GPU waits. After five
+more frames and collection, 1071 live allocations remained, equal to the
+baseline. Reserved DEFAULT blocks grew from 4524.3 to 4716.3 MiB.
+
+**Passes.** Cycle raster SSAO with raster TAA, compute SSAO with compute
+TAA, then XeGTAO with FXAA. The Final view reports no AO consumer while
+traced sky is active. Repeat AO and AA independently twice with GI and
+reflections disabled. Check pass status after rendering and collect after
+four frames. Raster and compute SSAO both settled at 4337.7 MiB. XeGTAO
+with NRD RELAX settled at 4507.8 MiB. Changing the TAA implementation
+temporarily added 50.6 MiB and returned to 4507.8 MiB.
+
+The first active XeGTAO draw raised live usage from 4358.0 to 4507.8 MiB.
+Restoring traced sky skipped AO but retained that 149.8 MiB difference
+(15 allocations) in both scenes versus the control. The AO skip path
+invalidates history and keeps the denoiser. Subsequent GI and reflection
+toggles changed live usage by only 67.5 MiB. No per-cycle growth was observed.
+
+**Scene changes.** Both runs repeated the round trip twice with identical
+settled DEFAULT sizes and counts per destination. The model cache grew
+from one model and 72 textures to two models and 243 textures. Payload
+grew from 1285.1 to 1738.3 MiB, with three cache hits, two loads and zero
+evictions. Initial Sponza UPLOAD peaked at 1453.8 MiB. The second return
+used cached models but still rebuilt the BVH. At the Sponza peak, live
+allocations exceeded the settled value by 913.5 MiB. The log shows a
+269196528-byte BLAS arena compacted to 191143104 bytes. The old and new
+arenas overlap, accounting for only part of the spike. After renderer
+destruction and collection, both runs reported zero live DEFAULT allocations.
+
+### Transition peak attribution, 2026-12-22
+
+A second offscreen Release run used the Memory panel and reset peaks before
+each load. On the return from Village to Intel Sponza, 1537 registered DEFAULT
+allocations peaked at 5841.98 MiB. After collection 1515 remained at 4928.48
+MiB. Matching IDs accounted for all 22 released allocations and no replacements.
+The UI test uses additional output resources compared with the earlier audit.
+
+| Peak-only BVH resources | Count | MiB | Recorded retirement fence |
+|---|---:|---:|---|
+| RayTemporaryBinaryBLAS | 1 | 456.4375 | 46 |
+| Other build inputs, scratch and wide build helpers | 8 | 60.0625 | 46 |
+| Previous scene buffers | 7 | 94 | 46 |
+| Previous hierarchy owned by the TLAS backend | 4 | 46.1875 | Released with the scene, no individual tag |
+| RadeonSharedWideBLAS and RadeonSharedBLASOffsets | 2 | 256.8125 | 49 |
+| Total | 22 | 913.5 | |
+
+Fence numbers refer to this run only. The peak followed direct submission 48.
+Check completion of fence 46 before compacting, without introducing a CPU wait.
+An earlier submission number alone does not prove GPU completion.
+
+### Resource lifetime changes after the audit
+
+Previously the BLAS trace path could read completed wide-node counts in
+the middle of a frame before collecting temporary buffers. Poll the counts
+only at submission. The backend and the scene collect completed build
+owners during the same submission, before the next compact allocation.
+This can delay compaction by a frame. It adds no CPU wait. The build itself
+still needs the previous scene, build inputs and uncompressed arena.
+
+Use `DeferredReleaseQueue` for replacements whose last use has already
+been submitted. Use `SubmissionRetirement` for pending work that has no
+fence yet. Each queue of pending owners is local to its tracing context.
+Zero submissions do not release pending entries. Resizing ray batches,
+GI buffer sets, sky targets and NRD pools now retires old generations
+without waiting for the previous direct fence on the CPU.
+
+Release x64, 1920x1080, same offscreen route and reset per load. Values
+are MiB of registered DEFAULT allocations. These are allocation peaks,
+not reserved block sizes or total DXGI usage.
+
+| Operation | Peak before | Peak after | Reduction | Settled after |
+|---|---:|---:|---:|---:|
+| Initial Intel Sponza | 5200.41 | 4828.04 | 372.38 | 4237.10 |
+| Sponza to Village | 5302.55 | 5066.48 | 236.06 | 4418.86 |
+| Village to Sponza | 5841.98 | 5469.61 | 372.38 | 4738.48 |
+
+On return, separating compaction from build retirement removed 182.375 MiB
+from the peak. The peak moved to the first frame, so the reduction is less
+than the full size of the retired build resources. Lazy ray batches saved
+another 190 MiB. No ray counts, shader code or resolution settings changed.
+
+The six-frame return to Sponza took 1213 ms before and 1264 ms after in
+single runs. This includes CPU recording, lazy setup, the first-frame
+allocation snapshot and a GPU drain. Concurrent build activity affected the
+runs. These values are not GPU timings and do not establish a speedup.
+
+### Persistent ray allocation audit
+
+The default Sponza view dropped from 42 allocations (1689 MiB) to 38
+(1499 MiB) in Ray tracing (shared). BVH and denoiser pools are separate.
+
+| Live resource family | MiB |
+|---|---:|
+| Radeon Rays scratch, 2073600 rays at 256 bytes each | 506.25 |
+| Ray compaction, indices and count | 103 |
+| Three ray and closest-hit pairs in use | 285 |
+| Sky bounce cache | 40 |
+| Two sets of shadow rays, hit masks, CSM results, radiance and bounce paths | 332.625 |
+| Specular weights and cached hit lighting | 63.375 |
+| Two outputs and eight history textures | 168.75 |
+
+Allocate local primary storage only for samples outside the shared range.
+Allocate bounce pairs only when traversal reaches the corresponding slot.
+A successful terminal sky cache dispatch uses the shadow batch. A cache
+miss can still allocate a full pair. Retire unused batches after 30 submitted
+frames. After 30 frames at half capacity or less, try a smaller allocation on
+the next use and keep the old one on failure. Traversal scratch stays sized
+for the full stack. Lowering it without changing indexing would be unsafe.
+
+The separate settings test disabled Sky Bounce Cache, switched to two rays
+and three bounces with RELAX, enabled paired primary rays at half resolution,
+then resized to 960x540 and back to 1920x1080. After restoring defaults and
+33 frames, the original 1069 allocations and 4442923008 bytes were restored.
+The sky resampling texture is retired when the trace size matches the output.
+
+### Budget pressure and inactivity checks
+
+The resource manager smoke test uses real buffers with a synthetic 100 MiB
+budget. One byte below 90% retains both models. At 90% and 91% each trim
+drops one eligible model. A missing budget, pinned models, shared texture
+owners and incomplete fences are tested separately. With an HDR input,
+the environment cache retains its three maps and BRDF LUT across model
+evictions. This does not simulate OS paging or a physical VRAM shortage.
+
+The AO preview test returns to Final with traced sky. Three inactive frames
+keep the XeGTAO RELAX pool. After 33 frames and collection, 15 allocations
+(149.82 MiB) are gone. Reopening the preview recreates them.
+One 1080p run measured 25.72 ms for first use, 6.91 ms for a warm reopen,
+and 7.96 ms after pool retirement. These are single frame wall times
+through GPU idle, including other passes, not isolated denoiser timings.
 
 ## Resize and shutdown
 
