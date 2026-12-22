@@ -51,11 +51,11 @@ proposals from the baseline.
 
 ## Incremental infrastructure prototypes
 
-**Render graph.** Use the [current pass order](../docs/rendering.md#from-the-scene-to-the-screen) to wrap the frame as one graph pass
-with imported resources. Split depth, G-buffer, lighting and output in order.
-Validate resource transitions and capture parity at each split. Add persistent
-history, optional features and diagnostics when they have a consumer. Measure
-memory and scheduling pressure before aliasing or async compute.
+**Render graph.** The [frame graph](../docs/rendering.md#frame-graph)
+schedules the deferred frame. Split composite groups as their private
+resources become graph-visible. Verify transitions, diagnostics and capture
+parity at each split. Measure memory and scheduling pressure before heap
+aliasing or async compute.
 
 **GI.** Establish stable diffuse GI using the software rendering path before
 starting DXR. Use SSGI + Software GI as the starting point and Cycles as the

@@ -53,8 +53,122 @@ uncommitted changes in the working tree.
 
 Follow the calls in [Engine::frame](../engine/source/engine/source/engine.cpp)
 and [DeferredRenderer::render](../engine/source/render/source/deferredrenderer.cpp).
-The renderer records the pass map for diagnostics after scheduling the passes.
-The C++ calls determine execution order.
+After scene preparation, `DeferredRenderer::recordFrame` builds a single
+[FrameGraph](../engine/source/render/source/rendergraph/framegraph.hpp)
+for the viewport or back buffer. Pass Map records diagnostics at the end of
+the graph in development builds. Uploads, UI and presentation stay outside it.
+
+## Frame graph
+
+[RenderGraph](../engine/source/render/source/rendergraph/rendergraph.hpp)
+keeps surviving nodes in dependency order. A read consumes the latest write.
+Declare both accesses for blending or a partial update. A write alone allows
+the compiler to drop an earlier overwrite. Imported outputs and side effects
+such as picking keep the work that produces them alive.
+
+- `addPass` supplies a direct command list and applies declared entry states.
+- `addGroup` schedules CPU work. It cannot append passes while recording,
+  request transitions or write unbound transient slots.
+- `createValue` carries CPU results such as a draw list or a selected output.
+- `RenderGraph::Recording` scopes a direct-queue frame. Before any frame
+  attachment allocation or command recording, `executeFrame` walks the root
+  declarations backwards from imported writes, explicit outputs and side
+  effects. Reads preserve the preceding writer. A complete overwrite kills
+  the previous version. Ordering constraints alone do not keep producers alive.
+- Only surviving passes contribute lifetimes and physical slots. Only live
+  groups run their CPU callbacks. Declare dependencies between groups on the
+  parent graph, including values selected dynamically by a producer. Observed
+  bindings enrich Pass Map diagnostics and do not affect liveness.
+- GPU mesh culling, both depth pyramids, indirect draw arguments, shadows,
+  the tile mask and light sort, deferred MRTs, screen reflections, temporal AA,
+  metering, picking and preview are declared on the frame before compilation.
+  Each frame has one build ID, one schedule and one pair of physical slot tables.
+- GI, AO and their fallback paths are declared before compilation. A runtime
+  guard can skip recording a pass when its inputs are unavailable or a preferred
+  path succeeded. Guards do not edit the schedule or change allocation. For
+  example, XeGTAO plans spatial scratch even if NRD ultimately succeeds. The
+  resolve consumes the NRD result or the predeclared spatial fallback.
+- RenderGraphContext tracks attachments, SRV/UAV tables, readback and indirect
+  arguments at bind time, including multi-dispatch passes. Declare explicit
+  exit states with `builder.finish`. Native extensions report their boundary
+  bindings and retain responsibility for their internal scratch resources.
+  D3D12 reconciles entry states in final submission order. CPU readback of
+  editor picking IDs runs after the frame fence has been recorded.
+
+Depth, G-buffer attachments and HDR are logical frame textures. The graph
+binds their borrowed pointers in `FrameResources` after successful allocation.
+AO, reflection targets, depth pyramids, exposure
+histograms, mesh culling outputs and light tile masks are allocated as needed.
+TAA and exposure import their previous and next histories. Pass Map's **Render
+Graph** tab shows the surviving node order and culled pass and group count, declared accesses, producers, use
+intervals and physical IDs, including branches selected while recording.
+The tab separates compile-time culling from skipped guards. CPU durations cover
+declaration, compilation, physical binding and recording (including diagnostics).
+Transient savings compare the sum of live logical DEFAULT resource sizes to
+unique physical slots. They exclude imports, CPU-visible buffers, unused pool
+capacity and heap fragmentation. Memory in the resource table reflects live
+allocations. Repeated IDs should only be counted once.
+
+### Barrier plan and validation
+
+Compilation tracks each physical slot in execution order.
+The first use requests a state from the backend. A matching next use can reuse
+a confirmed state, even when a new logical handle takes over a slot. Unspecified
+accesses and runtime guards break this chain. The backend batches the remaining
+transitions and resolves queue entry states. A pass marked `singleDispatch()`
+can defer UAV ordering to a subsequent unconditional use. A transition away
+from UAV supplies that ordering, while consecutive UAV uses require a barrier.
+Multi-dispatch passes keep their internal UAV synchronization.
+
+A context resolves only handles declared by the current pass. When frame
+diagnostics are enabled, observed bindings of graph resources are checked
+against the pass declaration and the physical lifetime before the inspector
+adds extra edges. Access issues identify the pass, resource and reason. Native
+SDK internals and immutable materials remain outside this check.
+
+Shadows use the frame graph directly. The draw-command cache feeds receiver classification,
+caster culling, directional atlas rendering, shadow resolve and point-light
+cube maps. The graph allocates the receiver mask, indirect arguments, atlas,
+visibility and cube maps. Atlas and visibility previews survive lighting.
+The pass retains the draw cache and fence-protected CPU uploads.
+
+GI derives the trace layout from frame dimensions, lights and quality settings.
+SSGI separates tracing, filtering and composition. Diffuse sky separates
+primary generation, intersection, misses and denoising. Pixel tracing schedules
+primary batches, individual bounces, visibility, shading, filtering, resolve
+and optional composition. Paired primary and shadow batches share logical
+buffer handles up to the last declared consumer. Compatible scratch slots
+can then be reused. Temporal history, acceleration structures, lighting caches
+and denoiser internals retain their cross-frame owners.
+
+All graphs record on the same direct queue. Ordered pools can reuse GPU-only
+slots across consecutive submissions without waiting on the CPU. CPU-visible
+buffers still require fence completion. The final frame fence protects
+in-flight allocations across frames and viewport resizes.
+
+### Frame graph validation
+
+Release D3D12 offscreen validation on an RTX 3070 Ti Laptop GPU covered
+32 checks per scene, including resize, pass toggles, debug outputs, history
+changes and fallback paths. Repeated the Sponza to Cornell Box to Sponza
+transition on a single renderer. No graph access issues or D3D12 validation
+messages were reported. All tracked allocations were released at teardown.
+The largest change in mean green channel versus the previous graph was
+0.039 on a 0–255 scale. This check can miss localized visual changes.
+
+| Scene | Median compile (ms) | Logical / physical at 1080p | Reused capacity (MiB) |
+| --- | ---: | ---: | ---: |
+| Intel Sponza | 0.0207 | 56 / 49 | 168.44 |
+| Cornell Box spheres | 0.0155 | 41 / 37 | 110.88 |
+| Many lights | 0.0243 | 142 / 137 | 110.94 |
+| PBR materials | 0.0175 | 52 / 46 | 160.50 |
+
+Medians include all 32 sampled configurations at 960 and 1920 pixels wide.
+Capacity uses the initial 1920×1080 FXAA configuration. Keep compiling each
+frame until measured costs justify caching layouts across changes to imports,
+histories and pass options. The resource manager smoke test also exercises
+dead producers, guard skips, UAV ordering, invalid bindings and RGB readback
+when three logical textures reuse two physical allocations.
 
 ## Pass lifecycle
 
