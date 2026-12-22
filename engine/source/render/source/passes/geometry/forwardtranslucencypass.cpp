@@ -4,7 +4,6 @@
 #include "passes/lighting/shadows/directionalshadowpass.hpp"
 #include "culling/gpumeshcullingpass.hpp"
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
@@ -104,9 +103,9 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	lighting_desc.size = kLightingBufferSize;
 	lighting_desc.usage = EBufferUsage::kConstant;
 	GpuResourceManager& resources = render_device.getResourceManager();
-	for (IBuffer*& buffer : pass->lighting_buffers_)
+	for (UniqueBuffer& buffer : pass->lighting_buffers_)
 	{
-		buffer = resources.createBuffer(lighting_desc);
+		buffer = resources.createUniqueBuffer(lighting_desc);
 		ASSERT_MSG_RETURN_NULL(buffer, "Failed to allocate forward lighting constants");
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "ForwardLightingConstants");
 	}
@@ -119,9 +118,10 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 		static_assert(sizeof(IndexedGeometryDraw) == 14 * sizeof(uint32_t));
 		for (IndirectFrame& frame : pass->indirect_frames_)
 		{
-			frame.templates = resources.createBuffer({ kMaxGpuDraws * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kUpload });
-			frame.materials = resources.createBuffer({ kMaxGpuDraws * sizeof(ForwardMaterial), 0, sizeof(ForwardMaterial), kUpload });
-			frame.arguments = resources.createBuffer({ (kMaxGpuDraws + 1) * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kIndirect });
+			frame.templates = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kUpload });
+			frame.materials = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(ForwardMaterial), 0, sizeof(ForwardMaterial), kUpload });
+			frame.arguments = resources.createUniqueBuffer({
+				(kMaxGpuDraws + 1) * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kIndirect });
 			if (frame.arguments)
 			{
 				SET_RENDER_OBJECT_DEBUG_NAME(*frame.arguments, "Sorted Translucency Draws");
@@ -218,22 +218,10 @@ void ForwardTranslucencyPass::recordSubmission(FenceValue fence)
 
 ForwardTranslucencyPass::~ForwardTranslucencyPass()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
 	const FenceValue last_use = *std::max_element(lighting_fences_.begin(), lighting_fences_.end());
 	if (last_use != 0 && !render_device_.isDirectQueueComplete(last_use))
 	{
 		render_device_.waitForDirectQueue(last_use);
-	}
-	for (uint32_t index = 0; index < kBackBufferCount; ++index)
-	{
-		const IndirectFrame& frame = indirect_frames_[index];
-		for (IBuffer* buffer : { lighting_buffers_[index], frame.templates, frame.materials, frame.arguments })
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
 	}
 }
 
@@ -264,7 +252,7 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 
 	commands.setPipelineState(*sort_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&culling.transforms), DescriptorResource::bufferSRV(&culling.visible_indices),
-		DescriptorResource::bufferSRV(frame.templates), DescriptorResource::bufferUAV(frame.arguments) });
+		DescriptorResource::bufferSRV(frame.templates.get()), DescriptorResource::bufferUAV(frame.arguments.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;
@@ -284,8 +272,8 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 
 	commands.setPipelineState(*indirect_pipeline_);
 	commands.setDescriptorSet(1, { DescriptorResource::textureSRV(&inputs.diffuse_irradiance), DescriptorResource::textureSRV(&inputs.shadow_atlas),
-		DescriptorResource::bufferCBV(lighting_buffers_[lighting_slot_]) });
-	commands.setDescriptorSet(2, { DescriptorResource::bufferSRV(&culling.transforms), DescriptorResource::bufferSRV(frame.materials) });
+		DescriptorResource::bufferCBV(lighting_buffers_[lighting_slot_].get()) });
+	commands.setDescriptorSet(2, { DescriptorResource::bufferSRV(&culling.transforms), DescriptorResource::bufferSRV(frame.materials.get()) });
 	commands.setDescriptorSet(3, material_textures_);
 	if (commands.hasDescriptorBindingFailure())
 	{

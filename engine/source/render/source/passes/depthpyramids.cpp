@@ -3,7 +3,6 @@
 #include "passes/lighting/lightingplan.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
@@ -11,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <utility>
 
 
 namespace render {
@@ -60,8 +60,7 @@ void DepthPyramids::release(Chain& chain)
 	{
 		return;
 	}
-	device_.getResourceManager().retireTexture(*chain.texture, chain.last_use);
-	chain.texture = nullptr;
+	device_.getResourceManager().deferredReleases().retire(std::move(chain.texture), chain.last_use);
 	chain.last_use = 0;
 }
 
@@ -121,7 +120,7 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 		desc.mipCount = std::bit_width(std::max(desc.width, desc.height));
 		desc.format = ETextureFormat::kR32_Float;
 		desc.unordered_access = true;
-		ITexture* replacement = device_.getResourceManager().createTexture(desc);
+		auto replacement = device_.getResourceManager().createUniqueTexture(desc);
 		if (!replacement)
 		{
 			LOG_WARNING("DepthPyramids", "Failed to allocate {} ({}x{}).", name, desc.width, desc.height);
@@ -130,7 +129,7 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 		SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "{}",
 			chain.reduction == Reduction::kFarthest ? "OcclusionDepthHierarchy" : "ScreenSpaceDepthHierarchy");
 		release(chain);
-		chain.texture = replacement;
+		chain.texture = std::move(replacement);
 	}
 
 	using State = EResourceState;
@@ -161,7 +160,7 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 	commands.requireTextureState(*chain.texture, State::kShaderResource);
 	device_.submitCommandList(commands);
 	chain.pending = true;
-	return success ? chain.texture : nullptr;
+	return success ? chain.texture.get() : nullptr;
 }
 
 }  // namespace render

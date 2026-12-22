@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include <cstdint>
 #include <memory>
 
@@ -10,7 +12,6 @@ class FrameTargetResize;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
-class ITexture;
 enum class EResourceState;
 
 
@@ -18,7 +19,6 @@ class FxaaPass
 {
 public:
 	static std::unique_ptr<FxaaPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
-	~FxaaPass();
 	FxaaPass(const FxaaPass&) = delete;
 	FxaaPass& operator=(const FxaaPass&) = delete;
 
@@ -31,7 +31,7 @@ private:
 
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
-	ITexture* input_ = nullptr;
+	UniqueTexture input_;
 };
 
 }  // namespace render

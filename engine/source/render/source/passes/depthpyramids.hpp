@@ -1,12 +1,11 @@
 #pragma once
 
-#include "interface/common.h"
+#include "interface/gpuresourcemanager.h"
 
 
 namespace render {
 
 class IRenderDevice;
-class ITexture;
 class IPipelineState;
 struct LightingPaths;
 
@@ -37,7 +36,7 @@ private:
 	{
 		Reduction reduction;
 		IPipelineState* reduce = nullptr;
-		ITexture* texture = nullptr;
+		UniqueTexture texture;
 		FenceValue last_use = 0;
 		bool initialized = false;
 		bool pending = false;

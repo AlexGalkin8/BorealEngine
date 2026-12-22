@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interface/common.h"
+#include "interface/gpuresourcemanager.h"
 #include "interface/commandlist.h"
 #include "staticmeshdraw.hpp"
 
@@ -16,7 +16,6 @@ struct DirectionalLight;
 
 namespace render {
 
-class IBuffer;
 class IRenderDevice;
 class ITexture;
 struct DirectionalShadowSamplingConstants;
@@ -59,9 +58,9 @@ private:
 
 	struct IndirectFrame
 	{
-		IBuffer* templates = nullptr;
-		IBuffer* materials = nullptr;
-		IBuffer* arguments = nullptr;
+		UniqueBuffer templates;
+		UniqueBuffer materials;
+		UniqueBuffer arguments;
 		uint64_t geometry_version = UINT64_MAX;
 	};
 
@@ -86,7 +85,7 @@ private:
 	std::vector<uint32_t> fallback_order_;
 	uint64_t fallback_snapshot_version_ = 0;
 	math::Vector3 fallback_sort_axis_{};
-	std::array<IBuffer*, kBackBufferCount> lighting_buffers_{};
+	std::array<UniqueBuffer, kBackBufferCount> lighting_buffers_{};
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
 	bool used_this_frame_ = false;

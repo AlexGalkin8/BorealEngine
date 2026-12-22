@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "gpucullingpass.hpp"
 #include "rendermeshcache.hpp"
 #include "staticmeshdraw.hpp"
@@ -133,18 +134,18 @@ private:
 	{
 		uint64_t work_version = 0;
 		uint64_t draw_template_version = 0;
-		IBuffer* work = nullptr;
-		IBuffer* batch_lods = nullptr;
-		IBuffer* indices = nullptr;
-		IBuffer* sorted_opaque_indices = nullptr;
-		IBuffer* depth_sort_scratch = nullptr;
-		IBuffer* arguments = nullptr;
-		IBuffer* draw_templates = nullptr;
-		IBuffer* draw_commands = nullptr;
-		IBuffer* gbuffer_materials = nullptr;
+		UniqueBuffer work;
+		UniqueBuffer batch_lods;
+		UniqueBuffer indices;
+		UniqueBuffer sorted_opaque_indices;
+		UniqueBuffer depth_sort_scratch;
+		UniqueBuffer arguments;
+		UniqueBuffer draw_templates;
+		UniqueBuffer draw_commands;
+		UniqueBuffer gbuffer_materials;
 		FenceValue fence = 0;
 #ifndef BOREAL_DEPLOY
-		IBuffer* readback = nullptr;
+		UniqueBuffer readback;
 		uint32_t readback_batch_count = 0;
 		uint32_t readback_instance_count = 0;
 		bool occlusion_filtered = false;
@@ -175,9 +176,8 @@ private:
 	IPipelineState& scatter_pipeline_;
 	IPipelineState& depth_sort_pipeline_;
 	IPipelineState* draw_commands_pipeline_;
-	IBuffer* instances_ = nullptr;
+	UniqueBuffer instances_;
 	FenceValue instances_fence_ = 0;
-	std::vector<std::pair<IBuffer*, FenceValue>> retired_instances_;
 	uint64_t uploaded_snapshot_version_ = 0;
 	uint64_t uploaded_instance_version_ = 0;
 	// Each in-flight frame may use separate depth and G-buffer culling buffers.

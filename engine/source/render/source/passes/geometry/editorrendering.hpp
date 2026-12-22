@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "staticmeshdraw.hpp"
 
 #include <engine/core/utility/utility.h>
@@ -13,7 +14,6 @@ namespace render {
 
 class IRenderDevice;
 class IPipelineStateManager;
-class ITexture;
 struct RenderSceneInputs;
 
 
@@ -21,7 +21,6 @@ class EditorRendering final : public utility::NonCopyable
 {
 public:
 	EditorRendering(IRenderDevice& device, IPipelineStateManager& pipelines);
-	~EditorRendering();
 	bool initialize();
 
 	// Only renderViewport installs editor state. Regular frames never inherit a pick or an isolated actor.
@@ -52,7 +51,7 @@ private:
 	IRenderDevice& device_;
 	IPipelineStateManager& pipelines_;
 	StaticMeshPipelines picking_;
-	ITexture* picking_target_ = nullptr;
+	UniqueTexture picking_target_;
 	IPipelineState* grid_pipeline_ = nullptr;
 	bool grid_unavailable_ = false;
 	Viewport* viewport_ = nullptr;

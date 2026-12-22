@@ -33,15 +33,6 @@ FxaaPass::FxaaPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
 {}
 
 
-FxaaPass::~FxaaPass()
-{
-	if (input_)
-	{
-		render_device_.getResourceManager().releaseTexture(*input_);
-	}
-}
-
-
 void FxaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
 	ITexture::Desc desc = {};
@@ -61,7 +52,7 @@ void FxaaPass::execute(ITexture& output, EResourceState output_state, uint32_t s
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_) });
+	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_.get()) });
 	commands.setGraphicsRoot32BitConstants(1, 1, &search_steps);
 	commands.draw(3, 0);
 	commands.requireTextureState(output, output_state);

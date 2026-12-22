@@ -1,12 +1,13 @@
 #include "pointlightcullingpass.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/profiler.h>
 #include <engine/scene/camera.h>
+
+#include <utility>
 
 
 namespace render {
@@ -61,7 +62,7 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 		return {};
 	}
 
-	IBuffer*& masks = masks_[slot];
+	UniqueBuffer& masks = masks_[slot];
 	GpuResourceManager& resources = render_device_.getResourceManager();
 #ifndef BOREAL_DEPLOY
 	collectStats();
@@ -71,23 +72,19 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 #endif
 	if (!masks || masks->getDesc().size < bytes)
 	{
-		IBuffer* replacement = resources.createBuffer({ bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+		auto replacement = resources.createUniqueBuffer({ bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
 		if (!replacement)
 		{
 			return {};
 		}
-		if (masks)
-		{
-			resources.releaseBuffer(*masks);
-		}
-		masks = replacement;
+		masks = std::move(replacement);
 		SET_RENDER_OBJECT_DEBUG_NAME(*masks, "PointLightTileMasks {}", slot);
 	}
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Point light culling");
 	commands.setPipelineState(pipeline_state_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&lights), DescriptorResource::bufferSRV(&sorted_indices),
-		DescriptorResource::bufferUAV(masks) });
+		DescriptorResource::bufferUAV(masks.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		render_device_.submitCommandList(commands);
@@ -111,7 +108,7 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 	Readback& readback = readbacks_[slot];
 	if (!readback.buffer)
 	{
-		readback.buffer = resources.createBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kCpuRead });
+		readback.buffer = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kCpuRead });
 	}
 	if (readback.buffer)
 	{
@@ -123,7 +120,7 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 #endif
 	commands.requireBufferState(*masks, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
-	return { masks, columns };
+	return { masks.get(), columns };
 }
 
 
@@ -147,28 +144,6 @@ void PointLightCullingPass::resetStats()
 	}
 }
 #endif
-
-
-PointLightCullingPass::~PointLightCullingPass()
-{
-	GpuResourceManager& resources = render_device_.getResourceManager();
-#ifndef BOREAL_DEPLOY
-	for (const Readback& readback : readbacks_)
-	{
-		if (readback.buffer)
-		{
-			resources.releaseBuffer(*readback.buffer);
-		}
-	}
-#endif
-	for (IBuffer* buffer : masks_)
-	{
-		if (buffer)
-		{
-			resources.releaseBuffer(*buffer);
-		}
-	}
-}
 
 
 PointLightCullingPass::PointLightCullingPass(IRenderDevice& render_device, IPipelineState& pipeline_state)

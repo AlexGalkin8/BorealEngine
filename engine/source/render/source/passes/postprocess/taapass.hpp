@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include <engine/math/vector.h>
 #include <engine/render/renderer.h>
 
@@ -14,7 +16,6 @@ class FrameTargetResize;
 class ICommandList;
 class IPipelineStateManager;
 class IRenderDevice;
-class ITexture;
 
 
 struct TaaInputs
@@ -55,7 +56,7 @@ public:
 	static std::unique_ptr<ITaaPass> create(
 		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation);
 
-	virtual ~ITaaPass();
+	virtual ~ITaaPass() = default;
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateHistory();
@@ -71,8 +72,8 @@ protected:
 private:
 	struct History
 	{
-		ITexture* color = nullptr;
-		ITexture* depth = nullptr;
+		UniqueTexture color;
+		UniqueTexture depth;
 	};
 
 	IRenderDevice& render_device_;

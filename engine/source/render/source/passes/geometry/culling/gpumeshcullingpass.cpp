@@ -2,7 +2,6 @@
 
 #include "gpucullingpass.hpp"
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 #include "rendermeshcache.hpp"
@@ -14,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 
 
 namespace render {
@@ -64,7 +64,7 @@ struct DepthSortConstants
 	uint32_t work_offset;
 };
 
-bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, EBufferUsage usage, const char* name = nullptr)
+bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t size, uint32_t stride, EBufferUsage usage, const char* name = nullptr)
 {
 	if (buffer && buffer->getDesc().size >= size)
 	{
@@ -72,20 +72,16 @@ bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size,
 	}
 
 	const size_t grown_size = buffer ? std::max(size, buffer->getDesc().size * 2) : size;
-	IBuffer* replacement = resources.createBuffer({ grown_size, 0, stride, usage });
+	auto replacement = resources.createUniqueBuffer({ grown_size, 0, stride, usage });
 	if (!replacement)
 	{
 		return false;
-	}
-	if (buffer)
-	{
-		resources.releaseBuffer(*buffer);
 	}
 	if (name)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "{}", name);
 	}
-	buffer = replacement;
+	buffer = std::move(replacement);
 	return true;
 }
 
@@ -252,10 +248,10 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	}
 
 	commands.setPipelineState(culling_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_), DescriptorResource::bufferSRV(frame.work),
-		DescriptorResource::bufferSRV(frame.batch_lods), DescriptorResource::textureSRV(occlusion_depth ? occlusion_depth : &fallback_depth),
-		DescriptorResource::bufferUAV(frame.indices),
-		DescriptorResource::bufferUAV(frame.arguments) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_.get()), DescriptorResource::bufferSRV(frame.work.get()),
+		DescriptorResource::bufferSRV(frame.batch_lods.get()), DescriptorResource::textureSRV(occlusion_depth ? occlusion_depth : &fallback_depth),
+		DescriptorResource::bufferUAV(frame.indices.get()),
+		DescriptorResource::bufferUAV(frame.arguments.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		render_device_.submitCommandList(commands);
@@ -282,13 +278,13 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
 	}
 	commands.requireBufferState(*frame.indices, EResourceState::kShaderResource);
-	const IBuffer* sorted_opaque_indices = frame.indices;
+	const IBuffer* sorted_opaque_indices = frame.indices.get();
 	if (can_sort_depth)
 	{
 		commands.requireBufferState(*frame.arguments, EResourceState::kShaderResource);
 		if (sortDepthInstances(commands, frame, sort_axis))
 		{
-			sorted_opaque_indices = frame.sorted_opaque_indices;
+			sorted_opaque_indices = frame.sorted_opaque_indices.get();
 		}
 	}
 	bool has_draw_commands = false;
@@ -322,8 +318,8 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	commands.requireBufferState(*frame.arguments, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
 	return GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
-		has_draw_commands ? frame.draw_commands : nullptr, depth_ranges_,
-		has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
+		has_draw_commands ? frame.draw_commands.get() : nullptr, depth_ranges_,
+		has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials.get() : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
 		static_cast<uint32_t>(opaque.size())
 #ifndef BOREAL_DEPLOY
 		, depth_sort_requested
@@ -363,36 +359,14 @@ void GpuMeshCullingPass::resetStats()
 
 GpuMeshCullingPass::~GpuMeshCullingPass()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
+	FenceValue last_use = instances_fence_;
 	for (const Frame& frame : frames_)
 	{
-		if (frame.fence != 0)
-		{
-			render_device_.waitForDirectQueue(frame.fence);
-		}
-#ifndef BOREAL_DEPLOY
-		if (frame.readback)
-		{
-			resources.releaseBuffer(*frame.readback);
-		}
-#endif
-		for (IBuffer* buffer : { frame.work, frame.batch_lods, frame.indices, frame.sorted_opaque_indices, frame.depth_sort_scratch, frame.arguments,
-			frame.draw_templates, frame.draw_commands, frame.gbuffer_materials })
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
+		last_use = std::max(last_use, frame.fence);
 	}
-	if (instances_)
+	if (last_use && !render_device_.isDirectQueueComplete(last_use))
 	{
-		resources.releaseBuffer(*instances_);
-	}
-	for (const auto& [buffer, fence] : retired_instances_)
-	{
-		render_device_.waitForDirectQueue(fence);
-		resources.releaseBuffer(*buffer);
+		render_device_.waitForDirectQueue(last_use);
 	}
 }
 
@@ -528,8 +502,8 @@ bool GpuMeshCullingPass::buildDrawCommands(ICommandList& commands, Frame& frame)
 	}
 
 	commands.setPipelineState(*draw_commands_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.draw_templates), DescriptorResource::bufferSRV(frame.arguments),
-		DescriptorResource::bufferUAV(frame.draw_commands) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.draw_templates.get()), DescriptorResource::bufferSRV(frame.arguments.get()),
+		DescriptorResource::bufferUAV(frame.draw_commands.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;
@@ -658,9 +632,9 @@ bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame
 	}
 
 	commands.setPipelineState(depth_sort_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_), DescriptorResource::bufferSRV(frame.work),
-		DescriptorResource::bufferSRV(frame.indices), DescriptorResource::bufferSRV(frame.arguments),
-		DescriptorResource::bufferUAV(frame.depth_sort_scratch), DescriptorResource::bufferUAV(frame.sorted_opaque_indices) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_.get()), DescriptorResource::bufferSRV(frame.work.get()),
+		DescriptorResource::bufferSRV(frame.indices.get()), DescriptorResource::bufferSRV(frame.arguments.get()),
+		DescriptorResource::bufferUAV(frame.depth_sort_scratch.get()), DescriptorResource::bufferUAV(frame.sorted_opaque_indices.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;
@@ -692,38 +666,19 @@ bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame
 bool GpuMeshCullingPass::reserveInstances(size_t size)
 {
 	GpuResourceManager& resources = render_device_.getResourceManager();
-	std::erase_if(retired_instances_, [&](const auto& retired)
-	{
-		if (!render_device_.isDirectQueueComplete(retired.second))
-		{
-			return false;
-		}
-		resources.releaseBuffer(*retired.first);
-		return true;
-	});
 	if (instances_ && instances_->getDesc().size >= size)
 	{
 		return true;
 	}
 
 	const size_t capacity = instances_ ? std::max(size, instances_->getDesc().size * 2) : size;
-	IBuffer* replacement = resources.createBuffer({ capacity, 0, sizeof(Instance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+	auto replacement = resources.createUniqueBuffer({ capacity, 0, sizeof(Instance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
 	if (!replacement)
 	{
 		return false;
 	}
-	if (instances_)
-	{
-		if (instances_fence_ != 0 && !render_device_.isDirectQueueComplete(instances_fence_))
-		{
-			retired_instances_.emplace_back(instances_, instances_fence_);
-		}
-		else
-		{
-			resources.releaseBuffer(*instances_);
-		}
-	}
-	instances_ = replacement;
+	resources.deferredReleases().retire(std::move(instances_), instances_fence_);
+	instances_ = std::move(replacement);
 	SET_RENDER_OBJECT_DEBUG_NAME(*instances_, "Scene Mesh Instances");
 	instances_fence_ = 0;
 	uploaded_snapshot_version_ = 0;
@@ -775,7 +730,7 @@ bool GpuMeshCullingPass::scatterTransforms(ICommandList& commands, std::span<con
 	}
 
 	commands.setPipelineState(scatter_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferUAV(instances_) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferUAV(instances_.get()) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;

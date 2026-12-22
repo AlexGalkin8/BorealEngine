@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interface/common.h"
+#include "interface/gpuresourcemanager.h"
 
 #include <engine/core/utility/utility.h>
 
@@ -19,7 +19,6 @@ class Camera;
 
 namespace render {
 
-class IBuffer;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -46,13 +45,11 @@ public:
 	void resetStats();
 #endif
 
-	~PointLightCullingPass();
-
 private:
 #ifndef BOREAL_DEPLOY
 	struct Readback
 	{
-		IBuffer* buffer = nullptr;
+		UniqueBuffer buffer;
 		FenceValue fence = 0;
 		uint32_t checked_lights = 0;
 	};
@@ -66,7 +63,7 @@ private:
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
-	std::array<IBuffer*, kBackBufferCount> masks_{};
+	std::array<UniqueBuffer, kBackBufferCount> masks_{};
 #ifndef BOREAL_DEPLOY
 	std::array<Readback, kBackBufferCount> readbacks_;
 	std::optional<PointLightCullingStats> stats_;

@@ -22,15 +22,6 @@ EditorRendering::EditorRendering(IRenderDevice& device, IPipelineStateManager& p
 {}
 
 
-EditorRendering::~EditorRendering()
-{
-	if (picking_target_)
-	{
-		device_.getResourceManager().releaseTexture(*picking_target_);
-	}
-}
-
-
 bool EditorRendering::initialize()
 {
 	GraphicsPipelineDesc picking_desc = makeStaticMeshPipelineDesc("depth_prepass");
@@ -102,21 +93,9 @@ void EditorRendering::applySceneInputs(RenderSceneInputs& inputs) const
 
 ITexture* EditorRendering::getOrCreatePickingTarget(const ITexture& depth)
 {
-	if (!picking_target_ || picking_target_->getWidth() != depth.getWidth() || picking_target_->getHeight() != depth.getHeight())
-	{
-		ITexture::Desc desc = {};
-		desc.width = depth.getWidth();
-		desc.height = depth.getHeight();
-		desc.format = ETextureFormat::kR32_Float;
-		desc.render_target = true;
-		FrameTargetResize targets(device_.getResourceManager());
-		targets.allocate(picking_target_, desc, "ViewportObjectIDs");
-		if (!targets.apply())
-		{
-			return nullptr;
-		}
-	}
-	return picking_target_;
+	FrameTargetResize targets(device_.getResourceManager());
+	targets.requireColorTarget(picking_target_, true, depth.getWidth(), depth.getHeight(), ETextureFormat::kR32_Float, "ViewportObjectIDs");
+	return targets.apply() ? picking_target_.get() : nullptr;
 }
 
 

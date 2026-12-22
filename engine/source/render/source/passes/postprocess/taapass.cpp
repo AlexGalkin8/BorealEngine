@@ -39,23 +39,6 @@ std::unique_ptr<ITaaPass> ITaaPass::create(
 }
 
 
-ITaaPass::~ITaaPass()
-{
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	for (const History& history : history_)
-	{
-		if (history.color)
-		{
-			resources.releaseTexture(*history.color);
-		}
-		if (history.depth)
-		{
-			resources.releaseTexture(*history.depth);
-		}
-	}
-}
-
-
 void ITaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
 	ITexture::Desc desc = {};
