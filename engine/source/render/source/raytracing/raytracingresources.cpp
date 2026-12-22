@@ -41,7 +41,7 @@ IBuffer* RayTracingResources::Buffers::allocate(size_t size, uint32_t stride, EB
 	{
 		return nullptr;
 	}
-	auto buffer = manager_.createUniqueBuffer({ size, 0, stride, usage });
+	auto buffer = manager_.createUniqueBuffer({ size, 0, stride, usage }, EGpuMemoryGroup::kBVH);
 	if (!buffer)
 	{
 		return nullptr;

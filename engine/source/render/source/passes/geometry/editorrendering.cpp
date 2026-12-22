@@ -94,7 +94,8 @@ void EditorRendering::applySceneInputs(RenderSceneInputs& inputs) const
 ITexture* EditorRendering::getOrCreatePickingTarget(const ITexture& depth)
 {
 	FrameTargetResize targets(device_.getResourceManager());
-	targets.requireColorTarget(picking_target_, true, depth.getWidth(), depth.getHeight(), ETextureFormat::kR32_Float, "ViewportObjectIDs");
+	targets.requireColorTarget(picking_target_, true, depth.getWidth(), depth.getHeight(), ETextureFormat::kR32_Float, "ViewportObjectIDs",
+		EGpuMemoryGroup::kUI);
 	return targets.apply() ? picking_target_.get() : nullptr;
 }
 

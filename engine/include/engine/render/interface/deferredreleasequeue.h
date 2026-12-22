@@ -5,6 +5,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,10 @@ public:
 	{
 		if (owner && !complete(last_use))
 		{
+			if constexpr (std::is_convertible_v<T*, internal::IResource*>)
+			{
+				owner->markRetired(last_use);
+			}
 			// Preserve the original deleter, including resource manager registration.
 			batches_[last_use].emplace_back(std::move(owner));
 		}

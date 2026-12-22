@@ -27,6 +27,40 @@ namespace {
 using Payload = std::array<uint32_t, 4>;
 
 
+bool checkBudgetPressure(render::IRenderDevice& device)
+{
+	using namespace render;
+	const auto before = device.getGpuAllocatorStatistics().gpu;
+	auto& manager = device.getResourceManager();
+	ResourceCache cache;
+	std::shared_ptr<scene::ResourceManager> owner = scene::ResourceManager::create();
+	constexpr uint64_t mib = 1024 * 1024;
+	constexpr uint64_t budget = 100 * mib;
+
+	// Use real GPU allocations with a synthetic budget. Do not force the adapter into paging.
+	for (const char* name : { "first", "second" })
+	{
+		auto& geometry = cache.addModel(owner, name, {}).primitives[0];
+		geometry.vertices = manager.createUniqueBuffer({ mib, 0, 0, EBufferUsage::kVertex }, EGpuMemoryGroup::kGeometry);
+		geometry.indices = manager.createUniqueBuffer({ mib, 0, 0, EBufferUsage::kIndex }, EGpuMemoryGroup::kGeometry);
+		if (!geometry.vertices || !geometry.indices) return false;
+	}
+	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Budget pressure test");
+	device.submitCommandList(commands);
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	device.waitForDirectQueue(fence);
+	owner.reset();
+	cache.retireScenes(fence);
+	if (cache.trim({ 90 * mib - 1, budget, true }, device) || cache.trim({ budget, budget, false }, device)) return false;
+	if (!cache.trim({ 90 * mib, budget, true }, device) || cache.getStats().models != 1 ||
+		device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count + 2) return false;
+	if (!cache.trim({ 91 * mib, budget, true }, device) || cache.getStats().evictions != 2) return false;
+	const auto after = device.getGpuAllocatorStatistics().gpu;
+	return before.allocation_bytes == after.allocation_bytes && before.allocation_count == after.allocation_count;
+}
+
+
 bool checkEnvironmentCache(render::IRenderDevice& device, const char* path)
 {
 	const auto before = device.getGpuAllocatorStatistics().gpu;
@@ -36,6 +70,7 @@ bool checkEnvironmentCache(render::IRenderDevice& device, const char* path)
 		const auto* lut = cache.getSpecularBrdfLut();
 		if (!first.radiance || !first.diffuse_irradiance || !first.specular_radiance || !lut) return false;
 
+		if (!checkBudgetPressure(device)) return false;
 		const auto hit = cache.getOrCreate(path);
 		if (first.radiance != hit.radiance || first.diffuse_irradiance != hit.diffuse_irradiance ||
 			first.specular_radiance != hit.specular_radiance || lut != cache.getSpecularBrdfLut()) return false;
@@ -53,17 +88,36 @@ bool checkGpuAllocator(render::IRenderDevice& device)
 	{
 		auto& resources = device.getResourceManager();
 		constexpr size_t size = 256 * 1024;
-		auto gpu = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kVertex });
+		auto gpu = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kVertex }, EGpuMemoryGroup::kGeometry);
 		auto upload = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kCopyUpload });
 		auto readback = resources.createUniqueBuffer({ size, 0, 0, EBufferUsage::kCpuRead });
 		ITexture::Desc desc{};
 		desc.width = desc.height = 128;
 		desc.format = ETextureFormat::kRGBA8_Unorm;
 		desc.render_target = true;
-		auto texture = resources.createUniqueTexture(desc);
+		auto texture = resources.createUniqueTexture(desc, EGpuMemoryGroup::kFrame);
 		if (!gpu || !upload || !readback || !texture) return false;
 
 		const auto live = device.getGpuAllocatorStatistics();
+		gpu->setName("Audit vertices");
+		const auto entries = resources.getGpuMemoryBreakdown();
+		uint64_t bytes = 0;
+		bool saw_geometry = false;
+		bool saw_frame = false;
+		for (const auto& entry : entries)
+		{
+			bytes += entry.bytes;
+			if (entry.id == upload->getID() || entry.id == readback->getID()) return false;
+			if (entry.id == gpu->getID())
+			{
+				saw_geometry = entry.group == EGpuMemoryGroup::kGeometry && entry.name == "Audit vertices" && !entry.width;
+			}
+			if (entry.id == texture->getID())
+			{
+				saw_frame = entry.group == EGpuMemoryGroup::kFrame && entry.width == 128 && entry.height == 128;
+			}
+		}
+		if (!saw_geometry || !saw_frame || bytes != live.gpu.allocation_bytes || entries.size() != live.gpu.allocation_count) return false;
 		if (live.gpu.allocation_count != before.gpu.allocation_count + 2 ||
 			live.upload.allocation_count != before.upload.allocation_count + 1 ||
 			live.readback.allocation_count != before.readback.allocation_count + 1 ||
@@ -110,6 +164,15 @@ bool checkDeferredRelease(render::IRenderDevice& device)
 		releases.retire(std::move(probe), fence);
 		return observer;
 	};
+	manager.resetGpuMemoryPeaks();
+	const auto initial = manager.getGpuMemoryPeak();
+	auto transient = manager.createUniqueBuffer({ 512 * 1024, 0, 0, EBufferUsage::kVertex }, EGpuMemoryGroup::kGeometry);
+	if (!transient) return false;
+	transient->setName("Peak only");
+	const auto id = transient->getID();
+	const auto peak_bytes = device.getGpuAllocatorStatistics().gpu.allocation_bytes;
+	releases.retire(std::move(transient), start + 1);
+
 	const auto second = retire(start + 2);
 	const auto first = retire(start + 1);
 	const auto same_batch = retire(start + 1);
@@ -130,7 +193,27 @@ bool checkDeferredRelease(render::IRenderDevice& device)
 	}
 	device.waitForDirectQueue(start + 2);
 	releases.collect();
-	return second.expired();
+	if (!second.expired()) return false;
+
+	// The allocation lived entirely between samples. A smaller replacement must not appear in the peak.
+	auto replacement = manager.createUniqueBuffer({ 64 * 1024, 0, 0, EBufferUsage::kVertex }, EGpuMemoryGroup::kFrame);
+	if (!replacement) return false;
+	const auto peak = manager.getGpuMemoryPeak();
+	if (peak.bytes != peak_bytes || peak.entries.size() != initial.entries.size() + 1 || peak.last_submission != start) return false;
+	uint64_t total = 0;
+	bool found = false;
+	for (const auto& entry : peak.entries)
+	{
+		total += entry.bytes;
+		if (entry.id == replacement->getID()) return false;
+		if (entry.id == id) found = entry.name == "Peak only" && entry.retirement_fence == start + 1;
+	}
+	if (!found || total != peak_bytes) return false;
+	manager.resetGpuMemoryPeaks();
+	const auto reset = manager.getGpuMemoryPeak();
+	const size_t geometry = static_cast<size_t>(EGpuMemoryGroup::kGeometry);
+	return reset.bytes == device.getGpuAllocatorStatistics().gpu.allocation_bytes && reset.bytes < peak_bytes &&
+		reset.group_peaks[geometry] == initial.group_peaks[geometry] && peak.group_peaks[geometry] > reset.group_peaks[geometry];
 }
 
 
@@ -733,6 +816,7 @@ int main(int argc, char** argv)
 		auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(settings);
 		if (!device) return 1;
 		if (!checkGpuAllocator(*device)) return 13;
+		if (argc == 1 && !checkBudgetPressure(*device)) return 18;
 		if (argc > 1 && !checkEnvironmentCache(*device, argv[1])) return 17;
 		auto& manager = device->getResourceManager();
 

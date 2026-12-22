@@ -18,14 +18,14 @@ public:
 	FrameTargetResize(const FrameTargetResize&) = delete;
 	FrameTargetResize& operator=(const FrameTargetResize&) = delete;
 
-	void allocate(UniqueTexture& target, const ITexture::Desc& desc, const char* name)
+	void allocate(UniqueTexture& target, const ITexture::Desc& desc, const char* name, EGpuMemoryGroup group = EGpuMemoryGroup::kFrame)
 	{
 		if (failed_)
 		{
 			return;
 		}
 
-		auto texture = resources_.createUniqueTexture(desc);
+		auto texture = resources_.createUniqueTexture(desc, group);
 		if (!texture)
 		{
 			failed_ = true;
@@ -37,7 +37,8 @@ public:
 	}
 
 	// An empty replacement retires the previous generation only when the whole batch succeeds.
-	void requireColorTarget(UniqueTexture& target, bool needed, uint32_t width, uint32_t height, ETextureFormat format, const char* name)
+	void requireColorTarget(UniqueTexture& target, bool needed, uint32_t width, uint32_t height, ETextureFormat format,
+		const char* name, EGpuMemoryGroup group = EGpuMemoryGroup::kFrame)
 	{
 		if (!needed)
 		{
@@ -54,7 +55,7 @@ public:
 			desc.height = height;
 			desc.format = format;
 			desc.render_target = true;
-			allocate(target, desc, name);
+			allocate(target, desc, name, group);
 		}
 	}
 

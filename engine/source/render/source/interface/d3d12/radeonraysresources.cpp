@@ -15,7 +15,7 @@ RadeonRaysResources::RadeonRaysResources(D3D12RenderDevice& device)
 }
 
 
-UniqueBuffer RadeonRaysResources::allocate(const IBuffer::Desc& desc, [[maybe_unused]] const char* name)
+UniqueBuffer RadeonRaysResources::allocate(const IBuffer::Desc& desc, [[maybe_unused]] const char* name, EGpuMemoryGroup group)
 {
 	auto buffer = device_.getResourceManager().createUniqueBuffer(desc);
 	if (buffer)
@@ -63,7 +63,7 @@ IBuffer* RadeonRaysResources::reserveTraceScratch(const RadeonRaysContext& sdk, 
 	{
 		return nullptr;
 	}
-	auto next = allocate({ size, 0, sizeof(uint32_t), EBufferUsage::kUnorderedAccess }, "RadeonRaysTraceScratch");
+	auto next = allocate({ size, 0, sizeof(uint32_t), EBufferUsage::kUnorderedAccess }, "RadeonRaysTraceScratch", EGpuMemoryGroup::kRayTracing);
 	if (!next)
 	{
 		return nullptr;
@@ -84,10 +84,10 @@ bool RadeonRaysResources::reserveCompaction(uint32_t ray_count)
 	constexpr auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 	const size_t count = ray_count;
 	CompactionBuffers next{
-		allocate({ count * 32, 0, 32, usage }, "RadeonRaysCompactedRays"),
-		allocate({ count * 16, 0, 16, usage }, "RadeonRaysCompactedHits"),
-		allocate({ count * 4, 0, 4, usage }, "RadeonRaysCompactIndices"),
-		allocate({ 4, 0, 4, usage }, "RadeonRaysActiveCount")
+		allocate({ count * 32, 0, 32, usage }, "RadeonRaysCompactedRays", EGpuMemoryGroup::kRayTracing),
+		allocate({ count * 16, 0, 16, usage }, "RadeonRaysCompactedHits", EGpuMemoryGroup::kRayTracing),
+		allocate({ count * 4, 0, 4, usage }, "RadeonRaysCompactIndices", EGpuMemoryGroup::kRayTracing),
+		allocate({ 4, 0, 4, usage }, "RadeonRaysActiveCount", EGpuMemoryGroup::kRayTracing)
 	};
 	if (!next.rays || !next.hits || !next.indices || !next.count)
 	{
@@ -108,7 +108,7 @@ bool RadeonRaysResources::reserveSorting()
 	if (!sort_buckets_)
 	{
 		sort_buckets_ = allocate({ size_t{ kSpatialRayBuckets } * sizeof(uint32_t), 0, sizeof(uint32_t),
-			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, "RadeonRaysSortBuckets");
+			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, "RadeonRaysSortBuckets", EGpuMemoryGroup::kRayTracing);
 	}
 	return sort_buckets_ != nullptr;
 }

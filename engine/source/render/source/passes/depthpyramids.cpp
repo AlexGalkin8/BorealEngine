@@ -120,7 +120,7 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 		desc.mipCount = std::bit_width(std::max(desc.width, desc.height));
 		desc.format = ETextureFormat::kR32_Float;
 		desc.unordered_access = true;
-		auto replacement = device_.getResourceManager().createUniqueTexture(desc);
+		auto replacement = device_.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kFrame);
 		if (!replacement)
 		{
 			LOG_WARNING("DepthPyramids", "Failed to allocate {} ({}x{}).", name, desc.width, desc.height);

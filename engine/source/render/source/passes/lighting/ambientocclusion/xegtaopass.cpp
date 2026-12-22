@@ -96,20 +96,20 @@ public:
 		desc.mipCount = XE_GTAO_DEPTH_MIP_LEVELS;
 		desc.format = ETextureFormat::kR32_Float;
 		desc.unordered_access = true;
-		targets.allocate(depth_pyramid_, desc, "XeGTAO View Depth");
+		targets.allocate(depth_pyramid_, desc, "XeGTAO View Depth", EGpuMemoryGroup::kAO);
 
 		desc.width = width;
 		desc.height = height;
 		desc.mipCount = 1;
 		desc.format = ETextureFormat::kR8_Uint;
-		targets.allocate(raw_term_, desc, "XeGTAO Raw Term");
-		targets.allocate(denoised_term_, desc, "XeGTAO Denoised Term");
-		targets.allocate(denoise_scratch_, desc, "XeGTAO Denoise Scratch");
+		targets.allocate(raw_term_, desc, "XeGTAO Raw Term", EGpuMemoryGroup::kAO);
+		targets.allocate(denoised_term_, desc, "XeGTAO Denoised Term", EGpuMemoryGroup::kAO);
+		targets.allocate(denoise_scratch_, desc, "XeGTAO Denoise Scratch", EGpuMemoryGroup::kAO);
 		desc.format = ETextureFormat::kR8_Unorm;
-		targets.allocate(edges_, desc, "XeGTAO Edges");
+		targets.allocate(edges_, desc, "XeGTAO Edges", EGpuMemoryGroup::kAO);
 		desc.format = kAmbientOcclusionFormat;
-		targets.allocate(raw_output_, desc, "XeGTAO Raw Visibility");
-		targets.allocate(output_, desc, "XeGTAO Visibility");
+		targets.allocate(raw_output_, desc, "XeGTAO Raw Visibility", EGpuMemoryGroup::kAO);
+		targets.allocate(output_, desc, "XeGTAO Visibility", EGpuMemoryGroup::kAO);
 	}
 
 	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override

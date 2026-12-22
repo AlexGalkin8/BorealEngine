@@ -130,11 +130,18 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		uav_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), alloc);
 	}
 
-	return std::unique_ptr<D3D12Buffer>(new D3D12Buffer(
+	auto buffer = std::unique_ptr<D3D12Buffer>(new D3D12Buffer(
 		desc, std::move(resource),
 		std::move(srv_descriptor),
 		std::move(cbv_descriptor),
 		std::move(uav_descriptor)));
+#ifndef BOREAL_DEPLOY
+	if (heap == D3D12_HEAP_TYPE_DEFAULT)
+	{
+		buffer->default_heap_bytes_ = buffer->getAllocationSize();
+	}
+#endif
+	return buffer;
 }
 
 void D3D12Buffer::upload(const void* data, size_t size, size_t offset)

@@ -186,7 +186,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	desc.width = kShadowMapSize;
 	desc.height = desc.width;
 	desc.format = kDirectionalShadowMapFormat;
-	auto shadow_map = render_device.getResourceManager().createUniqueTexture(desc);
+	auto shadow_map = render_device.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kShadows);
 	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
 	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
 
@@ -203,7 +203,7 @@ void DirectionalShadowPass::resize(uint32_t width, uint32_t height, FrameTargetR
 	desc.height = height;
 	desc.format = kDirectionalShadowVisibilityFormat;
 	desc.render_target = true;
-	targets.allocate(output_, desc, "DirectionalShadowVisibility");
+	targets.allocate(output_, desc, "DirectionalShadowVisibility", EGpuMemoryGroup::kShadows);
 }
 
 
@@ -378,7 +378,8 @@ const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands
 	if (!frame.receiver_rows)
 	{
 		constexpr EBufferUsage kMaskUsage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-		frame.receiver_rows = render_device_.getResourceManager().createUniqueBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage });
+		frame.receiver_rows = render_device_.getResourceManager().createUniqueBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage },
+			EGpuMemoryGroup::kShadows);
 		if (!frame.receiver_rows)
 		{
 			return nullptr;
@@ -405,7 +406,7 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	if (!frame.arguments || frame.arguments->getDesc().size < size)
 	{
 		constexpr EBufferUsage kCullOutputUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-		auto arguments = resources.createUniqueBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage });
+		auto arguments = resources.createUniqueBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage }, EGpuMemoryGroup::kShadows);
 		if (!arguments)
 		{
 			return nullptr;

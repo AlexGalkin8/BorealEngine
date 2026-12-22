@@ -24,10 +24,10 @@ std::unique_ptr<HitLightingCache> HitLightingCache::create(IRenderDevice& device
 	auto cache = std::unique_ptr<HitLightingCache>(new HitLightingCache(*query));
 	auto& resources = device.getResourceManager();
 	cache->owners_ = resources.createUniqueBuffer({ size_t{kCapacity} * sizeof(uint32_t), 0, sizeof(uint32_t),
-		EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+		EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kGI);
 	constexpr uint32_t kEntryStride = 8 * sizeof(uint32_t);
 	cache->entries_ = resources.createUniqueBuffer({ size_t{kCapacity} * kEntryStride, 0, kEntryStride,
-		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kGI);
 	if (!cache->owners_ || !cache->entries_)
 	{
 		return nullptr;

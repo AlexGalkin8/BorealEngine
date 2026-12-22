@@ -103,7 +103,7 @@ std::unique_ptr<EngineProfiler::FramePreview> EngineProfiler::FramePreview::crea
 	texture_desc.height = kPreviewHeight;
 	texture_desc.format = kPreviewFormat;
 	texture_desc.render_target = true;
-	auto preview = render_device.getResourceManager().createUniqueTexture(texture_desc);
+	auto preview = render_device.getResourceManager().createUniqueTexture(texture_desc, render::EGpuMemoryGroup::kUI);
 	if (!preview)
 	{
 		return nullptr;

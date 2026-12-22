@@ -291,7 +291,7 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 			}
 		}
 		auto& vertex_buffer = replacements[chunk];
-		vertex_buffer = resources_.createUniqueBuffer(vertex_desc);
+		vertex_buffer = resources_.createUniqueBuffer(vertex_desc, EGpuMemoryGroup::kGeometry);
 		if (!vertex_buffer)
 		{
 			LOG_ERROR("Render", "Could not allocate terrain chunk ({}, {}) vertices.", chunk_x, chunk_z);
@@ -382,7 +382,7 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 		desc.size = instances.size() * sizeof(InstanceData);
 		desc.stride = sizeof(InstanceData);
 		desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
-		replacement = resources_.createUniqueBuffer(desc);
+		replacement = resources_.createUniqueBuffer(desc, EGpuMemoryGroup::kGeometry);
 		if (!replacement)
 		{
 			return { nullptr, 0, foliage_instance_count_ != 0 };
@@ -420,7 +420,7 @@ UniqueBuffer RenderMeshCache::createTerrainIndexBuffer()
 	IBuffer::Desc index_desc{};
 	index_desc.size = indices.size() * sizeof(uint32_t);
 	index_desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
-	auto buffer = resources_.createUniqueBuffer(index_desc);
+	auto buffer = resources_.createUniqueBuffer(index_desc, EGpuMemoryGroup::kGeometry);
 	if (!buffer)
 	{
 		LOG_ERROR("Render", "Could not allocate the terrain index buffer.");
@@ -609,17 +609,17 @@ const RenderMesh* RenderMeshCache::uploadMesh(uint64_t key, FileEntry& file, con
 	const size_t vertex_bytes = mesh.vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
 	ModelUploadTimer creation_timer(&ModelUploadTimings::buffer_creation_ms);
 	const IBuffer::Desc vertex_desc{ vertex_bytes, 0, 0, EBufferUsage::kVertex };
-	UniqueBuffer vertex_buffer = resources_.createUniqueBuffer(vertex_desc);
+	UniqueBuffer vertex_buffer = resources_.createUniqueBuffer(vertex_desc, EGpuMemoryGroup::kGeometry);
 	if (!vertex_buffer)
 	{
 		return nullptr;
 	}
-	UniqueBuffer index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex });
+	UniqueBuffer index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex }, EGpuMemoryGroup::kGeometry);
 	if (!index_buffer && !combined.empty())
 	{
 		indices = mesh.indices;
 		gpu_data.lods = {};
-		index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex });
+		index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex }, EGpuMemoryGroup::kGeometry);
 	}
 	creation_timer.finish();
 	if (!index_buffer)

@@ -72,7 +72,7 @@ bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t s
 	}
 
 	const size_t grown_size = buffer ? std::max(size, buffer->getDesc().size * 2) : size;
-	auto replacement = resources.createUniqueBuffer({ grown_size, 0, stride, usage });
+	auto replacement = resources.createUniqueBuffer({ grown_size, 0, stride, usage }, EGpuMemoryGroup::kCulling);
 	if (!replacement)
 	{
 		return false;
@@ -672,7 +672,8 @@ bool GpuMeshCullingPass::reserveInstances(size_t size)
 	}
 
 	const size_t capacity = instances_ ? std::max(size, instances_->getDesc().size * 2) : size;
-	auto replacement = resources.createUniqueBuffer({ capacity, 0, sizeof(Instance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+	auto replacement = resources.createUniqueBuffer({ capacity, 0, sizeof(Instance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess },
+		EGpuMemoryGroup::kCulling);
 	if (!replacement)
 	{
 		return false;

@@ -348,13 +348,13 @@ bool DiffuseSkyPass::prepareTargets(uint32_t width, uint32_t height, uint32_t tr
 	{
 		desc.width = width;
 		desc.height = height;
-		targets.allocate(irradiance_, desc, "DiffuseSkyIrradiance");
+		targets.allocate(irradiance_, desc, "DiffuseSkyIrradiance", EGpuMemoryGroup::kGI);
 	}
 	if (resize_filter)
 	{
 		desc.width = trace_width;
 		desc.height = trace_height;
-		targets.allocate(filter_target_, desc, "DiffuseSkyFilterSource");
+		targets.allocate(filter_target_, desc, "DiffuseSkyFilterSource", EGpuMemoryGroup::kGI);
 	}
 	waitForLastUse();
 	return targets.apply();

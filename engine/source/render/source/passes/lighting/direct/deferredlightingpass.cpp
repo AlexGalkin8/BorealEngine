@@ -106,7 +106,7 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
 		auto& buffer = pass->lighting_buffers_[index];
-		buffer = resources.createUniqueBuffer(buffer_desc);
+		buffer = resources.createUniqueBuffer(buffer_desc, EGpuMemoryGroup::kLighting);
 		ASSERT_MSG_RETURN_NULL(buffer, "Failed to allocate deferred lighting constants");
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "DeferredLightingConstants");
 	}
@@ -117,14 +117,15 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 void DeferredLightingPass::stageReflections(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
 {
 	// The reflection MRT variant always writes both outputs.
-	targets.requireColorTarget(specular_ibl_, needed, width, height, kSceneLightingFormat, "SsrSpecularIbl");
-	targets.requireColorTarget(specular_response_, needed, width, height, kSceneLightingFormat, "SsrSpecularResponse");
+	targets.requireColorTarget(specular_ibl_, needed, width, height, kSceneLightingFormat, "SsrSpecularIbl", EGpuMemoryGroup::kReflections);
+	targets.requireColorTarget(specular_response_, needed, width, height, kSceneLightingFormat, "SsrSpecularResponse",
+		EGpuMemoryGroup::kReflections);
 }
 
 
 void DeferredLightingPass::stageSsgiSource(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
 {
-	targets.requireColorTarget(ssgi_source_lighting_, needed, width, height, kSceneLightingFormat, "SsgiSourceLighting");
+	targets.requireColorTarget(ssgi_source_lighting_, needed, width, height, kSceneLightingFormat, "SsgiSourceLighting", EGpuMemoryGroup::kGI);
 }
 
 

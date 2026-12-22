@@ -49,9 +49,9 @@ void ITaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& target
 	for (History& history : history_)
 	{
 		desc.format = kSceneLightingFormat;
-		targets.allocate(history.color, desc, "TAA History Color");
+		targets.allocate(history.color, desc, "TAA History Color", EGpuMemoryGroup::kPostprocess);
 		desc.format = kTaaHistoryDepthFormat;
-		targets.allocate(history.depth, desc, "TAA History Depth");
+		targets.allocate(history.depth, desc, "TAA History Depth", EGpuMemoryGroup::kPostprocess);
 	}
 }
 

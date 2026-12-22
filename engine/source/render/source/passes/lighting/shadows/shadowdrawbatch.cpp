@@ -48,7 +48,7 @@ bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t s
 	{
 		return true;
 	}
-	auto replacement = resources.createUniqueBuffer({ size, 0, stride, EBufferUsage::kStructured });
+	auto replacement = resources.createUniqueBuffer({ size, 0, stride, EBufferUsage::kStructured }, EGpuMemoryGroup::kShadows);
 	if (!replacement)
 	{
 		return false;

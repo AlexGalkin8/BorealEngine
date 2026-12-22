@@ -101,7 +101,7 @@ struct Textures
 		desc.height = (height + scale - 1) / scale;
 		desc.format = format;
 		desc.unordered_access = true;
-		auto texture = resources.createUniqueTexture(desc);
+		auto texture = resources.createUniqueTexture(desc, EGpuMemoryGroup::kDenoising);
 		if (texture)
 		{
 			SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);

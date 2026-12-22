@@ -27,7 +27,7 @@ UniqueTexture RayTracedGi::Buffers::allocateTexture(const char* name)
 	desc.height = height;
 	desc.format = kSceneLightingFormat;
 	desc.unordered_access = true;
-	auto texture = resources.createUniqueTexture(desc);
+	auto texture = resources.createUniqueTexture(desc, EGpuMemoryGroup::kRayTracing);
 	if (texture)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);

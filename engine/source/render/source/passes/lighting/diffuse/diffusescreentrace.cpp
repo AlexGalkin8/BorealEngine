@@ -68,7 +68,7 @@ bool DiffuseScreenTrace::prepare(uint32_t ray_count, FenceValue previous_fence)
 	}
 	auto& resources = device_.getResourceManager();
 	auto next = resources.createUniqueBuffer({ size_t{ray_count} * kScreenHitStride, 0, kScreenHitStride,
-		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kGI);
 	if (!next)
 	{
 		return false;

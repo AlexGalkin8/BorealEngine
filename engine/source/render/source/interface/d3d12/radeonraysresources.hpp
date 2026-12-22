@@ -37,7 +37,7 @@ public:
 	const CompactionBuffers& getCompaction() const { return compaction_; }
 	IBuffer& getSortBuckets() const { return *sort_buckets_; }
 
-	UniqueBuffer allocate(const IBuffer::Desc& desc, const char* name);
+	UniqueBuffer allocate(const IBuffer::Desc& desc, const char* name, EGpuMemoryGroup group = EGpuMemoryGroup::kBVH);
 	// The returned buffer is borrowed through the next direct queue submission.
 	IBuffer* allocateTemporary(const IBuffer::Desc& desc, const char* name);
 	void replace(UniqueBuffer& current, UniqueBuffer next);

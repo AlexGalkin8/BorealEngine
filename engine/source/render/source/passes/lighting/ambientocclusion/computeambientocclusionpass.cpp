@@ -34,8 +34,8 @@ public:
 		desc.height = height;
 		desc.format = kAmbientOcclusionFormat;
 		desc.unordered_access = true;
-		targets.allocate(raw_output_, desc, "ComputeAmbientOcclusionRaw");
-		targets.allocate(output_, desc, "ComputeAmbientOcclusion");
+		targets.allocate(raw_output_, desc, "ComputeAmbientOcclusionRaw", EGpuMemoryGroup::kAO);
+		targets.allocate(output_, desc, "ComputeAmbientOcclusion", EGpuMemoryGroup::kAO);
 	}
 
 	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override

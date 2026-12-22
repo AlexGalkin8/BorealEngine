@@ -59,12 +59,12 @@ std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipeli
 	texture_desc.height = kExposureGroups;
 	texture_desc.format = ETextureFormat::kR32_Float;
 	texture_desc.unordered_access = true;
-	targets.allocate(exposure->histogram_, texture_desc, "ExposureHistogram");
+	targets.allocate(exposure->histogram_, texture_desc, "ExposureHistogram", EGpuMemoryGroup::kPostprocess);
 	texture_desc.width = 1;
 	texture_desc.height = 1;
 	texture_desc.format = ETextureFormat::kRGBA32_Float;
-	targets.allocate(exposure->first_exposure_, texture_desc, "ExposureHistoryA");
-	targets.allocate(exposure->second_exposure_, texture_desc, "ExposureHistoryB");
+	targets.allocate(exposure->first_exposure_, texture_desc, "ExposureHistoryA", EGpuMemoryGroup::kPostprocess);
+	targets.allocate(exposure->second_exposure_, texture_desc, "ExposureHistoryB", EGpuMemoryGroup::kPostprocess);
 	ASSERT_MSG_RETURN_NULL(targets.apply(), "Failed to allocate exposure textures");
 	return exposure;
 }

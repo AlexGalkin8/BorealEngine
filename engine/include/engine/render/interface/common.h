@@ -8,6 +8,7 @@
 #include <string_view>
 #include <atomic>
 #include <limits>
+#include <mutex>
 #include <format>
 #include <utility>
 
@@ -142,6 +143,9 @@ inline bool isDepthTextureFormat(ETextureFormat format)
 }
 
 
+class GpuResourceManager;
+enum class EGpuMemoryGroup : uint8_t;
+
 namespace internal {
 
 using ResourceID = uint64_t;
@@ -156,6 +160,10 @@ public:
 
 	void setName(const std::string& name)
 	{
+#ifndef BOREAL_DEPLOY
+		// Worker-created resources may be named while the memory inspector takes a snapshot.
+		const std::lock_guard lock(name_mutex_);
+#endif
 		name_ = name;
 #ifdef USE_DEBUG_NAMES
 		setGpuDebugName();
@@ -173,6 +181,10 @@ protected:
 	virtual void setGpuDebugName() = 0;
 
 private:
+#ifndef BOREAL_DEPLOY
+	friend class render::GpuResourceManager;
+	mutable std::mutex name_mutex_;
+#endif
 	std::string name_;
 	ResourceID id_;
 	inline static std::atomic<ResourceID> next_id_{ 0 };
@@ -181,7 +193,22 @@ private:
 
 class IResource : public RenderObject
 {
+public:
+	void markRetired([[maybe_unused]] FenceValue fence)
+	{
+#ifndef BOREAL_DEPLOY
+		retirement_fence_.store(fence);
+#endif
+	}
+
 protected:
+#ifndef BOREAL_DEPLOY
+	friend class render::GpuResourceManager;
+	EGpuMemoryGroup memory_group_{};
+	uint64_t default_heap_bytes_ = 0;
+	uint64_t allocation_serial_ = 0;
+	std::atomic<FenceValue> retirement_fence_ = 0;
+#endif
 	IResource() = default;
 	virtual ~IResource() = default;
 };

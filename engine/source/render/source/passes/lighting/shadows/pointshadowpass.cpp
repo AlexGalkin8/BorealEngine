@@ -91,7 +91,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			desc.height = kPointShadowMapSize;
 			desc.format = kPointShadowMapFormat;
 			desc.cube = true;
-			shadow_map = render_device_.getResourceManager().createUniqueTexture(desc);
+			shadow_map = render_device_.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kShadows);
 			if (!shadow_map)
 			{
 #ifndef BOREAL_DEPLOY

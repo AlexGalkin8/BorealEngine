@@ -45,7 +45,8 @@ std::unique_ptr<SkyBounceCache> SkyBounceCache::create(GpuResourceManager& resou
 	auto cache = std::unique_ptr<SkyBounceCache>(new SkyBounceCache());
 	const auto allocate = [&](uint32_t stride, EBufferUsage usage, const char* name)
 	{
-		auto buffer = resources.createUniqueBuffer({ size_t{kCapacity} * stride, 0, stride, usage | EBufferUsage::kUnorderedAccess });
+		auto buffer = resources.createUniqueBuffer({ size_t{kCapacity} * stride, 0, stride, usage | EBufferUsage::kUnorderedAccess },
+			EGpuMemoryGroup::kRayTracing);
 		if (buffer)
 		{
 			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
@@ -394,7 +395,7 @@ bool SoftwareGiPass::ensureOutput(UniqueTexture& output, const ITexture& depth, 
 	desc.format = kSceneLightingFormat;
 	desc.render_target = true;
 	FrameTargetResize resize(device_.getResourceManager());
-	resize.allocate(output, desc, name);
+	resize.allocate(output, desc, name, EGpuMemoryGroup::kRayTracing);
 	return resize.apply();
 }
 

@@ -97,8 +97,10 @@ bool ScreenSpaceReflectionsPass::prepareTargets(const ITexture& lighting, bool t
 
 void ScreenSpaceReflectionsPass::stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool trace, bool composite)
 {
-	targets.requireColorTarget(hit_texture_, trace, width, height, kScreenSpaceReflectionHitFormat, "ScreenSpaceReflectionHits");
-	targets.requireColorTarget(composited_color_, composite, width, height, kSceneLightingFormat, "SsrCompositedColor");
+	targets.requireColorTarget(hit_texture_, trace, width, height, kScreenSpaceReflectionHitFormat, "ScreenSpaceReflectionHits",
+		EGpuMemoryGroup::kReflections);
+	targets.requireColorTarget(composited_color_, composite, width, height, kSceneLightingFormat, "SsrCompositedColor",
+		EGpuMemoryGroup::kReflections);
 }
 
 

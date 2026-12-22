@@ -323,6 +323,9 @@ D3D12Texture::D3D12Texture(
 	, dsv_descriptors_(std::move(dsv_descriptors))
 	, uav_descriptors_(std::move(uav_descriptors))
 {
+#ifndef BOREAL_DEPLOY
+	default_heap_bytes_ = resource_.getAllocationSize();
+#endif
 }
 
 

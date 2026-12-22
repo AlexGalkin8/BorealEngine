@@ -72,7 +72,8 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 #endif
 	if (!masks || masks->getDesc().size < bytes)
 	{
-		auto replacement = resources.createUniqueBuffer({ bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+		auto replacement = resources.createUniqueBuffer({ bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess },
+			EGpuMemoryGroup::kLighting);
 		if (!replacement)
 		{
 			return {};
@@ -108,7 +109,7 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 	Readback& readback = readbacks_[slot];
 	if (!readback.buffer)
 	{
-		readback.buffer = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kCpuRead });
+		readback.buffer = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kCpuRead }, EGpuMemoryGroup::kLighting);
 	}
 	if (readback.buffer)
 	{

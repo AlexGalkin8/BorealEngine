@@ -27,6 +27,9 @@
     <ClInclude Include="source\debug\passmap.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\gpumemorybreakdown.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="source\debug\passprofile.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
@@ -72,6 +75,9 @@
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passmap.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\gpumemorybreakdown.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passprofile.cpp">

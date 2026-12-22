@@ -1,5 +1,6 @@
 #include "../debugmenu.h"
 #include "frametimings.hpp"
+#include "gpumemorybreakdown.hpp"
 #include "passprofile.hpp"
 #include "widgets.hpp"
 #include <engine/core/utility/debugstats.h>
@@ -271,6 +272,7 @@ public:
 		{
 			cache_stats_ = renderer.getResourceCacheStats();
 			allocator_stats_ = render_device.getGpuAllocatorStatistics();
+			breakdown_.sample(render_device.getResourceManager());
 			next_cache_sample_ = now + std::chrono::milliseconds(250);
 		}
 		const render::VideoMemoryStatistics video_memory = render_device.getVideoMemoryStatistics();
@@ -279,6 +281,7 @@ public:
 		if (mark_baseline)
 		{
 			process_memory_ = readProcessMemory(GetCurrentProcess());
+			breakdown_.markBaseline();
 			memory_baseline_ = { process_memory_, video_memory, cache_stats_, allocator_stats_, allocations, scene_name, true };
 		}
 		ImGui::SetItemTooltip("Save the displayed memory readings for comparison.");
@@ -288,6 +291,7 @@ public:
 			if (drawProfileButton("Clear Baseline"))
 			{
 				memory_baseline_ = {};
+				breakdown_.clearBaseline();
 			}
 			else
 			{
@@ -331,6 +335,7 @@ public:
 			ImGui::EndTable();
 		}
 		drawAllocatorMemory();
+		breakdown_.draw(render_device.getResourceManager(), allocator_stats_.gpu.allocation_bytes);
 		drawResourceCache();
 		drawTrackedMemory(allocations);
 	}
@@ -1288,6 +1293,7 @@ private:
 	MemoryBaseline memory_baseline_;
 	render::ResourceCacheStats cache_stats_;
 	render::GpuAllocatorStatistics allocator_stats_;
+	GpuMemoryBreakdown breakdown_;
 	std::chrono::steady_clock::time_point next_cache_sample_{};
 	uint64_t physical_memory_ = 0;
 	double cpu_usage_ = -1.0;

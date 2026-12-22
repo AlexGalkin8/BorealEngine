@@ -15,7 +15,7 @@ IBuffer* RayBufferStorage::allocate(uint32_t count, uint32_t stride, [[maybe_unu
 		return nullptr;
 	}
 	const auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	auto buffer = resources_.createUniqueBuffer({ size_t{count} * stride, 0, stride, usage });
+	auto buffer = resources_.createUniqueBuffer({ size_t{count} * stride, 0, stride, usage }, EGpuMemoryGroup::kRayTracing);
 	if (!buffer)
 	{
 		return nullptr;

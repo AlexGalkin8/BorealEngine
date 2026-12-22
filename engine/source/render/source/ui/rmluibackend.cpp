@@ -83,7 +83,7 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 	IBuffer::Desc desc = {};
 	desc.size = vertices.size() * sizeof(Rml::Vertex);
 	desc.usage = EBufferUsage::kVertex | EBufferUsage::kCpuWrite;
-	auto vertex_buffer = resources.createUniqueBuffer(desc);
+	auto vertex_buffer = resources.createUniqueBuffer(desc, EGpuMemoryGroup::kUI);
 	if (!vertex_buffer)
 	{
 		return 0;
@@ -91,12 +91,14 @@ Rml::CompiledGeometryHandle RmlUiBackend::Implementation::CompileGeometry(Rml::S
 
 	desc.size = indices.size() * sizeof(int);
 	desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
-	auto index_buffer = resources.createUniqueBuffer(desc);
+	auto index_buffer = resources.createUniqueBuffer(desc, EGpuMemoryGroup::kUI);
 	if (!index_buffer)
 	{
 		return 0;
 	}
 
+	SET_RENDER_OBJECT_DEBUG_NAME(*vertex_buffer, "RmlUi vertices");
+	SET_RENDER_OBJECT_DEBUG_NAME(*index_buffer, "RmlUi indices");
 	vertex_buffer->upload(vertices.data(), vertices.size() * sizeof(Rml::Vertex));
 	index_buffer->upload(indices.data(), desc.size);
 	auto* geometry = new Geometry{ std::move(vertex_buffer), std::move(index_buffer), static_cast<uint32_t>(indices.size()) };
@@ -183,9 +185,10 @@ UniqueTexture RmlUiBackend::Implementation::createTexture(IRenderDevice& device,
 	desc.width = static_cast<uint32_t>(dimensions.x);
 	desc.height = static_cast<uint32_t>(dimensions.y);
 	desc.format = ETextureFormat::kRGBA8_Unorm;
-	auto texture = device.getResourceManager().createUniqueTexture(desc);
+	auto texture = device.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kUI);
 	if (texture)
 	{
+		SET_RENDER_OBJECT_DEBUG_NAME(*texture, "RmlUi texture");
 		texture->uploadPixels(source.data(), static_cast<uint32_t>(source.size()));
 	}
 	return texture;

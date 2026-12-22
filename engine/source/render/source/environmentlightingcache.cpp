@@ -35,7 +35,7 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 
 	const auto upload = [&](const ITexture::Desc& desc, const std::vector<float>& pixels, const char* name) -> UniqueTexture
 	{
-		auto texture = resource_manager_.createUniqueTexture(desc);
+		auto texture = resource_manager_.createUniqueTexture(desc, EGpuMemoryGroup::kEnvironment);
 		if (!texture)
 		{
 			LOG_WARNING("Sky", "Failed to allocate {} for HDR environment '{}'.", name, path);

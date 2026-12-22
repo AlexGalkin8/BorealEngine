@@ -82,7 +82,7 @@ bool AdaptiveRaySampling::prepare(uint32_t width, uint32_t height, FenceValue pr
 	}
 	auto& resources = device_.getResourceManager();
 	auto next = resources.createUniqueBuffer({ size_t{width} * height * sizeof(uint32_t), 0, sizeof(uint32_t),
-		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kRayTracing);
 	if (!next)
 	{
 		return false;

@@ -652,9 +652,10 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 	desc.height = height;
 	desc.format = render::ETextureFormat::kRGBA8_Unorm;
 	desc.render_target = true;
-	auto replacement = resources.createUniqueTexture(desc);
+	auto replacement = resources.createUniqueTexture(desc, render::EGpuMemoryGroup::kUI);
 	ASSERT_MSG_RETURN_VOID(replacement, "Failed to allocate the viewport texture");
 
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "Editor viewport");
 	renderer_->resize(width, height);
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	if (settings.render_width != width || settings.render_height != height)

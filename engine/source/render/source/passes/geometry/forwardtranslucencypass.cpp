@@ -105,7 +105,7 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	GpuResourceManager& resources = render_device.getResourceManager();
 	for (UniqueBuffer& buffer : pass->lighting_buffers_)
 	{
-		buffer = resources.createUniqueBuffer(lighting_desc);
+		buffer = resources.createUniqueBuffer(lighting_desc, EGpuMemoryGroup::kGeometry);
 		ASSERT_MSG_RETURN_NULL(buffer, "Failed to allocate forward lighting constants");
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "ForwardLightingConstants");
 	}
@@ -118,10 +118,12 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 		static_assert(sizeof(IndexedGeometryDraw) == 14 * sizeof(uint32_t));
 		for (IndirectFrame& frame : pass->indirect_frames_)
 		{
-			frame.templates = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kUpload });
-			frame.materials = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(ForwardMaterial), 0, sizeof(ForwardMaterial), kUpload });
+			frame.templates = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kUpload },
+				EGpuMemoryGroup::kGeometry);
+			frame.materials = resources.createUniqueBuffer({ kMaxGpuDraws * sizeof(ForwardMaterial), 0, sizeof(ForwardMaterial), kUpload },
+				EGpuMemoryGroup::kGeometry);
 			frame.arguments = resources.createUniqueBuffer({
-				(kMaxGpuDraws + 1) * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kIndirect });
+				(kMaxGpuDraws + 1) * sizeof(IndexedGeometryDraw), 0, sizeof(IndexedGeometryDraw), kIndirect }, EGpuMemoryGroup::kGeometry);
 			if (frame.arguments)
 			{
 				SET_RENDER_OBJECT_DEBUG_NAME(*frame.arguments, "Sorted Translucency Draws");

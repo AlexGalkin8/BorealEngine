@@ -443,7 +443,7 @@ bool ImGuiBackend::uploadFontAtlas()
 	texture_desc.height = static_cast<uint32_t>(height);
 	texture_desc.format = ETextureFormat::kRGBA8_Unorm;
 	GpuResourceManager& resources = render_device_.getResourceManager();
-	auto replacement = resources.createUniqueTexture(texture_desc);
+	auto replacement = resources.createUniqueTexture(texture_desc, EGpuMemoryGroup::kUI);
 	if (!replacement)
 	{
 		return false;
@@ -478,11 +478,12 @@ bool ImGuiBackend::ensureBuffer(UniqueBuffer& buffer, size_t required_size, bool
 	desc.size = required_size + required_size / 2;
 	desc.usage = (index_buffer ? EBufferUsage::kIndex : EBufferUsage::kVertex) | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device_.getResourceManager();
-	auto replacement = resources.createUniqueBuffer(desc);
+	auto replacement = resources.createUniqueBuffer(desc, EGpuMemoryGroup::kUI);
 	if (!replacement)
 	{
 		return false;
 	}
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, index_buffer ? "ImGui indices" : "ImGui vertices");
 	buffer = std::move(replacement);
 	return true;
 }

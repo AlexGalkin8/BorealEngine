@@ -45,7 +45,7 @@ UniqueBuffer createStructuredUploadBuffer(GpuResourceManager& resources, size_t 
 	desc.size = size;
 	desc.stride = stride;
 	desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
-	return resources.createUniqueBuffer(desc);
+	return resources.createUniqueBuffer(desc, EGpuMemoryGroup::kLighting);
 }
 
 }  // namespace
@@ -65,7 +65,8 @@ std::unique_ptr<DirectLighting> DirectLighting::create(IRenderDevice& render_dev
 	sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointLightSortConstants) / sizeof(uint32_t));
 	pass->point_light_sort_pipeline_ = pipeline_state_manager.createPipelineState(sort_desc);
 	pass->point_light_culling_pass_ = PointLightCullingPass::create(render_device, pipeline_state_manager);
-	pass->point_tile_fallback_ = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite });
+	pass->point_tile_fallback_ = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite },
+		EGpuMemoryGroup::kLighting);
 	ASSERT_MSG_RETURN_NULL(pass->point_tile_fallback_, "Failed to allocate fallback point-light masks");
 	const uint32_t empty_mask = 0;
 	pass->point_tile_fallback_->upload(&empty_mask, sizeof(empty_mask));
@@ -76,13 +77,14 @@ std::unique_ptr<DirectLighting> DirectLighting::create(IRenderDevice& render_dev
 		ASSERT_MSG_RETURN_NULL(lights, "Failed to allocate deferred point lights");
 		SET_RENDER_OBJECT_DEBUG_NAME(*lights, "DirectLighting {}", index);
 		UniqueBuffer& order = pass->point_light_index_buffers_[index];
-		order = resources.createUniqueBuffer(index_desc);
+		order = resources.createUniqueBuffer(index_desc, EGpuMemoryGroup::kLighting);
 		ASSERT_MSG_RETURN_NULL(order, "Failed to allocate sorted point light indices");
 		SET_RENDER_OBJECT_DEBUG_NAME(*order, "PointLightIndices {}", index);
 		if (pass->point_light_sort_pipeline_)
 		{
 			UniqueBuffer& gpu_order = pass->gpu_point_light_index_buffers_[index];
-			gpu_order = resources.createUniqueBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+			gpu_order = resources.createUniqueBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess },
+				EGpuMemoryGroup::kLighting);
 			if (gpu_order)
 			{
 				SET_RENDER_OBJECT_DEBUG_NAME(*gpu_order, "GpuPointLightIndices {}", index);

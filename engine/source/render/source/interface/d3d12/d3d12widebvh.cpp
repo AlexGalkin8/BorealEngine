@@ -127,10 +127,10 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 #else
 	const size_t counter_bytes = 3 * sizeof(uint32_t);
 #endif
-	result->children_ = resources.createUniqueBuffer({ child_bytes, 0, child_stride, usage });
-	result->addresses_ = resources.createUniqueBuffer({ address_bytes, 0, sizeof(uint32_t), usage });
-	result->counter_ = resources.createUniqueBuffer({ counter_bytes, 0, sizeof(uint32_t), usage });
-	result->triangles_ = resources.createUniqueBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage });
+	result->children_ = resources.createUniqueBuffer({ child_bytes, 0, child_stride, usage }, EGpuMemoryGroup::kBVH);
+	result->addresses_ = resources.createUniqueBuffer({ address_bytes, 0, sizeof(uint32_t), usage }, EGpuMemoryGroup::kBVH);
+	result->counter_ = resources.createUniqueBuffer({ counter_bytes, 0, sizeof(uint32_t), usage }, EGpuMemoryGroup::kBVH);
+	result->triangles_ = resources.createUniqueBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage }, EGpuMemoryGroup::kBVH);
 	if (!result->children_ || !result->addresses_ || !result->counter_ || !result->triangles_)
 	{
 		return nullptr;
@@ -148,7 +148,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			result->memory_.allocated_bytes += static_cast<const D3D12Buffer&>(*buffer).getAllocationSize();
 		}
 	}
-	result->stats_readback_ = resources.createUniqueBuffer({ counter_bytes, 0, 0, EBufferUsage::kCpuRead });
+	result->stats_readback_ = resources.createUniqueBuffer({ counter_bytes, 0, 0, EBufferUsage::kCpuRead }, EGpuMemoryGroup::kBVH);
 	if (result->stats_readback_)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*result->stats_readback_, "RadeonWideBuildStats");

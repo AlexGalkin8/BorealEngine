@@ -40,7 +40,7 @@ void FxaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& target
 	desc.height = height;
 	desc.format = kBackBufferFormat;
 	desc.render_target = true;
-	targets.allocate(input_, desc, "FxaaInput");
+	targets.allocate(input_, desc, "FxaaInput", EGpuMemoryGroup::kPostprocess);
 }
 
 

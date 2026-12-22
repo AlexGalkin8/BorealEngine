@@ -90,7 +90,7 @@ void RadeonRaysStats::beginFrame(bool enabled, uint64_t frame, bool sample_trave
 	if (!counters_)
 	{
 		counters_ = resources.createUniqueBuffer({ sizeof(TraceGpuCounts), 0, sizeof(TraceGpuCounts::value_type),
-			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kRayTracing);
 	}
 	if (!counters_)
 	{
@@ -104,7 +104,7 @@ void RadeonRaysStats::beginFrame(bool enabled, uint64_t frame, bool sample_trave
 		}
 		if (!readback.buffer)
 		{
-			readback.buffer = resources.createUniqueBuffer({ sizeof(TraceGpuCounts), 0, 0, EBufferUsage::kCpuRead });
+			readback.buffer = resources.createUniqueBuffer({ sizeof(TraceGpuCounts), 0, 0, EBufferUsage::kCpuRead }, EGpuMemoryGroup::kRayTracing);
 		}
 		if (readback.buffer)
 		{
