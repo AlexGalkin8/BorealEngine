@@ -18,8 +18,11 @@ class Camera;
 
 namespace render {
 struct FrameContext;
+struct RenderSceneFrame;
+struct RenderSceneInputs;
 struct GeometryFrame;
 struct LightingResult;
+struct PostprocessResult;
 class ITexture;
 class RenderScene;
 }  // namespace render
@@ -61,9 +64,21 @@ public:
 private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
-	void renderTranslucency(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting);
-	void renderPostprocess(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
-		ITexture& output_target, ERenderOutput output, float delta_seconds);
+	void beginFrame();
+	RenderSceneInputs sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const;
+	FrameContext prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared);
+
+#ifndef BOREAL_DEPLOY
+	void pickMesh(const FrameContext& frame, const GeometryFrame& geometry);
+	void drawWorldGrid(const FrameContext& frame, const LightingResult& lighting);
+	void recordPassMap(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
+		const PostprocessResult& postprocess, ITexture& output_target, ERenderOutput output);
+#else
+	void pickMesh(const FrameContext&, const GeometryFrame&) {}
+	void drawWorldGrid(const FrameContext&, const LightingResult&) {}
+	void recordPassMap(const FrameContext&, const GeometryFrame&, const LightingResult&, const PostprocessResult&, ITexture&, ERenderOutput) {}
+#endif
+
 	void endFrame(const FrameContext& frame);
 
 	bool resizeFrameTargets(uint32_t width, uint32_t height);

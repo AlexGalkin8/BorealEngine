@@ -15,7 +15,8 @@ class IRenderDevice;
 class ITexture;
 class ToneMappingPass;
 enum class ERenderOutput;
-struct PostprocessSettings;
+struct FrameContext;
+struct LightingResult;
 
 
 class PostprocessPass
@@ -28,7 +29,7 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateExposureHistory();
 
-	PostprocessResult execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view, const PostprocessSettings& settings,
+	PostprocessResult execute(const FrameContext& frame, const LightingResult& lighting, ITexture& output,
 		ERenderOutput render_output, float delta_seconds);
 	~PostprocessPass();
 

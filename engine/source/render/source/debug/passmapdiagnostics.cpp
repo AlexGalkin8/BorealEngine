@@ -34,7 +34,7 @@ using PassMapTextures = std::array<const ITexture*, kPassMapResourceCount>;
 
 PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflection_color)
 {
-	const auto& inputs = frame.inputs;
+	const auto& gbuffer = frame.context.gbuffer;
 	const auto& paths = frame.lighting.paths;
 	const auto& debug = frame.lighting.debug;
 	PassMapTextures textures{};
@@ -42,15 +42,15 @@ PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflec
 	{
 		textures[static_cast<size_t>(id)] = texture;
 	};
-	add_texture(Resource::kPostprocessInput, &inputs.lighting_hdr);
+	add_texture(Resource::kPostprocessInput, &frame.lighting.postprocess_color);
 	add_texture(Resource::kTemporalColor, frame.postprocess.temporal_color);
 	add_texture(Resource::kAutoExposure, frame.postprocess.exposure.adapted);
 	add_texture(Resource::kToneMappedColor, frame.postprocess.tone_mapped_color);
-	add_texture(Resource::kDepth, &inputs.depth);
-	add_texture(Resource::kGBufferAlbedo, &inputs.albedo);
-	add_texture(Resource::kGBufferNormal, &inputs.world_normal);
-	add_texture(Resource::kGBufferMaterial, &inputs.material);
-	add_texture(Resource::kGBufferMotion, &inputs.motion_vectors);
+	add_texture(Resource::kDepth, &gbuffer.depth);
+	add_texture(Resource::kGBufferAlbedo, &gbuffer.base_color);
+	add_texture(Resource::kGBufferNormal, &gbuffer.normal);
+	add_texture(Resource::kGBufferMaterial, &gbuffer.material);
+	add_texture(Resource::kGBufferMotion, &gbuffer.motion);
 	add_texture(Resource::kShadowVisibility, frame.lighting.shadows.visibility());
 	add_texture(Resource::kPointShadowDepth, frame.lighting.shadows.points.maps.front().texture);
 	add_texture(Resource::kSsao, frame.lighting.ao.visibility);
@@ -119,7 +119,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 	const ITexture& texture = *textures[index];
 	using Mode = PassResourcePreview::Mode;
 	Mode mode = Mode::kHdr;
-	math::Vector2 depth_range{ frame.inputs.near_plane, frame.inputs.far_plane };
+	math::Vector2 depth_range{ frame.context.view.camera.getNearPlane(), frame.context.view.camera.getFarPlane() };
 	if (isDepthTextureFormat(texture.getDesc().format))
 	{
 		mode = Mode::kDepth;
@@ -137,7 +137,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 	{
 		mode = Mode::kLdr;
 	}
-	ITexture* depth_write_source = &texture == &frame.inputs.depth ? &frame.inputs.depth : nullptr;
+	ITexture* depth_write_source = &texture == &frame.context.gbuffer.depth ? &frame.context.gbuffer.depth : nullptr;
 	preview.draw(texture, output_target, output, mode, depth_range, depth_write_source);
 }
 

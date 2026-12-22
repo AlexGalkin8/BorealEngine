@@ -1,6 +1,8 @@
 #include "postprocesspass.hpp"
 
+#include "framecontext.hpp"
 #include "interface/commandlist.h"
+#include "passes/lighting/lighting.hpp"
 #include "tonemappingpass.hpp"
 
 #include <engine/core/utility/assert.h>
@@ -43,10 +45,27 @@ void PostprocessPass::invalidateExposureHistory()
 }
 
 
-PostprocessResult PostprocessPass::execute(const PostprocessInputs& inputs, ITexture& output, EDebugRenderView debug_view,
-	const PostprocessSettings& settings, ERenderOutput render_output, float delta_seconds)
+PostprocessResult PostprocessPass::execute(const FrameContext& frame, const LightingResult& lighting, ITexture& output,
+	ERenderOutput render_output, float delta_seconds)
 {
 	PROFILE_CPU("Postprocess");
+	const auto& settings = frame.settings.passes.postprocess;
+	const EDebugRenderView debug_view = lighting.plan.show_reflection_sources ? EDebugRenderView::kLightingHDR : frame.settings.debug_view;
+	const PostprocessInputs inputs = {
+		lighting.postprocess_color,
+		frame.gbuffer.depth,
+		frame.gbuffer.base_color,
+		frame.gbuffer.normal,
+		frame.gbuffer.material,
+		lighting.ao.outputOr(frame.resources.white()),
+		frame.gbuffer.motion,
+		lighting.shadows.preview ? *lighting.shadows.preview : lighting.shadows.visibilityOr(frame.resources.white()),
+		lighting.reflection_preview,
+		frame.view.jitter_pixels,
+		frame.view.camera.getNearPlane(),
+		frame.view.camera.getFarPlane(),
+		frame.settings.passes.isTaaActive(debug_view)
+	};
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
 	const AntiAliasingFrame aa = anti_aliasing_->prepare(inputs, settings, debug_view);
 	const ITexture& temporal_color_hdr = aa.temporal_color ? *aa.temporal_color : inputs.lighting_hdr;

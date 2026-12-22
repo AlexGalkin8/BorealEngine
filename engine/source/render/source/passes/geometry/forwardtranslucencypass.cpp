@@ -1,6 +1,9 @@
 #include "forwardtranslucencypass.hpp"
 
 #include "deferredrenderformats.hpp"
+#include "framecontext.hpp"
+#include "geometry.hpp"
+#include "passes/lighting/lighting.hpp"
 #include "passes/lighting/shadows/directionalshadowpass.hpp"
 #include "culling/gpumeshcullingpass.hpp"
 #include "interface/commandlist.h"
@@ -134,7 +137,25 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 }
 
 
-void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera,
+void ForwardTranslucencyPass::execute(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting)
+{
+	if (lighting.draw_translucency)
+	{
+		const auto* irradiance = frame.prepared.environment.diffuse_irradiance;
+		const ForwardTranslucencyInputs inputs = {
+			irradiance ? *irradiance : frame.resources.white(),
+			irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
+			frame.gbuffer.depth, lighting.scene_color,
+			lighting.shadows.atlasOr(frame.resources.white()), lighting.shadows.sampling()
+		};
+		draw(frame.prepared.draws.translucent, frame.view.camera, frame.scene.getDirectionalLight(), inputs,
+			frame.settings.passes.geometry.gpu_sorting ? geometry.gpuMeshes() : nullptr,
+			frame.prepared.snapshot_version, frame.prepared.translucent_version);
+	}
+}
+
+
+void ForwardTranslucencyPass::draw(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera,
 	const scene::DirectionalLight& light, const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling,
 	uint64_t geometry_version, uint64_t transform_version)
 {

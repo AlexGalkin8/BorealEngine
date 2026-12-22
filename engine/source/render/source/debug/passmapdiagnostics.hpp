@@ -14,7 +14,6 @@ enum class ERenderOutput;
 struct FrameContext;
 struct GeometryFrame;
 struct LightingResult;
-struct PostprocessInputs;
 
 // Borrowed until record() returns. Null outputs denote passes that produced no resource this frame.
 struct PassMapFrameInputs
@@ -22,7 +21,6 @@ struct PassMapFrameInputs
 	const FrameContext& context;
 	const GeometryFrame& geometry;
 	const LightingResult& lighting;
-	const PostprocessInputs& inputs;
 	const PostprocessResult& postprocess;
 	bool gpu_culling_available;
 	bool sorted_translucent;

@@ -52,28 +52,57 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	float delta_seconds)
 {
 	PROFILE_CPU("Deferred renderer");
-	render_device_.getResourceManager().deferredReleases().collect();
+	beginFrame();
 	PROFILE_GPU_TIMING_FRAME();
 
-	const auto& passes = render_settings_.passes;
 	auto view = render_view_.prepare(scene_camera, render_settings_);
+	const auto prepared = render_scene_->prepare(sceneInputs(scene, view));
+	const auto frame = prepareFrame(scene, view, prepared);
+
+	const auto geometry = passes_.geometry->execute(frame);
+	pickMesh(frame, geometry);
+
+	const auto lighting = passes_.lighting->execute(frame, geometry.gpuMeshes());
+	drawWorldGrid(frame, lighting);
+
+	passes_.translucency->execute(frame, geometry, lighting);
+	const auto postprocess = passes_.postprocess->execute(frame, lighting, output_target, output, delta_seconds);
+	recordPassMap(frame, geometry, lighting, postprocess, output_target, output);
+
+	endFrame(frame);
+}
+
+
+void DeferredRenderer::beginFrame()
+{
+	render_device_.getResourceManager().deferredReleases().collect();
+}
+
+
+RenderSceneInputs DeferredRenderer::sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const
+{
 	RenderSceneInputs inputs{
 		.scene = scene,
 		.previous_view_projection = view.previous_view_projection,
-		.gbuffer = passes.geometry.gbuffer,
+		.gbuffer = render_settings_.passes.geometry.gbuffer,
 		.reset_motion = view.reset_motion,
 	};
 #ifndef BOREAL_DEPLOY
 	editor_.applySceneInputs(inputs);
 #endif
-	const auto prepared = render_scene_->prepare(inputs);
+	return inputs;
+}
+
+
+FrameContext DeferredRenderer::prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared)
+{
 	if (prepared.reset_motion)
 	{
 		passes_.invalidateMotionHistory();
 	}
 	view.applyJitter(passes_.postprocess->antiAliasing(), render_settings_.render_width, render_settings_.render_height);
 
-	const FrameContext frame{
+	return {
 		.scene = scene,
 		.view = view,
 		.prepared = prepared,
@@ -86,78 +115,41 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 		.traversal_stats = bvh_traversal_stats_enabled_
 #endif
 	};
-	const auto geometry = passes_.geometry->execute(frame);
+}
+
+
 #ifndef BOREAL_DEPLOY
-	if (passes.geometry.gbuffer)
+void DeferredRenderer::pickMesh(const FrameContext& frame, const GeometryFrame& geometry)
+{
+	if (frame.settings.passes.geometry.gbuffer)
 	{
-		editor_.pickMesh(scene, prepared.draws.opaque, view.camera, geometry.lod_view, frame.gbuffer.depth);
+		editor_.pickMesh(frame.scene, frame.prepared.draws.opaque, frame.view.camera, geometry.lod_view, frame.gbuffer.depth);
 	}
-#endif
-	const auto lighting = passes_.lighting->execute(frame, geometry.gpuMeshes());
-#ifndef BOREAL_DEPLOY
+}
+
+
+void DeferredRenderer::drawWorldGrid(const FrameContext& frame, const LightingResult& lighting)
+{
 	if (!lighting.plan.show_indirect && !lighting.plan.show_reflection_debug)
 	{
-		editor_.drawWorldGrid(view.camera, lighting.scene_color, frame.gbuffer.depth);
-	}
-#endif
-	renderTranslucency(frame, geometry, lighting);
-	renderPostprocess(frame, geometry, lighting, output_target, output, delta_seconds);
-	endFrame(frame);
-}
-
-
-void DeferredRenderer::renderTranslucency(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting)
-{
-	if (lighting.draw_translucency)
-	{
-		const auto* irradiance = frame.prepared.environment.diffuse_irradiance;
-		const ForwardTranslucencyInputs inputs = {
-			irradiance ? *irradiance : frame.resources.white(),
-			irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
-			frame.gbuffer.depth, lighting.scene_color,
-			lighting.shadows.atlasOr(frame.resources.white()), lighting.shadows.sampling()
-		};
-		passes_.translucency->execute(frame.prepared.draws.translucent, frame.view.camera, frame.scene.getDirectionalLight(), inputs,
-			frame.settings.passes.geometry.gpu_sorting ? geometry.gpuMeshes() : nullptr,
-			frame.prepared.snapshot_version, frame.prepared.translucent_version);
+		editor_.drawWorldGrid(frame.view.camera, lighting.scene_color, frame.gbuffer.depth);
 	}
 }
 
 
-void DeferredRenderer::renderPostprocess(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
-	ITexture& output_target, ERenderOutput output, float delta_seconds)
+void DeferredRenderer::recordPassMap(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
+	const PostprocessResult& postprocess, ITexture& output_target, ERenderOutput output)
 {
-	const EDebugRenderView postprocess_view = lighting.plan.show_reflection_sources ? EDebugRenderView::kLightingHDR : frame.settings.debug_view;
-	const PostprocessInputs postprocess_inputs = {
-		lighting.postprocess_color,
-		frame.gbuffer.depth,
-		frame.gbuffer.base_color,
-		frame.gbuffer.normal,
-		frame.gbuffer.material,
-		lighting.ao.outputOr(frame.resources.white()),
-		frame.gbuffer.motion,
-		lighting.shadows.preview ? *lighting.shadows.preview : lighting.shadows.visibilityOr(frame.resources.white()),
-		lighting.reflection_preview,
-		frame.view.jitter_pixels,
-		frame.view.camera.getNearPlane(),
-		frame.view.camera.getFarPlane(),
-		frame.settings.passes.isTaaActive(postprocess_view)
-	};
-	[[maybe_unused]] const auto result = passes_.postprocess->execute(
-		postprocess_inputs, output_target, postprocess_view, frame.settings.passes.postprocess, output, delta_seconds);
-
-#ifndef BOREAL_DEPLOY
 	pass_map_.record({
 		.context = frame,
 		.geometry = geometry,
 		.lighting = lighting,
-		.inputs = postprocess_inputs,
-		.postprocess = result,
+		.postprocess = postprocess,
 		.gpu_culling_available = passes_.geometry->supportsGpuCulling(),
 		.sorted_translucent = lighting.draw_translucency && passes_.translucency->scheduledGpuSort()
 	}, getPassResourcePreview(), output_target, output);
-#endif
 }
+#endif
 
 
 void DeferredRenderer::endFrame(const FrameContext& frame)
