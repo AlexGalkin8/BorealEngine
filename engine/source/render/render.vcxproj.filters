@@ -10,6 +10,9 @@
     <Filter Include="include\debug">
       <UniqueIdentifier>{1fe9efcd-eed6-43b9-809b-9af566578935}</UniqueIdentifier>
     </Filter>
+    <Filter Include="source\rendergraph">
+      <UniqueIdentifier>{bbe66f40-8aac-48cf-a432-7038c702deb1}</UniqueIdentifier>
+    </Filter>
     <Filter Include="source\debug">
       <UniqueIdentifier>{d25de497-71c2-44ef-8b1a-3dafc56719ec}</UniqueIdentifier>
     </Filter>
@@ -221,6 +224,33 @@
     </ClInclude>
     <ClInclude Include="source\deferredrenderformats.hpp">
       <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\compiledrendergraph.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\framegraph.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\rendergraph.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\rendergraphbuilder.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\frameprogram.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\rendergraphcontext.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\rendergraphpass.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\resourcehandle.hpp">
+      <Filter>source\rendergraph</Filter>
+    </ClInclude>
+    <ClInclude Include="source\rendergraph\transientresourcepool.hpp">
+      <Filter>source\rendergraph</Filter>
     </ClInclude>
     <ClInclude Include="source\frametargetresize.hpp">
       <Filter>source</Filter>

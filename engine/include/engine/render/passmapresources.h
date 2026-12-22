@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <span>
+#include <string>
 #include <vector>
 
 
@@ -84,9 +85,68 @@ struct PassMapConnection
 };
 
 
+struct GraphRecording
+{
+	struct Resource
+	{
+		std::string name;
+		size_t first;
+		size_t last;
+		size_t bytes;
+		uint32_t width;
+		uint32_t height;
+		bool transient;
+		internal::ResourceID id = internal::kInvalidResourceID;
+	};
+
+	struct Access
+	{
+		size_t resource;
+		bool read;
+		bool write;
+	};
+
+	struct Node
+	{
+		std::string name;
+		std::vector<Access> accesses;
+		bool group;
+	};
+
+	struct Issue
+	{
+		size_t node;
+		std::string resource;
+		std::string reason;
+	};
+
+	struct Statistics
+	{
+		double declare_ms = 0;
+		double compile_ms = 0;
+		double bind_ms = 0;
+		double record_ms = 0;
+		size_t guarded = 0;
+		size_t state_requests = 0;
+		size_t reused_states = 0;
+		size_t uav_barriers = 0;
+		size_t logical_count = 0;
+		size_t slot_count = 0;
+		uint64_t logical_bytes = 0;
+		uint64_t physical_bytes = 0;
+	} stats;
+
+	std::vector<Issue> issues;
+	size_t culled = 0;
+	std::vector<Node> nodes;
+	std::vector<Resource> resources;
+};
+
+
 class PassMapFrameGraph
 {
 public:
+	GraphRecording recording;
 	std::span<const PassMapConnection> getConnections() const { return connections_; }
 	const PassMapResourceAccess& getAccess(EPassMapResource resource) const { return accesses_[static_cast<size_t>(resource)]; }
 

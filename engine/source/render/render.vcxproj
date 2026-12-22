@@ -146,6 +146,15 @@
     <ClInclude Include="source\passes\lighting\direct\directlighting.hpp" />
     <ClInclude Include="source\deferredrenderformats.hpp" />
     <ClInclude Include="source\frametargetresize.hpp" />
+    <ClInclude Include="source\rendergraph\compiledrendergraph.hpp" />
+    <ClInclude Include="source\rendergraph\framegraph.hpp" />
+    <ClInclude Include="source\rendergraph\rendergraph.hpp" />
+    <ClInclude Include="source\rendergraph\rendergraphbuilder.hpp" />
+    <ClInclude Include="source\rendergraph\frameprogram.hpp" />
+    <ClInclude Include="source\rendergraph\rendergraphcontext.hpp" />
+    <ClInclude Include="source\rendergraph\rendergraphpass.hpp" />
+    <ClInclude Include="source\rendergraph\resourcehandle.hpp" />
+    <ClInclude Include="source\rendergraph\transientresourcepool.hpp" />
     <ClInclude Include="source\passes\postprocess\postprocesspass.hpp" />
     <ClInclude Include="source\passes\postprocess\tonemappingpass.hpp" />
     <ClInclude Include="source\passes\postprocess\postprocessinputs.hpp" />
