@@ -40,7 +40,7 @@ class ForwardTranslucencyPass
 public:
 	static std::unique_ptr<ForwardTranslucencyPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	void execute(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting);
+	void record(ICommandList& commands, const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	bool scheduledGpuSort() const { return scheduled_gpu_sort_; }
@@ -67,7 +67,7 @@ private:
 	};
 
 	ForwardTranslucencyPass(IRenderDevice& render_device, const StaticMeshPipelines& pipelines);
-	void draw(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera, const scene::DirectionalLight& light,
+	void draw(ICommandList& commands, const StaticMeshDrawList& translucent_draws, const scene::Camera& camera, const scene::DirectionalLight& light,
 		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling, uint64_t geometry_version, uint64_t transform_version);
 	bool drawGpuSorted(ICommandList& commands, const StaticMeshDrawList& draws, const scene::Camera& camera,
 		const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput& culling, uint64_t geometry_version);

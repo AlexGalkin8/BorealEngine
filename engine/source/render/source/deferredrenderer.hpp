@@ -9,6 +9,7 @@
 #include "frameresources.hpp"
 #include "renderer.h"
 #include "renderview.hpp"
+#include "rendergraph/transientresourcepool.hpp"
 #include <memory>
 
 namespace scene {
@@ -17,6 +18,7 @@ class Camera;
 }  // namespace scene
 
 namespace render {
+class ICommandList;
 struct FrameContext;
 struct RenderSceneFrame;
 struct RenderSceneInputs;
@@ -65,18 +67,13 @@ private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void beginFrame();
+	bool recordFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa);
 	RenderSceneInputs sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const;
 	FrameContext prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared);
 
 #ifndef BOREAL_DEPLOY
-	void pickMesh(const FrameContext& frame, const GeometryFrame& geometry);
-	void drawWorldGrid(const FrameContext& frame, const LightingResult& lighting);
 	void recordPassMap(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
-		const PostprocessResult& postprocess, ITexture& output_target, ERenderOutput output);
-#else
-	void pickMesh(const FrameContext&, const GeometryFrame&) {}
-	void drawWorldGrid(const FrameContext&, const LightingResult&) {}
-	void recordPassMap(const FrameContext&, const GeometryFrame&, const LightingResult&, const PostprocessResult&, ITexture&, ERenderOutput) {}
+		const PostprocessResult& postprocess, ITexture& output_target, ICommandList* commands);
 #endif
 
 	void endFrame(const FrameContext& frame);
@@ -89,6 +86,7 @@ private:
 	RenderView render_view_;
 	FrameResources resources_;
 	DeferredPasses passes_;
+	TransientResourcePool transient_pool_;
 #ifndef BOREAL_DEPLOY
 	EditorRendering editor_;
 	PassMapDiagnostics pass_map_;

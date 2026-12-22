@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "exposure.hpp"
 
 #include "frametargetresize.hpp"
@@ -55,11 +56,7 @@ std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipeli
 	auto exposure = std::unique_ptr<Exposure>(new Exposure(render_device, *histogram_pipeline, *resolve_pipeline));
 	FrameTargetResize targets(render_device.getResourceManager());
 	ITexture::Desc texture_desc = {};
-	texture_desc.width = kExposureBins;
-	texture_desc.height = kExposureGroups;
-	texture_desc.format = ETextureFormat::kR32_Float;
 	texture_desc.unordered_access = true;
-	targets.allocate(exposure->histogram_, texture_desc, "ExposureHistogram", EGpuMemoryGroup::kPostprocess);
 	texture_desc.width = 1;
 	texture_desc.height = 1;
 	texture_desc.format = ETextureFormat::kRGBA32_Float;
@@ -70,9 +67,10 @@ std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipeli
 }
 
 
-ExposureFrame Exposure::prepare(const ITexture& color_hdr, const PostprocessSettings& settings, EDebugRenderView debug_view,
-	bool taa_debug, float delta_seconds)
+bool Exposure::addPasses(FrameGraph& targets, const ITexture* temporal, const PostprocessSettings& settings,
+	EDebugRenderView debug_view, float delta_seconds, ExposureFrame& frame)
 {
+	const bool taa_debug = temporal && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff;
 	const bool automatic = settings.isAutoExposureActive();
 	if (!automatic)
 	{
@@ -86,27 +84,18 @@ ExposureFrame Exposure::prepare(const ITexture& color_hdr, const PostprocessSett
 		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
 		debug_view == EDebugRenderView::kSsgiRaw;
 	const bool final_color = settings.enabled && debug_view == EDebugRenderView::kFinal && !taa_debug;
-	ExposureFrame frame;
+	frame = {};
 	frame.debug_lighting = expose_debug_lighting;
 	if (settings.exposure.enabled && (final_color || expose_debug_lighting))
 	{
 		frame.multiplier = std::exp2(settings.exposure.ev);
 	}
-	if (automatic && final_color)
-	{
-		frame.adapted = &meter(color_hdr, delta_seconds, settings.exposure.brighten_rate, settings.exposure.darken_rate);
-	}
-	return frame;
-}
-
-
-const ITexture& Exposure::meter(const ITexture& scene_color_hdr, float delta_seconds, float brighten_rate, float darken_rate)
-{
-	PROFILE_CPU("Exposure");
+	if (!automatic || !final_color) return true;
+	const float brighten_rate = settings.exposure.brighten_rate;
+	const float darken_rate = settings.exposure.darken_rate;
 	ITexture& next_exposure = current_exposure_ == first_exposure_.get() ? *second_exposure_ : *first_exposure_;
-
-	// Bind an initialized SRV until the resolve has produced an exposure sample.
-	const ITexture& previous_exposure = current_exposure_ ? *current_exposure_ : scene_color_hdr;
+	frame.adapted = &next_exposure;
+	auto& graph = targets.graph;
 	const ExposureResolveConstants constants = {
 		std::isfinite(delta_seconds) ? std::max(delta_seconds, 0.0f) : 0.0f,
 		std::clamp(std::isfinite(brighten_rate) ? brighten_rate : kDefaultExposureBrightenRate,
@@ -115,26 +104,57 @@ const ITexture& Exposure::meter(const ITexture& scene_color_hdr, float delta_sec
 		current_exposure_ ? 1u : 0u
 	};
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Exposure");
-	commands.requireTextureState(*histogram_, EResourceState::kUnorderedAccess);
-	commands.setPipelineState(histogram_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&scene_color_hdr), DescriptorResource::textureUAV(*histogram_) });
-	commands.dispatch(kExposureGroups, 1, 1);
-	commands.requireTextureState(*histogram_, EResourceState::kShaderResource);
-
-	commands.requireTextureState(next_exposure, EResourceState::kUnorderedAccess);
-	commands.setPipelineState(resolve_pipeline_);
-	commands.setDescriptorSet(0, {
-		DescriptorResource::textureSRV(histogram_.get()), DescriptorResource::textureSRV(&previous_exposure),
-		DescriptorResource::textureUAV(next_exposure)
+	ITexture::Desc desc{};
+	desc.width = kExposureBins;
+	desc.height = kExposureGroups;
+	desc.format = ETextureFormat::kR32_Float;
+	desc.unordered_access = true;
+	const auto histogram = graph.createTexture("ExposureHistogram", desc, EGpuMemoryGroup::kPostprocess);
+	const auto output = graph.importTexture("Adapted exposure", next_exposure);
+	const auto readSource = [&](RenderGraphBuilder& builder)
+	{
+		if (temporal) graph.read(builder, "TAA color", *temporal);
+		else
+		{
+			builder.read(targets.scene_color);
+			builder.read(targets.hdr);
+			targets.readReflections(builder);
+		}
+	};
+	return graph.addPass("Exposure histogram", [&](RenderGraphBuilder& builder)
+	{
+		readSource(builder);
+		builder.singleDispatch();
+		builder.write(histogram, EResourceState::kUnorderedAccess);
+	}, [this, &targets, temporal, histogram](RenderGraphContext& context)
+	{
+		auto& commands = context.commands;
+		const auto& scene_color_hdr = temporal ? *temporal : *targets.postprocess_color;
+		commands.setPipelineState(histogram_pipeline_);
+		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&scene_color_hdr),
+			DescriptorResource::textureUAV(context.getTexture(histogram)) });
+		commands.dispatch(kExposureGroups, 1, 1);
+	}) && graph.addPass("Exposure", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(histogram, EResourceState::kShaderResource);
+		if (current_exposure_) builder.read(graph.importTexture("Previous exposure", *current_exposure_));
+		else readSource(builder);
+		builder.singleDispatch();
+		builder.write(output, EResourceState::kUnorderedAccess);
+	}, [this, &next_exposure, &targets, temporal, constants, histogram](RenderGraphContext& context)
+	{
+		PROFILE_CPU("Exposure");
+		const auto& previous_exposure = current_exposure_ ? *current_exposure_ : (temporal ? *temporal : *targets.postprocess_color);
+		auto& commands = context.commands;
+		commands.setPipelineState(resolve_pipeline_);
+		commands.setDescriptorSet(0, {
+			DescriptorResource::textureSRV(&context.getTexture(histogram)), DescriptorResource::textureSRV(&previous_exposure),
+			DescriptorResource::textureUAV(next_exposure)
+		});
+		commands.setComputeRoot32BitConstants(1, sizeof(ExposureResolveConstants) / sizeof(uint32_t), &constants);
+		commands.dispatch(1, 1, 1);
+		current_exposure_ = &next_exposure;
 	});
-	commands.setComputeRoot32BitConstants(1, sizeof(ExposureResolveConstants) / sizeof(uint32_t), &constants);
-	commands.dispatch(1, 1, 1);
-	commands.requireTextureState(next_exposure, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
-
-	current_exposure_ = &next_exposure;
-	return next_exposure;
 }
 
 

@@ -11,7 +11,7 @@ namespace render {
 
 std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
-	std::unique_ptr<DepthPrepass> pass(new DepthPrepass(render_device));
+	std::unique_ptr<DepthPrepass> pass(new DepthPrepass());
 	GraphicsPipelineDesc depth = makeStaticMeshPipelineDesc("depth_prepass");
 	if (!createStaticMeshPipelines(pipeline_state_manager, depth, pass->opaque_) ||
 		!createMaskedDepthPipelines(pipeline_state_manager, depth, pass->masked_) ||
@@ -33,12 +33,10 @@ std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device,
 }
 
 
-void DepthPrepass::execute(ITexture& depth, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
+void DepthPrepass::record(ICommandList& command_list, ITexture& depth, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const GpuMeshCullingOutput* gpu_meshes, const MeshLodView& lod_view)
 {
 	PROFILE_CPU("Depth prepass");
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Depth prepass");
-	command_list.requireTextureState(depth, EResourceState::kDepthWrite);
 	command_list.setDepthStencil(depth);
 	command_list.clearDepthStencil(depth);
 	command_list.setFullscreenViewport(depth);
@@ -47,7 +45,6 @@ void DepthPrepass::execute(ITexture& depth, std::span<const StaticMeshDraw> draw
 		drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_opaque_, &gpu_masked_);
 	}
 	drawStaticMeshDepth(command_list, draws, view_projection, opaque_, masked_, foliage_, 0, &lod_view);
-	render_device_.submitCommandList(command_list);
 }
 
 }  // namespace render

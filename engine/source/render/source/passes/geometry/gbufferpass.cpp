@@ -34,7 +34,7 @@ bool createDepthVariants(IPipelineStateManager& pipeline_state_manager, Graphics
 
 std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
-	std::unique_ptr<GBufferPass> pass(new GBufferPass(render_device));
+	std::unique_ptr<GBufferPass> pass(new GBufferPass());
 	Pipelines& equal = pass->equal_depth_;
 	Pipelines& write = pass->write_depth_;
 	GraphicsPipelineDesc desc = makeStaticMeshPipelineDesc("gbuffer");
@@ -92,17 +92,14 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 }
 
 
-void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
+void GBufferPass::record(ICommandList& commands, const GBufferTargets& targets, std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
 	const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame,
 	const MeshLodView& lod_view, const GeometrySettings& geometry)
 {
 	const char* name = geometry.gbuffer ? "G-buffer" : "Clear G-buffer";
 	PROFILE_CPU(name);
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, name);
 	const auto colors = { &targets.base_color, &targets.normal, &targets.material, &targets.motion,
 		&targets.geometric_normal, &targets.emissive, &targets.specular };
-	commands.requireTextureStates(colors, EResourceState::kRenderTarget);
-	commands.requireTextureState(targets.depth, EResourceState::kDepthWrite);
 	commands.setRenderTargets(colors, &targets.depth);
 	for (ITexture* color : colors)
 	{
@@ -125,8 +122,6 @@ void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticM
 			motion_frame, &lod_view);
 		drawTerrainGBuffer(commands, draws.last(terrain_count), view_projection, pipelines.terrain, terrain);
 	}
-	commands.requireTextureStates(colors, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
 }
 
 }  // namespace render

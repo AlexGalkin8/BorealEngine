@@ -80,7 +80,7 @@ ShadowDrawBatch::~ShadowDrawBatch()
 }
 
 
-ShadowDrawBatchView ShadowDrawBatch::prepare(std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades)
+ShadowDrawBatchView ShadowDrawBatch::prepare(ICommandList& commands, std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades)
 {
 	if (draws.size() < 2 || draws.size() > UINT32_MAX)
 	{
@@ -105,7 +105,7 @@ ShadowDrawBatchView ShadowDrawBatch::prepare(std::span<const StaticMeshDraw> dra
 			return {};
 		}
 		active_frame_ = &*available;
-		available->ready = upload(*available, draws, cull_cascades);
+		available->ready = upload(commands, *available, draws, cull_cascades);
 		if (!available->ready)
 		{
 			return {};
@@ -129,7 +129,7 @@ void ShadowDrawBatch::recordSubmission(FenceValue fence)
 }
 
 
-bool ShadowDrawBatch::upload(Frame& frame, std::span<const StaticMeshDraw> draws, bool cull_cascades)
+bool ShadowDrawBatch::upload(ICommandList& commands, Frame& frame, std::span<const StaticMeshDraw> draws, bool cull_cascades)
 {
 	PROFILE_CPU("Prepare shadow draw commands");
 	const bool supports_texture_tables = render_device_.getInfo().supports_unbounded_srv_tables;
@@ -160,7 +160,6 @@ bool ShadowDrawBatch::upload(Frame& frame, std::span<const StaticMeshDraw> draws
 	{
 		candidates.reserve(draws.size());
 	}
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Build shadow draw commands");
 	for (size_t variant = 0; variant < groups.size(); ++variant)
 	{
 		if (groups[variant].empty())
@@ -227,11 +226,8 @@ bool ShadowDrawBatch::upload(Frame& frame, std::span<const StaticMeshDraw> draws
 		{
 			frame.candidate_count = static_cast<uint32_t>(candidates.size());
 		}
-		const EResourceState argument_state = frame.candidate_count ? EResourceState::kShaderResourceIndirectArgument
-			: EResourceState::kIndirectArgument;
-		commands.transitionBuffer(*frame.arguments, EResourceState::kShaderResource, argument_state);
+
 	}
-	render_device_.submitCommandList(commands);
 	return uploaded;
 }
 

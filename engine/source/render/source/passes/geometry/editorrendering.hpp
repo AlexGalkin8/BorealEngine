@@ -13,8 +13,10 @@ namespace scene { class Camera; }
 namespace render {
 
 class IRenderDevice;
+class ICommandList;
 class IPipelineStateManager;
 struct RenderSceneInputs;
+struct FrameGraph;
 
 
 class EditorRendering final : public utility::NonCopyable
@@ -41,17 +43,16 @@ public:
 	};
 
 	void applySceneInputs(RenderSceneInputs& inputs) const;
-	void pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
-		const MeshLodView& lod_view, ITexture& depth);
-	void drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, ITexture& depth);
+	bool addPickingPass(FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
+		const MeshLodView& lod_view);
+	bool hasWorldGrid() const { return viewport_ && !grid_unavailable_ && viewport_->settings.world_grid_spacing > 0.0f; }
+	void drawWorldGrid(ICommandList& commands, const scene::Camera& camera, ITexture& scene_color, ITexture& depth);
 
 private:
-	ITexture* getOrCreatePickingTarget(const ITexture& depth);
 
 	IRenderDevice& device_;
 	IPipelineStateManager& pipelines_;
 	StaticMeshPipelines picking_;
-	UniqueTexture picking_target_;
 	IPipelineState* grid_pipeline_ = nullptr;
 	bool grid_unavailable_ = false;
 	Viewport* viewport_ = nullptr;

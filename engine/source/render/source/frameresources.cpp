@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "frameresources.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -13,7 +14,7 @@ GBufferTargets FrameResources::getGBuffer() const
 }
 
 
-void FrameResources::stageResize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+void FrameResources::stageDefaults(FrameTargetResize& targets)
 {
 	if (!default_white_texture_)
 	{
@@ -26,30 +27,35 @@ void FrameResources::stageResize(uint32_t width, uint32_t height, FrameTargetRes
 		desc.cube = true;
 		targets.allocate(default_black_cube_, desc, "DefaultBlackCube");
 	}
+}
 
+
+FrameGraph::FrameGraph(FrameResources& resources, ITexture& target, uint32_t width, uint32_t height)
+{
 	ITexture::Desc desc = {};
 	desc.width = width;
 	desc.height = height;
 	desc.format = kSceneDepthFormat;
-	targets.allocate(depth_texture_, desc, "DepthPrepassDepth");
+	depth = graph.createAttachment("DepthPrepassDepth", desc, resources.depth_texture_);
 
 	desc.render_target = true;
 	desc.format = kGBufferBaseColorFormat;
-	targets.allocate(gbuffer_base_color_, desc, "GBufferAlbedo");
+	colors[0] = graph.createAttachment("GBufferAlbedo", desc, resources.gbuffer_base_color_);
 	desc.format = kGBufferNormalFormat;
-	targets.allocate(gbuffer_normal_, desc, "GBufferWorldNormal");
+	colors[1] = graph.createAttachment("GBufferWorldNormal", desc, resources.gbuffer_normal_);
 	desc.format = kGBufferMaterialFormat;
-	targets.allocate(gbuffer_material_, desc, "GBufferMaterial");
+	colors[2] = graph.createAttachment("GBufferMaterial", desc, resources.gbuffer_material_);
 	desc.format = kGBufferMotionFormat;
-	targets.allocate(gbuffer_motion_, desc, "GBufferMotion");
+	colors[3] = graph.createAttachment("GBufferMotion", desc, resources.gbuffer_motion_);
 	desc.format = kGBufferGeometricNormalFormat;
-	targets.allocate(gbuffer_geometric_normal_, desc, "GBufferGeometricNormal");
+	colors[4] = graph.createAttachment("GBufferGeometricNormal", desc, resources.gbuffer_geometric_normal_);
 	desc.format = kGBufferEmissiveFormat;
-	targets.allocate(gbuffer_emissive_, desc, "GBufferEmissive");
+	colors[5] = graph.createAttachment("GBufferEmissive", desc, resources.gbuffer_emissive_);
 	desc.format = kGBufferSpecularFormat;
-	targets.allocate(gbuffer_specular_, desc, "GBufferSpecular");
+	colors[6] = graph.createAttachment("GBufferSpecular", desc, resources.gbuffer_specular_);
 	desc.format = kSceneLightingFormat;
-	targets.allocate(scene_lighting_hdr_, desc, "SceneLightingHDR");
+	hdr = graph.createAttachment("SceneLightingHDR", desc, resources.scene_lighting_hdr_);
+	output = graph.importTexture("Output", target);
 }
 
 

@@ -1,3 +1,6 @@
+#include "rendergraph/framegraph.hpp"
+#include "framecontext.hpp"
+#include <engine/scene/camera.h>
 #include "taapass.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -72,40 +75,50 @@ math::Vector2 ITaaPass::getJitterPixels() const
 }
 
 
-const ITexture& ITaaPass::execute(const TaaInputs& inputs)
+bool ITaaPass::addTemporalPass(FrameGraph& targets, const FrameContext& frame, const ITexture*& output)
 {
+	auto& graph = targets.graph;
 	const bool compute = implementation_ == ETaaImplementation::kCompute;
 	const char* name = compute ? "Compute TAA" : "Raster TAA";
-	PROFILE_CPU(name);
 	const History& write = history_[write_index_];
 	const History& read = history_[1 - write_index_];
 	ITexture& output_color = *write.color;
 	ITexture& output_depth = *write.depth;
-	const ITexture& previous_color = history_valid_ ? *read.color : inputs.color;
-	const ITexture& previous_depth = history_valid_ ? *read.depth : inputs.depth;
-	const math::Vector2 jitter_uv = {
-		inputs.jitter_pixels.x / static_cast<float>(output_color.getWidth()),
-		inputs.jitter_pixels.y / static_cast<float>(output_color.getHeight())
-	};
-	const TaaConstants constants = { jitter_uv, jitter_uv - previous_jitter_uv_, history_valid_ ? 1u : 0u, inputs.near_plane, inputs.far_plane };
 	const EResourceState write_state = compute ? EResourceState::kUnorderedAccess : EResourceState::kRenderTarget;
-
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, name);
-	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
-	const auto outputs = { &output_color, &output_depth };
-	commands.requireTextureStates(outputs, write_state);
-
-	// On the first frame bind initialized inputs in the history slots.
-	recordResolve(commands, output_color, output_depth, { inputs, previous_color, previous_depth }, constants);
-
-	commands.requireTextureStates(outputs, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
-
-	history_valid_ = true;
-	previous_jitter_uv_ = jitter_uv;
-	write_index_ = 1 - write_index_;
-	jitter_index_ = (jitter_index_ + 1) % kTaaJitterSampleCount;
-	return output_color;
+	output = &output_color;
+	return graph.addPass(name, [&](RenderGraphBuilder& builder)
+	{
+		builder.read(targets.scene_color);
+		builder.read(targets.hdr);
+		targets.readReflections(builder);
+		builder.read(targets.colors[3]);
+		builder.read(targets.depth, EResourceState::kShaderResource);
+		if (history_valid_)
+		{
+			builder.read(graph.importTexture("Previous TAA color", *read.color), EResourceState::kShaderResource);
+			builder.read(graph.importTexture("Previous TAA depth", *read.depth), EResourceState::kShaderResource);
+		}
+		builder.write(graph.importTexture("TAA color", output_color), write_state);
+		builder.write(graph.importTexture("TAA depth", output_depth), write_state);
+	}, [&, this, name](RenderGraphContext& context)
+	{
+		PROFILE_CPU(name);
+		const auto gbuffer = frame.resources.getGBuffer();
+		const TaaInputs inputs{ *targets.postprocess_color, gbuffer.depth, gbuffer.motion, frame.view.jitter_pixels,
+			frame.view.camera.getNearPlane(), frame.view.camera.getFarPlane() };
+		const ITexture& previous_color = history_valid_ ? *read.color : inputs.color;
+		const ITexture& previous_depth = history_valid_ ? *read.depth : inputs.depth;
+		const math::Vector2 jitter_uv = {
+			inputs.jitter_pixels.x / static_cast<float>(output_color.getWidth()),
+			inputs.jitter_pixels.y / static_cast<float>(output_color.getHeight())
+		};
+		const TaaConstants constants = { jitter_uv, jitter_uv - previous_jitter_uv_, history_valid_ ? 1u : 0u, inputs.near_plane, inputs.far_plane };
+		recordResolve(context.commands, output_color, output_depth, { inputs, previous_color, previous_depth }, constants);
+		history_valid_ = true;
+		previous_jitter_uv_ = jitter_uv;
+		write_index_ = 1 - write_index_;
+		jitter_index_ = (jitter_index_ + 1) % kTaaJitterSampleCount;
+	});
 }
 
 

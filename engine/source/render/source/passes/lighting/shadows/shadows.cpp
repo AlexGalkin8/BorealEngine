@@ -1,4 +1,5 @@
 #include "shadows.hpp"
+#include "rendergraph/framegraph.hpp"
 
 #include "passes/geometry/culling/gpumeshcullingpass.hpp"
 #include "passes/lighting/pointlightorder.hpp"
@@ -34,9 +35,9 @@ Shadows::Shadows(IRenderDevice& device, std::unique_ptr<DirectionalShadowPass> d
 {}
 
 
-ShadowFrame Shadows::execute(const ShadowInputs& inputs, const RenderPassSettings& passes, EDebugRenderView view)
+bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const GeometryFrame& geometry,
+	const RenderPassSettings& passes, EDebugRenderView view, ShadowFrame& frame)
 {
-	ShadowFrame frame;
 	auto sun = inputs.scene.getDirectionalLight();
 	const auto limit = passes.shadows.directional_filter_limit;
 	if (limit == EDirectionalFilterLimit::kHard)
@@ -61,41 +62,25 @@ ShadowFrame Shadows::execute(const ShadowInputs& inputs, const RenderPassSetting
 		&& directional_->supportsCascadeCulling();
 	const bool casts_points = frame.use_point_shadows && budget > 0 && !point_order_.empty();
 	// Only the persistent mesh prefix is batched. Terrain and foliage remain in the full caster list.
-	const auto batch = casts_sun || casts_points
-		? draws_.prepare(std::span(inputs.opaque).first(inputs.mesh_count), inputs.mesh_version, cull_cascades)
-		: ShadowDrawBatchView{};
-
-	if (passes.shadows.directional)
+	const auto casters = targets.graph.createValue("Shadow draw batch");
+	if ((casts_sun || casts_points) && !targets.graph.addPass("Build shadow draw commands", [&](RenderGraphBuilder& builder)
 	{
-		const auto* gpu = inputs.gpu_meshes;
-		const TranslucentShadowReceivers receivers{ gpu ? &gpu->transforms : nullptr, gpu ? gpu->opaque_count : 0u, inputs.translucent_count };
-		const bool preview = view == EDebugRenderView::kShadowMap;
-		if (directional_->execute(sun, inputs.camera, inputs.depth, inputs.normal, preview, passes.geometry.gbuffer, inputs.opaque, batch, receivers))
-		{
-			frame.sun = directional_.get();
-		}
-		// The atlas is cleared for preview even when the sun is disabled.
-		frame.preview = preview ? &directional_->getShadowMap() : nullptr;
-	}
-	if (frame.use_point_shadows)
+		builder.write(casters);
+	}, [this, inputs, &frame, cull_cascades](RenderGraphContext& context)
 	{
-		frame.points = point_->execute(lights, point_order_, inputs.opaque, budget, batch);
-	}
-	return frame;
-}
+		frame.batch = draws_.prepare(context.commands, std::span(inputs.opaque).first(inputs.mesh_count), inputs.mesh_version, cull_cascades);
+	})) return false;
 
-
-void Shadows::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
-{
-	directional_->resize(width, height, targets);
+	if (passes.shadows.directional && !directional_->addPasses(targets, casters, sun, inputs, geometry,
+		view == EDebugRenderView::kShadowMap, passes.geometry.gbuffer, frame.batch, frame)) return false;
+	return !frame.use_point_shadows || point_->addPass(targets.graph, casters, lights, point_order_, inputs.opaque,
+		budget, frame.batch, frame.points, targets.point_shadows);
 }
 
 
 void Shadows::recordSubmission(FenceValue fence)
 {
 	draws_.recordSubmission(fence);
-	directional_->recordSubmission(fence);
-	point_->recordSubmission(fence);
 }
 
 }  // namespace render

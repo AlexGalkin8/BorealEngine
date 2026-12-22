@@ -10,7 +10,7 @@ namespace render {
 
 class ITexture;
 struct PostprocessResult;
-enum class ERenderOutput;
+class ICommandList;
 struct FrameContext;
 struct GeometryFrame;
 struct LightingResult;
@@ -35,7 +35,7 @@ struct PassMapDiagnostics
 	PassMapFrameGraph graph;
 
 	bool initialize(IRenderDevice& device, IPipelineStateManager& pipelines);
-	void record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ERenderOutput output);
+	void record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ICommandList* commands);
 
 private:
 	std::unique_ptr<PassResourcePreview> preview_;

@@ -5,12 +5,14 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 
 namespace render {
 
+struct FrameGraph;
 class PointLightCullingPass;
 struct PointLightConstants;
 
@@ -32,8 +34,8 @@ struct DirectionalLightConstants
 struct DirectLightingBindings
 {
 	const IBuffer& lights;
-	const IBuffer& indices;
-	const IBuffer& masks;
+	const IBuffer* indices;
+	const IBuffer* masks;
 	uint32_t count;
 	uint32_t tile_columns;
 	const PointShadowMaps& shadows;
@@ -51,8 +53,10 @@ public:
 	~DirectLighting();
 
 	DirectLightingBindings prepare(const scene::DirectionalLight& sun, std::span<const scene::PointLight> lights,
-		const PointShadowMaps& shadows, const scene::Camera& camera, uint32_t width, uint32_t height,
+		const PointShadowMaps& shadows, const scene::Camera& camera,
 		const RenderPassSettings& passes, ELightingModel lighting_model, bool diffuse_ibl_only);
+	bool addPasses(FrameGraph& targets, std::optional<DirectLightingBindings>& bindings, const scene::Camera& camera,
+		std::span<const scene::PointLight> lights, const RenderPassSettings& passes, bool diffuse_ibl_only);
 	void recordSubmission(FenceValue fence);
 
 #ifndef BOREAL_DEPLOY
@@ -65,13 +69,11 @@ public:
 private:
 	explicit DirectLighting(IRenderDevice& render_device);
 	uint32_t updateLights(std::span<const scene::PointLight> lights, const PointShadowMaps& shadows, PointShadowSlots& slots);
-	const IBuffer& sortPointLights(const IBuffer& lights, const math::Vector3& eye,
-		std::span<const scene::PointLight> scene_lights, uint32_t count, uint32_t frame_slot, bool use_gpu);
+	void uploadOrder(std::span<const scene::PointLight> lights, const math::Vector3& eye);
 
 	IRenderDevice& render_device_;
 	std::array<UniqueBuffer, kBackBufferCount> point_light_buffers_{};
 	std::array<UniqueBuffer, kBackBufferCount> point_light_index_buffers_{};
-	std::array<UniqueBuffer, kBackBufferCount> gpu_point_light_index_buffers_{};
 	IPipelineState* point_light_sort_pipeline_ = nullptr;
 	std::unique_ptr<PointLightCullingPass> point_light_culling_pass_;
 	UniqueBuffer point_tile_fallback_;

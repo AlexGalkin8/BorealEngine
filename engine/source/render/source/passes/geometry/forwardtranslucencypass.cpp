@@ -137,7 +137,7 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 }
 
 
-void ForwardTranslucencyPass::execute(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting)
+void ForwardTranslucencyPass::record(ICommandList& commands, const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting)
 {
 	if (lighting.draw_translucency)
 	{
@@ -145,17 +145,17 @@ void ForwardTranslucencyPass::execute(const FrameContext& frame, const GeometryF
 		const ForwardTranslucencyInputs inputs = {
 			irradiance ? *irradiance : frame.resources.white(),
 			irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
-			frame.gbuffer.depth, lighting.scene_color,
+			frame.resources.depth(), lighting.scene_color,
 			lighting.shadows.atlasOr(frame.resources.white()), lighting.shadows.sampling()
 		};
-		draw(frame.prepared.draws.translucent, frame.view.camera, frame.scene.getDirectionalLight(), inputs,
+		draw(commands, frame.prepared.draws.translucent, frame.view.camera, frame.scene.getDirectionalLight(), inputs,
 			frame.settings.passes.geometry.gpu_sorting ? geometry.gpuMeshes() : nullptr,
 			frame.prepared.snapshot_version, frame.prepared.translucent_version);
 	}
 }
 
 
-void ForwardTranslucencyPass::draw(const StaticMeshDrawList& translucent_draws, const scene::Camera& camera,
+void ForwardTranslucencyPass::draw(ICommandList& commands, const StaticMeshDrawList& translucent_draws, const scene::Camera& camera,
 	const scene::DirectionalLight& light, const ForwardTranslucencyInputs& inputs, const GpuMeshCullingOutput* culling,
 	uint64_t geometry_version, uint64_t transform_version)
 {
@@ -187,13 +187,6 @@ void ForwardTranslucencyPass::draw(const StaticMeshDrawList& translucent_draws, 
 	used_this_frame_ = true;
 	lighting_buffer.upload(&lighting, sizeof(lighting));
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Forward translucency");
-	if (inputs.shadow_constants)
-	{
-		commands.requireTextureState(inputs.shadow_atlas, EResourceState::kShaderResource);
-	}
-	commands.requireTextureState(inputs.scene_color_hdr, EResourceState::kRenderTarget);
-	commands.requireTextureState(inputs.opaque_depth, EResourceState::kDepthWrite);
 	commands.setRenderTargets({ &inputs.scene_color_hdr }, &inputs.opaque_depth);
 	commands.setFullscreenViewport(inputs.scene_color_hdr);
 	if (!culling || !drawGpuSorted(commands, translucent_draws, camera, inputs, *culling, geometry_version))
@@ -222,8 +215,6 @@ void ForwardTranslucencyPass::draw(const StaticMeshDrawList& translucent_draws, 
 			drawStaticMeshForward(commands, draw, view_projection, inputs.diffuse_irradiance);
 		}
 	}
-	commands.requireTextureState(inputs.scene_color_hdr, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
 }
 
 
@@ -288,9 +279,7 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 #endif
 		const TranslucentSortConstants constants{ getViewDepthAxis(camera.getViewMatrix()), culling.opaque_count, draw_count };
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-		commands.requireBufferState(*frame.arguments, EResourceState::kUnorderedAccess);
 		commands.dispatch(1, 1, 1);
-		commands.requireBufferState(*frame.arguments, EResourceState::kIndirectArgument);
 	}
 
 	commands.setPipelineState(*indirect_pipeline_);

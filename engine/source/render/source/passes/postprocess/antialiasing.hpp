@@ -7,8 +7,11 @@
 
 
 namespace render {
+struct FrameGraph;
+struct FrameContext;
 
 class FxaaPass;
+class ICommandList;
 class FrameTargetResize;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -22,13 +25,6 @@ enum class EDebugRenderView : uint32_t;
 struct PostprocessSettings;
 
 
-struct AntiAliasingFrame
-{
-	const ITexture* temporal_color = nullptr;
-	ITexture* fxaa_input = nullptr;
-};
-
-
 class AntiAliasing
 {
 public:
@@ -39,8 +35,8 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
 	void invalidateTaaHistory();
-	AntiAliasingFrame prepare(const PostprocessInputs& inputs, const PostprocessSettings& settings, EDebugRenderView view);
-	void resolveFxaa(ITexture& output, EResourceState output_state, uint32_t search_steps) const;
+	bool addTemporalPass(FrameGraph& targets, const FrameContext& frame, const ITexture*& output);
+	void recordFxaa(ICommandList& commands, ITexture& input, ITexture& output, uint32_t search_steps) const;
 	~AntiAliasing();
 
 private:

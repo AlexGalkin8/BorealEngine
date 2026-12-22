@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "editorrendering.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -91,63 +92,56 @@ void EditorRendering::applySceneInputs(RenderSceneInputs& inputs) const
 }
 
 
-ITexture* EditorRendering::getOrCreatePickingTarget(const ITexture& depth)
+bool EditorRendering::addPickingPass(FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws,
+	const scene::Camera& camera, const MeshLodView& lod_view)
 {
-	FrameTargetResize targets(device_.getResourceManager());
-	targets.requireColorTarget(picking_target_, true, depth.getWidth(), depth.getHeight(), ETextureFormat::kR32_Float, "ViewportObjectIDs",
-		EGpuMemoryGroup::kUI);
-	return targets.apply() ? picking_target_.get() : nullptr;
-}
-
-
-void EditorRendering::pickMesh(const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
-	const MeshLodView& lod_view, ITexture& depth)
-{
-	if (!viewport_)
-	{
-		return;
-	}
+	if (!viewport_ || draws.empty()) return true;
 	const auto& settings = viewport_->settings;
-	if (draws.empty() || settings.pick_x >= depth.getWidth() || settings.pick_y >= depth.getHeight())
-	{
-		return;
-	}
-	ASSERT_MSG_RETURN_VOID(draws.size() < (1u << 24), "Too many draws for exact float picking IDs");
+	auto& graph = targets.graph;
+	const auto& size = graph.getTexture(targets.depth)->desc;
+	if (settings.pick_x >= size.width || settings.pick_y >= size.height) return true;
+	ASSERT_MSG_RETURN(draws.size() < (1u << 24), false, "Too many draws for exact float picking IDs");
 
-	ITexture* picking_target = getOrCreatePickingTarget(depth);
-	ASSERT_MSG_RETURN_VOID(picking_target, "Failed to allocate the object ID target");
-	ITexture& target = *picking_target;
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Viewport object IDs");
-	commands.requireTextureState(target, EResourceState::kRenderTarget);
-	commands.requireTextureState(depth, EResourceState::kDepthWrite);
-	commands.setRenderTarget(target, &depth);
-	commands.clearRenderTarget(target, 0.0f, 0.0f, 0.0f, 0.0f);
-	commands.setFullscreenViewport(target);
-	const int32_t x = static_cast<int32_t>(settings.pick_x);
-	const int32_t y = static_cast<int32_t>(settings.pick_y);
-	commands.setScissorRect(x, y, x + 1, y + 1);
-	drawStaticMeshIds(commands, draws, camera.getViewProjectionMatrix(), picking_, lod_view);
-	commands.requireTextureState(target, EResourceState::kShaderResource);
-	device_.submitCommandList(commands);
-
-	const float id = device_.readFloatTexturePixel(target, settings.pick_x, settings.pick_y);
-	if (id >= 1.0f && id <= static_cast<float>(draws.size()))
+	const auto color = graph.createTexture("ViewportObjectIDs", { size.width, size.height, 1, 1, ETextureFormat::kR32_Float, true },
+		EGpuMemoryGroup::kUI);
+	if (!graph.addPass("Viewport object IDs", [&](RenderGraphBuilder& builder)
 	{
-		const StaticMeshDraw& draw = draws[static_cast<size_t>(id) - 1];
-		if (draw.actor_index < scene.getStaticMeshActors().size())
+		builder.read(targets.depth, EResourceState::kDepthWrite);
+		builder.write(color, EResourceState::kRenderTarget);
+		builder.finish(color, EResourceState::kShaderResource);
+	}, [&, this, color](RenderGraphContext& context)
+	{
+		auto& commands = context.commands;
+		auto& target = context.getTexture(color);
+		auto& depth = context.getTexture(targets.depth);
+		commands.setRenderTarget(target, &depth);
+		commands.clearRenderTarget(target, 0.0f, 0.0f, 0.0f, 0.0f);
+		commands.setFullscreenViewport(target);
+		const int32_t x = static_cast<int32_t>(settings.pick_x);
+		const int32_t y = static_cast<int32_t>(settings.pick_y);
+		commands.setScissorRect(x, y, x + 1, y + 1);
+		drawStaticMeshIds(commands, draws, camera.getViewProjectionMatrix(), picking_, lod_view);
+
+		RenderGraph::readback([this, &scene, &draws, &target, x = settings.pick_x, y = settings.pick_y]
 		{
-			viewport_->pick = { scene.getStaticMeshActors()[draw.actor_index], draw.node_index };
-		}
-	}
+			const float id = device_.readFloatTexturePixel(target, x, y);
+			if (id >= 1.0f && id <= static_cast<float>(draws.size()))
+			{
+				const StaticMeshDraw& draw = draws[static_cast<size_t>(id) - 1];
+				if (draw.actor_index < scene.getStaticMeshActors().size())
+				{
+					viewport_->pick = { scene.getStaticMeshActors()[draw.actor_index], draw.node_index };
+				}
+			}
+		});
+	})) return false;
+	// Pixel readback happens after submission. Do not alias the ID target.
+	return graph.markOutput(color);
 }
 
 
-void EditorRendering::drawWorldGrid(const scene::Camera& camera, ITexture& scene_color, ITexture& depth)
+void EditorRendering::drawWorldGrid(ICommandList& commands, const scene::Camera& camera, ITexture& scene_color, ITexture& depth)
 {
-	if (!viewport_ || grid_unavailable_ || viewport_->settings.world_grid_spacing <= 0.0f)
-	{
-		return;
-	}
 	const float spacing = viewport_->settings.world_grid_spacing;
 
 	struct GridConstants
@@ -176,16 +170,11 @@ void EditorRendering::drawWorldGrid(const scene::Camera& camera, ITexture& scene
 	}
 
 	const GridConstants constants = { camera.getViewProjectionMatrix(), camera.getPosition(), spacing };
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Viewport grid");
-	commands.requireTextureState(scene_color, EResourceState::kRenderTarget);
-	commands.requireTextureState(depth, EResourceState::kDepthWrite);
 	commands.setRenderTarget(scene_color, &depth);
 	commands.setFullscreenViewport(scene_color);
 	commands.setPipelineState(*grid_pipeline_);
 	commands.setGraphicsRoot32BitConstants(0, kConstantCount, &constants);
 	commands.draw(6, 0);
-	commands.requireTextureState(scene_color, EResourceState::kShaderResource);
-	device_.submitCommandList(commands);
 }
 
 

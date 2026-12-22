@@ -59,106 +59,63 @@ IndirectDiffuse::IndirectDiffuse(IRenderDevice& device, IPipelineStateManager& p
 IndirectDiffuse::~IndirectDiffuse() = default;
 
 
-LightingPaths IndirectDiffuse::prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white, const ITexture& lighting)
+void IndirectDiffuse::initialize(GiGraph& gi, const ITexture& white)
 {
-	bool scene_ready = false;
-	if (frame.needsSoftwareScene() && scene)
+	if (!gi.scene) return;
+	if (gi.frame.needsSoftwareScene() && !software_initialized_)
 	{
-		if (!software_initialized_)
-		{
-			software_ = SoftwareGiPass::create(device_, pipelines_, white, *scene);
-			software_initialized_ = true;
-		}
-		scene_ready = software_ && software_->prepareScene(frame.draws, frame.geometry_version, frame.mesh_snapshot,
-			frame.passes.ray_tracing.geometry_lod);
+		software_ = SoftwareGiPass::create(device_, pipelines_, white, *gi.scene);
+		software_initialized_ = true;
 	}
+	if (gi.requested.trace_sky_irradiance && !sky_initialized_)
+	{
+		sky_ = DiffuseSkyPass::create(device_, gi.scene->tracer());
+		sky_initialized_ = true;
+	}
+}
+
+
+LightingPaths IndirectDiffuse::prepare(GiGraph& gi, const ITexture& lighting)
+{
+	auto& frame = gi.frame;
+	const auto lod = frame.passes.ray_tracing.geometry_lod;
+	const bool scene_ready = gi.scene && frame.needsSoftwareScene() && software_ &&
+		software_->prepareScene(frame.draws, frame.geometry_version, frame.mesh_snapshot, lod);
 	const bool diffuse_ready = scene_ready && frame.needsDiffuse() && software_->prepareDiffuse();
 	auto paths = resolveLightingPaths(frame.plan, frame.passes, scene_ready, diffuse_ready);
-	// Hybrid GI traces into software buffers and only needs the deferred source.
 	if (!screen_->prepareTargets(lighting, paths.use_ssgi))
 	{
 		LOG_WARNING("SSGI", "Failed to allocate screen-space targets. Skipping SSGI.");
 		paths.disableScreenDiffuse();
 	}
-	if (software_ && !paths.use_software_gi)
+	if (software_ && !paths.use_software_gi) software_->invalidatePixelHistory();
+	if (software_ && !paths.trace_software_specular) software_->invalidateSpecularHistory();
+	if (paths.trace_sky_irradiance)
 	{
-		software_->invalidatePixelHistory();
+		gi.sky_ready = sky_ && gi.scene && gi.scene->prepare(frame.draws, frame.geometry_version, lod, nullptr, frame.mesh_snapshot);
+		if (!gi.sky_ready && !sky_fallback_reported_)
+			LOG_WARNING("Diffuse IBL", "Ray-traced sky unavailable, using unoccluded sky irradiance.");
+		sky_fallback_reported_ = !gi.sky_ready;
 	}
 	return paths;
 }
 
 
-void IndirectDiffuse::preparePrimary(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers,
-	RayTracingScene* scene)
+bool IndirectDiffuse::addPrimary(GiGraph& gi)
 {
-	const auto pair = [&](bool share_sky)
-	{
-		return software_->preparePairedPrimary(frame.camera, receivers, frame.lights, frame.sky, frame.environment, frame.passes, share_sky);
-	};
-	if (paths.pair_primary_rays)
-	{
-		frame.paired = pair(paths.share_primary_rays);
-	}
-	if (paths.trace_sky_irradiance)
-	{
-		traceSky(frame, paths, receivers, scene);
-	}
-	// A failed or independently traced sky cannot supply the diffuse range of the original pair.
-	if (frame.paired && paths.share_primary_rays && frame.sky_result.primary.rays != frame.paired.diffuse.rays)
-	{
-		frame.paired = !frame.sky_result.primary ? pair(false) : PairedPrimaryRays{};
-	}
+	if (gi.requested.share_primary_rays && !sky_) gi.requested.share_primary_rays = false;
+	if (gi.requested.pair_primary_rays && software_ && !software_->addPairedPrimary(gi)) return false;
+	return !gi.requested.trace_sky_irradiance || !sky_ || !gi.scene || sky_->addPasses(gi);
 }
 
 
-void IndirectDiffuse::traceSky(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers,
-	RayTracingScene* scene)
+bool IndirectDiffuse::addDiffuse(GiGraph& gi, ELightingModel model)
 {
-	if (scene && !sky_initialized_)
-	{
-		sky_ = DiffuseSkyPass::create(device_, scene->tracer());
-		sky_initialized_ = true;
-	}
-	if (sky_ && scene && scene->prepare(frame.draws, frame.geometry_version, frame.passes.ray_tracing.geometry_lod, nullptr, frame.mesh_snapshot))
-	{
-		frame.sky_result = sky_->execute(scene->geometry(), frame.camera, receivers.depth, receivers.normal,
-			*receivers.geometric_normal, *frame.environment.environment, receivers.motion, frame.motion, frame.passes,
-			paths.share_primary_rays, paths.hybrid_diffuse, receivers.depth_pyramid, frame.paired);
-	}
-	if (!frame.sky_result.texture && !sky_fallback_reported_)
-	{
-		LOG_WARNING("Diffuse IBL", "Ray-traced sky lighting failed, using unoccluded sky irradiance.");
-	}
-	sky_fallback_reported_ = !frame.sky_result.texture;
-}
-
-
-void IndirectDiffuse::resolve(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers,
-	const ITexture& screen_source, ITexture& lighting, ELightingModel model)
-{
-	if (paths.use_ssgi)
-	{
-		screen_->execute(frame.camera, {
-			receivers.depth, receivers.normal, screen_source, receivers.base_color, receivers.material,
-			*receivers.geometric_normal, receivers.emissive, receivers.specular, receivers.motion, receivers.depth_pyramid
-		}, frame.motion.previous_view_projection, frame.passes.indirect_diffuse, model);
-		if (!frame.plan.show_indirect)
-		{
-			screen_->composite(lighting);
-		}
-		frame.screen_output = &screenOutput(frame.plan.show_ssgi_raw);
-	}
-
-	auto primary = frame.sky_result.primary ? frame.sky_result.primary : frame.paired.diffuse;
-	if (frame.paired && frame.passes.ray_tracing.pair_gi_specular_shadows)
-	{
-		software_->preparePairedShadows(receivers, frame.lights, frame.sky, frame.environment, frame.passes, primary, frame.paired.specular);
-	}
-	if (paths.use_software_gi)
-	{
-		frame.software_output = software_->resolve(frame.camera, receivers, frame.plan.show_indirect ? nullptr : &lighting,
-			frame.lights, frame.sky, frame.passes, primary);
-	}
+	if (gi.frame.plan.allow_ssgi && !screen_->addPasses(gi, model)) return false;
+	if (!software_ || !gi.requested.use_software_gi) return true;
+	if (gi.specular_scratch && gi.frame.passes.ray_tracing.pair_gi_specular_shadows &&
+		!software_->addPairedShadows(gi)) return false;
+	return software_->addTrace(gi, false);
 }
 
 

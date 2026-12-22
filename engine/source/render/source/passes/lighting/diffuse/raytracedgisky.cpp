@@ -29,26 +29,13 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 			cached ? sky_cache->batch() : 0u, cached ? sky_cache->mask() : 0u, terminal ? 1u : 0u, owner.specular_ ? 1u : 0u, sky_intensity
 		};
 		const auto dispatch_sky = [&](IPipelineState& pipeline, [[maybe_unused]] const char* label,
-			std::initializer_list<IBuffer*> inputs, std::initializer_list<IBuffer*> outputs,
 			std::initializer_list<DescriptorResource> bindings)
 		{
 			PROFILE_GPU(commands, label);
-			transition(commands, inputs, State::kCommon, State::kShaderResource);
-			if (cached && owner.specular_)
-			{
-				transition(commands, { buffers.specular_weights }, State::kCommon, State::kShaderResource);
-			}
-			transition(commands, outputs, State::kCommon, State::kUnorderedAccess);
 			commands.setPipelineState(pipeline);
 			commands.setDescriptorSet(0, bindings);
 			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 			commands.dispatch((hit_count + 63) / 64, 1, 1);
-			transition(commands, outputs, State::kUnorderedAccess, State::kCommon);
-			if (cached && owner.specular_)
-			{
-				transition(commands, { buffers.specular_weights }, State::kShaderResource, State::kCommon);
-			}
-			transition(commands, inputs, State::kShaderResource, State::kCommon);
 			return !commands.hasDescriptorBindingFailure();
 		};
 		const auto primary_rays = raySrv(rays);
@@ -69,21 +56,18 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 			IBuffer& owners = sky_cache->owners();
 			IBuffer& keys = sky_cache->keys();
 			IBuffer& lighting = sky_cache->lighting();
-			if (!dispatch_sky(*owner.sky_cache_pipelines_.claim, "Claim sky cache slots", { &rays, &hits, &geometry.vertices },
-				{ &owners, &keys, &lighting }, { primary_rays, primary_hits, vertices, weights, DescriptorResource::bufferUAV(&owners),
+			if (!dispatch_sky(*owner.sky_cache_pipelines_.claim, "Claim sky cache slots",
+				{ primary_rays, primary_hits, vertices, weights, DescriptorResource::bufferUAV(&owners),
 					DescriptorResource::bufferUAV(&keys), DescriptorResource::bufferUAV(&lighting) }) ||
 				!dispatch_sky(*owner.sky_cache_pipelines_.generate, "Generate sky rays",
-					{ &rays, &hits, &geometry.vertices, &geometry.triangles, &geometry.materials, &geometry.surface_vertices,
-						&owners, &keys, &lighting }, { buffers.shadow_rays },
-					{ primary_rays, primary_hits, vertices, triangles, materials, surface_vertices, DescriptorResource::bufferSRV(&owners),
+				{ primary_rays, primary_hits, vertices, triangles, materials, surface_vertices, DescriptorResource::bufferSRV(&owners),
 						DescriptorResource::bufferSRV(&keys), DescriptorResource::bufferSRV(&lighting), weights, generated }))
 			{
 				return false;
 			}
 		}
 		else if (!dispatch_sky(owner.generate_sky_, "Generate sky rays",
-			{ &rays, &hits, &geometry.vertices, &geometry.triangles, &geometry.materials, &geometry.surface_vertices }, { buffers.shadow_rays },
-			{ primary_rays, primary_hits, vertices, triangles, materials, surface_vertices, generated }))
+				{ primary_rays, primary_hits, vertices, triangles, materials, surface_vertices, generated }))
 		{
 			return false;
 		}
@@ -99,16 +83,15 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 			IBuffer& keys = sky_cache->keys();
 			IPipelineState& reduce = terminal ? *owner.sky_cache_pipelines_.reduce_terminal : *owner.sky_cache_pipelines_.reduce;
 			if (!dispatch_sky(reduce, "Resolve sky cache",
-				{ buffers.shadow_rays, buffers.sun_shadow_hits, &rays, &hits, &geometry.vertices, &owners, &keys },
-				{ output_buffer, &sky_cache->lighting() }, { sky_rays, sky_hits, environment, primary_rays, primary_hits, vertices,
+				{ sky_rays, sky_hits, environment, primary_rays, primary_hits, vertices,
 					DescriptorResource::bufferSRV(&owners), DescriptorResource::bufferSRV(&keys), weights, output,
 					DescriptorResource::bufferUAV(&sky_cache->lighting()) }))
 			{
 				return false;
 			}
 		}
-		else if (!dispatch_sky(owner.reduce_sky_, "Reduce sky rays", { buffers.shadow_rays, buffers.sun_shadow_hits }, { buffers.sky_irradiance },
-			{ sky_rays, sky_hits, environment, output }))
+		else if (!dispatch_sky(owner.reduce_sky_, "Reduce sky rays",
+				{ sky_rays, sky_hits, environment, output }))
 		{
 			return false;
 		}

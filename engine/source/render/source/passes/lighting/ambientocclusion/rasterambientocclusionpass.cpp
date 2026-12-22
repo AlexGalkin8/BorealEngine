@@ -1,3 +1,4 @@
+#include "rendergraph/rendergraph.hpp"
 #include "ambientocclusionpass.hpp"
 
 #include "ambientocclusionconstants.hpp"
@@ -22,71 +23,73 @@ namespace {
 class RasterAmbientOcclusionPass final : public IAmbientOcclusionPass
 {
 public:
-	RasterAmbientOcclusionPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& blur_pipeline_state)
-		: render_device_(render_device)
-		, pipeline_state_(pipeline_state)
+	RasterAmbientOcclusionPass(IRenderDevice&, IPipelineState& pipeline_state, IPipelineState& blur_pipeline_state)
+		: pipeline_state_(pipeline_state)
 		, blur_pipeline_state_(blur_pipeline_state)
 	{}
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
+	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes, GraphTextureHandle& output) override
 	{
-		ITexture::Desc desc = {};
-		desc.width = width;
-		desc.height = height;
-		desc.format = kAmbientOcclusionFormat;
-		desc.render_target = true;
-		targets.allocate(raw_output_, desc, "AmbientOcclusionRaw", EGpuMemoryGroup::kAO);
-		targets.allocate(output_, desc, "AmbientOcclusion", EGpuMemoryGroup::kAO);
-	}
-
-	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
-	{
-		ITexture& depth = inputs.depth;
-		const ITexture& world_normal = inputs.world_normal;
+		auto& graph = inputs.targets.graph;
+		const auto& size = graph.getTexture(inputs.targets.depth)->desc;
+		const auto normal = inputs.targets.colors[1];
 		PROFILE_CPU("Raster SSAO");
 		const AmbientOcclusionConstants constants = {
 			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),
 			passes.ambient_occlusion.ssao_radius, passes.ambient_occlusion.ssao_power, passes.ambient_occlusion.ssao_noise_pattern,
 			std::clamp(passes.ambient_occlusion.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
 		};
-		ITexture& target = *raw_output_;
-		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Raster SSAO");
-		commands.requireTextureState(depth, EResourceState::kShaderResource);
-		commands.requireTextureState(target, EResourceState::kRenderTarget);
-		commands.setRenderTarget(target);
-		commands.setPipelineState(pipeline_state_);
-		commands.setFullscreenViewport(target);
-		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&world_normal) });
-		commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
-		commands.draw(3, 0);
-		commands.requireTextureState(target, EResourceState::kShaderResource);
-		if (!passes.ambient_occlusion.blur)
+		const auto source = inputs.targets.depth;
+		ITexture::Desc desc{ size.width, size.height, 1, 1, kAmbientOcclusionFormat };
+		desc.render_target = true;
+		const auto raw = graph.createTexture("Raster SSAO raw", desc, EGpuMemoryGroup::kAO);
+		const bool filter = passes.ambient_occlusion.blur;
+		const auto result = filter ? graph.createTexture("Raster SSAO filtered", desc, EGpuMemoryGroup::kAO) : raw;
+		if (!graph.addPass("Raster SSAO", [&](RenderGraphBuilder& builder)
 		{
-			render_device_.submitCommandList(commands);
-			return target;
-		}
-
-		ITexture& output = *output_;
-		commands.requireTextureState(output, EResourceState::kRenderTarget);
-		commands.setRenderTarget(output);
-		commands.setPipelineState(blur_pipeline_state_);
-		commands.setFullscreenViewport(output);
-		commands.setDescriptorSet(0, {
-			DescriptorResource::textureSRV(&target), DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&world_normal)
-		});
-		commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
-		commands.draw(3, 0);
-		commands.requireTextureState(output, EResourceState::kShaderResource);
-		render_device_.submitCommandList(commands);
-		return output;
+			inputs.declare(builder);
+			builder.read(normal);
+			builder.read(source, EResourceState::kShaderResource);
+			builder.write(raw, EResourceState::kRenderTarget);
+		}, [=, this](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& target = context.getTexture(raw);
+			commands.setRenderTarget(target);
+			commands.setPipelineState(pipeline_state_);
+			commands.setFullscreenViewport(target);
+			commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&context.getTexture(source)), DescriptorResource::textureSRV(&context.getTexture(normal)) });
+			commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+			commands.draw(3, 0);
+		})) return false;
+		if (filter && !graph.addPass("Raster SSAO blur", [&](RenderGraphBuilder& builder)
+		{
+			inputs.declare(builder);
+			builder.read(normal);
+			builder.read(source);
+			builder.read(raw, EResourceState::kShaderResource);
+			builder.write(result, EResourceState::kRenderTarget);
+		}, [=, this](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& target = context.getTexture(raw);
+			auto& output = context.getTexture(result);
+			commands.setRenderTarget(output);
+			commands.setPipelineState(blur_pipeline_state_);
+			commands.setFullscreenViewport(output);
+			commands.setDescriptorSet(0, {
+				DescriptorResource::textureSRV(&target), DescriptorResource::textureSRV(&context.getTexture(source)), DescriptorResource::textureSRV(&context.getTexture(normal))
+			});
+			commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+			commands.draw(3, 0);
+		})) return false;
+		output = result;
+		return true;
 	}
 
 private:
-	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	IPipelineState& blur_pipeline_state_;
-	UniqueTexture raw_output_;
-	UniqueTexture output_;
 };
 
 }  // namespace

@@ -22,7 +22,7 @@ public:
 	static std::unique_ptr<AdaptiveRaySampling> create(IRenderDevice& device, bool specular);
 	AdaptiveRaySampling(const AdaptiveRaySampling&) = delete;
 	AdaptiveRaySampling& operator=(const AdaptiveRaySampling&) = delete;
-	bool prepare(uint32_t width, uint32_t height, FenceValue previous_fence);
+	void bind(IBuffer& representatives, uint32_t width, uint32_t height);
 	bool classify(ICommandList& commands, const scene::Camera& camera, const ITexture& depth, const ITexture& normal,
 		const ITexture& geometric_normal, uint32_t phase, uint32_t max_block_size,
 		const SoftwareGiReceivers* specular_receivers = nullptr) const;
@@ -31,16 +31,15 @@ public:
 	IBuffer& representatives() const { return *representatives_; }
 
 private:
-	AdaptiveRaySampling(IRenderDevice& device, IPipelineState& classify, IPipelineState& classify_large,
+	AdaptiveRaySampling(IPipelineState& classify, IPipelineState& classify_large,
 		IPipelineState& mask, IPipelineState& reconstruct);
 
 private:
-	IRenderDevice& device_;
 	IPipelineState& classify_;
 	IPipelineState& classify_large_;
 	IPipelineState& mask_;
 	IPipelineState& reconstruct_;
-	UniqueBuffer representatives_;
+	IBuffer* representatives_ = nullptr;
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
 };

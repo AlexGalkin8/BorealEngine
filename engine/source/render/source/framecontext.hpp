@@ -22,7 +22,6 @@ struct FrameContext
 	const RenderSettings& settings;
 	const FrameResources& resources;
 	DepthPyramids& depth_pyramids;
-	GBufferTargets gbuffer = resources.getGBuffer();
 #ifndef BOREAL_DEPLOY
 	bool preview_sky = false;
 	bool trace_stats = false;

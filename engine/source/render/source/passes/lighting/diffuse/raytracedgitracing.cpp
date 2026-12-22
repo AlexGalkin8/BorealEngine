@@ -49,20 +49,12 @@ void RayTracedGi::Execution::prepareSun()
 	csm = lights.sun_shadows && owner.csm_shadow_ && owner.csm_merge_ ? receivers.sun_shadow : nullptr;
 	receiver_coverage = csm ? csm->getReceiverCoverage() : nullptr;
 	csm_depth_coverage = receiver_coverage ? getSunDepthCoverage(csm->getSamplingConstants(), geometry.bounds) : 0u;
-	if (csm_depth_coverage && !buffers.sun_csm_results)
-	{
-		buffers.sun_csm_results = buffers.allocateRayBuffer(sizeof(uint32_t), "PixelGiSunCsmResults");
-	}
 }
 
 
 void RayTracedGi::Execution::beginCaches(ICommandList& commands)
 {
 	const bool cache_pipelines_ready = owner.hit_cache_pipelines_.shade && owner.hit_cache_pipelines_.shade_with_bounces;
-	if (hit_cache && cache_pipelines_ready && owner.specular_ && !buffers.cached_hit_lighting)
-	{
-		buffers.cached_hit_lighting = buffers.allocateRayBuffer(sizeof(float) * 4, "CachedSpecularHitLighting");
-	}
 	cache_ready = hit_cache && cache_pipelines_ready &&
 		(owner.specular_ ? buffers.cached_hit_lighting != nullptr : hit_cache->begin(commands));
 	// The full hit lighting cache already supplies sky radiance for its accepted specular hits.
@@ -96,47 +88,33 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	IBuffer& rays, IBuffer& hits, LightingPass lighting)
 {
 	PROFILE_GPU(commands, label);
-	const auto inputs = { &rays, &hits, &geometry.vertices };
-	const auto normal_inputs = { &geometry.triangles, &geometry.materials, &geometry.surface_vertices };
 	const bool primary_lighting = lighting == LightingPass::kPrimary || lighting == LightingPass::kPrimaryWithBounces;
 	const bool paired_point = primary_lighting && active_primary.point;
 	const bool paired_sun = primary_lighting && active_primary.sun;
-	IBuffer* point_buffer = paired_point ? active_primary.point.hits : buffers.shadow_hits;
-	IBuffer* sun_buffer = paired_sun ? active_primary.sun.hits : buffers.sun_shadow_hits;
 	const auto point_hits = paired_point
 		? DescriptorResource::bufferSRV(active_primary.point.hits, active_primary.point.first_ray, active_primary.point.ray_count)
 		: DescriptorResource::bufferSRV(buffers.shadow_hits);
 	const auto sun_hits = paired_sun
 		? DescriptorResource::bufferSRV(active_primary.sun.hits, active_primary.sun.first_ray, active_primary.sun.ray_count)
 		: DescriptorResource::bufferSRV(buffers.sun_shadow_hits);
-	const auto surface_inputs = { &geometry.triangles, point_buffer, sun_buffer,
-		&geometry.materials, &geometry.surface_vertices };
 	const bool generate_bounce = lighting == LightingPass::kGenerateBounce;
 	const bool shade_hits = lighting != LightingPass::kNone && !generate_bounce;
 	const bool shade_specular = owner.specular_ && shade_hits && lighting != LightingPass::kBounce;
 	const bool shade_screen_hits = primary_lighting && use_screen_hits;
 	const bool cache_primary = primary_lighting && use_hit_cache;
-	transition(commands, inputs, State::kCommon, State::kShaderResource);
-	transition(commands, { &output }, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(pipeline);
 	if (shade_hits)
 	{
-		transition(commands, surface_inputs, State::kCommon, State::kShaderResource);
 		commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits),
 			DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferSRV(&geometry.triangles),
 			point_hits, sun_hits,
 			DescriptorResource::bufferSRV(&geometry.materials), DescriptorResource::bufferSRV(&geometry.surface_vertices),
 			DescriptorResource::bufferUAV(&output) });
 		commands.setDescriptorSet(2, geometry.textures);
-		if (separate_sky)
-		{
-			transition(commands, { buffers.sky_irradiance }, State::kCommon, State::kShaderResource);
-		}
 		// Keep the root table valid when sky evaluation is disabled in the shader.
 		const auto sky_irradiance = DescriptorResource::bufferSRV(separate_sky ? buffers.sky_irradiance : &hits);
 		if (shade_specular)
 		{
-			transition(commands, { buffers.specular_weights }, State::kCommon, State::kShaderResource);
 			commands.setDescriptorSet(3, { sky_irradiance, DescriptorResource::textureSRV(sky.environment),
 				DescriptorResource::bufferSRV(buffers.specular_weights),
 				DescriptorResource::textureSRV(use_ssr_fallback ? receivers.ssr_hits : &receivers.specular),
@@ -150,10 +128,6 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		}
 		else
 		{
-			if (shade_screen_hits)
-			{
-				transition(commands, { active_primary.screen_hits }, State::kCommon, State::kShaderResource);
-			}
 			const auto screen_hits = shade_screen_hits
 				? DescriptorResource::bufferSRV(active_primary.screen_hits, active_primary.first_ray, active_primary.ray_count)
 				: hitSrv(hits);
@@ -162,7 +136,6 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		}
 		if (lighting == LightingPass::kPrimaryWithBounces)
 		{
-			transition(commands, { buffers.bounce_paths }, State::kCommon, State::kShaderResource);
 			commands.setDescriptorSet(4, { DescriptorResource::bufferSRV(buffers.bounce_paths) });
 		}
 		if (cache_primary)
@@ -170,12 +143,10 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 			const uint32_t slot = lighting == LightingPass::kPrimaryWithBounces ? 5u : 4u;
 			if (owner.specular_)
 			{
-				transition(commands, { buffers.cached_hit_lighting }, State::kCommon, State::kShaderResource);
 				commands.setDescriptorSet(slot, { DescriptorResource::bufferSRV(buffers.cached_hit_lighting) });
 			}
 			else
 			{
-				transition(commands, { &hit_cache->owners(), &hit_cache->entries() }, State::kCommon, State::kUnorderedAccess);
 				commands.setDescriptorSet(slot, { DescriptorResource::bufferUAV(&hit_cache->owners()),
 					DescriptorResource::bufferUAV(&hit_cache->entries()) });
 			}
@@ -183,7 +154,6 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	}
 	else if (generate_bounce)
 	{
-		transition(commands, normal_inputs, State::kCommon, State::kShaderResource);
 		commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), DescriptorResource::bufferSRV(&geometry.vertices),
 			DescriptorResource::bufferSRV(&geometry.triangles), DescriptorResource::bufferSRV(&geometry.materials),
 			DescriptorResource::bufferSRV(&geometry.surface_vertices), DescriptorResource::bufferUAV(&output) });
@@ -195,43 +165,6 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	}
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch((thread_count + 63) / 64, 1, 1);
-	if (shade_hits)
-	{
-		if (cache_primary)
-		{
-			if (owner.specular_)
-			{
-				transition(commands, { buffers.cached_hit_lighting }, State::kShaderResource, State::kCommon);
-			}
-			else
-			{
-				transition(commands, { &hit_cache->owners(), &hit_cache->entries() }, State::kUnorderedAccess, State::kCommon);
-			}
-		}
-		if (lighting == LightingPass::kPrimaryWithBounces)
-		{
-			transition(commands, { buffers.bounce_paths }, State::kShaderResource, State::kCommon);
-		}
-		if (separate_sky)
-		{
-			transition(commands, { buffers.sky_irradiance }, State::kShaderResource, State::kCommon);
-		}
-		if (shade_specular)
-		{
-			transition(commands, { buffers.specular_weights }, State::kShaderResource, State::kCommon);
-		}
-		if (shade_screen_hits)
-		{
-			transition(commands, { active_primary.screen_hits }, State::kShaderResource, State::kCommon);
-		}
-		transition(commands, surface_inputs, State::kShaderResource, State::kCommon);
-	}
-	if (generate_bounce)
-	{
-		transition(commands, normal_inputs, State::kShaderResource, State::kCommon);
-	}
-	transition(commands, inputs, State::kShaderResource, State::kCommon);
-	transition(commands, { &output }, State::kUnorderedAccess, State::kCommon);
 	return !commands.hasDescriptorBindingFailure();
 }
 
@@ -250,11 +183,6 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 		ITexture& shadow_map = csm->getShadowMap();
 		{
 			PROFILE_GPU(commands, "Query CSM at hits");
-			const auto inputs = { &rays, &hits, &geometry.vertices };
-			const auto outputs = { buffers.shadow_rays, &csm_results };
-			transition(commands, inputs, State::kCommon, State::kShaderResource);
-			transition(commands, outputs, State::kCommon, State::kUnorderedAccess);
-			commands.requireTextureState(shadow_map, State::kShaderResource);
 			commands.setPipelineState(*owner.csm_shadow_);
 			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), DescriptorResource::bufferSRV(&geometry.vertices),
 				DescriptorResource::textureSRV(&shadow_map), DescriptorResource::bufferSRV(receiver_coverage),
@@ -263,8 +191,6 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 				csm_depth_coverage, {}, csm->getSamplingConstants() };
 			commands.setComputeRoot32BitConstants(1, sizeof(csm_constants) / sizeof(uint32_t), &csm_constants);
 			commands.dispatch((ray_count + 63) / 64, 1, 1);
-			transition(commands, outputs, State::kUnorderedAccess, State::kCommon);
-			transition(commands, inputs, State::kShaderResource, State::kCommon);
 		}
 		if (commands.hasDescriptorBindingFailure() ||
 			!owner.trace(commands, geometry.bvh, *buffers.shadow_rays, shadow_hits, ray_count, false, sun_stage, &csm_results))
@@ -272,14 +198,10 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 			return false;
 		}
 		PROFILE_GPU(commands, "Merge CSM and fallback hits");
-		transition(commands, { &csm_results }, State::kCommon, State::kShaderResource);
-		transition(commands, { &shadow_hits }, State::kCommon, State::kUnorderedAccess);
 		commands.setPipelineState(*owner.csm_merge_);
 		commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&csm_results), DescriptorResource::bufferUAV(&shadow_hits) });
 		commands.setComputeRoot32BitConstants(1, 1, &ray_count);
 		commands.dispatch((ray_count + 63) / 64, 1, 1);
-		transition(commands, { &shadow_hits }, State::kUnorderedAccess, State::kCommon);
-		transition(commands, { &csm_results }, State::kShaderResource, State::kCommon);
 		return !commands.hasDescriptorBindingFailure();
 	}
 	return recordShading(commands, owner.shadow_, "Generate shadow rays", *buffers.shadow_rays, ray_count, constants, rays, hits) &&
@@ -287,68 +209,47 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 }
 
 
-bool RayTracedGi::Execution::traceSecondaryBounces(ICommandList& commands, IBuffer& rays, IBuffer& hits)
+bool RayTracedGi::Execution::traceBounce(ICommandList& commands, uint32_t bounce)
 {
 	const uint32_t ray_count = active_primary.ray_count;
 	PROFILE_GPU(commands, config.merge_sky_bounces ? "Diffuse path bounces" : "Additional diffuse bounces");
-	IBuffer* incoming_rays = &rays;
-	IBuffer* incoming_hits = &hits;
-	// A final segment can reach the environment after the last permitted surface hit.
-	const uint32_t segment_count = config.bounce_count - 1 + (config.merge_sky_bounces ? 1u : 0u);
+	IBuffer* incoming_rays = bounce == 1 ? active_primary.rays : buffers.bounce_rays[bounce % 2];
+	IBuffer* incoming_hits = bounce == 1 ? active_primary.hits : buffers.bounce_hits[bounce % 2];
 	const auto stage = owner.specular_ ? ERayTraceStage::kSpecularBounce : ERayTraceStage::kGiBounce;
-	for (uint32_t bounce = 1; bounce <= segment_count; ++bounce)
+	const uint32_t slot = (bounce - 1) % 2;
+	const bool terminal_bounce = bounce == config.bounce_count;
+	if (terminal_bounce && use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, true))
 	{
-		const uint32_t slot = (bounce - 1) % 2;
-		const bool terminal_bounce = bounce == config.bounce_count;
-		if (terminal_bounce && use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, true))
-		{
-			return traceSkyAtHit(commands, *incoming_rays, *incoming_hits, bounce, true);
-		}
-		// The terminal sky cache path above uses the shadow batch and needs no extra ray pair.
-		auto& batch = buffers.bounces[slot];
-		if (!RayBatchBuffers::prepare(batch, owner.device_, previous_fence, buffers.ray_capacity, true,
-			slot ? "PixelGiBounceRays1" : "PixelGiBounceRays0", slot ? "PixelGiBounceHits1" : "PixelGiBounceHits0"))
-		{
-			return false;
-		}
-		IBuffer& next_rays = *batch->rays;
-		IBuffer& next_hits = *batch->hits;
-		const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce };
-		// The terminal segment contributes only environment radiance on a miss. No hit attributes are needed.
-		IBuffer& trace_hits = terminal_bounce ? *buffers.sun_shadow_hits : next_hits;
-		const BounceLightingConstants light_constants{ { lights, 0u, ray_count, 0u, bounce }, sky_intensity,
-			config.merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u };
-		if (!recordShading(commands, owner.generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
-			*incoming_hits, LightingPass::kGenerateBounce) ||
-			!owner.trace(commands, geometry.bvh, next_rays, trace_hits, ray_count, !terminal_bounce, stage) ||
-			(separate_sky && !traceSkyAtHit(commands, next_rays, next_hits, bounce)) ||
-			(!terminal_bounce && lights.sun_shadows && !traceShadows(commands, next_rays, next_hits, *buffers.sun_shadow_hits, true)) ||
-			!recordShading(commands, owner.shade_bounce_, "Shade bounce hits", *buffers.bounce_paths, ray_count, light_constants, next_rays,
-				next_hits, LightingPass::kBounce))
-		{
-			return false;
-		}
-		incoming_rays = &next_rays;
-		incoming_hits = &next_hits;
+		return traceSkyAtHit(commands, *incoming_rays, *incoming_hits, bounce, true);
+	}
+	// Terminal shading reads only rays and any-hit flags. Bind the incoming hits as an unused SRV.
+	IBuffer& next_rays = terminal_bounce ? *buffers.shadow_rays : *buffers.bounce_rays[slot];
+	IBuffer& next_hits = terminal_bounce ? *incoming_hits : *buffers.bounce_hits[slot];
+	const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce };
+	// The terminal segment contributes only environment radiance on a miss. No hit attributes are needed.
+	IBuffer& trace_hits = terminal_bounce ? *buffers.sun_shadow_hits : next_hits;
+	const BounceLightingConstants light_constants{ { lights, 0u, ray_count, 0u, bounce }, sky_intensity,
+		config.merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u };
+	if (!recordShading(commands, owner.generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
+		*incoming_hits, LightingPass::kGenerateBounce) ||
+		!owner.trace(commands, geometry.bvh, next_rays, trace_hits, ray_count, !terminal_bounce, stage) ||
+		(separate_sky && !traceSkyAtHit(commands, next_rays, next_hits, bounce)) ||
+		(!terminal_bounce && lights.sun_shadows && !traceShadows(commands, next_rays, next_hits, *buffers.sun_shadow_hits, true)) ||
+		!recordShading(commands, owner.shade_bounce_, "Shade bounce hits", *buffers.bounce_paths, ray_count, light_constants, next_rays,
+			next_hits, LightingPass::kBounce))
+	{
+		return false;
 	}
 	return true;
 }
 
 
-bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples)
+bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples, uint32_t count)
 {
 	const bool shared_batch = first_sample < shared_samples;
-	// A partial shared batch may still need local storage for later samples.
-	auto& local = buffers.local_primary;
-	if (!shared_batch && !RayBatchBuffers::prepare(local, owner.device_, previous_fence, buffers.ray_capacity, true,
-		owner.specular_ ? "SoftwareSpecularRays" : "PixelGiRays", owner.specular_ ? "SoftwareSpecularHits" : "PixelGiHits"))
-	{
-		return false;
-	}
-	IBuffer& rays = shared_batch ? *primary.rays : *local->rays;
-	IBuffer& hits = shared_batch ? *primary.hits : *local->hits;
-	const uint32_t remaining_samples = (shared_batch ? shared_samples : config.rays_per_pixel) - first_sample;
-	sample_count = std::min(config.rays_per_batch, remaining_samples);
+	IBuffer& rays = shared_batch ? *primary.rays : *buffers.local_rays;
+	IBuffer& hits = shared_batch ? *primary.hits : *buffers.local_hits;
+	sample_count = count;
 	sample_offset = owner.sample_offset_ + first_sample;
 	const uint32_t ray_count = config.pixel_count * sample_count;
 	active_primary = shared_batch ? SharedPrimaryRays{
@@ -378,7 +279,7 @@ bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first
 		active_primary.adaptive_samples = frame_adaptive;
 		const bool allow_adaptive = frame_adaptive || (!primary && first_sample == 0);
 		traced = owner.generatePrimary(commands, camera, receivers, settings, active_primary, geometry.distance,
-			sample_offset, sample_count, previous_fence, allow_adaptive) &&
+			sample_offset, sample_count, allow_adaptive) &&
 			owner.trace(commands, geometry.bvh, rays, hits, ray_count, true, primary_stage);
 		frame_adaptive = active_primary.adaptive_samples;
 	}
@@ -416,14 +317,20 @@ void RayTracedGi::Execution::reprojectHits(ICommandList& commands)
 	}
 	if (owner.screen_trace_)
 	{
-		commands.requireTextureState(receivers.depth, State::kShaderResource);
-		transition(commands, { &rays }, State::kCommon, State::kUnorderedAccess);
-		transition(commands, { &hits, &geometry.vertices }, State::kCommon, State::kShaderResource);
 		owner.screen_trace_->reproject(commands, camera, receivers.depth, *receivers.geometric_normal, rays, hits, geometry.vertices,
 			*active_primary.screen_hits, buffers.width, buffers.height, active_primary.first_ray, ray_count);
-		transition(commands, { &hits, &geometry.vertices }, State::kShaderResource, State::kCommon);
-		transition(commands, { &rays }, State::kUnorderedAccess, State::kCommon);
 	}
+}
+
+
+bool RayTracedGi::Execution::traceVisibility(ICommandList& commands)
+{
+	IBuffer& rays = *active_primary.rays;
+	IBuffer& hits = *active_primary.hits;
+	// Finish the secondary paths before reusing the sun visibility buffer for the first hit.
+	return (!separate_sky || traceSkyAtHit(commands, rays, hits, 0)) &&
+		(!lights.point_shadows || active_primary.point || traceShadows(commands, rays, hits, *buffers.shadow_hits, false)) &&
+		(!lights.sun_shadows || active_primary.sun || traceShadows(commands, rays, hits, *buffers.sun_shadow_hits, true));
 }
 
 
@@ -432,11 +339,6 @@ bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulat
 	IBuffer& rays = *active_primary.rays;
 	IBuffer& hits = *active_primary.hits;
 	const uint32_t ray_count = active_primary.ray_count;
-	// Finish the secondary paths before reusing the sun visibility buffer for the first hit.
-	const bool visibility_ready = (!trace_bounces || traceSecondaryBounces(commands, rays, hits)) &&
-		(!separate_sky || traceSkyAtHit(commands, rays, hits, 0)) &&
-		(!lights.point_shadows || active_primary.point || traceShadows(commands, rays, hits, *buffers.shadow_hits, false)) &&
-		(!lights.sun_shadows || active_primary.sun || traceShadows(commands, rays, hits, *buffers.sun_shadow_hits, true));
 	const auto& view = camera.getViewMatrix();
 	const auto signal = owner.denoiser_.rayMethod();
 	const PixelLightingConstants lighting{ { lights, 0u, ray_count }, config.pixel_count, accumulate ? 1u : 0u,
@@ -445,21 +347,8 @@ bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulat
 	IPipelineState& shade = use_hit_cache ? *(trace_bounces ? owner.hit_cache_pipelines_.shade_with_bounces : owner.hit_cache_pipelines_.shade)
 		: (trace_bounces ? owner.shade_with_bounces_ : owner.shade_);
 	const LightingPass pass = trace_bounces ? LightingPass::kPrimaryWithBounces : LightingPass::kPrimary;
-	return visibility_ready && recordShading(commands, shade, "Shade hits", *buffers.radiance, config.pixel_count, lighting, rays, hits, pass);
+	return recordShading(commands, shade, "Shade hits", *buffers.radiance, config.pixel_count, lighting, rays, hits, pass);
 }
 
-
-bool RayTracedGi::Execution::traceBatches(ICommandList& commands)
-{
-	const uint32_t shared_samples = primary ? std::min(config.rays_per_pixel, primary.ray_count / config.pixel_count) : 0u;
-	for (uint32_t first_sample = 0; first_sample < config.rays_per_pixel; first_sample += sample_count)
-	{
-		if (!prepareBatch(commands, first_sample, shared_samples) || !shadePrimary(commands, first_sample != 0))
-		{
-			return false;
-		}
-	}
-	return !frame_adaptive || frame_adaptive->reconstruct(commands, *buffers.radiance);
-}
 
 }  // namespace render

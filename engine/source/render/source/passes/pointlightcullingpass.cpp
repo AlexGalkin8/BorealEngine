@@ -49,56 +49,42 @@ std::unique_ptr<PointLightCullingPass> PointLightCullingPass::create(IRenderDevi
 }
 
 
-PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& camera, const IBuffer& lights, const IBuffer& sorted_indices,
-	uint32_t light_count, uint32_t width, uint32_t height, uint32_t slot)
+IBuffer::Desc PointLightCullingPass::maskDesc(uint32_t light_count, uint32_t width, uint32_t height)
+{
+	const uint32_t columns = (width + kTileSize - 1) / kTileSize;
+	const uint32_t rows = (height + kTileSize - 1) / kTileSize;
+	const uint32_t words_per_tile = (light_count + kMaskBits - 1) / kMaskBits;
+	size_t bytes = size_t(columns) * rows * words_per_tile * sizeof(uint32_t);
+#ifndef BOREAL_DEPLOY
+	bytes += sizeof(uint32_t);
+#endif
+	return { bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess };
+}
+
+
+PointLightCullingOutput PointLightCullingPass::record(ICommandList& commands, IBuffer& masks, const scene::Camera& camera,
+	const IBuffer& lights, const IBuffer& sorted_indices, uint32_t light_count, uint32_t width, uint32_t height, uint32_t slot)
 {
 	PROFILE_CPU("Point light culling");
 	const uint32_t columns = (width + kTileSize - 1) / kTileSize;
 	const uint32_t rows = (height + kTileSize - 1) / kTileSize;
-	const uint32_t words_per_tile = (light_count + kMaskBits - 1) / kMaskBits;
-	const size_t mask_bytes = size_t(columns) * rows * words_per_tile * sizeof(uint32_t);
-	if (mask_bytes == 0)
-	{
-		return {};
-	}
-
-	UniqueBuffer& masks = masks_[slot];
-	GpuResourceManager& resources = render_device_.getResourceManager();
 #ifndef BOREAL_DEPLOY
+	GpuResourceManager& resources = render_device_.getResourceManager();
 	collectStats();
-	const size_t bytes = mask_bytes + sizeof(uint32_t);
-#else
-	const size_t bytes = mask_bytes;
+	const size_t mask_bytes = masks.getDesc().size - sizeof(uint32_t);
 #endif
-	if (!masks || masks->getDesc().size < bytes)
-	{
-		auto replacement = resources.createUniqueBuffer({ bytes, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess },
-			EGpuMemoryGroup::kLighting);
-		if (!replacement)
-		{
-			return {};
-		}
-		masks = std::move(replacement);
-		SET_RENDER_OBJECT_DEBUG_NAME(*masks, "PointLightTileMasks {}", slot);
-	}
-
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Point light culling");
 	commands.setPipelineState(pipeline_state_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&lights), DescriptorResource::bufferSRV(&sorted_indices),
-		DescriptorResource::bufferUAV(masks.get()) });
+		DescriptorResource::bufferUAV(&masks) });
 	if (commands.hasDescriptorBindingFailure())
 	{
-		render_device_.submitCommandList(commands);
 		return {};
 	}
 
-	commands.requireBufferState(*masks, EResourceState::kUnorderedAccess);
-	if (!commands.clearBufferUavUint(*masks, 0))
+	if (!commands.clearBufferUavUint(masks, 0))
 	{
-		render_device_.submitCommandList(commands);
 		return {};
 	}
-	commands.bufferUavBarrier(*masks);
 	const math::Matrix4x4& projection = camera.getProjectionMatrix();
 	const PointLightCullingConstants constants = { camera.getViewMatrix(), camera.getPosition(), camera.getNearPlane(),
 		{ projection.m00, projection.m11, projection.m02, projection.m12 }, { width, height }, { columns, rows },
@@ -113,15 +99,12 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 	}
 	if (readback.buffer)
 	{
-		commands.requireBufferState(*masks, EResourceState::kCopySrc);
-		commands.copyBufferToReadback(*masks, *readback.buffer, sizeof(uint32_t), mask_bytes);
+		commands.copyBufferToReadback(masks, *readback.buffer, sizeof(uint32_t), mask_bytes);
 		readback.fence = 0;
 		readback.checked_lights = light_count;
 	}
 #endif
-	commands.requireBufferState(*masks, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
-	return { masks.get(), columns };
+	return { &masks, columns };
 }
 
 

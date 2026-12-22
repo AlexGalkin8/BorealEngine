@@ -12,25 +12,11 @@ class Camera;
 
 
 namespace render {
+struct GiGraph;
 enum class ELightingModel : uint32_t;
 class FrameTargetResize;
 class ITexture;
 struct IndirectDiffuseSettings;
-
-
-struct GlobalIlluminationInputs
-{
-	ITexture& depth;
-	const ITexture& world_normal;
-	const ITexture& source_lighting;
-	const ITexture& base_color;
-	const ITexture& material;
-	const ITexture& geometric_normal;
-	const ITexture& emissive;
-	const ITexture& specular;
-	const ITexture& motion_vectors;
-	const ITexture* depth_pyramid = nullptr;
-};
 
 
 class IGlobalIlluminationPass
@@ -41,10 +27,8 @@ public:
 	virtual const ITexture& getOutput(bool raw) const = 0;
 	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
 	virtual void invalidateHistory() = 0;
-	virtual void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
-		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) = 0;
+	virtual bool addPasses(GiGraph& gi, ELightingModel model) = 0;
 	virtual bool prepareTargets(const ITexture& lighting, bool needed) = 0;
-	virtual void composite(ITexture& lighting_target) const = 0;
 };
 
 }  // namespace render

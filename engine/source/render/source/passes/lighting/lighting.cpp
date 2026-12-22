@@ -5,6 +5,8 @@
 #include "direct/directlighting.hpp"
 #include "specular/indirectspecular.hpp"
 #include "framecontext.hpp"
+#include "passes/geometry/geometry.hpp"
+#include "rendergraph/framegraph.hpp"
 #include "passes/depthpyramids.hpp"
 #include "passes/skypass.hpp"
 #include "raytracing/raytracingscene.hpp"
@@ -21,13 +23,19 @@ namespace render {
 
 struct Lighting::Frame
 {
+	explicit Frame(const FrameContext& context) : inputs(context) {}
+
 	const FrameContext& inputs;
 	const RenderPassSettings& passes = inputs.settings.passes;
-	ITexture& lighting = inputs.resources.lighting();
+	ITexture& lighting() const { return inputs.resources.lighting(); }
 	LightingPlan plan{};
 	LightingPaths paths{};
 	IndirectDiffuseFrame diffuse{ inputs.view.camera, passes, plan, inputs.prepared.motion };
-	IndirectSpecularFrame specular{ inputs.view.camera, passes, plan, paths, lighting };
+	std::optional<IndirectSpecularFrame> specular;
+	const ITexture* screen_depth = nullptr;
+	std::optional<SoftwareGiReceivers> receivers;
+	std::optional<GiGraph> gi;
+	std::optional<DirectLightingBindings> direct;
 	ShadowFrame shadows{};
 	AmbientOcclusionFrame ao{};
 	const ITexture* sky_radiance = nullptr;
@@ -66,7 +74,7 @@ std::unique_ptr<Lighting> Lighting::create(IRenderDevice& device, IPipelineState
 	{
 		return nullptr;
 	}
-	lighting->sky_ = ISkyPass::create(device, pipelines);
+	lighting->sky_ = ISkyPass::create(pipelines);
 	if (!lighting->sky_)
 	{
 		return nullptr;
@@ -85,26 +93,213 @@ std::unique_ptr<Lighting> Lighting::create(IRenderDevice& device, IPipelineState
 }
 
 
-LightingResult Lighting::execute(const FrameContext& inputs, const GpuMeshCullingOutput* gpu_meshes)
+bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const GeometryFrame& geometry,
+	std::optional<LightingResult>& result)
 {
+	auto& graph = targets.graph;
+	const auto state = std::make_shared<Frame>(inputs);
+	bool preview_sky = false;
 #ifndef BOREAL_DEPLOY
-	++trace_frame_;
+	preview_sky = inputs.preview_sky;
 #endif
-	if (ray_scene_)
+	state->plan = planLighting(state->passes, inputs.settings.debug_view, inputs.settings.lighting_model, {
+		inputs.prepared.isolated, inputs.prepared.specular_brdf_lut != nullptr, inputs.prepared.environment.radiance != nullptr,
+		inputs.prepared.environment.diffuse_irradiance != nullptr, inputs.scene.getDiffuseIblIntensity(), preview_sky
+	});
+
+	// Cover the software path and its screen-space fallback with one layout.
+	auto& diffuse = state->diffuse;
+	diffuse.draws = std::span(inputs.prepared.draws.opaque).first(inputs.prepared.opaque_mesh_count);
+	diffuse.geometry_version = inputs.prepared.ray_geometry_version;
+	diffuse.mesh_snapshot = inputs.prepared.snapshot_version;
+	diffuse.setLights(inputs.scene, inputs.prepared.environment.radiance);
+	const auto requested = resolveLightingPaths(state->plan, state->passes, true, diffuse.needsDiffuse());
+	deferred_->declareTargets(targets, requested.output_reflection_inputs, requested.output_ssgi_source || state->plan.allow_ssgi);
+	specular_->declareTargets(targets, requested.trace_reflections, requested.output_reflection_inputs || state->plan.show_reflection_debug);
+
+	const auto paths = graph.createValue("Lighting paths");
+	const auto receivers = graph.createValue("Primary rays and depth pyramids");
+	const auto occlusion = graph.createValue("Ambient occlusion");
+	const bool needs_scene = diffuse.needsSoftwareScene() || requested.trace_sky_irradiance;
+	auto& gi = state->gi.emplace(GiGraph{ targets, diffuse, requested, state->paths, state->receivers, receivers,
+		needs_scene ? getRayTracingScene() : nullptr });
+	diffuse_->initialize(gi, inputs.resources.white());
+
+	if (!graph.addGroup("Prepare lighting", [&](RenderGraphBuilder& builder)
 	{
-		configureTracing(inputs);
+		builder.write(paths);
+	}, [this, state]
+	{
+#ifndef BOREAL_DEPLOY
+		++trace_frame_;
+#endif
+		if (ray_scene_) configureTracing(state->inputs);
+		state->specular.emplace(IndirectSpecularFrame{ state->inputs.view.camera, state->passes, state->plan, state->paths, state->lighting() });
+		state->paths = diffuse_->prepare(*state->gi, state->lighting());
+	})) return false;
+
+	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
+	state->draw_translucency = state->passes.geometry.forward_translucency && !state->plan.show_reflection_color && !state->plan.show_reflection_debug &&
+		!state->plan.isolate_lighting && !inputs.prepared.draws.translucent.empty();
+	if (!shadows_->addPasses(targets, {
+		inputs.scene, inputs.view.camera, inputs.prepared.draws.opaque,
+		inputs.prepared.opaque_mesh_count, inputs.prepared.instance_version,
+		state->draw_translucency ? static_cast<uint32_t>(inputs.prepared.draws.translucent.size()) : 0u
+	}, geometry, state->passes, state->plan.view, state->shadows)) return false;
+
+	if (!inputs.depth_pyramids.addScreenSpace(targets, requested)) return false;
+	// SSR only samples geometry. Both hybrid and standalone paths can trace
+	// before lighting and use the same hit texture during composition.
+	if (targets.reflection_hits && !graph.addPass("Screen-space reflections", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(paths);
+		builder.read(targets.depth, EResourceState::kShaderResource);
+		builder.read(targets.colors[1]);
+		builder.read(targets.colors[2]);
+		builder.read(targets.colors[4]);
+		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+		builder.write(*targets.reflection_hits, EResourceState::kRenderTarget);
+	}, [this, state, &targets](RenderGraphContext& context)
+	{
+		specular_->traceScreen(context.commands, *state->specular, state->inputs.resources.getGBuffer(), targets.screen_depth);
+	})) return false;
+
+	if (!graph.addGroup("Lighting receivers", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(paths);
+		if (targets.shadow_atlas) builder.read(*targets.shadow_atlas);
+		if (targets.shadow_visibility) builder.read(*targets.shadow_visibility);
+		if (targets.shadow_coverage) builder.read(*targets.shadow_coverage);
+		targets.readGeometry(builder);
+		if (targets.reflection_hits && requested.hybrid_specular) builder.read(*targets.reflection_hits);
+		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+		builder.write(receivers);
+	}, [this, state, &targets]
+	{
+		state->screen_depth = targets.screen_depth;
+		state->receivers.emplace(prepareReceivers(*state));
+	})) return false;
+
+	if (!diffuse_->addPrimary(gi)) return false;
+	const bool preview_ao = state->plan.view == EDebugRenderView::kAmbientOcclusion;
+	if (!ao_->addPasses(inputs.view.camera, { targets, diffuse.sky_result.texture, gi.sky, preview_ao },
+		state->passes, requested.use_diffuse_ibl, state->ao, receivers, occlusion)) return false;
+
+	const bool direct = state->passes.direct.enabled && !state->plan.show_gi_sky;
+	if (direct && !graph.addGroup("Prepare direct lights", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(paths);
+		for (auto map : targets.point_shadows) builder.read(map);
+		builder.write(targets.lights);
+	}, [this, state, &inputs]
+	{
+		state->direct.emplace(direct_->prepare(inputs.scene.getDirectionalLight(), inputs.scene.getPointLights(),
+			state->shadows.points.maps, inputs.view.camera,
+			state->passes, inputs.settings.lighting_model, state->plan.view == EDebugRenderView::kDiffuseIblOnly));
+	})) return false;
+
+	if (direct && !direct_->addPasses(targets, state->direct, inputs.view.camera, inputs.scene.getPointLights(),
+		state->passes, state->plan.view == EDebugRenderView::kDiffuseIblOnly)) return false;
+
+	if (!graph.addPass(direct ? "DeferredLighting" : "Clear Scene Lighting", [&](RenderGraphBuilder& builder)
+	{
+		targets.readGeometry(builder);
+		builder.read(occlusion);
+		if (targets.ambient_occlusion) builder.read(*targets.ambient_occlusion);
+		if (gi.sky) builder.read(*gi.sky);
+		if (targets.shadow_visibility) builder.read(*targets.shadow_visibility);
+		for (auto map : targets.point_shadows) builder.read(map);
+		builder.read(receivers);
+		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+		if (direct) builder.read(targets.lights);
+		if (targets.point_order) builder.read(*targets.point_order);
+		if (targets.point_masks) builder.read(*targets.point_masks);
+		if (direct) builder.read(targets.depth, EResourceState::kShaderResource);
+		if (targets.reflection_ibl) builder.write(*targets.reflection_ibl, EResourceState::kRenderTarget);
+		if (targets.reflection_response) builder.write(*targets.reflection_response, EResourceState::kRenderTarget);
+		if (targets.ssgi_source) builder.write(*targets.ssgi_source, EResourceState::kRenderTarget);
+		builder.write(targets.hdr, EResourceState::kRenderTarget);
+	}, [this, state](RenderGraphContext& context) { renderDeferred(context.commands, *state); })) return false;
+
+	if (!diffuse_->addDiffuse(gi, inputs.settings.lighting_model)) return false;
+
+	const scene::DirectionalLight& sun = inputs.scene.getDirectionalLight();
+	const bool show_sun_disk = inputs.scene.showsSunDisk() && inputs.scene.hasDirectionalLight() && sun.enabled &&
+		sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
+	state->sky_radiance = inputs.prepared.environment.radiance;
+	if (!state->sky_radiance && show_sun_disk)
+	{
+		state->sky_radiance = &inputs.resources.black();
+	}
+	if (state->passes.geometry.sky && !state->plan.isolate_lighting && state->sky_radiance)
+	{
+		if (!graph.addPass("Sky", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(targets.depth, EResourceState::kDepthWrite);
+			builder.read(targets.hdr);
+			builder.write(targets.hdr, EResourceState::kRenderTarget);
+		}, [this, state, show_sun_disk, &sun, &targets](RenderGraphContext& context)
+		{
+			sky_->record(context.commands, state->inputs.view.camera, context.getTexture(targets.depth), context.getTexture(targets.hdr),
+				*state->sky_radiance, show_sun_disk ? &sun : nullptr);
+		})) return false;
 	}
 
-	Frame frame{ inputs };
-	prepare(frame);
-	renderShadows(frame, gpu_meshes);
-	const SoftwareGiReceivers receivers = prepareReceivers(frame);
-	renderDeferred(frame);
-	const ITexture* source = deferred_->getSsgiSourceLighting();
-	diffuse_->resolve(frame.diffuse, frame.paths, receivers, source ? *source : inputs.resources.black(),
-		frame.lighting, inputs.settings.lighting_model);
-	renderSky(frame);
-	ITexture& color = renderReflections(frame, receivers);
+	if (requested.trace_software_specular && diffuse_->sharedSoftwarePass() &&
+		!diffuse_->sharedSoftwarePass()->addTrace(gi, true)) return false;
+	const auto specular = graph.createValue("Specular lighting");
+	if (!graph.addGroup("Indirect specular", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(receivers);
+		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+		if (targets.shadow_atlas) builder.read(*targets.shadow_atlas);
+		if (targets.shadow_coverage) builder.read(*targets.shadow_coverage);
+		builder.read(targets.hdr);
+		if (targets.reflection_ibl) builder.read(*targets.reflection_ibl);
+		if (targets.reflection_response) builder.read(*targets.reflection_response);
+		if (targets.reflection_hits) builder.read(*targets.reflection_hits);
+		if (gi.specular) builder.read(*gi.specular);
+		if (gi.diffuse) builder.read(*gi.diffuse);
+		if (gi.screen) builder.read(*gi.screen);
+		builder.write(specular);
+	}, [state] { state->specular->software_output = state->gi->specular_result; })) return false;
+
+	targets.indirect_outputs = { gi.sky, gi.screen, gi.diffuse, gi.specular };
+	if (targets.reflection_color && !graph.addPass("Reflection composite", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(specular);
+		if (gi.specular) builder.read(*gi.specular);
+		builder.read(targets.hdr, EResourceState::kShaderResource);
+		if (targets.reflection_ibl) builder.read(*targets.reflection_ibl);
+		if (targets.reflection_response) builder.read(*targets.reflection_response);
+		if (targets.reflection_hits) builder.read(*targets.reflection_hits, EResourceState::kShaderResource);
+		builder.write(*targets.reflection_color, EResourceState::kRenderTarget);
+	}, [this, state](RenderGraphContext& context)
+	{
+		const auto& black = state->inputs.resources.black();
+		const auto* ibl = deferred_->getSpecularIbl();
+		const auto* response = deferred_->getSpecularResponse();
+		specular_->composite(context.commands, *state->specular, ibl ? *ibl : black, response ? *response : black);
+	})) return false;
+
+	return graph.addGroup("Resolve lighting", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(specular);
+		builder.read(targets.hdr);
+		targets.readReflections(builder);
+		builder.write(targets.scene_color);
+	}, [this, state, &result, &targets]
+	{
+		result.emplace(finish(*state));
+		targets.postprocess_color = &result->postprocess_color;
+	});
+}
+
+
+LightingResult Lighting::finish(Frame& frame)
+{
+	const auto& inputs = frame.inputs;
+	ITexture& color = frame.specular->composite_output ? *frame.specular->composite_output : frame.lighting();
 #ifndef BOREAL_DEPLOY
 	if (ray_scene_)
 	{
@@ -115,8 +310,8 @@ LightingResult Lighting::execute(const FrameContext& inputs, const GpuMeshCullin
 	return {
 		.scene_color = color,
 		.postprocess_color = frame.plan.show_indirect ?
-			diffuse_->debugOutput(frame.diffuse, frame.plan.show_gi_sky ? frame.lighting : inputs.resources.black()) : color,
-		.reflection_preview = frame.plan.show_reflections && frame.specular.hits ? *frame.specular.hits : frame.lighting,
+			diffuse_->debugOutput(frame.diffuse, frame.plan.show_gi_sky ? frame.lighting() : inputs.resources.black()) : color,
+		.reflection_preview = frame.plan.show_reflections && frame.specular->hits ? *frame.specular->hits : frame.lighting(),
 		.plan = frame.plan,
 		.paths = frame.paths,
 		.shadows = frame.shadows,
@@ -127,101 +322,48 @@ LightingResult Lighting::execute(const FrameContext& inputs, const GpuMeshCullin
 			.direct_lighting = *direct_,
 			.deferred = *deferred_,
 			.indirect_diffuse = *diffuse_,
-			.lighting_hdr = frame.lighting,
+			.lighting_hdr = frame.lighting(),
 			.sky_irradiance = frame.diffuse.sky_result.texture,
 			.sky_radiance = frame.sky_radiance,
 			.software_gi_output = frame.diffuse.software_output,
 			.hybrid_diffuse_active = frame.diffuse.software_output && diffuse_->usedScreenTrace(),
-			.reflection_hits = frame.specular.hits,
-			.software_specular = frame.specular.software_output,
-			.reflection_composite = frame.specular.composite_output,
-			.early_ssr = frame.specular.early_ssr,
-			.composite_ssr = frame.specular.composite_ssr
+			.reflection_hits = frame.specular->hits,
+			.software_specular = frame.specular->software_output,
+			.reflection_composite = frame.specular->composite_output,
+			.early_ssr = frame.specular->early_ssr,
+			.composite_ssr = frame.specular->composite_ssr
 		}
 #endif
 	};
 }
 
 
-void Lighting::prepare(Frame& frame)
-{
-	const auto& inputs = frame.inputs;
-	bool preview_sky = false;
-#ifndef BOREAL_DEPLOY
-	preview_sky = inputs.preview_sky;
-#endif
-	frame.plan = planLighting(frame.passes, inputs.settings.debug_view, inputs.settings.lighting_model, {
-		inputs.prepared.isolated, inputs.prepared.specular_brdf_lut != nullptr, inputs.prepared.environment.radiance != nullptr,
-		inputs.prepared.environment.diffuse_irradiance != nullptr, inputs.scene.getDiffuseIblIntensity(), preview_sky
-	});
-
-	auto& diffuse = frame.diffuse;
-	diffuse.draws = std::span(inputs.prepared.draws.opaque).first(inputs.prepared.opaque_mesh_count);
-	diffuse.geometry_version = inputs.prepared.ray_geometry_version;
-	diffuse.mesh_snapshot = inputs.prepared.snapshot_version;
-	diffuse.setLights(inputs.scene, inputs.prepared.environment.radiance);
-	frame.paths = diffuse_->prepare(diffuse, diffuse.needsSoftwareScene() ? getRayTracingScene(inputs) : nullptr,
-		inputs.resources.white(), frame.lighting);
-
-	auto& paths = frame.paths;
-	deferred_->prepareTargets(frame.lighting, paths.output_reflection_inputs, paths.output_ssgi_source);
-	if (paths.output_reflection_inputs && !deferred_->getSpecularIbl())
-	{
-		paths.disableReflections();
-	}
-	if (paths.output_ssgi_source && !deferred_->getSsgiSourceLighting())
-	{
-		paths.disableScreenDiffuse();
-	}
-}
-
-
-void Lighting::renderShadows(Frame& frame, const GpuMeshCullingOutput* gpu_meshes)
-{
-	const auto& inputs = frame.inputs;
-	// Reflection previews sample opaque lighting. Other views may need to keep shadows for translucent receivers.
-	frame.draw_translucency = frame.passes.geometry.forward_translucency && !frame.plan.show_reflection_color && !frame.plan.show_reflection_debug &&
-		!frame.plan.isolate_lighting && !inputs.prepared.draws.translucent.empty();
-	frame.shadows = shadows_->execute({
-		inputs.scene, inputs.view.camera, inputs.gbuffer.depth, inputs.gbuffer.normal, inputs.prepared.draws.opaque,
-		inputs.prepared.opaque_mesh_count, inputs.prepared.instance_version, gpu_meshes,
-		frame.draw_translucency ? static_cast<uint32_t>(inputs.prepared.draws.translucent.size()) : 0u
-	}, frame.passes, frame.plan.view);
-}
-
-
 SoftwareGiReceivers Lighting::prepareReceivers(Frame& frame)
 {
 	const auto& inputs = frame.inputs;
-	const auto depth = inputs.depth_pyramids.buildScreenSpace(inputs.gbuffer.depth, frame.paths);
+	const auto gbuffer = inputs.resources.getGBuffer();
 	SoftwareGiReceivers gi_receivers{
-		inputs.gbuffer.depth, inputs.gbuffer.normal, inputs.gbuffer.base_color, inputs.gbuffer.material,
-		inputs.gbuffer.emissive, inputs.gbuffer.specular, inputs.gbuffer.motion,
-		&inputs.gbuffer.geometric_normal, deferred_->getSpecularResponse(),
+		gbuffer.depth, gbuffer.normal, gbuffer.base_color, gbuffer.material,
+		gbuffer.emissive, gbuffer.specular, gbuffer.motion,
+		&gbuffer.geometric_normal, deferred_->getSpecularResponse(),
 		frame.passes.ray_tracing.sun_csm ? frame.shadows.sun : nullptr,
 	};
 	gi_receivers.diffuse_screen_source = frame.paths.hybrid_diffuse ? deferred_->getSsgiSourceLighting() : nullptr;
-	gi_receivers.depth_pyramid = depth.ssgi;
-	specular_->preparePrimary(frame.specular, gi_receivers, depth.ssr);
-	diffuse_->preparePrimary(frame.diffuse, frame.paths, gi_receivers,
-		frame.paths.trace_sky_irradiance ? getRayTracingScene(inputs) : nullptr);
-	frame.ao = ao_->execute(inputs.view.camera, { inputs.gbuffer.depth, inputs.gbuffer.normal, inputs.gbuffer.material, inputs.gbuffer.motion },
-		frame.passes, frame.plan.view, frame.paths.use_diffuse_ibl, frame.diffuse.sky_result.texture);
+	gi_receivers.depth_pyramid = frame.paths.ssgi_hierarchy ? frame.screen_depth : nullptr;
+	specular_->preparePrimary(*frame.specular, gi_receivers, frame.screen_depth);
 	return gi_receivers;
 }
 
 
-void Lighting::renderDeferred(const Frame& frame)
+void Lighting::renderDeferred(ICommandList& commands, const Frame& frame)
 {
 	const auto& inputs = frame.inputs;
-	if (frame.passes.direct.enabled && !frame.plan.show_gi_sky)
+	if (frame.direct)
 	{
-		const auto direct = direct_->prepare(inputs.scene.getDirectionalLight(), inputs.scene.getPointLights(),
-			frame.shadows.points.maps, inputs.view.camera, frame.lighting.getWidth(), frame.lighting.getHeight(),
-			frame.passes, inputs.settings.lighting_model, frame.plan.view == EDebugRenderView::kDiffuseIblOnly);
+		const auto gbuffer = inputs.resources.getGBuffer();
 		const DeferredLightingInputs lighting_inputs = {
-			inputs.gbuffer.depth, inputs.gbuffer.base_color,
-			inputs.gbuffer.normal, inputs.gbuffer.material, inputs.gbuffer.geometric_normal, inputs.gbuffer.emissive, inputs.gbuffer.specular,
+			gbuffer.depth, gbuffer.base_color,
+			gbuffer.normal, gbuffer.material, gbuffer.geometric_normal, gbuffer.emissive, gbuffer.specular,
 			frame.ao.outputOr(inputs.resources.white()),
 			frame.shadows.visibilityOr(inputs.resources.white()),
 			inputs.resources.white(),
@@ -230,66 +372,27 @@ void Lighting::renderDeferred(const Frame& frame)
 			frame.diffuse.sky_result.texture,
 			inputs.prepared.environment.specular_radiance,
 			inputs.prepared.specular_brdf_lut,
-			direct, inputs.scene.getDiffuseIblIntensity(),
+			*frame.direct, inputs.scene.getDiffuseIblIntensity(),
 		};
 
-		deferred_->execute(
+		deferred_->record(commands,
 			inputs.view.camera, lighting_inputs,
-			frame.lighting, frame.passes, frame.plan.view);
+			frame.lighting(), frame.passes, frame.plan.view);
 	}
 	else
 	{
-		ITexture& lighting = frame.lighting;
-		ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Clear Scene Lighting");
-		commands.requireTextureState(lighting, EResourceState::kRenderTarget);
+		ITexture& lighting = frame.lighting();
 		commands.clearRenderTarget(lighting, 0.0f, 0.0f, 0.0f, 0.0f);
-		commands.requireTextureState(lighting, EResourceState::kShaderResource);
-		device_.submitCommandList(commands);
 	}
 }
 
 
-void Lighting::renderSky(Frame& frame)
-{
-	const auto& inputs = frame.inputs;
-	const scene::DirectionalLight& sun = inputs.scene.getDirectionalLight();
-	const bool show_sun_disk = inputs.scene.showsSunDisk() && inputs.scene.hasDirectionalLight() && sun.enabled &&
-		sun.intensity > 0.0f && sun.direction_to_light.lengthSq() > 0.0f;
-	frame.sky_radiance = inputs.prepared.environment.radiance;
-	if (!frame.sky_radiance && show_sun_disk)
-	{
-		frame.sky_radiance = &inputs.resources.black();
-	}
-	if (frame.passes.geometry.sky && !frame.plan.isolate_lighting && frame.sky_radiance)
-	{
-		sky_->execute(inputs.view.camera, inputs.gbuffer.depth, frame.lighting, *frame.sky_radiance, show_sun_disk ? &sun : nullptr);
-	}
-}
-
-
-ITexture& Lighting::renderReflections(Frame& frame, const SoftwareGiReceivers& gi_receivers)
-{
-	const auto& inputs = frame.inputs;
-	const SpecularTraceInputs trace{
-		diffuse_->sharedSoftwarePass(), frame.diffuse.lights, frame.diffuse.environment, frame.diffuse.paired.specular
-	};
-	const ITexture* ibl = deferred_->getSpecularIbl();
-	const ITexture* response = deferred_->getSpecularResponse();
-	return specular_->resolve(frame.specular, gi_receivers, trace,
-		ibl ? *ibl : inputs.resources.black(), response ? *response : inputs.resources.black());
-}
-
-
-RayTracingScene* Lighting::getRayTracingScene(const FrameContext& inputs)
+RayTracingScene* Lighting::getRayTracingScene()
 {
 	if (!ray_scene_initialized_)
 	{
 		ray_scene_ = RayTracingScene::create(device_);
 		ray_scene_initialized_ = true;
-		if (ray_scene_)
-		{
-			configureTracing(inputs);
-		}
 	}
 	return ray_scene_.get();
 }
@@ -306,11 +409,7 @@ void Lighting::configureTracing(const FrameContext& inputs)
 
 void Lighting::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	shadows_->resize(width, height, targets);
-	ao_->resize(width, height, targets);
 	diffuse_->resize(width, height, targets);
-	deferred_->resize(width, height, targets);
-	specular_->resize(width, height, targets);
 }
 
 

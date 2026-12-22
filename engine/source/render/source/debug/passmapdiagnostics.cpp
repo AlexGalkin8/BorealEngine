@@ -34,7 +34,7 @@ using PassMapTextures = std::array<const ITexture*, kPassMapResourceCount>;
 
 PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflection_color)
 {
-	const auto& gbuffer = frame.context.gbuffer;
+	const auto& gbuffer = frame.context.resources.getGBuffer();
 	const auto& paths = frame.lighting.paths;
 	const auto& debug = frame.lighting.debug;
 	PassMapTextures textures{};
@@ -109,10 +109,10 @@ void recordResources(PassMapResourceInfos& resources, const PassMapFrameInputs& 
 
 
 void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs& frame, Resource preview_resource,
-	const PassMapTextures& textures, ITexture& output_target, ERenderOutput output)
+	const PassMapTextures& textures, ITexture& output_target, ICommandList* commands)
 {
 	const size_t index = static_cast<size_t>(preview_resource);
-	if (preview_resource == Resource::kNone || index >= textures.size() || !textures[index])
+	if (!commands || preview_resource == Resource::kNone || index >= textures.size() || !textures[index])
 	{
 		return;
 	}
@@ -137,8 +137,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 	{
 		mode = Mode::kLdr;
 	}
-	ITexture* depth_write_source = &texture == &frame.context.gbuffer.depth ? &frame.context.gbuffer.depth : nullptr;
-	preview.draw(texture, output_target, output, mode, depth_range, depth_write_source);
+	preview.draw(*commands, texture, output_target, mode, depth_range);
 }
 
 
@@ -580,13 +579,13 @@ bool PassMapDiagnostics::initialize(IRenderDevice& device, IPipelineStateManager
 }
 
 
-void PassMapDiagnostics::record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ERenderOutput output)
+void PassMapDiagnostics::record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ICommandList* commands)
 {
 	const Resource reflection_color = frame.lighting.plan.show_reflection_sources ? Resource::kReflectionSources :
 		(frame.lighting.plan.show_software_specular ? Resource::kSoftwareSpecularContribution : Resource::kOpaqueColor);
 	const auto textures = collectTextures(frame, reflection_color);
 	recordResources(resources, frame, textures);
-	previewTexture(*preview_, frame, preview, textures, output_target, output);
+	previewTexture(*preview_, frame, preview, textures, output_target, commands);
 	recordStatuses(statuses, frame);
 	recordConnections(graph, statuses, frame, reflection_color);
 }

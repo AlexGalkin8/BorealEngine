@@ -1,5 +1,9 @@
 #pragma once
 
+#include "rendergraph/transientresourcepool.hpp"
+
+#include <optional>
+
 #include "softwaregipass.hpp"
 #include "passes/lighting/denoising/denoiser.hpp"
 
@@ -9,10 +13,29 @@
 
 
 namespace render {
+struct GiGraph;
 
-class IRayTracing;
 class AdaptiveRaySampling;
 class DiffuseScreenTrace;
+class RenderGraphBuilder;
+class RenderGraphContext;
+
+// Per-batch outputs shared by primary generation, visibility and reconstruction.
+struct PrimaryScratch
+{
+	std::optional<GraphBufferHandle> representatives;
+	std::optional<GraphBufferHandle> screen_hits;
+	std::optional<GraphBufferHandle> weights;
+
+	PrimaryScratch(RenderGraph& graph, uint32_t pixels, uint32_t rays, bool adaptive, bool screen, bool specular);
+	void write(RenderGraphBuilder& builder) const;
+	void read(RenderGraphBuilder& builder) const;
+	void appendTo(std::vector<GraphBufferHandle>& buffers) const;
+	void bind(RenderGraphContext& context, AdaptiveRaySampling* adaptive, DiffuseScreenTrace* screen,
+		uint32_t width, uint32_t height) const;
+};
+
+class IRayTracing;
 class HitLightingCache;
 class IBuffer;
 class ICommandList;
@@ -38,11 +61,8 @@ public:
 	static std::unique_ptr<RayTracedGi> create(IRenderDevice& device, IRayTracing& tracer, IPipelineState& composite,
 		bool specular = false);
 
-	bool execute(const scene::Camera& camera, const SoftwareGiReceivers& receivers, ITexture& result,
-		const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
-		const RenderPassSettings& settings, const SharedPrimaryRays& primary, ITexture* composite_target, uint64_t previous_fence,
-		SkyBounceCache* sky_cache, HitLightingCache* hit_cache);
-	bool preparePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
+	bool addPasses(GiGraph& gi, SoftwareGiPass& software);
+	bool preparePrimary(RenderGraphContext& context, const PrimaryScratch& scratch, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence, SkyBounceCache* sky_cache);
 	bool generateShadowRays(ICommandList& commands, const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights,
@@ -88,12 +108,14 @@ private:
 		IPipelineState& resolve,
 		IPipelineState& composite, IPipelineState* csm_shadow, IPipelineState* csm_merge, bool specular);
 
-	bool resize(uint32_t width, uint32_t height, uint32_t ray_capacity, bool trace_bounces, bool trace_sky, uint64_t previous_fence);
+	bool resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint64_t previous_fence);
+	TraceFrame layout(uint32_t pixels, const SoftwareGiLights& lights, const SoftwareGiSky& sky, const RenderPassSettings& settings) const;
 	TraceFrame prepareFrame(const SoftwareGiReceivers& receivers, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
 		const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence, SkyBounceCache* sky_cache);
 	bool generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		const RenderPassSettings& settings, SharedPrimaryRays& output, float distance, uint32_t sample_offset, uint32_t sample_count,
-		uint64_t previous_fence, bool allow_adaptive = true);
+		bool allow_adaptive = true);
+	void bindScratch(RenderGraphContext& context, const PrimaryScratch& scratch);
 	bool trace(ICommandList& commands, IBuffer& geometry, IBuffer& rays, IBuffer& hits, uint32_t ray_count, bool closest, ERayTraceStage stage,
 		IBuffer* csm_results = nullptr);
 

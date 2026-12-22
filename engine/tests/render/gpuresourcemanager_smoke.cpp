@@ -1,6 +1,8 @@
 #include "../../source/render/source/environmentlightingcache.hpp"
-#include "../../source/render/source/frameresources.hpp"
+#include "../../source/render/source/rendergraph/framegraph.hpp"
 #include "../../source/render/source/frametargetresize.hpp"
+#include "../../source/render/source/rendergraph/rendergraph.hpp"
+#include "../../source/render/source/rendergraph/transientresourcepool.hpp"
 #include "../../source/render/source/resourcecache.hpp"
 #include "../../source/render/source/rendermeshcache.hpp"
 
@@ -20,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -129,6 +132,700 @@ bool checkGpuAllocator(render::IRenderDevice& device)
 	// Empty blocks can stay reserved for reuse. Only live allocations must return to baseline.
 	const auto after = device.getGpuAllocatorStatistics();
 	return before.total.allocation_bytes == after.total.allocation_bytes && before.total.allocation_count == after.total.allocation_count;
+}
+
+
+bool checkGraphResources(render::ITexture& texture, render::IBuffer& buffer)
+{
+	using namespace render;
+	GraphRecording diagnostic;
+	FrameProgram program(diagnostic);
+	program.track(texture, 0, 0, true);
+	program.track(texture, 2, 2, true);
+	const auto first = program.begin("Read", false, 0, 1);
+	const auto id = program.bind(texture, "First", &texture, false);
+	program.access(first, id, true, false);
+	program.binding(first, texture, true);
+	program.binding(program.begin("Gap", false, 1, 0), texture, false);
+	program.binding(program.begin("Missing", false, 2, 0), texture, false);
+	if (diagnostic.issues.size() != 3 || diagnostic.issues[0].reason != "Write declared read-only" ||
+		diagnostic.issues[1].reason != "Outside compiled lifetime" || diagnostic.issues[2].reason != "Undeclared read") return false;
+
+	static_assert(!std::is_convertible_v<GraphBufferHandle, GraphTextureHandle>);
+	static_assert(!std::is_convertible_v<GraphTextureHandle, GraphBufferHandle>);
+
+	RenderGraph graph;
+	if (graph.getTexture({}) || graph.getBuffer({})) return false;
+
+	auto desc = texture.getDesc();
+	desc.width = 1920;
+	desc.height = 1080;
+	desc.render_target = true;
+	const auto color = graph.createTexture("SceneColor", desc);
+	const auto scratch = graph.createBuffer("Scratch", buffer.getDesc());
+	const auto* color_info = graph.getTexture(color);
+	const auto* scratch_info = graph.getBuffer(scratch);
+	if (!color_info || color_info->imported || color_info->desc != desc || color_info->name != "SceneColor") return false;
+	if (!scratch_info || scratch_info->imported || scratch_info->desc.size != buffer.getDesc().size) return false;
+
+	// Equal descriptors and names do not imply shared contents.
+	if (graph.createTexture("SceneColor", desc) == color || graph.createBuffer("Scratch", buffer.getDesc()) == scratch) return false;
+	const auto input = graph.importTexture("Input", texture);
+	const auto instances = graph.importBuffer("Instances", buffer);
+	if (graph.importTexture("Input alias", texture) != input || graph.importBuffer("Alias", buffer) != instances) return false;
+	const auto* input_info = graph.getTexture(input);
+	const auto* instance_info = graph.getBuffer(instances);
+	if (!input_info || input_info->imported != &texture || input_info->desc != texture.getDesc() || input_info->name != "Input") return false;
+	if (!instance_info || instance_info->imported != &buffer || instances == scratch) return false;
+
+	RenderGraph other;
+	if (!other.getTexture(other.createTexture("Color", desc)) || !other.getBuffer(other.createBuffer("Data", buffer.getDesc()))) return false;
+	if (other.getTexture(color) || other.getBuffer(scratch)) return false;
+
+	graph.reset();
+	const auto next_input = graph.importTexture("Next input", texture);
+	const auto next_buffer = graph.importBuffer("Next buffer", buffer);
+	return graph.getTexture(next_input) && graph.getBuffer(next_buffer) && !graph.getTexture(color) && !graph.getBuffer(scratch);
+}
+
+
+bool checkGraphPasses(render::IRenderDevice& device, render::IBuffer& buffer)
+{
+	using namespace render;
+	RenderGraph graph;
+	const GraphTextureHandle depth = graph.createTexture("Depth", {});
+	const GraphTextureHandle color = graph.createTexture("Color", {});
+	const GraphBufferHandle draws = graph.importBuffer("Draws", buffer);
+	const GraphBufferHandle scratch = graph.createBuffer("Scratch", buffer.getDesc());
+	int executions = 0;
+	const auto execute = [&](RenderGraphContext&) { ++executions; };
+
+	// A rejected pass must not leave a writer behind for either resource type.
+	if (graph.addPass("Invalid", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(depth);
+		builder.read(scratch);
+	}, execute)) return false;
+	if (graph.addPass("No producer", [&](RenderGraphBuilder& builder) { builder.read(depth); }, execute)) return false;
+	if (!graph.passes().empty()) return false;
+
+	if (!graph.addPass("Depth Prepass", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(draws);
+		builder.write(depth);
+	}, execute)) return false;
+	if (!graph.addPass("GBuffer", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(depth);
+		builder.read(depth);
+		builder.read(draws);
+		builder.write(color);
+		builder.write(scratch);
+	}, execute)) return false;
+	if (!graph.addPass("Depth reader", [&](RenderGraphBuilder& builder) { builder.read(depth); }, execute)) return false;
+	if (!graph.addPass("Overwrite", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(depth);
+		builder.write(draws);
+		builder.read(scratch);
+		builder.write(color);
+		builder.read(color);
+	}, execute)) return false;
+	if (!graph.addPass("Next reader", [&](RenderGraphBuilder& builder) { builder.read(depth); }, execute)) return false;
+	if (!graph.addPass("Next writer", [&](RenderGraphBuilder& builder) { builder.write(color); }, execute)) return false;
+
+	const auto passes = graph.passes();
+	if (executions || passes.size() != 6 || passes[0].name != "Depth Prepass" || !passes[0].dependencies.empty()) return false;
+	if (passes[1].textures.size() != 2 || passes[1].dependencies != std::vector<size_t>{ 0 }) return false;
+	if (passes[2].dependencies != std::vector<size_t>{ 0 } || passes[3].dependencies != std::vector<size_t>{ 0, 1, 2 }) return false;
+	if (passes[3].textures.size() != 2 || !passes[3].textures[1].read || !passes[3].textures[1].write) return false;
+	if (passes[4].dependencies != std::vector<size_t>{ 3 } || passes[5].dependencies != std::vector<size_t>{ 3 }) return false;
+	// Overwrite updates imported Draws. Its ordering dependency on Depth reader
+	// must not keep that reader alive. Neither later access produces an output.
+	const CompiledRenderGraph compiled = graph.compile();
+	if (compiled.schedule() != std::vector<size_t>{ 0, 1, 3 } || executions != 0) return false;
+	// Pass 3 now runs at position 2. The culled readers and writers cannot extend these intervals.
+	if (compiled.lifetime(depth) != GraphResourceLifetime{ 0, 2 } || compiled.lifetime(draws) != GraphResourceLifetime{ 0, 2 }) return false;
+	if (compiled.lifetime(color) != GraphResourceLifetime{ 1, 2 } || compiled.lifetime(scratch) != GraphResourceLifetime{ 1, 2 }) return false;
+
+	TransientResourcePool pool(device);
+	RenderGraph empty;
+	if (empty.execute(compiled, pool) || !empty.execute(empty.compile(), pool)) return false;
+	if (!graph.markOutput(color) || graph.execute(compiled, pool) || executions != 0) return false;
+
+	graph.reset();
+	const GraphTextureHandle next = graph.createTexture("Next", {});
+	if (graph.addPass("Stale", [&](RenderGraphBuilder& builder) { builder.write(depth); }, execute)) return false;
+	RenderGraph other;
+	if (other.addPass("Foreign", [&](RenderGraphBuilder& builder) { builder.write(next); }, execute)) return false;
+	if (!graph.passes().empty() || !other.passes().empty()) return false;
+
+	const GraphBufferHandle input = graph.importBuffer("Input", buffer);
+	const GraphBufferHandle alias = graph.importBuffer("Alias", buffer);
+	if (!graph.addPass("Read imported", [&](RenderGraphBuilder& builder) { builder.read(input); }, execute)) return false;
+	if (!graph.addPass("Replace", [&](RenderGraphBuilder& builder) { builder.write(alias); }, execute)) return false;
+	if (!graph.addPass("Consume", [&](RenderGraphBuilder& builder) { builder.read(input); }, execute)) return false;
+	return graph.passes()[0].dependencies.empty() && graph.passes()[1].dependencies == std::vector<size_t>{ 0 } &&
+		graph.passes()[2].dependencies == std::vector<size_t>{ 1 };
+}
+
+
+bool checkGraphGroups(render::IRenderDevice& device, render::ITexture& output)
+{
+	using namespace render;
+	RenderGraph graph;
+	TransientResourcePool pool(device);
+	const auto target = graph.importTexture("Output", output);
+	const auto scratch = graph.createTexture("Scratch", output.getDesc());
+	const auto draws = graph.createValue("Draws");
+	const auto unused = graph.createValue("Unused");
+	int order = 0;
+	if (graph.addGroup("Missing producer", [&](RenderGraphBuilder& builder) { builder.read(draws); }, [] {})) return false;
+	if (graph.addGroup("Unbound", [&](RenderGraphBuilder& builder) { builder.write(scratch); }, [] {})) return false;
+	if (graph.addGroup("Unrecorded state", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(target, EResourceState::kShaderResource);
+	}, [] {})) return false;
+	if (!graph.addGroup("Cull", [&](RenderGraphBuilder& builder) { builder.write(draws); }, [&] { order = 1; })) return false;
+	if (!graph.addGroup("Unused", [&](RenderGraphBuilder& builder) { builder.write(unused); }, [&] { order = -1; })) return false;
+	if (!graph.addGroup("Refine", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(draws);
+		builder.write(draws);
+	}, [&] { order = order == 1 ? 2 : -1; })) return false;
+	if (!graph.addPass("Draw", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(draws);
+		builder.write(target);
+	}, [&](RenderGraphContext& context) { order = order == 2 && &context.getTexture(target) == &output ? 3 : -1; })) return false;
+	const auto plan = graph.compile();
+	if (plan.schedule() != std::vector<size_t>{ 0, 2, 3 } || !graph.execute(plan, pool)) return false;
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	pool.recordSubmission(fence);
+	if (fence) device.waitForDirectQueue(fence);
+	graph.reset();
+	return order == 3 && !graph.addGroup("Stale", [&](RenderGraphBuilder& builder) { builder.write(draws); }, [] {});
+}
+
+
+bool checkGraphCulling(render::ITexture& output)
+{
+	using namespace render;
+	RenderGraph graph;
+	if (!graph.compile().schedule().empty()) return false;
+	const GraphTextureHandle color = graph.createTexture("Color", {});
+	const GraphTextureHandle preview = graph.createTexture("Preview", {});
+	const GraphBufferHandle tiles = graph.createBuffer("Tiles", {});
+	const GraphBufferHandle stats = graph.createBuffer("Stats", {});
+	if (graph.markOutput(color) || graph.markOutput(stats)) return false;
+	const auto execute = [](RenderGraphContext&) {};
+
+	if (!graph.addPass("Tiles", [&](RenderGraphBuilder& builder) { builder.write(tiles); }, execute)) return false;
+	if (!graph.addPass("Lighting", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(tiles);
+		builder.write(color);
+		builder.write(stats);
+	}, execute)) return false;
+	if (!graph.addPass("Debug", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(color);
+		builder.write(preview);
+	}, execute)) return false;
+	const CompiledRenderGraph unused = graph.compile();
+	if (!unused.schedule().empty() || unused.lifetime(color) || unused.lifetime(tiles)) return false;
+	if (!graph.markOutput(stats)) return false;
+	const CompiledRenderGraph stats_only = graph.compile();
+	if (stats_only.schedule() != std::vector<size_t>{ 0, 1 } || stats_only.lifetime(preview)) return false;
+	if (stats_only.lifetime(tiles) != GraphResourceLifetime{ 0, 1 } || stats_only.lifetime(stats) != GraphResourceLifetime{ 1, 1 }) return false;
+	// Lighting still writes Color even when Debug is culled. Recompiling must not change the first snapshot.
+	if (!graph.markOutput(preview)) return false;
+	const CompiledRenderGraph debug = graph.compile();
+	if (debug.schedule() != std::vector<size_t>{ 0, 1, 2 } || debug.lifetime(preview) != GraphResourceLifetime{ 2, 2 }) return false;
+	if (debug.lifetime(color) != GraphResourceLifetime{ 1, 2 } || stats_only.lifetime(color) != GraphResourceLifetime{ 1, 1 }) return false;
+
+	graph.reset();
+	const GraphTextureHandle target = graph.importTexture("Backbuffer", output);
+	const GraphBufferHandle data = graph.createBuffer("Query input", {});
+	if (graph.markOutput(color) || graph.markOutput(stats) || !graph.compile().schedule().empty()) return false;
+	if (debug.lifetime(target) || debug.lifetime(data) || graph.compile().lifetime(target)) return false;
+	if (!graph.addPass("Clear", [&](RenderGraphBuilder& builder) { builder.write(target); }, execute)) return false;
+	if (!graph.addPass("Replace", [&](RenderGraphBuilder& builder) { builder.write(target); }, execute)) return false;
+	if (!graph.addPass("Blend", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(target);
+		builder.write(target);
+	}, execute)) return false;
+	const CompiledRenderGraph blend = graph.compile();
+	if (blend.schedule() != std::vector<size_t>{ 1, 2 } || blend.lifetime(target) != GraphResourceLifetime{ 0, 1 }) return false;
+	if (blend.lifetime(data) || blend.lifetime(color) || blend.lifetime(tiles)) return false;
+
+	if (!graph.addPass("Prepare query", [&](RenderGraphBuilder& builder) { builder.write(data); }, execute)) return false;
+	if (!graph.addPass("Query", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(data);
+		builder.setSideEffect();
+	}, execute)) return false;
+	const std::vector<size_t> expected{ 1, 2, 3, 4 };
+	const CompiledRenderGraph query = graph.compile();
+	if (query.lifetime(data) != GraphResourceLifetime{ 2, 3 } || query.lifetime(target) != GraphResourceLifetime{ 0, 1 }) return false;
+	return query.schedule() == expected && graph.compile().schedule() == expected && graph.passes().size() == 5;
+}
+
+
+bool checkGraphAllocations(render::IRenderDevice& device, render::ITexture& output, render::IBuffer& input)
+{
+	using namespace render;
+	RenderGraph graph;
+	const ITexture::Desc texture_desc{ 128, 128, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
+	const IBuffer::Desc buffer_desc{ 1024, 0, 4, EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess };
+	const auto execute = [](RenderGraphContext&) {};
+
+	// Declare the last pair first. Each resource touches its neighbor at one pass.
+	const auto c = graph.createTexture("C", texture_desc);
+	const auto z = graph.createBuffer("Z", buffer_desc);
+	const auto a = graph.createTexture("A", texture_desc);
+	const auto x = graph.createBuffer("X", buffer_desc);
+	const auto b = graph.createTexture("B", texture_desc);
+	const auto y = graph.createBuffer("Y", buffer_desc);
+	const auto unused = graph.createTexture("Unused", texture_desc);
+	const auto dead = graph.createBuffer("Dead", buffer_desc);
+	const auto external = graph.importBuffer("Input", input);
+	const auto target = graph.importTexture("Output", output);
+	if (!graph.addPass("Start", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(external);
+		builder.write(a);
+		builder.write(x);
+	}, execute)) return false;
+	if (!graph.addPass("Middle", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(a);
+		builder.read(x);
+		builder.write(b);
+		builder.write(y);
+	}, execute)) return false;
+	if (!graph.addPass("Culled", [&](RenderGraphBuilder& builder) { builder.write(dead); }, execute)) return false;
+	if (!graph.addPass("End", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(b);
+		builder.read(y);
+		builder.write(c);
+		builder.write(z);
+	}, execute)) return false;
+	if (!graph.addPass("Present", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(c);
+		builder.read(z);
+		builder.write(target);
+	}, execute)) return false;
+
+	const CompiledRenderGraph plan = graph.compile();
+	if (plan.textureSlots().size() != 2 || plan.bufferSlots().size() != 2) return false;
+	if (plan.slot(a) != 0 || plan.slot(b) != 1 || plan.slot(c) != 0) return false;
+	if (plan.slot(x) != 0 || plan.slot(y) != 1 || plan.slot(z) != 0) return false;
+	if (plan.slot(target) || plan.slot(external) || plan.slot(unused) || plan.slot(dead)) return false;
+	if (plan.textureSlots()[0].desc != texture_desc || plan.bufferSlots()[0].desc != buffer_desc) return false;
+	TransientResourcePool pool(device);
+	const auto before = device.getGpuAllocatorStatistics().gpu;
+	if (!pool.allocate(plan) || pool.allocate(plan)) return false;
+	if (pool.getTexture(target) != &output || pool.getBuffer(external) != &input || pool.getTexture(unused) || pool.getBuffer(dead)) return false;
+	if (!pool.getBuffer(x) || !pool.getBuffer(y) || pool.getBuffer(x) != pool.getBuffer(z) || pool.getBuffer(x) == pool.getBuffer(y)) return false;
+	if (device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count + 4) return false;
+	pool.discardRecording();
+	if (pool.getBuffer(x) || pool.getTexture(a)) return false;
+	pool.trim();
+	if (device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count) return false;
+	if (!graph.markOutput(a) || !graph.markOutput(x)) return false;
+	const CompiledRenderGraph pinned = graph.compile();
+	if (pinned.textureSlots().size() != 3 || pinned.bufferSlots().size() != 3) return false;
+	if (pinned.textureSlots()[0].reserved_through != 3 || pinned.bufferSlots()[0].reserved_through != 3) return false;
+	if (pinned.lifetime(a) != GraphResourceLifetime{ 0, 1 } || plan.slot(a) != plan.slot(c)) return false;
+
+	graph.reset();
+	ITexture::Desc uav = texture_desc;
+	uav.unordered_access = true;
+	IBuffer::Desc wide = buffer_desc;
+	wide.stride = 8;
+	const auto first = graph.createTexture("First", texture_desc);
+	const auto second = graph.createTexture("Second", uav);
+	const auto narrow = graph.createBuffer("Narrow", buffer_desc);
+	const auto large = graph.createBuffer("Wide", wide);
+	const IBuffer::Desc upload_desc{ 1024, 0, 0, EBufferUsage::kCopyUpload };
+	const auto upload_a = graph.createBuffer("Upload A", upload_desc);
+	const auto upload_b = graph.createBuffer("Upload B", upload_desc);
+	const auto write = [&](GraphTextureHandle texture, GraphBufferHandle buffer, GraphBufferHandle upload)
+	{
+		return graph.addPass("Independent", [&](RenderGraphBuilder& builder)
+		{
+			builder.write(texture);
+			builder.write(buffer);
+			builder.write(upload);
+			builder.setSideEffect();
+		}, execute);
+	};
+	if (!write(first, narrow, upload_a) || !write(second, large, upload_b)) return false;
+	const CompiledRenderGraph separate = graph.compile();
+	if (separate.slot(a) || plan.slot(first) || separate.slot(x) || plan.slot(narrow)) return false;
+	return separate.textureSlots().size() == 2 && separate.bufferSlots().size() == 4 &&
+		separate.slot(first) != separate.slot(second) && separate.slot(narrow) != separate.slot(large) &&
+		separate.slot(upload_a) != separate.slot(upload_b);
+}
+
+
+bool checkGraphDirectReuse(render::IRenderDevice& device)
+{
+	using namespace render;
+	TransientResourcePool pool(device, EGpuMemoryGroup::kFrame, TransientResourcePool::Reuse::kDirectQueue);
+	RenderGraph graph;
+	const auto atlas = graph.createTexture("Atlas", { 64, 64, 1, 1, ETextureFormat::kRGBA8_Unorm, true });
+	uint64_t id = 0;
+	bool reused = false;
+	int reads = 0;
+	if (!graph.addPass("Clear atlas", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(atlas, EResourceState::kRenderTarget);
+	}, [&](RenderGraphContext& context)
+	{
+		ITexture& texture = context.getTexture(atlas);
+		reused = id == texture.getID();
+		id = texture.getID();
+		context.commands.clearRenderTarget(texture, 1.f, 0.f, 0.f, 1.f);
+	})) return false;
+	if (!graph.addGroup("Consume atlas", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(atlas);
+		builder.setSideEffect();
+	}, [&] { ++reads; })) return false;
+	const auto plan = graph.compile();
+	FenceValue fence = 0;
+	for (int i = 0; i < 2; ++i)
+	{
+		if (!graph.execute(plan, pool)) return false;
+		fence = device.executeCommandLists(ECommandListType::kDirect);
+		if (!fence) return false;
+		pool.recordSubmission(fence);
+	}
+	device.waitForDirectQueue(fence);
+	return reused && reads == 2;
+}
+
+
+bool checkFrameProgram(render::IRenderDevice& device)
+{
+	using namespace render;
+	TransientResourcePool pool(device, EGpuMemoryGroup::kFrame, TransientResourcePool::Reuse::kDirectQueue);
+	GraphRecording report;
+	RenderGraph::Recording recording(pool, &report);
+	RenderGraph parent;
+	const ITexture::Desc scratch_desc{ 64, 64, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
+	const auto initial = parent.createTexture("Initial scratch", scratch_desc, EGpuMemoryGroup::kGI);
+	uint64_t initial_id = 0;
+	uint64_t scratch_ids[2]{};
+	ITexture* outputs[2]{};
+	bool recorded = true;
+	const auto before = device.getGpuAllocatorStatistics().gpu.allocation_count;
+	const ITexture::Desc intermediate{ 32, 32, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
+	const auto shared_handle = parent.createTexture("Shared", intermediate, EGpuMemoryGroup::kGI);
+	const auto unused = parent.createTexture("Unused", { 128, 128, 1, 1, ETextureFormat::kRGBA8_Unorm, true });
+	const auto buffer = parent.createBuffer("Unused data", { 1024, 0, 4, EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+	bool entered_dead_pass = false;
+	if (!parent.addPass("Overwritten", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(shared_handle, EResourceState::kRenderTarget);
+		builder.write(unused, EResourceState::kRenderTarget);
+		builder.write(buffer, EResourceState::kUnorderedAccess);
+	}, [&](RenderGraphContext&) { entered_dead_pass = true; })) return false;
+	const auto rejected = parent.createValue("Unused result");
+	if (!parent.addGroup("Unused branch", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(unused);
+		builder.read(buffer);
+		builder.write(rejected);
+	}, [&] { entered_dead_pass = true; })) return false;
+
+	ITexture* shared = nullptr;
+	if (!parent.addPass("Producer", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(shared_handle, EResourceState::kRenderTarget);
+		builder.write(initial, EResourceState::kRenderTarget);
+	}, [&](RenderGraphContext& context)
+	{
+		initial_id = context.getTexture(initial).getID();
+		shared = &context.getTexture(shared_handle);
+		context.commands.clearRenderTarget(*shared, 0.f, 0.f, 1.f, 1.f);
+	})) return false;
+	bool skip_fallback = false;
+	if (!parent.addGroup("Prepare lighting", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(shared_handle);
+		builder.setSideEffect();
+	}, [&]
+	{
+		skip_fallback = true;
+		recorded &= !parent.addPass("Late insertion", [](RenderGraphBuilder&) {}, [](RenderGraphContext&) {});
+	})) return false;
+	if (!parent.addPass("Guarded fallback", [&](RenderGraphBuilder& builder)
+	{
+		builder.when([&] { return !skip_fallback; });
+		builder.setSideEffect();
+	}, [&](RenderGraphContext&) { entered_dead_pass = true; })) return false;
+	for (unsigned i = 0; i < 2; ++i)
+	{
+		const auto discarded = parent.createTexture("Discarded", { 96, 96, 1, 1, ETextureFormat::kRGBA8_Unorm, true });
+		recorded &= parent.addPass("Dead lighting", [&](RenderGraphBuilder& builder)
+		{
+			builder.write(discarded);
+		}, [&](RenderGraphContext&) { entered_dead_pass = true; });
+		const auto scratch = parent.createTexture("Scratch", scratch_desc, EGpuMemoryGroup::kGI);
+		const auto output = parent.createTexture("Lighting", scratch_desc, EGpuMemoryGroup::kGI);
+		recorded &= parent.addPass("Trace", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(shared_handle, EResourceState::kShaderResource);
+			builder.write(scratch, EResourceState::kRenderTarget);
+		}, [&, scratch, i](RenderGraphContext& context)
+		{
+			auto& target = context.getTexture(scratch);
+			scratch_ids[i] = target.getID();
+			context.commands.clearRenderTarget(target, 0.f, 0.f, 0.f, 1.f);
+		});
+		recorded &= parent.addPass("Resolve", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(scratch, EResourceState::kShaderResource);
+			builder.write(output, EResourceState::kRenderTarget);
+		}, [&, output, i](RenderGraphContext& context)
+		{
+			outputs[i] = &context.getTexture(output);
+			context.commands.clearRenderTarget(context.getTexture(output), 0.f, 1.f, 0.f, 1.f);
+		});
+		recorded &= parent.markOutput(output);
+	}
+	if (!parent.addPass("Final consumer", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(shared_handle);
+		builder.setSideEffect();
+	}, [&](RenderGraphContext& context)
+	{
+		recorded &= outputs[0] && outputs[1] && &context.getTexture(shared_handle) == shared;
+	})) return false;
+	if (!parent.executeFrame() || entered_dead_pass || parent.passes().size() != 12) return false;
+	// Shared, one reused scratch slot and two distinct exports.
+	if (device.getGpuAllocatorStatistics().gpu.allocation_count != before + 4) return false;
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	pool.recordSubmission(fence);
+	device.waitForDirectQueue(fence);
+	return recorded && outputs[0] && outputs[1] && outputs[0] != outputs[1] &&
+		initial_id == scratch_ids[0] && scratch_ids[0] == scratch_ids[1] &&
+		report.issues.empty() && report.stats.guarded == 1 && report.stats.logical_count == 6 && report.stats.slot_count == 4 &&
+		report.culled == 4 && report.nodes.size() == 7 && report.nodes.back().name == "Final consumer" && report.nodes[0].name == "Producer" &&
+		report.resources.size() == 6 && report.resources[0].last == 6 && report.resources[1].last == 0 && report.resources[2].last == 3;
+}
+
+
+bool checkGraphPhysicalTextures(render::IRenderDevice& device)
+{
+	using namespace render;
+	RenderGraph graph;
+	const ITexture::Desc desc{ 128, 128, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
+	const auto a = graph.createTexture("A", desc);
+	const auto b = graph.createTexture("B", desc);
+	const auto c = graph.createTexture("C", desc);
+	const std::array handles{ a, b, c };
+	std::array<std::unique_ptr<ITextureReadback>, 3> copies;
+	std::array<uint64_t, 3> ids{};
+	size_t recorded = 0;
+	bool valid = true;
+	for (size_t i = 0; i < handles.size(); ++i)
+	{
+		if (!graph.addPass("Graph color", [&](RenderGraphBuilder& builder)
+		{
+			if (i) builder.read(handles[i - 1], EResourceState::kCopySrc);
+			builder.write(handles[i], EResourceState::kRenderTarget);
+		}, [&, i](RenderGraphContext& context)
+		{
+			valid &= recorded++ == i;
+			if (i == 2) valid &= !context.tryGetTexture(a);
+			if (i && copies[i - 1]) device.copyTextureToReadback(context.commands, context.getTexture(handles[i - 1]), *copies[i - 1]);
+			ITexture& texture = context.getTexture(handles[i]);
+			ids[i] = texture.getID();
+			copies[i] = device.createTextureReadback(texture);
+			context.commands.clearRenderTarget(texture, i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f, 1.f);
+		})) return false;
+	}
+	if (!graph.addPass("Culled", [a](RenderGraphBuilder& builder) { builder.read(a); }, [&](RenderGraphContext&) { valid = false; })) return false;
+	if (!graph.addPass("Read C", [c](RenderGraphBuilder& builder)
+	{
+		builder.read(c, EResourceState::kCopySrc);
+		builder.setSideEffect();
+	}, [&](RenderGraphContext& context)
+	{
+		if (copies[2]) device.copyTextureToReadback(context.commands, context.getTexture(c), *copies[2]);
+	})) return false;
+
+	TransientResourcePool pool(device);
+	const CompiledRenderGraph plan = graph.compile();
+	const auto before = device.getGpuAllocatorStatistics().gpu;
+	if (!graph.execute(plan, pool)) return false;
+	const auto live = device.getGpuAllocatorStatistics().gpu;
+	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	pool.recordSubmission(fence);
+	device.waitForDirectQueue(fence);
+	if (pool.getTexture(a) || !valid || recorded != 3 || ids[0] == ids[1] || ids[0] != ids[2]) return false;
+	if (live.allocation_count != before.allocation_count + 2) return false;
+	for (size_t i = 0; i < copies.size(); ++i)
+	{
+		if (!copies[i]) return false;
+		const auto mapping = copies[i]->map();
+		if (!mapping.data) return false;
+		unsigned char expected[4] = { 0, 0, 0, 255 };
+		expected[i] = 255;
+		const bool matches = std::memcmp(mapping.data, expected, sizeof(expected)) == 0;
+		copies[i]->unmap();
+		if (!matches) return false;
+	}
+
+	if (!pool.allocate(plan) || pool.getTexture(a)->getID() != ids[0] || pool.getTexture(b)->getID() != ids[1]) return false;
+	const auto warm = device.getGpuAllocatorStatistics().gpu;
+	std::printf("Graph textures A/B/C IDs %llu/%llu/%llu, DEFAULT allocations %u -> %u -> %u, delta %llu bytes, RGB readbacks OK\n",
+		ids[0], ids[1], ids[2], before.allocation_count, live.allocation_count,
+		warm.allocation_count, live.allocation_bytes - before.allocation_bytes);
+	if (warm.allocation_count != live.allocation_count || warm.allocation_bytes != live.allocation_bytes) return false;
+	pool.discardRecording();
+
+	// Control: preserving A until the end prevents C from taking its slot.
+	if (!graph.markOutput(a) || !pool.allocate(graph.compile())) return false;
+	const auto pinned = device.getGpuAllocatorStatistics().gpu;
+	if (!pool.getTexture(c) || pool.getTexture(a) == pool.getTexture(c) || pinned.allocation_count != before.allocation_count + 3) return false;
+	pool.discardRecording();
+	pool.trim();
+	const auto after = device.getGpuAllocatorStatistics().gpu;
+	std::printf("Graph pinned A: %u allocations, delta %llu bytes, after trim %u\n",
+		pinned.allocation_count, pinned.allocation_bytes - before.allocation_bytes, after.allocation_count);
+	return after.allocation_count == before.allocation_count && after.allocation_bytes == before.allocation_bytes;
+}
+
+
+bool checkGraphBarriers()
+{
+	using namespace render;
+	RenderGraph graph;
+	const auto data = graph.createBuffer("Shared UAV", { 16, 0, 4, EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
+	for (int i = 0; i < 6; ++i)
+	{
+		if (!graph.addPass("Barrier", [&](RenderGraphBuilder& builder)
+		{
+			builder.setSideEffect();
+			if (i == 4) builder.when([] { return false; });
+			if (i < 2)
+			{
+				builder.singleDispatch();
+				builder.write(data, EResourceState::kUnorderedAccess);
+			}
+			else builder.read(data, EResourceState::kShaderResource);
+		}, [](RenderGraphContext&) {})) return false;
+	}
+	const auto plan = graph.compile();
+	constexpr EGraphBarrier expected[] = { EGraphBarrier::kRequire, EGraphBarrier::kOrderUav,
+		EGraphBarrier::kRequire, EGraphBarrier::kReuse, EGraphBarrier::kRequire, EGraphBarrier::kRequire };
+	for (size_t i = 0; i < std::size(expected); ++i)
+	{
+		const auto batch = plan.bufferBarriers(i);
+		if (batch.size() != 1 || batch.front().action != expected[i] || batch.front().order_at_exit) return false;
+	}
+	return plan.bufferBarriers(6).empty();
+}
+
+
+bool checkGraphBufferCommands(render::IRenderDevice& device)
+{
+	if (!checkGraphBarriers()) return false;
+	using namespace render;
+	TransientResourcePool pool(device);
+	RenderGraph graph;
+	const auto data = graph.createBuffer("Data", { 16, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+	auto readback = device.getResourceManager().createUniqueBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
+	if (!readback) return false;
+	const auto result = graph.importBuffer("Readback", *readback);
+	constexpr uint32_t value = 0x12345678;
+	bool cleared = false;
+	if (graph.addPass("Conflict", [data](RenderGraphBuilder& builder)
+	{
+		builder.write(data, EResourceState::kCopyDest);
+		builder.write(data, EResourceState::kUnorderedAccess);
+	}, [](RenderGraphContext&) {})) return false;
+	if (!graph.addPass("Clear", [data](RenderGraphBuilder& builder)
+	{
+		builder.write(data, EResourceState::kUnorderedAccess);
+	}, [&](RenderGraphContext& context)
+	{
+		cleared = !context.tryGetBuffer(result) && context.commands.clearBufferUavUint(context.getBuffer(data), value);
+	})) return false;
+	if (!graph.addPass("Copy", [data, result](RenderGraphBuilder& builder)
+	{
+		builder.read(data, EResourceState::kCopySrc);
+		builder.write(result);
+	}, [data, result](RenderGraphContext& context)
+	{
+		context.commands.copyBufferToReadback(context.getBuffer(data), context.getBuffer(result), 16);
+	})) return false;
+	if (!graph.execute(graph.compile(), pool)) return false;
+	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence) return false;
+	pool.recordSubmission(fence);
+	device.waitForDirectQueue(fence);
+	Payload contents{};
+	return cleared && readback->read(contents.data(), sizeof(contents)) && contents == Payload{ value, value, value, value };
+}
+
+
+bool checkTransientTextures(render::IRenderDevice& device)
+{
+	using namespace render;
+	TransientResourcePool pool(device);
+	ITexture::Desc desc{};
+	desc.width = desc.height = 64;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+
+	auto* first = pool.acquireTexture(desc);
+	if (!first) return false;
+	const auto id = first->getID();
+	pool.recordSubmission(0);
+	pool.trim();
+	auto* second = pool.acquireTexture(desc);
+	if (!second || second->getID() == id) return false;
+	pool.discardRecording();
+
+	// Reserve the next direct fence so the in-flight test is independent of GPU speed.
+	const auto next = device.getResourceManager().deferredReleases().lastSubmission() + 1;
+	auto* target = pool.acquireTexture(desc);
+	if (!target || target->getID() != id) return false;
+	auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Transient texture test");
+	commands.requireTextureState(*target, EResourceState::kRenderTarget);
+	commands.setRenderTarget(*target);
+	device.submitCommandList(commands);
+	pool.recordSubmission(next);
+	pool.trim();
+	auto* concurrent = pool.acquireTexture(desc);
+	const bool isolated = concurrent && concurrent->getID() != id;
+	pool.discardRecording();
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	device.waitForDirectQueue(fence);
+	if (!isolated || fence != next) return false;
+
+	auto incompatible = desc;
+	incompatible.unordered_access = true;
+	auto* storage = pool.acquireTexture(incompatible);
+	auto* reused = pool.acquireTexture(desc);
+	if (!storage || storage->getDesc() != incompatible || !reused || reused->getID() != id) return false;
+	pool.discardRecording();
+	pool.trim();
+	auto* fresh = pool.acquireTexture(desc);
+	const bool trimmed = fresh && fresh->getID() != id;
+	pool.discardRecording();
+	return trimmed;
 }
 
 
@@ -526,7 +1223,7 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	writer.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
 	constexpr uint32_t value = 0x12345678;
 	if (!writer.clearBufferUavUint(*buffer, value)) return false;
-	writer.bufferUavBarrier(*buffer);
+	// clearBufferUavUint already orders the clear. The counters below require exactly one UAV barrier.
 	writer.requireTextureState(*texture, EResourceState::kShaderResource);
 	device.submitCommandList(writer);
 	device.submitCommandList(reader);
@@ -664,17 +1361,29 @@ bool checkOptionalTargets(render::GpuResourceManager& manager)
 }
 
 
-bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager& manager)
+bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager& manager, render::TransientResourcePool& pool)
 {
 	using namespace render;
 
 	FrameTargetResize initial(manager);
-	frame.stageResize(64, 48, initial);
+	frame.stageDefaults(initial);
 	if (!frame.applyResize(initial))
 	{
 		return false;
 	}
 
+	const auto allocate = [&](uint32_t width, uint32_t height)
+	{
+		FrameGraph targets(frame, frame.white(), width, height);
+		return targets.graph.addGroup("Attach", [&](RenderGraphBuilder& builder)
+		{
+			builder.write(targets.depth);
+			for (auto color : targets.colors) builder.write(color);
+			builder.write(targets.hdr);
+			builder.setSideEffect();
+		}, [] {}) && targets.graph.executeFrame();
+	};
+	if (!allocate(64, 48)) return false;
 	ITexture* white = &frame.white();
 	ITexture* black = &frame.black();
 	ITexture* cube = &frame.blackCube();
@@ -684,19 +1393,16 @@ bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager&
 	// Abandon a staged resize as if a later pass could not allocate its targets.
 	{
 		FrameTargetResize abandoned(manager);
-		frame.stageResize(96, 64, abandoned);
+		frame.stageDefaults(abandoned);
 	}
 	if (&frame.depth() != depth || &frame.getGBuffer().base_color != color || &frame.lighting() != lighting)
 	{
 		return false;
 	}
 
-	FrameTargetResize replacement(manager);
-	frame.stageResize(128, 72, replacement);
-	if (!frame.applyResize(replacement))
-	{
-		return false;
-	}
+	pool.discardRecording();
+	pool.trim();
+	if (!allocate(128, 72)) return false;
 	const auto gbuffer = frame.getGBuffer();
 	for (ITexture* texture : { &gbuffer.depth, &gbuffer.base_color, &gbuffer.normal, &gbuffer.material, &gbuffer.motion,
 		&gbuffer.geometric_normal, &gbuffer.emissive, &gbuffer.specular, &frame.lighting() })
@@ -718,7 +1424,9 @@ bool checkFrameResources(render::IRenderDevice& device)
 	const auto before = device.getGpuAllocatorStatistics().gpu;
 	{
 		render::FrameResources frame;
-		if (!checkFrameResize(frame, manager)) return false;
+		render::TransientResourcePool pool(device);
+		render::RenderGraph::Recording recording(pool);
+		if (!checkFrameResize(frame, manager, pool)) return false;
 		manager.deferredReleases().collect();
 		// Nine size-dependent targets and three persistent defaults.
 		if (device.getGpuAllocatorStatistics().gpu.allocation_count != before.allocation_count + 12) return false;
@@ -828,6 +1536,11 @@ int main(int argc, char** argv)
 		texture_desc.format = render::ETextureFormat::kRGBA8_Unorm;
 		auto first_texture = manager.createUniqueTexture(texture_desc);
 		if (!first_buffer || !first_texture) return 2;
+		if (!checkGraphResources(*first_texture, *first_buffer)) return 41;
+		if (!checkGraphPasses(*device, *first_buffer)) return 42;
+		if (!checkGraphCulling(*first_texture)) return 43;
+		if (!checkGraphGroups(*device, *first_texture)) return 47;
+		if (!checkGraphAllocations(*device, *first_texture, *first_buffer)) return 44;
 		const unsigned char pixel[] = {32, 64, 128, 255};
 		first_texture->uploadPixels(pixel, sizeof(pixel));
 
@@ -847,9 +1560,14 @@ int main(int argc, char** argv)
 		// Borrowed pointers must still refer to the original heap objects.
 		if (first_buffer->getDesc().size != sizeof(Payload) || first_texture->getDesc().width != 1) return 5;
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
+		if (!checkGraphPhysicalTextures(*device)) return 45;
+		if (!checkGraphDirectReuse(*device)) return 48;
+		if (!checkFrameProgram(*device)) return 49;
+		if (!checkGraphBufferCommands(*device)) return 46;
 		if (!checkFrameResources(*device)) return 7;
 		if (!checkResourceCache(*device)) return 8;
 		if (!checkDeferredRelease(*device)) return 9;
+		if (!checkTransientTextures(*device)) return 40;
 		if (!checkOptionalTargets(manager)) return 10;
 		if (!checkTextureTransitions(*device)) return 11;
 		if (!checkBufferTransitions(*device)) return 12;

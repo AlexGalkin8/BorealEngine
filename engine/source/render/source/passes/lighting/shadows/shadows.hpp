@@ -13,18 +13,16 @@ struct ShadowInputs
 {
 	const scene::Scene& scene;
 	const scene::Camera& camera;
-	ITexture& depth;
-	const ITexture& normal;
 	const StaticMeshDrawList& opaque;
 	size_t mesh_count;
 	uint64_t mesh_version;
-	const GpuMeshCullingOutput* gpu_meshes;
 	uint32_t translucent_count;
 };
 
 
 struct ShadowFrame
 {
+	ShadowDrawBatchView batch{};
 	const DirectionalShadowPass* sun = nullptr;
 	ITexture* preview = nullptr;
 	PointShadowOutput points{};
@@ -42,8 +40,8 @@ class Shadows final
 public:
 	static std::unique_ptr<Shadows> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 
-	ShadowFrame execute(const ShadowInputs& inputs, const RenderPassSettings& passes, EDebugRenderView view);
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	bool addPasses(FrameGraph& targets, const ShadowInputs& inputs, const GeometryFrame& geometry, const RenderPassSettings& passes,
+		EDebugRenderView view, ShadowFrame& frame);
 	void recordSubmission(FenceValue fence);
 
 #ifndef BOREAL_DEPLOY

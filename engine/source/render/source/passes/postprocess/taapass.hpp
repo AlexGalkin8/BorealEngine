@@ -11,6 +11,8 @@
 
 
 namespace render {
+struct FrameGraph;
+struct FrameContext;
 
 class FrameTargetResize;
 class ICommandList;
@@ -61,7 +63,7 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateHistory();
 	math::Vector2 getJitterPixels() const;
-	const ITexture& execute(const TaaInputs& inputs);
+	bool addTemporalPass(FrameGraph& targets, const FrameContext& frame, const ITexture*& output);
 
 protected:
 	ITaaPass(IRenderDevice& render_device, ETaaImplementation implementation);

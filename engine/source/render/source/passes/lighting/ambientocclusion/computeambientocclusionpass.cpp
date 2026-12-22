@@ -1,3 +1,4 @@
+#include "rendergraph/rendergraph.hpp"
 #include "ambientocclusionpass.hpp"
 
 #include "ambientocclusionconstants.hpp"
@@ -21,76 +22,76 @@ namespace {
 class ComputeAmbientOcclusionPass final : public IAmbientOcclusionPass
 {
 public:
-	ComputeAmbientOcclusionPass(IRenderDevice& render_device, IPipelineState& pipeline_state, IPipelineState& blur_pipeline_state)
-		: render_device_(render_device)
-		, pipeline_state_(pipeline_state)
+	ComputeAmbientOcclusionPass(IRenderDevice&, IPipelineState& pipeline_state, IPipelineState& blur_pipeline_state)
+		: pipeline_state_(pipeline_state)
 		, blur_pipeline_state_(blur_pipeline_state)
 	{}
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
+	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes, GraphTextureHandle& output) override
 	{
-		ITexture::Desc desc = {};
-		desc.width = width;
-		desc.height = height;
-		desc.format = kAmbientOcclusionFormat;
-		desc.unordered_access = true;
-		targets.allocate(raw_output_, desc, "ComputeAmbientOcclusionRaw", EGpuMemoryGroup::kAO);
-		targets.allocate(output_, desc, "ComputeAmbientOcclusion", EGpuMemoryGroup::kAO);
-	}
-
-	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
-	{
-		ITexture& depth = inputs.depth;
-		const ITexture& world_normal = inputs.world_normal;
+		auto& graph = inputs.targets.graph;
+		const auto& size = graph.getTexture(inputs.targets.depth)->desc;
+		const auto normal = inputs.targets.colors[1];
 		PROFILE_CPU("Compute SSAO");
 		const AmbientOcclusionConstants constants = {
 			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(),
 			passes.ambient_occlusion.ssao_radius, passes.ambient_occlusion.ssao_power, passes.ambient_occlusion.ssao_noise_pattern,
 			std::clamp(passes.ambient_occlusion.ssao_sample_count, kMinSsaoSampleCount, kMaxSsaoSampleCount)
 		};
-		ITexture& raw_output = *raw_output_;
-		ITexture& output = *output_;
-		// Match the thread group size in both SSAO compute shaders.
-		constexpr uint32_t kGroupSize = 8;
-		const uint32_t groups_x = (output.getWidth() + kGroupSize - 1) / kGroupSize;
-		const uint32_t groups_y = (output.getHeight() + kGroupSize - 1) / kGroupSize;
-
-		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Compute SSAO");
-		commands.requireTextureState(depth, EResourceState::kShaderResource);
-		commands.requireTextureState(raw_output, EResourceState::kUnorderedAccess);
-		commands.setPipelineState(pipeline_state_);
-		commands.setDescriptorSet(0, {
-			DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&world_normal), DescriptorResource::textureUAV(raw_output)
-		});
-		commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
-		commands.dispatch(groups_x, groups_y, 1);
-		commands.requireTextureState(raw_output, EResourceState::kShaderResource);
-
-		if (!passes.ambient_occlusion.blur)
+		const auto source = inputs.targets.depth;
+		ITexture::Desc desc{ size.width, size.height, 1, 1, kAmbientOcclusionFormat };
+		desc.unordered_access = true;
+		const auto raw = graph.createTexture("Compute SSAO raw", desc, EGpuMemoryGroup::kAO);
+		const bool filter = passes.ambient_occlusion.blur;
+		const auto result = filter ? graph.createTexture("Compute SSAO filtered", desc, EGpuMemoryGroup::kAO) : raw;
+		const uint32_t groups_x = (desc.width + 7) / 8;
+		const uint32_t groups_y = (desc.height + 7) / 8;
+		if (!graph.addPass("Compute SSAO", [&](RenderGraphBuilder& builder)
 		{
-			render_device_.submitCommandList(commands);
-			return raw_output;
-		}
-
-		commands.requireTextureState(output, EResourceState::kUnorderedAccess);
-		commands.setPipelineState(blur_pipeline_state_);
-		commands.setDescriptorSet(0, {
-			DescriptorResource::textureSRV(&raw_output), DescriptorResource::textureSRV(&depth),
-			DescriptorResource::textureSRV(&world_normal), DescriptorResource::textureUAV(output)
-		});
-		commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
-		commands.dispatch(groups_x, groups_y, 1);
-		commands.requireTextureState(output, EResourceState::kShaderResource);
-		render_device_.submitCommandList(commands);
-		return output;
+			inputs.declare(builder);
+			builder.read(normal);
+			builder.read(source, EResourceState::kShaderResource);
+			builder.singleDispatch();
+			builder.write(raw, EResourceState::kUnorderedAccess);
+		}, [=, this](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& target = context.getTexture(raw);
+			commands.setPipelineState(pipeline_state_);
+			commands.setDescriptorSet(0, {
+				DescriptorResource::textureSRV(&context.getTexture(source)), DescriptorResource::textureSRV(&context.getTexture(normal)), DescriptorResource::textureUAV(target)
+			});
+			commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+			commands.dispatch(groups_x, groups_y, 1);
+		})) return false;
+		if (filter && !graph.addPass("Compute SSAO blur", [&](RenderGraphBuilder& builder)
+		{
+			inputs.declare(builder);
+			builder.read(normal);
+			builder.read(source);
+			builder.read(raw, EResourceState::kShaderResource);
+			builder.singleDispatch();
+			builder.write(result, EResourceState::kUnorderedAccess);
+		}, [=, this](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& target = context.getTexture(raw);
+			auto& output = context.getTexture(result);
+			commands.setPipelineState(blur_pipeline_state_);
+			commands.setDescriptorSet(0, {
+				DescriptorResource::textureSRV(&target), DescriptorResource::textureSRV(&context.getTexture(source)),
+				DescriptorResource::textureSRV(&context.getTexture(normal)), DescriptorResource::textureUAV(output)
+			});
+			commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
+			commands.dispatch(groups_x, groups_y, 1);
+		})) return false;
+		output = result;
+		return true;
 	}
 
 private:
-	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	IPipelineState& blur_pipeline_state_;
-	UniqueTexture raw_output_;
-	UniqueTexture output_;
 };
 
 }  // namespace

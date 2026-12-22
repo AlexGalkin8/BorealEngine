@@ -21,6 +21,7 @@
 
 
 namespace render {
+struct FrameGraph;
 
 class IRenderDevice;
 
@@ -86,10 +87,11 @@ public:
 	static std::unique_ptr<GpuMeshCullingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	// The output borrows the draw list and frame buffers until this frame is submitted.
-	std::optional<GpuMeshCullingOutput> execute(std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
+	bool addPasses(FrameGraph& targets, std::optional<GpuMeshCullingOutput>& output,
+		std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent,
 		const math::Matrix4x4& view_projection, const MeshLodView& lod_view, const MeshMotionFrame& motion_frame,
 		uint64_t snapshot_version, uint64_t instance_version, std::span<const StaticMeshTransformUpdate> transform_updates,
-		const GpuMeshDrawSettings& draw_settings, const ITexture& fallback_depth, const ITexture* occlusion_depth = nullptr);
+		const GpuMeshDrawSettings& draw_settings, const ITexture& fallback_depth, bool occlusion);
 	void recordSubmission(FenceValue fence);
 #ifndef BOREAL_DEPLOY
 	std::optional<GpuMeshCullingStats> getStats() const { return stats_; }
@@ -132,16 +134,20 @@ private:
 
 	struct Frame
 	{
+		bool ready = true;
+		bool culled = false;
+		bool sorted = false;
+		bool has_draw_commands = false;
 		uint64_t work_version = 0;
 		uint64_t draw_template_version = 0;
 		UniqueBuffer work;
 		UniqueBuffer batch_lods;
-		UniqueBuffer indices;
-		UniqueBuffer sorted_opaque_indices;
-		UniqueBuffer depth_sort_scratch;
-		UniqueBuffer arguments;
+		IBuffer* indices = nullptr;
+		IBuffer* sorted_opaque_indices = nullptr;
+		IBuffer* depth_sort_scratch = nullptr;
+		IBuffer* arguments = nullptr;
 		UniqueBuffer draw_templates;
-		UniqueBuffer draw_commands;
+		IBuffer* draw_commands = nullptr;
 		UniqueBuffer gbuffer_materials;
 		FenceValue fence = 0;
 #ifndef BOREAL_DEPLOY
@@ -157,9 +163,9 @@ private:
 
 	void updateOpaqueLayout(std::span<const StaticMeshDraw> draws, uint32_t translucent_count);
 	bool buildDrawCommands(ICommandList& commands, Frame& frame);
-	void rebuildDrawTemplates(const ICommandList& commands, bool batch_depth, bool batch_gbuffer);
-	void appendDepthDrawTemplates(const ICommandList& commands);
-	void appendGBufferDrawTemplates(const ICommandList& commands);
+	void rebuildDrawTemplates(bool batch_depth, bool batch_gbuffer);
+	void appendDepthDrawTemplates();
+	void appendGBufferDrawTemplates();
 	bool sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward) const;
 	bool reserveInstances(size_t size);
 	bool uploadInstances(ICommandList& commands, std::span<const StaticMeshDraw> opaque, std::span<const StaticMeshDraw> translucent) const;

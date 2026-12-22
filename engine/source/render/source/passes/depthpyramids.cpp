@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "depthpyramids.hpp"
 
 #include "passes/lighting/lightingplan.hpp"
@@ -18,13 +19,6 @@ namespace render {
 DepthPyramids::DepthPyramids(IRenderDevice& device)
 	: device_(device)
 {}
-
-
-DepthPyramids::~DepthPyramids()
-{
-	release(occlusion_);
-	release(screen_);
-}
 
 
 void DepthPyramids::initialize(Chain& chain)
@@ -54,54 +48,28 @@ void DepthPyramids::initialize(Chain& chain)
 }
 
 
-void DepthPyramids::release(Chain& chain)
-{
-	if (!chain.texture)
-	{
-		return;
-	}
-	device_.getResourceManager().deferredReleases().retire(std::move(chain.texture), chain.last_use);
-	chain.last_use = 0;
-}
-
-
-void DepthPyramids::recordSubmission(FenceValue fence)
-{
-	for (Chain* chain : { &occlusion_, &screen_ })
-	{
-		if (chain->pending && fence)
-		{
-			chain->last_use = fence;
-			chain->pending = false;
-		}
-	}
-}
-
-
-const ITexture* DepthPyramids::buildOcclusion(ITexture& depth)
+bool DepthPyramids::addOcclusion(FrameGraph& targets)
 {
 	// A prepass footprint can reject a draw only when its farthest sample is in front.
-	return build(occlusion_, depth, "GPU occlusion depth hierarchy");
+	return addPass(targets, occlusion_, "GPU occlusion depth hierarchy");
 }
 
 
-ScreenSpaceDepth DepthPyramids::buildScreenSpace(ITexture& depth, const LightingPaths& paths)
+bool DepthPyramids::addScreenSpace(FrameGraph& targets, const LightingPaths& paths)
 {
 	if (!paths.ssgi_hierarchy && !paths.ssr_hierarchy)
 	{
-		release(screen_);
-		return {};
+		return true;
 	}
 
 	// Both screen-space traces use the nearest surface from the completed G-buffer.
 	const char* name = paths.ssgi_hierarchy ? (paths.hybrid_diffuse ? "Indirect Diffuse/Depth hierarchy" : "SSGI depth hierarchy")
 		: "SSR depth hierarchy";
-	const ITexture* texture = build(screen_, depth, name);
-	return { paths.ssgi_hierarchy ? texture : nullptr, paths.ssr_hierarchy ? texture : nullptr };
+	return addPass(targets, screen_, name);
 }
 
 
-const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* name)
+bool DepthPyramids::addPass(FrameGraph& targets, Chain& chain, const char* name)
 {
 	if (!chain.initialized)
 	{
@@ -109,58 +77,51 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 	}
 	if (!chain.reduce)
 	{
-		return nullptr;
+		return true;
 	}
 
-	if (!chain.texture || chain.texture->getWidth() != depth.getWidth() || chain.texture->getHeight() != depth.getHeight())
+	ITexture::Desc desc{};
+	auto& graph = targets.graph;
+	const auto& source = graph.getTexture(targets.depth)->desc;
+	desc.width = source.width;
+	desc.height = source.height;
+	desc.mipCount = std::bit_width(std::max(desc.width, desc.height));
+	desc.format = ETextureFormat::kR32_Float;
+	desc.unordered_access = true;
+	const bool occlusion = chain.reduction == Reduction::kFarthest;
+	const auto pyramid = graph.createTexture(occlusion ? "OcclusionDepthHierarchy" : "ScreenSpaceDepthHierarchy", desc);
+	(occlusion ? targets.occlusion_pyramid : targets.screen_pyramid) = pyramid;
+	return graph.addPass(name, [&](RenderGraphBuilder& builder)
 	{
-		ITexture::Desc desc{};
-		desc.width = depth.getWidth();
-		desc.height = depth.getHeight();
-		desc.mipCount = std::bit_width(std::max(desc.width, desc.height));
-		desc.format = ETextureFormat::kR32_Float;
-		desc.unordered_access = true;
-		auto replacement = device_.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kFrame);
-		if (!replacement)
-		{
-			LOG_WARNING("DepthPyramids", "Failed to allocate {} ({}x{}).", name, desc.width, desc.height);
-			return nullptr;
-		}
-		SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "{}",
-			chain.reduction == Reduction::kFarthest ? "OcclusionDepthHierarchy" : "ScreenSpaceDepthHierarchy");
-		release(chain);
-		chain.texture = std::move(replacement);
-	}
-
-	using State = EResourceState;
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, name);
-	commands.requireTextureState(depth, State::kShaderResource);
-	commands.requireTextureState(*chain.texture, State::kUnorderedAccess);
-	commands.setPipelineState(*copy_);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureUAV(*chain.texture) });
-	bool success = !commands.hasDescriptorBindingFailure();
-	if (success)
+		builder.read(targets.depth, EResourceState::kShaderResource);
+		builder.write(pyramid, EResourceState::kUnorderedAccess);
+	}, [this, &chain, &targets, pyramid, occlusion](RenderGraphContext& context)
 	{
-		commands.dispatch((depth.getWidth() + 7) / 8, (depth.getHeight() + 7) / 8, 1);
-	}
-	commands.setPipelineState(*chain.reduce);
-	for (uint32_t mip = 1; mip < chain.texture->getDesc().mipCount && success; ++mip)
-	{
-		commands.textureUavBarrier(*chain.texture);
-		commands.setDescriptorSet(0, {
-			DescriptorResource::textureUAV(*chain.texture, mip - 1), DescriptorResource::textureUAV(*chain.texture, mip) });
-		success = !commands.hasDescriptorBindingFailure();
+		auto& commands = context.commands;
+		auto& depth = context.getTexture(targets.depth);
+		auto* texture = &context.getTexture(pyramid);
+		commands.setPipelineState(*copy_);
+		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureUAV(*texture) });
+		bool success = !commands.hasDescriptorBindingFailure();
 		if (success)
 		{
-			const uint32_t width = std::max(1u, depth.getWidth() >> mip);
-			const uint32_t height = std::max(1u, depth.getHeight() >> mip);
-			commands.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+			commands.dispatch((depth.getWidth() + 7) / 8, (depth.getHeight() + 7) / 8, 1);
 		}
-	}
-	commands.requireTextureState(*chain.texture, State::kShaderResource);
-	device_.submitCommandList(commands);
-	chain.pending = true;
-	return success ? chain.texture.get() : nullptr;
+		commands.setPipelineState(*chain.reduce);
+		for (uint32_t mip = 1; mip < texture->getDesc().mipCount && success; ++mip)
+		{
+			commands.setDescriptorSet(0, {
+				DescriptorResource::textureUAV(*texture, mip - 1), DescriptorResource::textureUAV(*texture, mip) });
+			success = !commands.hasDescriptorBindingFailure();
+			if (success)
+			{
+				const uint32_t width = std::max(1u, depth.getWidth() >> mip);
+				const uint32_t height = std::max(1u, depth.getHeight() >> mip);
+				commands.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+			}
+		}
+		if (success) (occlusion ? targets.occlusion_depth : targets.screen_depth) = texture;
+	});
 }
 
 }  // namespace render

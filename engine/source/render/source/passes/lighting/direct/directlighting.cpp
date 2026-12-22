@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "directlighting.hpp"
 
 #include "passes/pointlightcullingpass.hpp"
@@ -80,16 +81,6 @@ std::unique_ptr<DirectLighting> DirectLighting::create(IRenderDevice& render_dev
 		order = resources.createUniqueBuffer(index_desc, EGpuMemoryGroup::kLighting);
 		ASSERT_MSG_RETURN_NULL(order, "Failed to allocate sorted point light indices");
 		SET_RENDER_OBJECT_DEBUG_NAME(*order, "PointLightIndices {}", index);
-		if (pass->point_light_sort_pipeline_)
-		{
-			UniqueBuffer& gpu_order = pass->gpu_point_light_index_buffers_[index];
-			gpu_order = resources.createUniqueBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess },
-				EGpuMemoryGroup::kLighting);
-			if (gpu_order)
-			{
-				SET_RENDER_OBJECT_DEBUG_NAME(*gpu_order, "GpuPointLightIndices {}", index);
-			}
-		}
 	}
 	return pass;
 }
@@ -173,7 +164,7 @@ uint32_t DirectLighting::updateLights(std::span<const scene::PointLight> scene_l
 
 
 DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& light, std::span<const scene::PointLight> scene_lights,
-	const PointShadowMaps& shadows, const scene::Camera& camera, uint32_t width, uint32_t height,
+	const PointShadowMaps& shadows, const scene::Camera& camera,
 	const RenderPassSettings& passes, ELightingModel lighting_model, bool diffuse_ibl_only)
 {
 	const uint32_t frame_slot = frame_slot_;
@@ -187,52 +178,20 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 	scene_lights = scene_lights.first(std::min<size_t>(scene_lights.size(), scene::kMaxPointLights));
 	const uint32_t active_count = updateLights(scene_lights, shadows, slots);
 	const uint32_t count = diffuse_ibl_only ? 0u : active_count;
-	uint32_t columns = 0;
-	const IBuffer& point_light_buffer = *point_light_buffers_[point_light_slot_];
-	const IBuffer& point_light_index_buffer = sortPointLights(point_light_buffer, camera.getPosition(),
-		scene_lights, count, frame_slot, passes.geometry.gpu_sorting);
-	const IBuffer* point_tile_buffer = point_tile_fallback_.get();
-	if (passes.direct.tiled_point_lights && point_light_culling_pass_ && count >= kMinTiledPointLights)
-	{
-		const PointLightCullingOutput culling = point_light_culling_pass_->execute(camera, point_light_buffer, point_light_index_buffer,
-			count, width, height, frame_slot);
-		if (culling.masks)
-		{
-			point_tile_buffer = culling.masks;
-			columns = culling.columns;
-		}
-	}
+	const bool sort = passes.geometry.gpu_sorting && point_light_sort_pipeline_ && count > 1;
+	if (!sort && count) uploadOrder(scene_lights, camera.getPosition());
 #ifndef BOREAL_DEPLOY
-	point_light_tile_masks_ = columns != 0 ? point_tile_buffer : nullptr;
-	point_light_culling_status_ = ERenderPassStatus::kDisabled;
-	if (passes.direct.tiled_point_lights)
-	{
-		point_light_culling_status_ = ERenderPassStatus::kScheduled;
-		if (diffuse_ibl_only)
-		{
-			point_light_culling_status_ = ERenderPassStatus::kDebugView;
-		}
-		else if (count < kMinTiledPointLights)
-		{
-			point_light_culling_status_ = ERenderPassStatus::kTooFewLights;
-		}
-		else if (columns == 0)
-		{
-			point_light_culling_status_ = ERenderPassStatus::kGpuFallback;
-		}
-	}
-	point_light_sort_status_ = !passes.geometry.gpu_sorting ? ERenderPassStatus::kDisabled : ERenderPassStatus::kNothingToSort;
-	if (passes.geometry.gpu_sorting && count > 1)
-	{
-		point_light_sort_status_ = &point_light_index_buffer == gpu_point_light_index_buffers_[frame_slot].get()
-			? ERenderPassStatus::kScheduled : ERenderPassStatus::kGpuFallback;
-	}
-	if (point_light_culling_pass_ && columns == 0)
-	{
+	point_light_tile_masks_ = nullptr;
+	point_light_culling_status_ = !passes.direct.tiled_point_lights ? ERenderPassStatus::kDisabled :
+		diffuse_ibl_only ? ERenderPassStatus::kDebugView :
+		count < kMinTiledPointLights ? ERenderPassStatus::kTooFewLights : ERenderPassStatus::kGpuFallback;
+	point_light_sort_status_ = !passes.geometry.gpu_sorting ? ERenderPassStatus::kDisabled :
+		count > 1 ? ERenderPassStatus::kGpuFallback : ERenderPassStatus::kNothingToSort;
+	if (point_light_culling_pass_ && (!passes.direct.tiled_point_lights || count < kMinTiledPointLights))
 		point_light_culling_pass_->resetStats();
-	}
 #endif
-	DirectLightingBindings bindings{ point_light_buffer, point_light_index_buffer, *point_tile_buffer, count, columns, shadows };
+	DirectLightingBindings bindings{ *point_light_buffers_[point_light_slot_], point_light_index_buffers_[frame_slot].get(),
+		point_tile_fallback_.get(), count, 0, shadows };
 	bindings.slots = slots;
 	bindings.directional.lighting_model = lighting_model;
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
@@ -277,39 +236,79 @@ void DirectLighting::recordSubmission(FenceValue fence)
 }
 
 
-const IBuffer& DirectLighting::sortPointLights(const IBuffer& lights, const math::Vector3& eye,
-	std::span<const scene::PointLight> scene_lights, uint32_t count, uint32_t frame_slot, bool use_gpu)
+void DirectLighting::uploadOrder(std::span<const scene::PointLight> lights, const math::Vector3& eye)
 {
-	if (use_gpu && gpu_point_light_index_buffers_[frame_slot] && count > 1)
+	buildPointLightOrder(lights, eye, fallback_point_light_order_);
+	point_light_index_buffers_[frame_slot_]->upload(fallback_point_light_order_.data(), fallback_point_light_order_.size() * sizeof(uint32_t));
+}
+
+
+bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLightingBindings>& bindings, const scene::Camera& camera,
+	std::span<const scene::PointLight> lights, const RenderPassSettings& passes, bool diffuse_ibl_only)
+{
+	if (diffuse_ibl_only) return true;
+	lights = lights.first(std::min<size_t>(lights.size(), scene::kMaxPointLights));
+	const auto count = static_cast<uint32_t>(std::count_if(lights.begin(), lights.end(), isPointLightActive));
+	auto& graph = targets.graph;
+	if (passes.geometry.gpu_sorting && point_light_sort_pipeline_ && count > 1)
 	{
-		IBuffer& output = *gpu_point_light_index_buffers_[frame_slot];
-		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Point light sort");
-		commands.setPipelineState(*point_light_sort_pipeline_);
-		commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&lights), DescriptorResource::bufferUAV(&output) });
-		const bool bound = !commands.hasDescriptorBindingFailure();
-		if (bound)
+		const auto indices = graph.createBuffer("GpuPointLightIndices", { point_light_index_buffers_[frame_slot_]->getDesc().size,
+			0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kLighting);
+		targets.point_order = indices;
+		if (!graph.addPass("Point light sort", [&](RenderGraphBuilder& builder)
 		{
+			builder.read(targets.lights);
+			builder.singleDispatch();
+			builder.write(indices, EResourceState::kUnorderedAccess);
+		}, [this, &bindings, &camera, lights, indices](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& output = context.getBuffer(indices);
+			commands.setPipelineState(*point_light_sort_pipeline_);
+			commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&bindings->lights), DescriptorResource::bufferUAV(&output) });
+			if (commands.hasDescriptorBindingFailure())
+			{
+				uploadOrder(lights, camera.getPosition());
+				return;
+			}
 			PROFILE_GPU(commands, "Sort point lights by distance");
-			const PointLightSortConstants constants{ eye, static_cast<uint32_t>(scene_lights.size()) };
+			const PointLightSortConstants constants{ camera.getPosition(), static_cast<uint32_t>(lights.size()) };
 			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-			commands.requireBufferState(output, EResourceState::kUnorderedAccess);
 			commands.dispatch(1, 1, 1);
-			commands.requireBufferState(output, EResourceState::kShaderResource);
-		}
-		render_device_.submitCommandList(commands);
-		if (bound)
-		{
-			return output;
-		}
+			bindings->indices = &output;
+#ifndef BOREAL_DEPLOY
+			point_light_sort_status_ = ERenderPassStatus::kScheduled;
+#endif
+		})) return false;
 	}
 
-	IBuffer& output = *point_light_index_buffers_[frame_slot];
-	if (count != 0)
+	if (!passes.direct.tiled_point_lights || !point_light_culling_pass_ || count < kMinTiledPointLights) return true;
+	const auto& size = graph.getTexture(targets.depth)->desc;
+	const auto masks = graph.createBuffer("PointLightTileMasks", PointLightCullingPass::maskDesc(count, size.width, size.height),
+		EGpuMemoryGroup::kLighting);
+	targets.point_masks = masks;
+	return graph.addPass("Point light culling", [&](RenderGraphBuilder& builder)
 	{
-		buildPointLightOrder(scene_lights, eye, fallback_point_light_order_);
-		output.upload(fallback_point_light_order_.data(), fallback_point_light_order_.size() * sizeof(uint32_t));
-	}
-	return output;
+		builder.read(targets.lights);
+		if (targets.point_order) builder.read(*targets.point_order, EResourceState::kShaderResource);
+		builder.write(masks, EResourceState::kUnorderedAccess);
+	}, [this, &bindings, &camera, masks, size](RenderGraphContext& context)
+	{
+		const auto result = point_light_culling_pass_->record(context.commands, context.getBuffer(masks), camera,
+			bindings->lights, *bindings->indices, bindings->count, size.width, size.height, frame_slot_);
+		if (result.masks)
+		{
+			bindings->masks = result.masks;
+			bindings->tile_columns = result.columns;
+#ifndef BOREAL_DEPLOY
+			point_light_tile_masks_ = result.masks;
+			point_light_culling_status_ = ERenderPassStatus::kScheduled;
+#endif
+		}
+#ifndef BOREAL_DEPLOY
+		else point_light_culling_pass_->resetStats();
+#endif
+	});
 }
 
 }  // namespace render

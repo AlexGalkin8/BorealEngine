@@ -1,6 +1,5 @@
 #include "fxaapass.hpp"
 
-#include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -12,7 +11,7 @@
 namespace render {
 
 std::unique_ptr<FxaaPass> FxaaPass::create(
-	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+	IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "fxaa";
@@ -23,40 +22,24 @@ std::unique_ptr<FxaaPass> FxaaPass::create(
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the FXAA pipeline");
-	return std::unique_ptr<FxaaPass>(new FxaaPass(render_device, *pipeline_state));
+	return std::unique_ptr<FxaaPass>(new FxaaPass(*pipeline_state));
 }
 
 
-FxaaPass::FxaaPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
-	: render_device_(render_device)
-	, pipeline_state_(pipeline_state)
+FxaaPass::FxaaPass(IPipelineState& pipeline_state)
+	: pipeline_state_(pipeline_state)
 {}
 
 
-void FxaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
-{
-	ITexture::Desc desc = {};
-	desc.width = width;
-	desc.height = height;
-	desc.format = kBackBufferFormat;
-	desc.render_target = true;
-	targets.allocate(input_, desc, "FxaaInput", EGpuMemoryGroup::kPostprocess);
-}
-
-
-void FxaaPass::execute(ITexture& output, EResourceState output_state, uint32_t search_steps) const
+void FxaaPass::record(ICommandList& commands, ITexture& input, ITexture& output, uint32_t search_steps) const
 {
 	PROFILE_CPU("FXAA");
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "FXAA");
-	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_.get()) });
+	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&input) });
 	commands.setGraphicsRoot32BitConstants(1, 1, &search_steps);
 	commands.draw(3, 0);
-	commands.requireTextureState(output, output_state);
-	render_device_.submitCommandList(commands);
 }
 
 }  // namespace render

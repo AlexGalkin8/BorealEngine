@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "gpumeshcullingpass.hpp"
 
 #include "gpucullingpass.hpp"
@@ -133,17 +134,22 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 }
 
 
-std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const StaticMeshDraw> opaque,
+bool GpuMeshCullingPass::addPasses(FrameGraph& targets, std::optional<GpuMeshCullingOutput>& output,
+	std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent, const math::Matrix4x4& view_projection, const MeshLodView& lod_view,
 	const MeshMotionFrame& motion_frame, uint64_t snapshot_version, uint64_t instance_version,
 	std::span<const StaticMeshTransformUpdate> transform_updates, const GpuMeshDrawSettings& draw_settings,
-	const ITexture& fallback_depth, const ITexture* occlusion_depth)
+	const ITexture& fallback_depth, bool occlusion)
 {
-	PROFILE_CPU("GPU mesh culling");
+	auto& graph = targets.graph;
+	const auto fallback = [&]
+	{
+		return occlusion || graph.addGroup("Direct draws", [&](RenderGraphBuilder& builder) { builder.write(targets.draws); }, [] {});
+	};
 	static_assert(sizeof(Instance) == 40 * sizeof(uint32_t));
 	static_assert(sizeof(BatchWork) == 5 * sizeof(uint32_t));
 	static_assert(sizeof(BatchLod) == 4 * sizeof(uint32_t));
-	if (!occlusion_depth)
+	if (!occlusion)
 	{
 		active_frame_ = nullptr;
 		prepass_frame_ = nullptr;
@@ -155,21 +161,21 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		resetStats();
 		stats_ = GpuMeshCullingStats{};
 	}
-	else if (!occlusion_depth)
+	else if (!occlusion)
 	{
 		collectStats();
 	}
 #endif
 	if (instance_count == 0 || instance_count > kMaxWorkGroups * kGroupSize)
 	{
-		return std::nullopt;
+		return fallback();
 	}
 	const auto frame_it = std::find_if(frames_.begin(), frames_.end(), [this](const Frame& frame) {
 		return &frame != active_frame_ && (frame.fence == 0 || render_device_.isDirectQueueComplete(frame.fence));
 	});
 	if (frame_it == frames_.end())
 	{
-		return std::nullopt;
+		return fallback();
 	}
 
 	const bool snapshot_changed = snapshot_version_ != snapshot_version;
@@ -180,7 +186,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	const size_t group_count = work_.size() + (translucent.empty() ? 0 : 1);
 	if (group_count > kMaxWorkGroups)
 	{
-		return std::nullopt;
+		return fallback();
 	}
 
 	Frame& frame = *frame_it;
@@ -200,11 +206,9 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	if (!reserveInstances(instance_count * sizeof(Instance)) ||
 		!reserveBuffer(resources, frame.work, std::max(size_t{ 1 }, work_count) * sizeof(BatchWork), sizeof(BatchWork), kUpload) ||
 		!reserveBuffer(resources, frame.batch_lods, std::max(size_t{ 1 }, batch_lods_.size()) * sizeof(BatchLod), sizeof(BatchLod), kUpload,
-			"Mesh LOD Batches") ||
-		!reserveBuffer(resources, frame.indices, static_cast<size_t>(visible_index_capacity_) * sizeof(uint32_t), sizeof(uint32_t), kIndices) ||
-		!reserveBuffer(resources, frame.arguments, draw_count * GpuMeshCullingOutput::kArgumentBytes, 0, kArguments))
+			"Mesh LOD Batches"))
 	{
-		return std::nullopt;
+		return fallback();
 	}
 
 	if (frame.work_version != work_version_)
@@ -224,107 +228,167 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	const math::Vector3 sort_axis{ lod_view.depth_row.x, lod_view.depth_row.y, lod_view.depth_row.z };
 	snapshot_version_ = snapshot_version;
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect,
-		occlusion_depth ? "GPU occlusion culling" : "GPU mesh culling");
-	if (occlusion_depth)
-	{
-		prepass_frame_ = active_frame_;
-	}
+	if (occlusion) prepass_frame_ = active_frame_;
 	active_frame_ = &frame;
-	if (uploaded_snapshot_version_ != snapshot_version || uploaded_instance_version_ != instance_version)
+
+	const auto instances = graph.importBuffer("Mesh instances", *instances_);
+	if (!occlusion) targets.draw_buffers.push_back(instances);
+	const size_t index_bytes = size_t(visible_index_capacity_) * sizeof(uint32_t);
+	const auto indices = graph.createBuffer("Visible instances", { index_bytes, 0, sizeof(uint32_t), kIndices }, EGpuMemoryGroup::kCulling);
+	const auto arguments = graph.createBuffer("Batch arguments", { draw_count * GpuMeshCullingOutput::kArgumentBytes, 0, 0, kArguments }, EGpuMemoryGroup::kCulling);
+	frame.ready = true;
+	frame.culled = frame.sorted = frame.has_draw_commands = false;
+	if (!occlusion && (uploaded_snapshot_version_ != snapshot_version || uploaded_instance_version_ != instance_version))
 	{
-		const bool can_scatter = uploaded_snapshot_version_ == snapshot_version &&
+		const bool scatter = uploaded_snapshot_version_ == snapshot_version &&
 			uploaded_instance_version_ + 1 == instance_version && !transform_updates.empty();
-		const bool updated = can_scatter
-			? scatterTransforms(commands, opaque, translucent, transform_updates, motion_frame.frame_index)
-			: uploadInstances(commands, opaque, translucent);
-		if (!updated)
+		if (!graph.addPass(scatter ? "Scatter mesh transforms" : "Upload mesh instances", [&](RenderGraphBuilder& builder)
 		{
-			render_device_.submitCommandList(commands);
-			return std::nullopt;
+			if (scatter) builder.read(instances);
+			builder.write(instances);
+		}, [this, &frame, scatter, opaque, translucent, transform_updates, motion_frame, snapshot_version, instance_version](RenderGraphContext& context)
+		{
+			frame.ready = scatter ? scatterTransforms(context.commands, opaque, translucent, transform_updates, motion_frame.frame_index)
+				: uploadInstances(context.commands, opaque, translucent);
+			if (!frame.ready) return;
+			uploaded_snapshot_version_ = snapshot_version;
+			uploaded_instance_version_ = instance_version;
+		})) return false;
+	}
+
+	if (!graph.addPass(occlusion ? "GPU occlusion culling" : "GPU mesh culling", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(instances);
+		if (occlusion)
+		{
+			builder.read(*targets.occlusion_pyramid);
+			builder.read(targets.draws);
 		}
-		uploaded_snapshot_version_ = snapshot_version;
-		uploaded_instance_version_ = instance_version;
-	}
-
-	commands.setPipelineState(culling_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_.get()), DescriptorResource::bufferSRV(frame.work.get()),
-		DescriptorResource::bufferSRV(frame.batch_lods.get()), DescriptorResource::textureSRV(occlusion_depth ? occlusion_depth : &fallback_depth),
-		DescriptorResource::bufferUAV(frame.indices.get()),
-		DescriptorResource::bufferUAV(frame.arguments.get()) });
-	if (commands.hasDescriptorBindingFailure())
+		builder.read(graph.importBuffer("Mesh work", *frame.work));
+		builder.read(graph.importBuffer("Mesh LOD batches", *frame.batch_lods));
+		builder.write(indices);
+		builder.write(arguments);
+	}, [this, &targets, &frame, &output, &fallback_depth, occlusion, indices, arguments, view_projection, opaque, translucent,
+		lod_view, group_count](RenderGraphContext& context)
 	{
-		render_device_.submitCommandList(commands);
-		return std::nullopt;
-	}
+		PROFILE_CPU("GPU mesh culling");
+		const auto* occlusion_depth = occlusion ? targets.occlusion_depth : nullptr;
+		if (!frame.ready || (occlusion && (!occlusion_depth || !output))) return;
+		auto& commands = context.commands;
+		frame.indices = &context.getBuffer(indices);
+		frame.arguments = &context.getBuffer(arguments);
+		commands.setPipelineState(culling_pipeline_);
+		commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_.get()), DescriptorResource::bufferSRV(frame.work.get()),
+			DescriptorResource::bufferSRV(frame.batch_lods.get()), DescriptorResource::textureSRV(occlusion_depth ? occlusion_depth : &fallback_depth),
+			DescriptorResource::bufferUAV(frame.indices),
+			DescriptorResource::bufferUAV(frame.arguments) });
+		if (commands.hasDescriptorBindingFailure())
+		{
+			return;
+		}
 
-	// GPU-local buffers decay to COMMON when the previous direct queue submission completes.
-	commands.requireBufferState(*frame.arguments, EResourceState::kUnorderedAccess);
-	if (!commands.clearBufferUavUint(*frame.arguments, 0))
-	{
-		render_device_.submitCommandList(commands);
-		return std::nullopt;
-	}
-	commands.bufferUavBarrier(*frame.arguments);
-	commands.requireBufferState(*frame.indices, EResourceState::kUnorderedAccess);
+		// GPU-local buffers decay to COMMON when the previous direct queue submission completes.
+		if (!commands.clearBufferUavUint(*frame.arguments, 0))
+		{
+			return;
+		}
 
-	const CullingConstants constants{ extractCullingFrustum(view_projection), view_projection, static_cast<uint32_t>(work_.size()),
-		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()), lod_view,
-		occlusion_depth ? occlusion_depth->getWidth() : 0u, occlusion_depth ? occlusion_depth->getHeight() : 0u,
-		occlusion_depth ? occlusion_depth->getDesc().mipCount : 0u };
-	commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
-	{
-		PROFILE_GPU(commands, occlusion_depth ? "Hi-Z test and frustum culling" : "Frustum culling");
-		commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
-	}
-	commands.requireBufferState(*frame.indices, EResourceState::kShaderResource);
-	const IBuffer* sorted_opaque_indices = frame.indices.get();
+		const CullingConstants constants{ extractCullingFrustum(view_projection), view_projection, static_cast<uint32_t>(work_.size()),
+			static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()), lod_view,
+			occlusion_depth ? occlusion_depth->getWidth() : 0u, occlusion_depth ? occlusion_depth->getHeight() : 0u,
+			occlusion_depth ? occlusion_depth->getDesc().mipCount : 0u };
+		commands.setComputeRoot32BitConstants(1, sizeof(CullingConstants) / sizeof(uint32_t), &constants);
+		{
+			PROFILE_GPU(commands, occlusion_depth ? "Hi-Z test and frustum culling" : "Frustum culling");
+			commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
+		}
+		frame.culled = true;
+	})) return false;
+
+	targets.draw_buffers.push_back(arguments);
+	targets.draw_buffers.push_back(indices);
 	if (can_sort_depth)
 	{
-		commands.requireBufferState(*frame.arguments, EResourceState::kShaderResource);
-		if (sortDepthInstances(commands, frame, sort_axis))
+		constexpr uint32_t stride = sizeof(float) + sizeof(uint32_t);
+		const size_t entries = max_batch_size_ > kGroupSize ? 2 * size_t(visible_index_capacity_) : 1;
+		const auto scratch = graph.createBuffer("Depth sort scratch", { entries * stride, 0, stride, kIndices }, EGpuMemoryGroup::kCulling);
+		const auto order = graph.createBuffer("Sorted opaque indices", { index_bytes, 0, sizeof(uint32_t), kIndices }, EGpuMemoryGroup::kCulling);
+		if (!graph.addPass("Sort opaque instances", [&](RenderGraphBuilder& builder)
 		{
-			sorted_opaque_indices = frame.sorted_opaque_indices.get();
-		}
+			builder.read(indices);
+			builder.read(instances);
+			builder.read(arguments, EResourceState::kShaderResource);
+			builder.write(scratch);
+			builder.write(order);
+		}, [this, &frame, scratch, order, sort_axis](RenderGraphContext& context)
+		{
+			if (!frame.culled) return;
+			frame.depth_sort_scratch = &context.getBuffer(scratch);
+			frame.sorted_opaque_indices = &context.getBuffer(order);
+			frame.sorted = sortDepthInstances(context.commands, frame, sort_axis);
+		})) return false;
+		targets.draw_buffers.push_back(order);
 	}
-	bool has_draw_commands = false;
-	if ((draw_settings.batch_depth || draw_settings.batch_gbuffer) && draw_commands_pipeline_ && !batches_.empty())
+	const bool build_commands = (draw_settings.batch_depth || draw_settings.batch_gbuffer) && draw_commands_pipeline_ && !batches_.empty();
+	if (build_commands)
 	{
 		if (draw_layout_work_version_ != work_version_ || batch_depth_ != draw_settings.batch_depth || batch_gbuffer_ != draw_settings.batch_gbuffer)
 		{
-			rebuildDrawTemplates(commands, draw_settings.batch_depth, draw_settings.batch_gbuffer);
+			rebuildDrawTemplates(draw_settings.batch_depth, draw_settings.batch_gbuffer);
 			draw_layout_work_version_ = work_version_;
 			batch_depth_ = draw_settings.batch_depth;
 			batch_gbuffer_ = draw_settings.batch_gbuffer;
 			++draw_template_version_;
 		}
-		if (!draw_templates_.empty())
-		{
-			commands.requireBufferState(*frame.arguments, EResourceState::kShaderResource);
-			has_draw_commands = buildDrawCommands(commands, frame);
-		}
 	}
-#ifndef BOREAL_DEPLOY
-	const size_t readback_size = draw_count * GpuMeshCullingOutput::kArgumentBytes;
-	if (reserveBuffer(resources, frame.readback, readback_size, 0, EBufferUsage::kCpuRead))
+	if (build_commands && !draw_templates_.empty())
 	{
-		commands.requireBufferState(*frame.arguments, EResourceState::kCopySrc);
-		commands.copyBufferToReadback(*frame.arguments, *frame.readback, readback_size);
-		frame.readback_batch_count = static_cast<uint32_t>(draw_count);
-		frame.readback_instance_count = static_cast<uint32_t>(instance_count);
-		frame.occlusion_filtered = occlusion_depth != nullptr;
+		constexpr uint32_t stride = sizeof(IndexedGeometryDraw);
+		const auto draw_commands = graph.createBuffer("Opaque Indirect Commands", { draw_templates_.size() * stride, 0, stride,
+			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kCulling);
+		if (!graph.addPass("Build opaque draw commands", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(arguments, EResourceState::kShaderResource);
+			builder.write(draw_commands);
+		}, [this, &frame, draw_commands](RenderGraphContext& context)
+		{
+			if (!frame.culled) return;
+			frame.draw_commands = &context.getBuffer(draw_commands);
+			frame.has_draw_commands = buildDrawCommands(context.commands, frame);
+		})) return false;
+		targets.draw_buffers.push_back(draw_commands);
 	}
-#endif
-	commands.requireBufferState(*frame.arguments, EResourceState::kIndirectArgument);
-	render_device_.submitCommandList(commands);
-	return GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
-		has_draw_commands ? frame.draw_commands.get() : nullptr, depth_ranges_,
-		has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials.get() : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
-		static_cast<uint32_t>(opaque.size())
+	if (!graph.addPass("Finalize indirect arguments", [&](RenderGraphBuilder& builder)
+	{
+		for (auto buffer : targets.draw_buffers) builder.read(buffer);
+		if (occlusion) builder.read(targets.draws);
+		builder.write(targets.draws);
+	}, [this, &frame, &output, opaque, motion_frame, depth_sort_requested, draw_count, instance_count, occlusion](RenderGraphContext& context)
+	{
+		if (!frame.culled) return;
 #ifndef BOREAL_DEPLOY
-		, depth_sort_requested
+		auto& commands = context.commands;
+		auto& resources = render_device_.getResourceManager();
+		const size_t readback_size = draw_count * GpuMeshCullingOutput::kArgumentBytes;
+		if (reserveBuffer(resources, frame.readback, readback_size, 0, EBufferUsage::kCpuRead))
+		{
+			commands.copyBufferToReadback(*frame.arguments, *frame.readback, readback_size);
+			frame.readback_batch_count = static_cast<uint32_t>(draw_count);
+			frame.readback_instance_count = static_cast<uint32_t>(instance_count);
+			frame.occlusion_filtered = occlusion;
+		}
 #endif
-	};
+		const IBuffer* sorted_opaque_indices = frame.sorted ? frame.sorted_opaque_indices : frame.indices;
+		output.emplace(GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
+			frame.has_draw_commands ? frame.draw_commands : nullptr, depth_ranges_,
+			frame.has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials.get() : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
+			static_cast<uint32_t>(opaque.size())
+#ifndef BOREAL_DEPLOY
+			, depth_sort_requested
+#endif
+		});
+	})) return false;
+	return true;
 }
 
 
@@ -483,9 +547,7 @@ bool GpuMeshCullingPass::buildDrawCommands(ICommandList& commands, Frame& frame)
 	const size_t material_size = gbuffer_materials_.size() * sizeof(GBufferDraw);
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	constexpr EBufferUsage kTemplates = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
-	constexpr EBufferUsage kCommands = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 	if (!reserveBuffer(resources, frame.draw_templates, size, kStride, kTemplates, "Opaque Draw Templates") ||
-		!reserveBuffer(resources, frame.draw_commands, size, kStride, kCommands, "Opaque Indirect Commands") ||
 		(material_size != 0 && !reserveBuffer(resources, frame.gbuffer_materials, material_size, sizeof(GBufferDraw), EBufferUsage::kStructured,
 			"GBuffer Draw Materials")))
 	{
@@ -497,30 +559,36 @@ bool GpuMeshCullingPass::buildDrawCommands(ICommandList& commands, Frame& frame)
 		{
 			return false;
 		}
+		// Layout and allocation size are known at declaration. Resolve native
+		// addresses here, once per template upload, using the batch index.
+		for (auto& entry : draw_templates_)
+		{
+			if (entry.instance_count == UINT32_MAX) continue;
+			const auto& mesh = *batches_[entry.instance_count].mesh;
+			entry.geometry = commands.getIndexedGeometryArguments(*mesh.vertex_buffer, mesh.vertex_stride, *mesh.index_buffer);
+		}
 		frame.draw_templates->upload(draw_templates_.data(), size);
 		frame.draw_template_version = draw_template_version_;
 	}
 
 	commands.setPipelineState(*draw_commands_pipeline_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.draw_templates.get()), DescriptorResource::bufferSRV(frame.arguments.get()),
-		DescriptorResource::bufferUAV(frame.draw_commands.get()) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(frame.draw_templates.get()), DescriptorResource::bufferSRV(frame.arguments),
+		DescriptorResource::bufferUAV(frame.draw_commands) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;
 	}
 	const uint32_t record_count = static_cast<uint32_t>(draw_templates_.size());
 	commands.setComputeRoot32BitConstants(1, 1, &record_count);
-	commands.requireBufferState(*frame.draw_commands, EResourceState::kUnorderedAccess);
 	{
 		PROFILE_GPU(commands, "Build opaque draw commands");
 		commands.dispatch((record_count + kGroupSize - 1) / kGroupSize, 1, 1);
 	}
-	commands.requireBufferState(*frame.draw_commands, EResourceState::kIndirectArgument);
 	return true;
 }
 
 
-void GpuMeshCullingPass::rebuildDrawTemplates(const ICommandList& commands, bool batch_depth, bool batch_gbuffer)
+void GpuMeshCullingPass::rebuildDrawTemplates(bool batch_depth, bool batch_gbuffer)
 {
 	draw_templates_.clear();
 	depth_ranges_ = {};
@@ -529,16 +597,16 @@ void GpuMeshCullingPass::rebuildDrawTemplates(const ICommandList& commands, bool
 	gbuffer_textures_.clear();
 	if (batch_depth)
 	{
-		appendDepthDrawTemplates(commands);
+		appendDepthDrawTemplates();
 	}
 	if (batch_gbuffer)
 	{
-		appendGBufferDrawTemplates(commands);
+		appendGBufferDrawTemplates();
 	}
 }
 
 
-void GpuMeshCullingPass::appendDepthDrawTemplates(const ICommandList& commands)
+void GpuMeshCullingPass::appendDepthDrawTemplates()
 {
 	for (size_t variant = 0; variant < depth_ranges_.size(); ++variant)
 	{
@@ -552,10 +620,8 @@ void GpuMeshCullingPass::appendDepthDrawTemplates(const ICommandList& commands)
 			{
 				continue;
 			}
-			const IndexedGeometryArguments geometry =
-				commands.getIndexedGeometryArguments(*mesh.vertex_buffer, mesh.vertex_stride, *mesh.index_buffer);
 			// The compute pass uses the batch index to load the selected geometry and instance count.
-			draw_templates_.push_back({ geometry, batch.first_instance, 0, index, 0, 0, 0 });
+			draw_templates_.push_back({ {}, batch.first_instance, 0, index, 0, 0, 0 });
 		}
 		const uint32_t count = static_cast<uint32_t>(draw_templates_.size() - header_index - 1);
 		if (count < 2)
@@ -571,7 +637,7 @@ void GpuMeshCullingPass::appendDepthDrawTemplates(const ICommandList& commands)
 }
 
 
-void GpuMeshCullingPass::appendGBufferDrawTemplates(const ICommandList& commands)
+void GpuMeshCullingPass::appendGBufferDrawTemplates()
 {
 	std::unordered_map<const ITexture*, uint32_t> texture_indices;
 	for (uint32_t first = 0; first < batches_.size();)
@@ -593,10 +659,8 @@ void GpuMeshCullingPass::appendGBufferDrawTemplates(const ICommandList& commands
 			{
 				const GpuMeshCullingBatch& batch = batches_[index];
 				const RenderMesh& mesh = *batch.mesh;
-				const IndexedGeometryArguments geometry =
-					commands.getIndexedGeometryArguments(*mesh.vertex_buffer, mesh.vertex_stride, *mesh.index_buffer);
 				const uint32_t material_index = static_cast<uint32_t>(gbuffer_materials_.size());
-				draw_templates_.push_back({ geometry, material_index, 0, index, 0, 0, 0 });
+				draw_templates_.push_back({ {}, material_index, 0, index, 0, 0, 0 });
 				GBufferDraw& material = gbuffer_materials_.emplace_back(GBufferDraw{ mesh.material, batch.first_instance, {} });
 				const std::array<const ITexture*, kMeshMaterialTextureCount> textures{
 					mesh.base_color_texture, mesh.normal_texture, mesh.material_texture, mesh.emissive_texture, mesh.occlusion_texture };
@@ -619,30 +683,16 @@ void GpuMeshCullingPass::appendGBufferDrawTemplates(const ICommandList& commands
 
 bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame, const math::Vector3& view_forward) const
 {
-	constexpr uint32_t kEntryStride = sizeof(float) + sizeof(uint32_t);
-	constexpr EBufferUsage kUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	// Tile-only sorts bind a placeholder; merge passes alternate between two halves of the scratch buffer.
-	const size_t scratch_count = max_batch_size_ > kGroupSize ? 2 * static_cast<size_t>(visible_index_capacity_) : 1;
-	if (!reserveBuffer(resources, frame.sorted_opaque_indices, static_cast<size_t>(visible_index_capacity_) * sizeof(uint32_t),
-			sizeof(uint32_t), kUsage, "Depth Sorted Opaque Instance Indices") ||
-		!reserveBuffer(resources, frame.depth_sort_scratch, scratch_count * kEntryStride, kEntryStride, kUsage, "Depth Instance Sort Scratch"))
-	{
-		return false;
-	}
-
 	commands.setPipelineState(depth_sort_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(instances_.get()), DescriptorResource::bufferSRV(frame.work.get()),
-		DescriptorResource::bufferSRV(frame.indices.get()), DescriptorResource::bufferSRV(frame.arguments.get()),
-		DescriptorResource::bufferUAV(frame.depth_sort_scratch.get()), DescriptorResource::bufferUAV(frame.sorted_opaque_indices.get()) });
+		DescriptorResource::bufferSRV(frame.indices), DescriptorResource::bufferSRV(frame.arguments),
+		DescriptorResource::bufferUAV(frame.depth_sort_scratch), DescriptorResource::bufferUAV(frame.sorted_opaque_indices) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return false;
 	}
 
 	PROFILE_GPU(commands, "Sort opaque instances by depth");
-	commands.requireBufferState(*frame.sorted_opaque_indices, EResourceState::kUnorderedAccess);
-	commands.requireBufferState(*frame.depth_sort_scratch, EResourceState::kUnorderedAccess);
 
 	const uint32_t group_count = static_cast<uint32_t>(depth_sort_work_.empty() ? work_.size() : depth_sort_work_.size());
 	const uint32_t work_offset = depth_sort_work_.empty() ? 0 : static_cast<uint32_t>(work_.size());
@@ -651,14 +701,11 @@ bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame
 	commands.dispatch(group_count, 1, 1);
 	for (uint32_t width = kGroupSize; width < max_batch_size_; width *= 2)
 	{
-		commands.bufferUavBarrier(*frame.depth_sort_scratch);
-		commands.bufferUavBarrier(*frame.sorted_opaque_indices);
 		constants.merge_width = width;
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		commands.dispatch(group_count, 1, 1);
 		std::swap(constants.source_offset, constants.destination_offset);
 	}
-	commands.requireBufferState(*frame.sorted_opaque_indices, EResourceState::kShaderResource);
 	return true;
 }
 
@@ -739,12 +786,10 @@ bool GpuMeshCullingPass::scatterTransforms(ICommandList& commands, std::span<con
 	const ScatterConstants constants{ static_cast<uint32_t>(upload.offset), static_cast<uint32_t>(updates.size()), frame_index };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	// All writes and reads use the direct queue. Buffers decay to COMMON between submissions.
-	commands.requireBufferState(*instances_, EResourceState::kUnorderedAccess);
 	{
 		PROFILE_GPU(commands, "Scatter mesh transforms");
 		commands.dispatch((constants.count + kGroupSize - 1) / kGroupSize, 1, 1);
 	}
-	commands.requireBufferState(*instances_, EResourceState::kShaderResource);
 	return true;
 }
 

@@ -32,7 +32,6 @@ struct Constants
 };
 
 static_assert(sizeof(Constants) == 24 * sizeof(uint32_t));
-constexpr uint32_t kScreenHitStride = 2 * sizeof(uint32_t);
 
 }  // namespace
 
@@ -49,36 +48,14 @@ std::unique_ptr<DiffuseScreenTrace> DiffuseScreenTrace::create(IRenderDevice& de
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	IPipelineState* reproject = device.getPipelineStateManager().createPipelineState(desc);
-	return pipeline && reproject ? std::unique_ptr<DiffuseScreenTrace>(new DiffuseScreenTrace(device, *pipeline, *reproject)) : nullptr;
+	return pipeline && reproject ? std::unique_ptr<DiffuseScreenTrace>(new DiffuseScreenTrace(*pipeline, *reproject)) : nullptr;
 }
 
 
-DiffuseScreenTrace::DiffuseScreenTrace(IRenderDevice& device, IPipelineState& pipeline, IPipelineState& reproject)
-	: device_(device)
-	, pipeline_(pipeline)
+DiffuseScreenTrace::DiffuseScreenTrace(IPipelineState& pipeline, IPipelineState& reproject)
+	: pipeline_(pipeline)
 	, reproject_(reproject)
 {}
-
-
-bool DiffuseScreenTrace::prepare(uint32_t ray_count, FenceValue previous_fence)
-{
-	if (ray_count <= capacity_)
-	{
-		return hits_ != nullptr;
-	}
-	auto& resources = device_.getResourceManager();
-	auto next = resources.createUniqueBuffer({ size_t{ray_count} * kScreenHitStride, 0, kScreenHitStride,
-		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess }, EGpuMemoryGroup::kGI);
-	if (!next)
-	{
-		return false;
-	}
-	SET_RENDER_OBJECT_DEBUG_NAME(*next, "DiffuseScreenHits");
-	resources.deferredReleases().retire(std::move(hits_), previous_fence);
-	hits_ = std::move(next);
-	capacity_ = ray_count;
-	return true;
-}
 
 
 float DiffuseScreenTrace::clampDistance(float distance, const ITexture* depth_pyramid)
@@ -92,8 +69,6 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 	const ITexture* depth_pyramid, IBuffer& rays, uint32_t width, uint32_t height, uint32_t ray_count, float max_distance)
 {
 	PROFILE_GPU(commands, "SSGI screen hits");
-	using State = EResourceState;
-	commands.transitionBuffer(*hits_, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(pipeline_);
 	const float distance = clampDistance(max_distance, depth_pyramid);
 	bool success = true;
@@ -104,7 +79,7 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 			camera.getNearPlane(), camera.getFarPlane(), distance, depth_pyramid ? depth_pyramid->getDesc().mipCount : 0u };
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),
 			DescriptorResource::textureSRV(depth_pyramid ? depth_pyramid : &depth),
-			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_.get(), offset, count) });
+			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_, offset, count) });
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		success = !commands.hasDescriptorBindingFailure();
 		if (success)
@@ -112,8 +87,6 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 			commands.dispatch((count + 63) / 64, 1, 1);
 		}
 	}
-	commands.bufferUavBarrier(rays);
-	commands.transitionBuffer(*hits_, State::kUnorderedAccess, State::kCommon);
 	return success;
 }
 
@@ -124,8 +97,6 @@ void DiffuseScreenTrace::reproject(ICommandList& commands, const scene::Camera& 
 	uint32_t first_ray, uint32_t ray_count)
 {
 	PROFILE_GPU(commands, "Reproject confirmed GI hits");
-	using State = EResourceState;
-	commands.transitionBuffer(screen_hits, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(reproject_);
 	for (uint32_t offset = 0; offset < ray_count; offset += kRayBatchSize)
 	{
@@ -143,8 +114,6 @@ void DiffuseScreenTrace::reproject(ICommandList& commands, const scene::Camera& 
 		}
 		commands.dispatch((count + 63) / 64, 1, 1);
 	}
-	commands.bufferUavBarrier(rays);
-	commands.transitionBuffer(screen_hits, State::kUnorderedAccess, State::kCommon);
 }
 
 }  // namespace render

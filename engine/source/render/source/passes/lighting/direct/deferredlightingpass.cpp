@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "deferredlightingpass.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -114,53 +115,19 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 }
 
 
-void DeferredLightingPass::stageReflections(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
+void DeferredLightingPass::declareTargets(FrameGraph& targets, bool reflections, bool ssgi)
 {
-	// The reflection MRT variant always writes both outputs.
-	targets.requireColorTarget(specular_ibl_, needed, width, height, kSceneLightingFormat, "SsrSpecularIbl", EGpuMemoryGroup::kReflections);
-	targets.requireColorTarget(specular_response_, needed, width, height, kSceneLightingFormat, "SsrSpecularResponse",
-		EGpuMemoryGroup::kReflections);
-}
-
-
-void DeferredLightingPass::stageSsgiSource(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
-{
-	targets.requireColorTarget(ssgi_source_lighting_, needed, width, height, kSceneLightingFormat, "SsgiSourceLighting", EGpuMemoryGroup::kGI);
-}
-
-
-void DeferredLightingPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
-{
-	stageReflections(width, height, targets, specular_ibl_ != nullptr);
-	stageSsgiSource(width, height, targets, ssgi_source_lighting_ != nullptr);
-}
-
-
-void DeferredLightingPass::prepareTargets(const ITexture& lighting, bool reflections, bool ssgi)
-{
-	// Independent batches let one path keep working if the other allocation fails.
-	if (reflections != (specular_ibl_ != nullptr))
+	specular_ibl_ = specular_response_ = ssgi_source_lighting_ = nullptr;
+	if (reflections)
 	{
-		FrameTargetResize targets(render_device_.getResourceManager());
-		stageReflections(lighting.getWidth(), lighting.getHeight(), targets, reflections);
-		if (!targets.apply())
-		{
-			LOG_WARNING("DeferredLighting", "Failed to allocate reflection inputs. Skipping reflections.");
-		}
+		targets.reflection_ibl = targets.colorAttachment("SsrSpecularIbl", kSceneLightingFormat, specular_ibl_, EGpuMemoryGroup::kReflections);
+		targets.reflection_response = targets.colorAttachment("SsrSpecularResponse", kSceneLightingFormat, specular_response_, EGpuMemoryGroup::kReflections);
 	}
-	if (ssgi != (ssgi_source_lighting_ != nullptr))
-	{
-		FrameTargetResize targets(render_device_.getResourceManager());
-		stageSsgiSource(lighting.getWidth(), lighting.getHeight(), targets, ssgi);
-		if (!targets.apply())
-		{
-			LOG_WARNING("DeferredLighting", "Failed to allocate SSGI source. Skipping screen-space diffuse traces.");
-		}
-	}
+	if (ssgi) targets.ssgi_source = targets.colorAttachment("SsgiSourceLighting", kSceneLightingFormat, ssgi_source_lighting_, EGpuMemoryGroup::kGI);
 }
 
 
-void DeferredLightingPass::execute(const scene::Camera& camera,
+void DeferredLightingPass::record(ICommandList& command_list, const scene::Camera& camera,
 	const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, EDebugRenderView debug_view)
 {
 	const bool output_specular = specular_ibl_ != nullptr;
@@ -201,17 +168,14 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 	constants.point_tile_columns = points.tile_columns;
 	lighting_buffer.upload(&constants, sizeof(constants));
 
-	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
-	command_list.requireTextureState(inputs.depth, EResourceState::kShaderResource);
-	// Keep the MRT binding order and both transition batches identical for each shader variant.
+	// Keep the MRT binding order identical for each shader variant.
 	const auto lighting = { &lighting_target };
-	const auto lighting_ssgi = { &lighting_target, ssgi_source_lighting_.get() };
-	const auto reflection = { &lighting_target, specular_ibl_.get(), specular_response_.get() };
-	const auto reflection_ssgi = { &lighting_target, specular_ibl_.get(), specular_response_.get(), ssgi_source_lighting_.get() };
+	const auto lighting_ssgi = { &lighting_target, ssgi_source_lighting_ };
+	const auto reflection = { &lighting_target, specular_ibl_, specular_response_ };
+	const auto reflection_ssgi = { &lighting_target, specular_ibl_, specular_response_, ssgi_source_lighting_ };
 	const auto& outputs = output_specular
 		? (output_ssgi_source ? reflection_ssgi : reflection)
 		: (output_ssgi_source ? lighting_ssgi : lighting);
-	command_list.requireTextureStates(outputs, EResourceState::kRenderTarget);
 	command_list.setRenderTargets(outputs);
 	command_list.setPipelineState(output_specular
 		? (output_ssgi_source ? pipelines_.reflection_ssgi : pipelines_.reflection)
@@ -228,8 +192,8 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 		DescriptorResource::textureSRV(&inputs.shadow_visibility),
 		DescriptorResource::textureSRV(&inputs.geometric_normal), DescriptorResource::textureSRV(&inputs.emissive),
 		DescriptorResource::textureSRV(&inputs.specular),
-		DescriptorResource::bufferSRV(&points.lights), DescriptorResource::bufferSRV(&points.masks),
-		DescriptorResource::bufferSRV(&points.indices),
+		DescriptorResource::bufferSRV(&points.lights), DescriptorResource::bufferSRV(points.masks),
+		DescriptorResource::bufferSRV(points.indices),
 	};
 	for (uint32_t slot = 0; slot < scene::kMaxPointShadowMaps; ++slot)
 	{
@@ -242,8 +206,6 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 	descriptors.back() = DescriptorResource::bufferCBV(&lighting_buffer);
 	command_list.setDescriptorSet(0, descriptors);
 	command_list.draw(3, 0);
-	command_list.requireTextureStates(outputs, EResourceState::kShaderResource);
-	render_device_.submitCommandList(command_list);
 }
 
 

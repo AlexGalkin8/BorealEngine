@@ -7,6 +7,9 @@ namespace scene { class Camera; }
 
 
 namespace render {
+struct FrameGraph;
+struct GBufferTargets;
+class ICommandList;
 
 class FrameTargetResize;
 class IPipelineStateManager;
@@ -34,19 +37,8 @@ struct IndirectSpecularFrame
 	const ITexture* hits = nullptr;
 	const ITexture* software_output = nullptr;
 	ITexture* composite_output = nullptr;
-	bool targets_ready = false;
 	bool early_ssr = false;
 	bool composite_ssr = false;
-};
-
-
-// Borrow the shared tracer and the specular range after diffuse has prepared paired shadows.
-struct SpecularTraceInputs
-{
-	SoftwareGiPass* software;
-	const SoftwareGiLights& lights;
-	const SoftwareGiSky& environment;
-	const SharedPrimaryRays& primary;
 };
 
 
@@ -56,14 +48,13 @@ public:
 	static std::unique_ptr<IndirectSpecular> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 	~IndirectSpecular();
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void declareTargets(FrameGraph& targets, bool trace, bool composite) const;
+	void traceScreen(ICommandList& commands, IndirectSpecularFrame& frame, const GBufferTargets& gbuffer, const ITexture* depth_pyramid) const;
 	void preparePrimary(IndirectSpecularFrame& frame, SoftwareGiReceivers& receivers, const ITexture* depth_pyramid) const;
-	ITexture& resolve(IndirectSpecularFrame& frame, const SoftwareGiReceivers& receivers, const SpecularTraceInputs& trace,
-		const ITexture& specular_ibl, const ITexture& specular_response) const;
+	void composite(ICommandList& commands, IndirectSpecularFrame& frame, const ITexture& specular_ibl, const ITexture& specular_response) const;
 
 private:
 	explicit IndirectSpecular(std::unique_ptr<ScreenSpaceReflectionsPass> screen);
-	const ITexture* traceScreen(const IndirectSpecularFrame& frame, const SoftwareGiReceivers& receivers) const;
 
 	std::unique_ptr<ScreenSpaceReflectionsPass> screen_;
 };

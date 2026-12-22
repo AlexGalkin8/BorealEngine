@@ -27,7 +27,7 @@ static_assert(sizeof(ToneMappingConstants) == 4 * sizeof(uint32_t));
 }  // namespace
 
 
-std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "postprocess";
@@ -38,29 +38,19 @@ std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IRenderDevice& render_d
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the tone mapping pipeline");
-	return std::unique_ptr<ToneMappingPass>(new ToneMappingPass(render_device, *pipeline_state));
+	return std::unique_ptr<ToneMappingPass>(new ToneMappingPass(*pipeline_state));
 }
 
 
-ToneMappingPass::ToneMappingPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
-	: render_device_(render_device)
-	, pipeline_state_(pipeline_state)
+ToneMappingPass::ToneMappingPass(IPipelineState& pipeline_state)
+	: pipeline_state_(pipeline_state)
 {}
 
 
-void ToneMappingPass::execute(const PostprocessInputs& inputs, const ITexture& color_hdr, ITexture& output,
-	EResourceState output_state, const ToneMappingParams& params) const
+void ToneMappingPass::record(ICommandList& commands, const PostprocessInputs& inputs, const ITexture& color_hdr, ITexture& output,
+	const ToneMappingParams& params) const
 {
 	const ToneMappingConstants constants{ params.exposure, params.debug_view, params.taa_debug_view, params.auto_exposure != nullptr };
-	const bool show_shadow_map = params.debug_view == EDebugRenderView::kShadowMap &&
-		isDepthTextureFormat(inputs.shadow_debug_source.getDesc().format);
-	const char* command_name = params.resolve_only ? "Resolve output" : "Postprocess";
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, command_name);
-	if (show_shadow_map)
-	{
-		commands.requireTextureState(inputs.shadow_debug_source, EResourceState::kShaderResource);
-	}
-	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
@@ -80,8 +70,6 @@ void ToneMappingPass::execute(const PostprocessInputs& inputs, const ITexture& c
 	{
 		commands.draw(3, 0);
 	}
-	commands.requireTextureState(output, output_state);
-	render_device_.submitCommandList(commands);
 }
 
 }  // namespace render

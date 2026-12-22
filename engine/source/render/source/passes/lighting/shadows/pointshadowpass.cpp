@@ -1,7 +1,7 @@
 #include "pointshadowpass.hpp"
 
 #include "deferredrenderformats.hpp"
-#include "frametargetresize.hpp"
+#include "rendergraph/rendergraph.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
@@ -50,115 +50,63 @@ std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_d
 		return nullptr;
 	}
 
-	return std::unique_ptr<PointShadowPass>(new PointShadowPass(render_device, depth_pipelines));
+	return std::unique_ptr<PointShadowPass>(new PointShadowPass(depth_pipelines));
 }
 
 
-PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order,
-	const StaticMeshDrawList& draws, uint32_t shadow_budget, const ShadowDrawBatchView& batch)
+bool PointShadowPass::addPass(RenderGraph& graph, GraphValueHandle casters, std::span<const scene::PointLight> lights,
+	std::span<const uint32_t> order, const StaticMeshDrawList& draws, uint32_t budget, const ShadowDrawBatchView& batch,
+	PointShadowOutput& output, std::vector<GraphTextureHandle>& maps)
 {
-	PointShadowOutput output;
-	const uint32_t map_limit = std::min(shadow_budget, scene::kMaxPointShadowMaps);
+	const uint32_t limit = std::min(budget, scene::kMaxPointShadowMaps);
 #ifndef BOREAL_DEPLOY
-	if (map_limit == 0)
-	{
-		output.status = ERenderPassStatus::kShadowBudgetZero;
-	}
+	if (!limit) output.status = ERenderPassStatus::kShadowBudgetZero;
 #endif
-	ICommandList* commands = nullptr;
-	uint32_t light_count = 0;
-	for (uint32_t index : light_order)
+	ITexture::Desc desc{};
+	desc.width = kPointShadowMapSize;
+	desc.height = kPointShadowMapSize;
+	desc.format = kPointShadowMapFormat;
+	desc.cube = true;
+	for (uint32_t index : order)
 	{
-		if (light_count == map_limit)
-		{
-			break;
-		}
-		const scene::PointLight& light = lights[index];
-		if (!light.casts_shadows)
-		{
-			continue;
-		}
+		if (maps.size() == limit) break;
+		const auto& light = lights[index];
 		const float near_plane = std::min(kPointShadowNearPlane, light.radius * kPointShadowNearPlaneFraction);
-		if (near_plane <= 0.0f)
-		{
-			continue;
-		}
-		UniqueTexture& shadow_map = shadow_maps_[light_count];
-		if (!shadow_map)
-		{
-			ITexture::Desc desc = {};
-			desc.width = kPointShadowMapSize;
-			desc.height = kPointShadowMapSize;
-			desc.format = kPointShadowMapFormat;
-			desc.cube = true;
-			shadow_map = render_device_.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kShadows);
-			if (!shadow_map)
-			{
-#ifndef BOREAL_DEPLOY
-				if (!commands)
-				{
-					output.status = ERenderPassStatus::kPreparationFailed;
-				}
-#endif
-				break;
-			}
-			SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "PointShadowCube {}", light_count);
-		}
-
-		if (!commands)
-		{
-			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "PointShadow");
-		}
-		commands->requireTextureState(*shadow_map, EResourceState::kDepthWrite);
-		commands->setFullscreenViewport(*shadow_map);
-		const math::Matrix4x4 projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, near_plane, light.radius);
-		for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
-		{
-			const CubeFace& face = kCubeFaces[face_index];
-			const math::Matrix4x4 view = math::lookAtLH(light.position, light.position + face.direction, face.up);
-			const math::Matrix4x4 view_projection = projection * view;
-			commands->clearDepthStencil(*shadow_map, 1.0f, 0, face_index);
-			commands->setDepthStencil(*shadow_map, face_index);
-			drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
-		}
-		commands->requireTextureState(*shadow_map, EResourceState::kShaderResource);
-		output.maps[light_count++] = { &light, shadow_map.get(), near_plane };
+		if (!light.casts_shadows || near_plane <= 0.0f) continue;
+		output.maps[maps.size()] = { &light, nullptr, near_plane };
+		maps.push_back(graph.createTexture("PointShadowCube", desc, EGpuMemoryGroup::kShadows));
 	}
-	if (commands)
+	if (maps.empty()) return true;
+
+	return graph.addPass("PointShadow", [&](RenderGraphBuilder& builder)
 	{
-		render_device_.submitCommandList(*commands);
-		used_this_frame_ = true;
+		builder.read(casters);
+		for (auto map : maps) builder.write(map, EResourceState::kDepthWrite);
+	}, [this, &maps, &output, &draws, &batch](RenderGraphContext& context)
+	{
+		auto& commands = context.commands;
+		for (size_t i = 0; i < maps.size(); ++i)
+		{
+			auto& entry = output.maps[i];
+			auto& shadow_map = context.getTexture(maps[i]);
+			entry.texture = &shadow_map;
+			SET_RENDER_OBJECT_DEBUG_NAME(shadow_map, "PointShadowCube {}", i);
+			const auto& light = *entry.light;
+			commands.setFullscreenViewport(shadow_map);
+			const auto projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, entry.near_plane, light.radius);
+			for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
+			{
+				const CubeFace& face = kCubeFaces[face_index];
+				const auto view = math::lookAtLH(light.position, light.position + face.direction, face.up);
+				commands.clearDepthStencil(shadow_map, 1.0f, 0, face_index);
+				commands.setDepthStencil(shadow_map, face_index);
+				drawShadowDepth(commands, draws, projection * view, depth_pipelines_, batch);
+			}
+		}
 #ifndef BOREAL_DEPLOY
 		output.status = ERenderPassStatus::kScheduled;
 #endif
-	}
-	return output;
+	});
 }
-
-
-void PointShadowPass::recordSubmission(FenceValue fence)
-{
-	if (!used_this_frame_ || fence == 0)
-	{
-		return;
-	}
-	used_this_frame_ = false;
-	last_use_ = fence;
-}
-
-
-PointShadowPass::~PointShadowPass()
-{
-	if (last_use_ != 0 && !render_device_.isDirectQueueComplete(last_use_))
-	{
-		render_device_.waitForDirectQueue(last_use_);
-	}
-}
-
-
-PointShadowPass::PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines)
-	: render_device_(render_device)
-	, depth_pipelines_(depth_pipelines)
-{}
 
 }  // namespace render

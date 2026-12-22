@@ -1,3 +1,4 @@
+#include "rendergraph/rendergraph.hpp"
 #include "ambientocclusionpass.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -88,35 +89,14 @@ public:
 		}
 	}
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
+	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes, GraphTextureHandle& output) override
 	{
-		ITexture::Desc desc = {};
-		desc.width = std::max(width, kMinimumDepthSize);
-		desc.height = std::max(height, kMinimumDepthSize);
-		desc.mipCount = XE_GTAO_DEPTH_MIP_LEVELS;
-		desc.format = ETextureFormat::kR32_Float;
-		desc.unordered_access = true;
-		targets.allocate(depth_pyramid_, desc, "XeGTAO View Depth", EGpuMemoryGroup::kAO);
-
-		desc.width = width;
-		desc.height = height;
-		desc.mipCount = 1;
-		desc.format = ETextureFormat::kR8_Uint;
-		targets.allocate(raw_term_, desc, "XeGTAO Raw Term", EGpuMemoryGroup::kAO);
-		targets.allocate(denoised_term_, desc, "XeGTAO Denoised Term", EGpuMemoryGroup::kAO);
-		targets.allocate(denoise_scratch_, desc, "XeGTAO Denoise Scratch", EGpuMemoryGroup::kAO);
-		desc.format = ETextureFormat::kR8_Unorm;
-		targets.allocate(edges_, desc, "XeGTAO Edges", EGpuMemoryGroup::kAO);
-		desc.format = kAmbientOcclusionFormat;
-		targets.allocate(raw_output_, desc, "XeGTAO Raw Visibility", EGpuMemoryGroup::kAO);
-		targets.allocate(output_, desc, "XeGTAO Visibility", EGpuMemoryGroup::kAO);
-	}
-
-	const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) override
-	{
+		auto& graph = inputs.targets.graph;
+		const auto& size = graph.getTexture(inputs.targets.depth)->desc;
+		const auto normal = inputs.targets.colors[1];
 		PROFILE_CPU("XeGTAO");
-		const uint32_t width = raw_output_->getWidth();
-		const uint32_t height = raw_output_->getHeight();
+		const uint32_t width = size.width;
+		const uint32_t height = size.height;
 		const uint32_t spatial_passes = static_cast<uint32_t>(std::min(passes.ambient_occlusion.xegtao_denoise, EXeGtaoDenoise::kSoft));
 		const bool use_nrd = denoiser_.prepare(render_device_, width, height, last_nrd_use_, passes,
 			passes.geometry.gbuffer && std::min(width, height) >= kMinimumDepthSize);
@@ -150,86 +130,146 @@ public:
 		constants.gtao.NDCToViewAdd.x -= projection.m02 * constants.gtao.CameraTanHalfFOV.x;
 		constants.gtao.NDCToViewAdd.y -= projection.m12 * constants.gtao.CameraTanHalfFOV.y;
 
-		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "XeGTAO");
 		constexpr EResourceState kRead = EResourceState::kShaderResource;
 		constexpr EResourceState kWrite = EResourceState::kUnorderedAccess;
-		const auto dispatch = [&](IPipelineState& pipeline, const char* name, std::initializer_list<DescriptorResource> descriptors,
-			uint32_t group_width, uint32_t group_height)
+		const auto dispatch = [width, height, constants](ICommandList& commands, IPipelineState& pipeline, const char* name, std::initializer_list<DescriptorResource> descriptors,
+			uint32_t group_width, uint32_t group_height, bool final = false)
 		{
+			auto data = constants;
+			data.final_denoise = final ? 1u : 0u;
 			PROFILE_GPU(commands, name);
 			commands.setPipelineState(pipeline);
 			commands.setDescriptorSet(0, descriptors);
-			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
+			commands.setComputeRoot32BitConstants(1, sizeof(data) / sizeof(uint32_t), &data);
 			commands.dispatch((width + group_width - 1) / group_width, (height + group_height - 1) / group_height, 1);
 		};
 
-		commands.requireTextureState(inputs.depth, kRead);
-		commands.requireTextureState(*depth_pyramid_, kWrite);
-		dispatch(*sampling.prefilter, "Prefilter depth", { DescriptorResource::textureSRV(&inputs.depth),
-			DescriptorResource::textureUAV(*depth_pyramid_, 0), DescriptorResource::textureUAV(*depth_pyramid_, 1),
-			DescriptorResource::textureUAV(*depth_pyramid_, 2), DescriptorResource::textureUAV(*depth_pyramid_, 3),
-			DescriptorResource::textureUAV(*depth_pyramid_, 4) }, 16, 16);
-		commands.requireTextureState(*depth_pyramid_, kRead);
+		const auto depth = inputs.targets.depth;
+		ITexture::Desc desc{};
+		desc.width = std::max(width, kMinimumDepthSize);
+		desc.height = std::max(height, kMinimumDepthSize);
+		desc.mipCount = XE_GTAO_DEPTH_MIP_LEVELS;
+		desc.format = ETextureFormat::kR32_Float;
+		desc.unordered_access = true;
+		const auto pyramid = graph.createTexture("XeGTAO View Depth", desc, EGpuMemoryGroup::kAO);
+		desc.width = width;
+		desc.height = height;
+		desc.mipCount = 1;
+		desc.format = ETextureFormat::kR8_Uint;
+		const auto raw = graph.createTexture("XeGTAO Raw Term", desc, EGpuMemoryGroup::kAO);
+		desc.format = ETextureFormat::kR8_Unorm;
+		const auto edges = graph.createTexture("XeGTAO Edges", desc, EGpuMemoryGroup::kAO);
+		if (!graph.addPass("XeGTAO", [&](RenderGraphBuilder& builder)
+		{
+			inputs.declare(builder);
+			builder.read(depth, kRead);
+			builder.singleDispatch();
+			builder.write(pyramid, kWrite);
+		}, [=, this](RenderGraphContext& context)
+		{
+			auto& texture = context.getTexture(pyramid);
+			dispatch(context.commands, *sampling.prefilter, "Prefilter depth", { DescriptorResource::textureSRV(&context.getTexture(depth)),
+				DescriptorResource::textureUAV(texture, 0), DescriptorResource::textureUAV(texture, 1),
+				DescriptorResource::textureUAV(texture, 2), DescriptorResource::textureUAV(texture, 3),
+				DescriptorResource::textureUAV(texture, 4) }, 16, 16);
+		})) return false;
+		if (!graph.addPass("XeGTAO horizons", [&](RenderGraphBuilder& builder)
+		{
+			inputs.declare(builder);
+			builder.read(depth);
+			builder.read(normal);
+			builder.read(pyramid, kRead);
+			builder.singleDispatch();
+			builder.write(raw, kWrite);
+			builder.write(edges, kWrite);
+		}, [=, this](RenderGraphContext& context)
+		{
+			dispatch(context.commands, *sampling.main[quality], "Integrate horizons", {
+				DescriptorResource::textureSRV(&context.getTexture(pyramid)), DescriptorResource::textureSRV(&context.getTexture(normal)),
+				DescriptorResource::textureSRV(&context.getTexture(depth)), DescriptorResource::textureUAV(context.getTexture(raw)),
+				DescriptorResource::textureUAV(context.getTexture(edges)) }, 8, 8);
+		})) return false;
 
-		commands.requireTextureState(*raw_term_, kWrite);
-		commands.requireTextureState(*edges_, kWrite);
-		dispatch(*sampling.main[quality], "Integrate horizons", { DescriptorResource::textureSRV(depth_pyramid_.get()),
-			DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
-			DescriptorResource::textureUAV(*raw_term_), DescriptorResource::textureUAV(*edges_) }, 8, 8);
-		commands.requireTextureState(*edges_, kRead);
-		commands.requireTextureState(*raw_term_, kRead);
-
-		const ITexture* nrd_output = nullptr;
-		if (use_nrd)
+		const auto nrd = std::make_shared<const ITexture*>(nullptr);
+		const auto filtered_value = graph.createValue("XeGTAO NRD result");
+		if (use_nrd && !graph.addPass("XeGTAO NRD", [&](RenderGraphBuilder& builder)
+		{
+			inputs.declare(builder);
+			builder.read(raw, kRead);
+			builder.read(depth);
+			builder.read(inputs.targets.colors[3]);
+			builder.read(inputs.targets.colors[2]);
+			builder.read(normal);
+			builder.write(filtered_value);
+		}, [=, this, &camera](RenderGraphContext& context)
 		{
 			recorded_nrd_ = true;
-			nrd_output = denoiser_.filterTexture(commands, camera, { inputs.depth, inputs.world_normal, inputs.material, inputs.motion },
-				*raw_term_, continue_history);
-		}
-		if (nrd_output)
-		{
-			history_settings_ = history_settings;
-			++nrd_frame_index_;
-		}
-		else
-		{
-			invalidateHistory();
-		}
+			*nrd = denoiser_.filterTexture(context.commands, camera,
+				{ context.getTexture(depth), context.getTexture(normal), context.getTexture(inputs.targets.colors[2]), context.getTexture(inputs.targets.colors[3]) },
+				context.getTexture(raw), continue_history);
+		})) return false;
 
-		ITexture* denoise_source = raw_term_.get();
-		const uint32_t denoise_passes = nrd_output ? 0 : spatial_passes;
-		for (uint32_t pass_index = 0; pass_index < denoise_passes; ++pass_index)
+		// Declare the fallback up front. A successful NRD filter bypasses its dispatches.
+		auto filtered = raw;
+		desc.format = ETextureFormat::kR8_Uint;
+		for (uint32_t i = 0; i < spatial_passes; ++i)
 		{
-			const uint32_t remaining_passes = denoise_passes - pass_index;
-			// Alternate targets so the last iteration always writes to the denoised term.
-			ITexture& destination = remaining_passes % 2 != 0 ? *denoised_term_ : *denoise_scratch_;
-			constants.final_denoise = remaining_passes == 1 ? 1u : 0u;
-			commands.requireTextureState(destination, kWrite);
-			dispatch(pipelines_.denoise, kDenoisePassNames[pass_index], { DescriptorResource::textureSRV(denoise_source),
-				DescriptorResource::textureSRV(edges_.get()), DescriptorResource::textureUAV(destination) }, 16, 8);
-			commands.requireTextureState(destination, kRead);
-			denoise_source = &destination;
+			const auto source = filtered;
+			filtered = graph.createTexture("XeGTAO Denoised Term", desc, EGpuMemoryGroup::kAO);
+			if (!graph.addPass("XeGTAO spatial", [&](RenderGraphBuilder& builder)
+			{
+				if (inputs.sky_handle) builder.read(*inputs.sky_handle);
+				builder.when([inputs, nrd] { return inputs.needed() && !*nrd; });
+				if (use_nrd) builder.read(filtered_value);
+				builder.read(source, kRead);
+				builder.read(edges, kRead);
+				builder.singleDispatch();
+				builder.write(filtered, kWrite);
+			}, [=, this](RenderGraphContext& context)
+			{
+				dispatch(context.commands, pipelines_.denoise, kDenoisePassNames[i], {
+					DescriptorResource::textureSRV(&context.getTexture(source)), DescriptorResource::textureSRV(&context.getTexture(edges)),
+					DescriptorResource::textureUAV(context.getTexture(filtered)) }, 16, 8, i + 1 == spatial_passes);
+			})) return false;
 		}
-
-		commands.requireTextureState(*raw_output_, kWrite);
-		commands.requireTextureState(*output_, kWrite);
-		if (nrd_output)
+		desc.format = kAmbientOcclusionFormat;
+		const auto raw_mask = graph.createTexture("XeGTAO Raw Visibility", desc, EGpuMemoryGroup::kAO);
+		const auto mask = graph.createTexture("XeGTAO Visibility", desc, EGpuMemoryGroup::kAO);
+		const auto result = passes.ambient_occlusion.xegtao_denoise == EXeGtaoDenoise::kOff ? raw_mask : mask;
+		if (!graph.addPass("XeGTAO resolve", [&](RenderGraphBuilder& builder)
 		{
-			dispatch(pipelines_.resolve_nrd, "Resolve NRD visibility", { DescriptorResource::textureSRV(raw_term_.get()),
-				DescriptorResource::textureSRV(nrd_output), DescriptorResource::textureSRV(&inputs.depth),
-				DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureUAV(*raw_output_),
-				DescriptorResource::textureUAV(*output_) }, 8, 8);
-		}
-		else
+			inputs.declare(builder);
+			builder.read(raw, kRead);
+			if (use_nrd) builder.read(filtered_value);
+			builder.read(filtered, kRead);
+			builder.read(normal);
+			builder.read(depth);
+			builder.singleDispatch();
+			builder.write(raw_mask, kWrite);
+			builder.write(mask, kWrite);
+		}, [=, this](RenderGraphContext& context)
 		{
-			dispatch(pipelines_.resolve, "Resolve visibility", { DescriptorResource::textureSRV(raw_term_.get()),
-				DescriptorResource::textureSRV(denoise_source), DescriptorResource::textureSRV(&inputs.depth),
-				DescriptorResource::textureUAV(*raw_output_), DescriptorResource::textureUAV(*output_) }, 8, 8);
-		}
-		commands.requireTextureState(*raw_output_, kRead);
-		commands.requireTextureState(*output_, kRead);
-		render_device_.submitCommandList(commands);
-		return passes.ambient_occlusion.xegtao_denoise == EXeGtaoDenoise::kOff ? *raw_output_ : *output_;
+			auto& commands = context.commands;
+			const auto input = DescriptorResource::textureSRV(&context.getTexture(raw));
+			const auto depth_srv = DescriptorResource::textureSRV(&context.getTexture(depth));
+			const auto first = DescriptorResource::textureUAV(context.getTexture(raw_mask));
+			const auto second = DescriptorResource::textureUAV(context.getTexture(mask));
+			if (*nrd)
+			{
+				dispatch(commands, pipelines_.resolve_nrd, "Resolve NRD visibility", { input, DescriptorResource::textureSRV(*nrd),
+					depth_srv, DescriptorResource::textureSRV(&context.getTexture(normal)), first, second }, 8, 8);
+				history_settings_ = history_settings;
+				++nrd_frame_index_;
+			}
+			else
+			{
+				invalidateHistory();
+				dispatch(commands, pipelines_.resolve, "Resolve visibility", { input,
+					DescriptorResource::textureSRV(&context.getTexture(filtered)), depth_srv, first, second }, 8, 8, spatial_passes != 0);
+			}
+		})) return false;
+		output = result;
+		return true;
 	}
 
 	bool usedNrd() const override { return history_settings_.has_value(); }
@@ -260,13 +300,6 @@ public:
 private:
 	IRenderDevice& render_device_;
 	XeGtaoPipelines pipelines_;
-	UniqueTexture depth_pyramid_;
-	UniqueTexture raw_term_;
-	UniqueTexture denoised_term_;
-	UniqueTexture denoise_scratch_;
-	UniqueTexture edges_;
-	UniqueTexture raw_output_;
-	UniqueTexture output_;
 	Denoiser denoiser_{ Denoiser::Signal::kXeGtao };
 	std::optional<XeGtaoHistorySettings> history_settings_;
 	FenceValue last_nrd_use_ = 0;

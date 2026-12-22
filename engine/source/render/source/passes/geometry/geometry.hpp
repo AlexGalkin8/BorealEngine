@@ -11,6 +11,7 @@ namespace render {
 class DepthPrepass;
 class GBufferPass;
 struct FrameContext;
+struct FrameGraph;
 
 
 // The GPU output borrows draw ranges and buffers used again by shadows and translucency.
@@ -30,7 +31,7 @@ public:
 	static std::unique_ptr<Geometry> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 	~Geometry();
 
-	GeometryFrame execute(const FrameContext& inputs);
+	bool addPasses(FrameGraph& graph, const FrameContext& inputs, GeometryFrame& frame);
 	void recordSubmission(FenceValue fence);
 
 #ifndef BOREAL_DEPLOY

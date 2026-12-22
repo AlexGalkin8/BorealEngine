@@ -19,7 +19,7 @@ std::unique_ptr<AntiAliasing> AntiAliasing::create(
 {
 	auto taa = ITaaPass::create(render_device, pipeline_state_manager, implementation);
 	ASSERT_MSG_RETURN_NULL(taa, "Failed to create the initial TAA pass");
-	auto fxaa = FxaaPass::create(render_device, pipeline_state_manager);
+	auto fxaa = FxaaPass::create(pipeline_state_manager);
 	ASSERT_MSG_RETURN_NULL(fxaa, "Failed to create the FXAA pass");
 	return std::unique_ptr<AntiAliasing>(new AntiAliasing(render_device, std::move(taa), std::move(fxaa)));
 }
@@ -44,7 +44,6 @@ math::Vector2 AntiAliasing::getTaaJitterPixels() const
 void AntiAliasing::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
 	taa_pass_->resize(width, height, targets);
-	fxaa_pass_->resize(width, height, targets);
 }
 
 
@@ -71,27 +70,15 @@ void AntiAliasing::invalidateTaaHistory()
 }
 
 
-AntiAliasingFrame AntiAliasing::prepare(const PostprocessInputs& inputs, const PostprocessSettings& settings, EDebugRenderView view)
+bool AntiAliasing::addTemporalPass(FrameGraph& targets, const FrameContext& frame, const ITexture*& output)
 {
-	const bool final_output = settings.enabled && view == EDebugRenderView::kFinal;
-	if (final_output && inputs.use_taa && !settings.anti_aliasing.fxaa)
-	{
-		const TaaInputs taa{ inputs.lighting_hdr, inputs.depth, inputs.motion_vectors, inputs.jitter_pixels, inputs.near_plane, inputs.far_plane };
-		return { .temporal_color = &taa_pass_->execute(taa) };
-	}
-
-	invalidateTaaHistory();
-	if (view == EDebugRenderView::kFinal && settings.isFxaaActive())
-	{
-		return { .fxaa_input = &fxaa_pass_->getInput() };
-	}
-	return {};
+	return taa_pass_->addTemporalPass(targets, frame, output);
 }
 
 
-void AntiAliasing::resolveFxaa(ITexture& output, EResourceState output_state, uint32_t search_steps) const
+void AntiAliasing::recordFxaa(ICommandList& commands, ITexture& input, ITexture& output, uint32_t search_steps) const
 {
-	fxaa_pass_->execute(output, output_state, std::clamp(search_steps, 1u, 8u));
+	fxaa_pass_->record(commands, input, output, std::clamp(search_steps, 1u, 8u));
 }
 
 }  // namespace render

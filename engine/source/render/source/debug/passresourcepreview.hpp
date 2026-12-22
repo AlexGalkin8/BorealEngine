@@ -12,7 +12,7 @@ class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
-enum class ERenderOutput;
+class ICommandList;
 
 
 class PassResourcePreview
@@ -29,8 +29,8 @@ public:
 
 	static std::unique_ptr<PassResourcePreview> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 
-	void draw(const ITexture& texture, ITexture& output, ERenderOutput render_output, Mode mode,
-		math::Vector2 depth_range, ITexture* depth_write_source) const;
+	void draw(ICommandList& commands, const ITexture& texture, ITexture& output, Mode mode,
+		math::Vector2 depth_range) const;
 
 private:
 	PassResourcePreview(IRenderDevice& device, IPipelineState& preview_2d, IPipelineState& preview_cube);

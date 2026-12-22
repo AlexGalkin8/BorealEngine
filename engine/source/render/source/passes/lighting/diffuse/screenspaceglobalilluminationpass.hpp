@@ -3,6 +3,7 @@
 #include "interface/gpuresourcemanager.h"
 
 #include "globalilluminationpass.hpp"
+#include "rendergraph/transientresourcepool.hpp"
 
 #include <engine/render/renderer.h>
 
@@ -22,13 +23,11 @@ class ScreenSpaceGlobalIlluminationPass final : public IGlobalIlluminationPass
 public:
 	static std::unique_ptr<ScreenSpaceGlobalIlluminationPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	const ITexture& getOutput(bool raw) const override { return *(raw ? raw_indirect_lighting_ : indirect_lighting_[output_index_]); }
+	const ITexture& getOutput(bool raw) const override { return *(raw ? raw_indirect_lighting_ : indirect_lighting_[output_index_].get()); }
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override;
 	void invalidateHistory() override;
-	void execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs, const math::Matrix4x4& previous_view_projection,
-		const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model) override;
+	bool addPasses(GiGraph& gi, ELightingModel model) override;
 	bool prepareTargets(const ITexture& lighting, bool needed) override;
-	void composite(ITexture& lighting_target) const override;
 
 private:
 	void stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
@@ -56,7 +55,7 @@ private:
 private:
 	IRenderDevice& render_device_;
 	PipelineStates pipelines_;
-	UniqueTexture raw_indirect_lighting_;
+	ITexture* raw_indirect_lighting_ = nullptr;
 	std::array<UniqueTexture, 2> indirect_lighting_{};
 	std::array<UniqueTexture, 2> history_surface_{};
 	HistorySettings history_settings_{};

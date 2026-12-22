@@ -1,7 +1,10 @@
+#include "indirectdiffuse.hpp"
+#include "staticmeshdraw.hpp"
 #include "screenspaceglobalilluminationpass.hpp"
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
+#include "rendergraph/rendergraph.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -94,7 +97,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 
 void ScreenSpaceGlobalIlluminationPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	if (raw_indirect_lighting_)
+	if (indirect_lighting_[0])
 	{
 		stageTargets(width, height, targets, true);
 	}
@@ -103,7 +106,7 @@ void ScreenSpaceGlobalIlluminationPass::resize(uint32_t width, uint32_t height, 
 
 bool ScreenSpaceGlobalIlluminationPass::prepareTargets(const ITexture& lighting, bool needed)
 {
-	if (needed == static_cast<bool>(raw_indirect_lighting_))
+	if (needed == static_cast<bool>(indirect_lighting_[0]))
 	{
 		return true;
 	}
@@ -116,8 +119,6 @@ bool ScreenSpaceGlobalIlluminationPass::prepareTargets(const ITexture& lighting,
 
 void ScreenSpaceGlobalIlluminationPass::stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed)
 {
-	targets.requireColorTarget(raw_indirect_lighting_, needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLightingRaw",
-		EGpuMemoryGroup::kGI);
 	targets.requireColorTarget(indirect_lighting_[0], needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLighting0",
 		EGpuMemoryGroup::kGI);
 	targets.requireColorTarget(indirect_lighting_[1], needed, width, height, kSceneLightingFormat, "ScreenSpaceIndirectLighting1",
@@ -134,106 +135,136 @@ void ScreenSpaceGlobalIlluminationPass::invalidateHistory()
 }
 
 
-void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, const GlobalIlluminationInputs& inputs,
-	const math::Matrix4x4& previous_view_projection, const IndirectDiffuseSettings& diffuse, ELightingModel lighting_model)
+bool ScreenSpaceGlobalIlluminationPass::addPasses(GiGraph& gi, ELightingModel lighting_model)
 {
-	PROFILE_CPU("Screen-space global illumination");
-	const float trace_distance = std::isfinite(diffuse.ssgi_max_trace_distance)
-		? std::clamp(diffuse.ssgi_max_trace_distance, kMinSsgiTraceDistance,
-			inputs.depth_pyramid ? kMaxSsgiHierarchicalTraceDistance : kMaxSsgiTraceDistance) : kDefaultSsgiTraceDistance;
-	const uint32_t ray_count = std::clamp(diffuse.ssgi_ray_count, kMinSsgiRayCount, kMaxSsgiRayCount);
-	HistorySettings settings = { diffuse.ssgi_noise_pattern, lighting_model, ray_count, trace_distance, inputs.depth_pyramid != nullptr };
-	if (!diffuse.ssgi_temporal || settings != history_settings_)
+	auto& targets = gi.targets;
+	auto& graph = targets.graph;
+	const auto& diffuse = gi.frame.passes.indirect_diffuse;
+	const auto& camera = gi.frame.camera;
+	const auto previous_view_projection = gi.frame.motion.previous_view_projection;
+	const auto depth = targets.depth;
+	const auto raw = graph.createTexture("ScreenSpaceIndirectLightingRaw", graph.getTexture(targets.hdr)->desc, EGpuMemoryGroup::kGI);
+	const auto light = graph.createValue("SSGI history");
+	gi.screen = raw;
+	if (!graph.addPass("Screen-space global illumination", [&](RenderGraphBuilder& builder)
 	{
-		invalidateHistory();
-	}
-	history_settings_ = settings;
-	const GlobalIlluminationConstants constants = {
-		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getNearPlane(), camera.getFarPlane(),
-		diffuse.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_, inputs.depth_pyramid ? inputs.depth_pyramid->getDesc().mipCount : 0u
-	};
+		builder.when([&gi] { return gi.paths.use_ssgi; });
+		gi.readReceivers(builder);
+		builder.read(depth, EResourceState::kShaderResource);
+		if (targets.ssgi_source) builder.read(*targets.ssgi_source);
+		builder.write(raw, EResourceState::kRenderTarget);
+	}, [=, this, &gi, &camera, &targets](RenderGraphContext& context)
+	{
+		const auto& inputs = *gi.receivers;
+		PROFILE_CPU("Screen-space global illumination");
+		const float trace_distance = std::isfinite(diffuse.ssgi_max_trace_distance)
+			? std::clamp(diffuse.ssgi_max_trace_distance, kMinSsgiTraceDistance,
+				inputs.depth_pyramid ? kMaxSsgiHierarchicalTraceDistance : kMaxSsgiTraceDistance) : kDefaultSsgiTraceDistance;
+		const uint32_t ray_count = std::clamp(diffuse.ssgi_ray_count, kMinSsgiRayCount, kMaxSsgiRayCount);
+		HistorySettings settings = { diffuse.ssgi_noise_pattern, lighting_model, ray_count, trace_distance, inputs.depth_pyramid != nullptr };
+		if (!diffuse.ssgi_temporal || settings != history_settings_)
+		{
+			invalidateHistory();
+		}
+		history_settings_ = settings;
+		const GlobalIlluminationConstants constants = {
+			camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), camera.getNearPlane(), camera.getFarPlane(),
+			diffuse.ssgi_noise_pattern, ray_count, trace_distance, sequence_frame_, inputs.depth_pyramid ? inputs.depth_pyramid->getDesc().mipCount : 0u
+		};
 
-	ITexture& raw_output = *raw_indirect_lighting_;
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Screen-space global illumination");
-	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
-	commands.requireTextureState(raw_output, EResourceState::kRenderTarget);
-	commands.setRenderTarget(raw_output);
-	commands.setPipelineState(pipelines_.trace);
-	commands.setFullscreenViewport(raw_output);
-	const DescriptorResource trace_inputs[] = {
-		DescriptorResource::textureSRV(&inputs.depth), DescriptorResource::textureSRV(&inputs.world_normal),
-		DescriptorResource::textureSRV(&inputs.source_lighting), DescriptorResource::textureSRV(&inputs.base_color),
-		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.geometric_normal),
-		DescriptorResource::textureSRV(&inputs.emissive), DescriptorResource::textureSRV(&inputs.specular),
-		DescriptorResource::textureSRV(inputs.depth_pyramid ? inputs.depth_pyramid : &inputs.depth),
-	};
-	commands.setDescriptorSet(0, trace_inputs);
-	commands.setGraphicsRoot32BitConstants(1, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t), &constants);
-	commands.draw(3, 0);
-	commands.requireTextureState(raw_output, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
+		raw_indirect_lighting_ = &context.getTexture(raw);
+		auto& commands = context.commands;
+		auto& raw_output = context.getTexture(raw);
+		SET_RENDER_OBJECT_DEBUG_NAME(raw_output, "ScreenSpaceIndirectLightingRaw");
+		commands.setRenderTarget(raw_output);
+		commands.setPipelineState(pipelines_.trace);
+		commands.setFullscreenViewport(raw_output);
+		const DescriptorResource trace_inputs[] = {
+			DescriptorResource::textureSRV(&inputs.depth), DescriptorResource::textureSRV(&inputs.normal),
+			DescriptorResource::textureSRV(&context.getTexture(*targets.ssgi_source)), DescriptorResource::textureSRV(&inputs.base_color),
+			DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(inputs.geometric_normal),
+			DescriptorResource::textureSRV(&inputs.emissive), DescriptorResource::textureSRV(&inputs.specular),
+			DescriptorResource::textureSRV(inputs.depth_pyramid ? inputs.depth_pyramid : &inputs.depth),
+		};
+		commands.setDescriptorSet(0, trace_inputs);
+		commands.setGraphicsRoot32BitConstants(1, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t), &constants);
+		commands.draw(3, 0);
+	})) return false;
 
-	const uint32_t history_index = output_index_;
-	output_index_ = diffuse.ssgi_temporal ? 1 - history_index : 0;
-	ICommandList& filter_commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSGI filter");
-	filter_commands.setFullscreenViewport(raw_output);
-	filter_commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
-	ITexture* surface = diffuse.ssgi_temporal ? history_surface_[output_index_].get() : nullptr;
-	const TemporalFilterConstants filter_constants = { constants.inverse_view_projection, previous_view_projection,
-		constants.near_plane, constants.far_plane, history_valid_ ? 1u : 0u };
-	if (surface)
+	if (!graph.addPass("SSGI filter", [&](RenderGraphBuilder& builder)
 	{
-		filter_commands.requireTextureState(*surface, EResourceState::kRenderTarget);
-	}
-	ITexture& output = *indirect_lighting_[output_index_];
-	filter_commands.requireTextureState(output, EResourceState::kRenderTarget);
-	const DescriptorResource filter_inputs[] = {
-		DescriptorResource::textureSRV(&raw_output), DescriptorResource::textureSRV(&inputs.depth),
-		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.base_color),
-		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.emissive),
-		DescriptorResource::textureSRV(&inputs.specular), DescriptorResource::textureSRV(&inputs.motion_vectors),
-		DescriptorResource::textureSRV(indirect_lighting_[history_index].get()),
-		DescriptorResource::textureSRV(history_surface_[history_index].get())
-	};
-	if (surface)
+		builder.when([&gi] { return gi.paths.use_ssgi; });
+		gi.readReceivers(builder);
+		builder.read(raw, EResourceState::kShaderResource);
+		builder.write(light);
+		if (gi.frame.plan.show_indirect) builder.setSideEffect();
+	}, [=, this, &gi, &camera](RenderGraphContext& context)
 	{
-		filter_commands.setRenderTargets({ &output, surface });
-		filter_commands.setPipelineState(pipelines_.temporal_filter);
-		filter_commands.setDescriptorSet(0, filter_inputs);
-		filter_commands.setGraphicsRoot32BitConstants(1, sizeof(TemporalFilterConstants) / sizeof(uint32_t), &filter_constants);
-	}
-	else
-	{
-		filter_commands.setRenderTarget(output);
-		filter_commands.setPipelineState(pipelines_.filter);
-		filter_commands.setDescriptorSet(0, std::span(filter_inputs).first(7));
-		filter_commands.setGraphicsRoot32BitConstants(1, kFilterConstantCount, &constants.inverse_view_projection);
-	}
-	filter_commands.draw(3, 0);
-	filter_commands.requireTextureState(output, EResourceState::kShaderResource);
-	if (surface)
-	{
-		filter_commands.requireTextureState(*surface, EResourceState::kShaderResource);
-		sequence_frame_ = (sequence_frame_ + 1) % kSequenceFrameCount;
-		history_valid_ = true;
-	}
-	render_device_.submitCommandList(filter_commands);
-}
+		const auto& inputs = *gi.receivers;
+		const auto history_index = output_index_;
+		const auto next = diffuse.ssgi_temporal ? 1 - history_index : 0;
+		const auto inverse = camera.buildInverseViewProjection(camera.getPosition());
+		auto& commands = context.commands;
+		auto& raw_output = context.getTexture(raw);
+		commands.setFullscreenViewport(raw_output);
+		ITexture* surface = diffuse.ssgi_temporal ? history_surface_[next].get() : nullptr;
+		const TemporalFilterConstants filter_constants = { inverse, previous_view_projection,
+			camera.getNearPlane(), camera.getFarPlane(), history_valid_ ? 1u : 0u };
+		ITexture& output = *indirect_lighting_[next];
+		const DescriptorResource filter_inputs[] = {
+			DescriptorResource::textureSRV(&raw_output), DescriptorResource::textureSRV(&inputs.depth),
+			DescriptorResource::textureSRV(&inputs.normal), DescriptorResource::textureSRV(&inputs.base_color),
+			DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.emissive),
+			DescriptorResource::textureSRV(&inputs.specular), DescriptorResource::textureSRV(&inputs.motion),
+			DescriptorResource::textureSRV(indirect_lighting_[history_index].get()),
+			DescriptorResource::textureSRV(history_surface_[history_index].get())
+		};
+		if (surface)
+		{
+			commands.setRenderTargets({ &output, surface });
+			commands.setPipelineState(pipelines_.temporal_filter);
+			commands.setDescriptorSet(0, filter_inputs);
+			commands.setGraphicsRoot32BitConstants(1, sizeof(TemporalFilterConstants) / sizeof(uint32_t), &filter_constants);
+		}
+		else
+		{
+			commands.setRenderTarget(output);
+			commands.setPipelineState(pipelines_.filter);
+			commands.setDescriptorSet(0, std::span(filter_inputs).first(7));
+			commands.setGraphicsRoot32BitConstants(1, kFilterConstantCount, &inverse);
+		}
+		commands.draw(3, 0);
+		if (surface)
+		{
+			sequence_frame_ = (sequence_frame_ + 1) % kSequenceFrameCount;
+			history_valid_ = true;
+		}
+		output_index_ = next;
+		gi.frame.screen_output = &getOutput(gi.frame.plan.show_ssgi_raw);
+	})) return false;
 
-
-void ScreenSpaceGlobalIlluminationPass::composite(ITexture& lighting_target) const
-{
-	const char* label = "SSGI composite";
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, label);
-	commands.requireTextureState(lighting_target, EResourceState::kRenderTarget);
-	commands.setRenderTarget(lighting_target);
-	commands.setFullscreenViewport(lighting_target);
-	const ITexture* indirect_lighting = indirect_lighting_[output_index_].get();
-	commands.setPipelineState(pipelines_.composite);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(indirect_lighting) });
-	commands.draw(3, 0);
-	commands.requireTextureState(lighting_target, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
+	if (!gi.frame.plan.show_indirect)
+	{
+		const auto hdr = targets.hdr;
+		if (!graph.addPass("SSGI composite", [&](RenderGraphBuilder& builder)
+		{
+			builder.when([&gi] { return gi.paths.use_ssgi; });
+			builder.read(light);
+			builder.read(hdr);
+			builder.write(hdr, EResourceState::kRenderTarget);
+		}, [this, &gi, hdr](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			auto& lighting_target = context.getTexture(hdr);
+			commands.setRenderTarget(lighting_target);
+			commands.setFullscreenViewport(lighting_target);
+			const ITexture* indirect_lighting = indirect_lighting_[output_index_].get();
+			commands.setPipelineState(pipelines_.composite);
+			commands.setDescriptorSet(0, { DescriptorResource::textureSRV(indirect_lighting) });
+			commands.draw(3, 0);
+		})) return false;
+	}
+	return graph.markOutput(raw);
 }
 
 

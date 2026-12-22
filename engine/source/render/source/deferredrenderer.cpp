@@ -1,6 +1,7 @@
 #include "deferredrenderer.hpp"
 
 #include "framecontext.hpp"
+#include "rendergraph/framegraph.hpp"
 #include "frametargetresize.hpp"
 #include "passes/geometry/forwardtranslucencypass.hpp"
 #include "passes/geometry/geometry.hpp"
@@ -54,22 +55,102 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	PROFILE_CPU("Deferred renderer");
 	beginFrame();
 	PROFILE_GPU_TIMING_FRAME();
+#ifdef BOREAL_DEPLOY
+	RenderGraph::Recording recording(transient_pool_);
+#else
+	RenderGraph::Recording recording(transient_pool_, &pass_map_.graph.recording);
+#endif
 
 	auto view = render_view_.prepare(scene_camera, render_settings_);
 	const auto prepared = render_scene_->prepare(sceneInputs(scene, view));
 	const auto frame = prepareFrame(scene, view, prepared);
 
-	const auto geometry = passes_.geometry->execute(frame);
-	pickMesh(frame, geometry);
-
-	const auto lighting = passes_.lighting->execute(frame, geometry.gpuMeshes());
-	drawWorldGrid(frame, lighting);
-
-	passes_.translucency->execute(frame, geometry, lighting);
-	const auto postprocess = passes_.postprocess->execute(frame, lighting, output_target, output, delta_seconds);
-	recordPassMap(frame, geometry, lighting, postprocess, output_target, output);
-
+	const bool fxaa = frame.settings.debug_view == EDebugRenderView::kFinal && frame.settings.passes.postprocess.isFxaaActive();
+	// Allocation is atomic and precedes all callbacks, so retrying cannot advance history twice.
+	bool recorded = recordFrame(frame, output_target, output, delta_seconds, fxaa);
+	if (!recorded && fxaa)
+	{
+		LOG_WARNING("RenderGraph", "Retrying frame without FXAA.");
+		recorded = recordFrame(frame, output_target, output, delta_seconds, false);
+	}
 	endFrame(frame);
+	if (recorded) recording.completeReadbacks();
+	if (!recorded)
+	{
+		LOG_ERROR("RenderGraph", "Failed to build or allocate the frame graph.");
+		invalidateMotionHistory();
+	}
+}
+
+
+bool DeferredRenderer::recordFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa)
+{
+	GeometryFrame geometry{};
+	std::optional<LightingResult> lighting;
+	PostprocessResult postprocess{};
+	FrameGraph targets(resources_, output_target, frame.settings.render_width, frame.settings.render_height);
+	auto& graph = targets.graph;
+	if (!passes_.geometry->addPasses(targets, frame, geometry)) return false;
+#ifndef BOREAL_DEPLOY
+	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(targets, frame.scene, frame.prepared.draws.opaque,
+		frame.view.camera, geometry.lod_view)) return false;
+#endif
+
+	if (!passes_.lighting->addPasses(targets, frame, geometry, lighting)) return false;
+#ifndef BOREAL_DEPLOY
+	if (editor_.hasWorldGrid() && !graph.addPass("Viewport grid", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(targets.depth, EResourceState::kDepthWrite);
+		targets.modifySceneColor(builder);
+	}, [&](RenderGraphContext& context)
+	{
+		if (!lighting->plan.show_indirect && !lighting->plan.show_reflection_debug)
+			editor_.drawWorldGrid(context.commands, frame.view.camera, lighting->scene_color, frame.resources.depth());
+	})) return false;
+#endif
+
+	if (frame.settings.passes.geometry.forward_translucency && !frame.prepared.draws.translucent.empty())
+	{
+		if (!graph.addPass("Forward translucency", [&](RenderGraphBuilder& builder)
+		{
+			if (geometry.use_gpu_culling) targets.readDraws(builder);
+			if (targets.shadow_atlas) builder.read(*targets.shadow_atlas);
+			builder.read(targets.depth);
+			targets.modifySceneColor(builder);
+		}, [&](RenderGraphContext& context) { passes_.translucency->record(context.commands, frame, geometry, *lighting); })) return false;
+	}
+
+	if (!passes_.postprocess->addPasses(targets, frame, lighting, postprocess, output, delta_seconds, fxaa)) return false;
+#ifndef BOREAL_DEPLOY
+	const auto read_frame = [&](RenderGraphBuilder& builder)
+	{
+		builder.read(targets.output);
+		builder.read(targets.hdr);
+		targets.readReflections(builder);
+		targets.readLightingOutputs(builder);
+		builder.read(targets.scene_color);
+		targets.readGeometry(builder);
+		if (targets.point_masks) builder.read(*targets.point_masks);
+		builder.setSideEffect();
+	};
+	if (getPassResourcePreview() != EPassMapResource::kNone)
+	{
+		if (!graph.addPass("Pass resource preview", [&](RenderGraphBuilder& builder)
+		{
+			read_frame(builder);
+			builder.write(targets.output, EResourceState::kRenderTarget);
+			builder.finish(targets.output, output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource);
+		}, [&](RenderGraphContext& context)
+		{
+			recordPassMap(frame, geometry, *lighting, postprocess, output_target, &context.commands);
+		})) return false;
+	}
+	else if (!graph.addGroup("Pass Map", read_frame, [&]
+	{
+		recordPassMap(frame, geometry, *lighting, postprocess, output_target, nullptr);
+	})) return false;
+#endif
+	return graph.executeFrame();
 }
 
 
@@ -119,26 +200,8 @@ FrameContext DeferredRenderer::prepareFrame(const scene::Scene& scene, RenderVie
 
 
 #ifndef BOREAL_DEPLOY
-void DeferredRenderer::pickMesh(const FrameContext& frame, const GeometryFrame& geometry)
-{
-	if (frame.settings.passes.geometry.gbuffer)
-	{
-		editor_.pickMesh(frame.scene, frame.prepared.draws.opaque, frame.view.camera, geometry.lod_view, frame.gbuffer.depth);
-	}
-}
-
-
-void DeferredRenderer::drawWorldGrid(const FrameContext& frame, const LightingResult& lighting)
-{
-	if (!lighting.plan.show_indirect && !lighting.plan.show_reflection_debug)
-	{
-		editor_.drawWorldGrid(frame.view.camera, lighting.scene_color, frame.gbuffer.depth);
-	}
-}
-
-
 void DeferredRenderer::recordPassMap(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,
-	const PostprocessResult& postprocess, ITexture& output_target, ERenderOutput output)
+	const PostprocessResult& postprocess, ITexture& output_target, ICommandList* commands)
 {
 	pass_map_.record({
 		.context = frame,
@@ -147,7 +210,7 @@ void DeferredRenderer::recordPassMap(const FrameContext& frame, const GeometryFr
 		.postprocess = postprocess,
 		.gpu_culling_available = passes_.geometry->supportsGpuCulling(),
 		.sorted_translucent = lighting.draw_translucency && passes_.translucency->scheduledGpuSort()
-	}, getPassResourcePreview(), output_target, output);
+	}, getPassResourcePreview(), output_target, commands);
 }
 #endif
 
@@ -160,6 +223,7 @@ void DeferredRenderer::endFrame(const FrameContext& frame)
 		last_frame_fence_ = frame_fence;
 	}
 	passes_.recordSubmission(frame_fence);
+	transient_pool_.recordSubmission(frame_fence);
 	render_view_.endFrame(frame.view);
 	render_scene_->endFrame(frame.prepared, frame.settings.passes.geometry.gbuffer, frame_fence);
 	if (!frame.settings.passes.geometry.gbuffer)
@@ -322,6 +386,7 @@ void DeferredRenderer::waitForLastFrame()
 DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings)
 	: IRenderer(render_device, render_settings)
 	, passes_(render_device)
+	, transient_pool_(render_device, EGpuMemoryGroup::kFrame, TransientResourcePool::Reuse::kDirectQueue)
 #ifndef BOREAL_DEPLOY
 	, editor_(render_device, pipeline_state_manager_)
 #endif
@@ -330,12 +395,14 @@ DeferredRenderer::DeferredRenderer(IRenderDevice& render_device, const RenderSet
 
 bool DeferredRenderer::resizeFrameTargets(uint32_t width, uint32_t height)
 {
-	// Publish shared and pass-local textures together, or keep the complete previous frame set.
+	// Resize history atomically. The graph reserves view-sized attachments during recording.
 	render_device_.getResourceManager().deferredReleases().collect();
 	FrameTargetResize targets(render_device_.getResourceManager());
-	resources_.stageResize(width, height, targets);
+	resources_.stageDefaults(targets);
 	passes_.resize(width, height, targets);
-	return resources_.applyResize(targets);
+	if (!resources_.applyResize(targets)) return false;
+	transient_pool_.retireAll();
+	return true;
 }
 
 

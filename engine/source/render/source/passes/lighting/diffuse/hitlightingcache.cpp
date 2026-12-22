@@ -46,10 +46,7 @@ HitLightingCache::HitLightingCache(IPipelineState& query)
 bool HitLightingCache::begin(ICommandList& commands)
 {
 	PROFILE_GPU(commands, "Clear shared hit lighting cache");
-	using State = EResourceState;
-	commands.transitionBuffer(*owners_, State::kCommon, State::kUnorderedAccess);
 	const bool cleared = commands.clearBufferUavUint(*owners_, 0);
-	commands.transitionBuffer(*owners_, State::kUnorderedAccess, State::kCommon);
 	return cleared;
 }
 
@@ -58,15 +55,6 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 	uint32_t first_ray, uint32_t ray_count) const
 {
 	PROFILE_GPU(commands, "Query shared hit lighting cache");
-	using State = EResourceState;
-	for (IBuffer* buffer : { &hits, &vertices, owners_.get(), entries_.get(), &specular_weights })
-	{
-		commands.transitionBuffer(*buffer, State::kCommon, State::kShaderResource);
-	}
-	for (IBuffer* buffer : { &rays, &results })
-	{
-		commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
-	}
 	commands.setPipelineState(query_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&hits, first_ray, ray_count), DescriptorResource::bufferSRV(&vertices),
 		DescriptorResource::bufferSRV(owners_.get()), DescriptorResource::bufferSRV(entries_.get()),
@@ -79,14 +67,6 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 	if (success)
 	{
 		commands.dispatch((ray_count + 63) / 64, 1, 1);
-	}
-	for (IBuffer* buffer : { &rays, &results })
-	{
-		commands.transitionBuffer(*buffer, State::kUnorderedAccess, State::kCommon);
-	}
-	for (IBuffer* buffer : { &hits, &vertices, owners_.get(), entries_.get(), &specular_weights })
-	{
-		commands.transitionBuffer(*buffer, State::kShaderResource, State::kCommon);
 	}
 	return success;
 }

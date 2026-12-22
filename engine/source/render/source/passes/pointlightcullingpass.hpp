@@ -19,6 +19,7 @@ class Camera;
 
 namespace render {
 
+class ICommandList;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -37,7 +38,8 @@ public:
 	static std::unique_ptr<PointLightCullingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	// The caller recycles the slot only after its lighting submission fence completes.
-	PointLightCullingOutput execute(const scene::Camera& camera, const IBuffer& lights, const IBuffer& sorted_indices,
+	static IBuffer::Desc maskDesc(uint32_t light_count, uint32_t width, uint32_t height);
+	PointLightCullingOutput record(ICommandList& commands, IBuffer& masks, const scene::Camera& camera, const IBuffer& lights, const IBuffer& sorted_indices,
 		uint32_t light_count, uint32_t width, uint32_t height, uint32_t slot);
 #ifndef BOREAL_DEPLOY
 	std::optional<PointLightCullingStats> getStats() const { return stats_; }
@@ -63,7 +65,6 @@ private:
 private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
-	std::array<UniqueBuffer, kBackBufferCount> masks_{};
 #ifndef BOREAL_DEPLOY
 	std::array<Readback, kBackBufferCount> readbacks_;
 	std::optional<PointLightCullingStats> stats_;

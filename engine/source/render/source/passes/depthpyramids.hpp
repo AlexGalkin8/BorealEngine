@@ -10,24 +10,18 @@ class IPipelineState;
 struct LightingPaths;
 
 
-struct ScreenSpaceDepth
-{
-	const ITexture* ssgi = nullptr;
-	const ITexture* ssr = nullptr;
-};
+struct FrameGraph;
 
 
 class DepthPyramids final
 {
 public:
 	explicit DepthPyramids(IRenderDevice& device);
-	~DepthPyramids();
 	DepthPyramids(const DepthPyramids&) = delete;
 	DepthPyramids& operator=(const DepthPyramids&) = delete;
 
-	const ITexture* buildOcclusion(ITexture& depth);
-	ScreenSpaceDepth buildScreenSpace(ITexture& depth, const LightingPaths& paths);
-	void recordSubmission(FenceValue fence);
+	bool addOcclusion(FrameGraph& targets);
+	bool addScreenSpace(FrameGraph& targets, const LightingPaths& paths);
 
 private:
 	enum class Reduction { kNearest, kFarthest };
@@ -36,15 +30,11 @@ private:
 	{
 		Reduction reduction;
 		IPipelineState* reduce = nullptr;
-		UniqueTexture texture;
-		FenceValue last_use = 0;
 		bool initialized = false;
-		bool pending = false;
 	};
 
 	void initialize(Chain& chain);
-	void release(Chain& chain);
-	const ITexture* build(Chain& chain, ITexture& depth, const char* name);
+	bool addPass(FrameGraph& targets, Chain& chain, const char* name);
 
 	IRenderDevice& device_;
 	IPipelineState* copy_ = nullptr;

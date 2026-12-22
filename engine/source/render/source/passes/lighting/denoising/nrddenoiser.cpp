@@ -31,7 +31,6 @@ namespace render {
 #if defined(BOREAL_NRD)
 namespace {
 
-using State = EResourceState;
 constexpr nrd::Identifier kDenoiser = 0;
 
 struct LightEdit
@@ -327,12 +326,10 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 		return false;
 	}
 	std::vector<DescriptorResource> bindings;
-	std::vector<ITexture*> outputs;
 	for (uint32_t index = 0; index < count; ++index)
 	{
 		const auto& dispatch = dispatches[index];
 		bindings.clear();
-		outputs.clear();
 		for (uint32_t slot = 0; slot < dispatch.resourcesNum; ++slot)
 		{
 			const auto& resource = dispatch.resources[slot];
@@ -348,10 +345,6 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 			else
 			{
 				bindings.push_back(DescriptorResource::textureUAV(*texture));
-				if (std::ranges::find(outputs, texture) == outputs.end())
-				{
-					outputs.push_back(texture);
-				}
 			}
 		}
 		UploadAllocation constants{};
@@ -367,10 +360,6 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 			std::memcpy(constants.data, dispatch.constantBufferData, dispatch.constantBufferDataSize);
 		}
 
-		for (ITexture* output : outputs)
-		{
-			commands.requireTextureState(*output, State::kUnorderedAccess);
-		}
 		commands.setPipelineState(*pipelines[dispatch.pipelineIndex]);
 		commands.setDescriptorSet(0, bindings);
 		if (constants.isValid())
@@ -378,11 +367,6 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 			commands.setComputeRootConstantBuffer(1, constants);
 		}
 		commands.dispatch(dispatch.gridWidth, dispatch.gridHeight, 1);
-		for (ITexture* output : outputs)
-		{
-			// Finish UAV writes before the next dispatch reads or rewrites these textures.
-			commands.requireTextureState(*output, State::kShaderResource);
-		}
 		if (commands.hasDescriptorBindingFailure())
 		{
 			return false;
@@ -539,10 +523,6 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	const std::array all_outputs{ buffers.noisy.get(), buffers.normal.get(), buffers.motion.get(), buffers.depth.get(),
 		resolve_surface, buffers.confidence.get() };
 	const auto outputs = std::span(all_outputs).first(resolve_surface ? 6 : 4);
-	for (ITexture* output : outputs)
-	{
-		commands.requireTextureState(*output, State::kUnorderedAccess);
-	}
 	commands.setPipelineState(*prepare_inputs);
 	std::array<DescriptorResource, 12> bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
 		DescriptorResource::textureSRV(&guides.material), DescriptorResource::textureSRV(&guides.motion), radiance };
@@ -561,10 +541,6 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 		camera.buildInverseViewProjection(camera.getPosition()), edit };
 	commands.setComputeRoot32BitConstants(1, sizeof(input) / sizeof(uint32_t), &input);
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
-	for (ITexture* output : outputs)
-	{
-		commands.requireTextureState(*output, State::kShaderResource);
-	}
 }
 
 
@@ -607,12 +583,9 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 	}
 	const bool specular = impl_->input == EInput::kSoftwareSpecular;
 	PROFILE_GPU(commands, specular ? "NRD REBLUR Specular" : (impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse"));
-	commands.requireTextureState(receivers.depth, State::kShaderResource);
-	commands.transitionBuffer(radiance, State::kCommon, State::kShaderResource);
 	impl_->prepareInputs(commands, camera, { receivers.depth, receivers.normal, receivers.material, receivers.motion },
 		DescriptorResource::bufferSRV(&radiance), &surface, sample_count, specular ? receivers.specular_response : nullptr,
 		specular && specular_anti_aliasing);
-	commands.transitionBuffer(radiance, State::kShaderResource, State::kCommon);
 	auto* result = impl_->denoise(commands, camera, history != History::kReset);
 	if (impl_->edit_frames > 0)
 	{

@@ -21,10 +21,9 @@ public:
 	static std::unique_ptr<AmbientOcclusion> create(IRenderDevice& device, IPipelineStateManager& pipelines, EAmbientOcclusion method);
 
 	bool setImplementation(EAmbientOcclusion method, uint32_t width, uint32_t height);
-	AmbientOcclusionFrame execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs,
-		const RenderPassSettings& passes, EDebugRenderView view, bool use_diffuse_ibl, const ITexture* sky_irradiance);
+	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes,
+		bool use_diffuse_ibl, AmbientOcclusionFrame& result, GraphValueHandle receivers, GraphValueHandle ready);
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateHistory();
 	void recordSubmission(FenceValue fence);
 

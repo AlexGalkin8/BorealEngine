@@ -96,7 +96,6 @@ void GpuCullingPass::execute(ICommandList& commands, const IBuffer& bounds, IBuf
 		return;
 	}
 
-	commands.bufferUavBarrier(visible_count);
 	const GpuCullingConstants constants = { frustum, candidate_count };
 	commands.setPipelineState(pipeline_state_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&bounds), DescriptorResource::bufferUAV(&visible_indices),

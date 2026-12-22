@@ -2,7 +2,9 @@
 
 #include "deferredrenderformats.hpp"
 
-#include "frametargetresize.hpp"
+#include "shadows.hpp"
+#include "passes/geometry/geometry.hpp"
+#include "rendergraph/framegraph.hpp"
 #include "interface/commandlist.h"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
@@ -182,54 +184,37 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 		translucent_receiver_pipeline = pipeline_state_manager.createPipelineState(translucent_receiver_desc);
 	}
 
-	ITexture::Desc desc = {};
-	desc.width = kShadowMapSize;
-	desc.height = desc.width;
-	desc.format = kDirectionalShadowMapFormat;
-	auto shadow_map = render_device.getResourceManager().createUniqueTexture(desc, EGpuMemoryGroup::kShadows);
-	ASSERT_MSG_RETURN_NULL(shadow_map, "Failed to allocate the directional shadow map");
-	SET_RENDER_OBJECT_DEBUG_NAME(*shadow_map, "DirectionalShadowMap");
-
 	return std::unique_ptr<DirectionalShadowPass>(new DirectionalShadowPass(
-		render_device, depth_pipelines, *resolve_pipeline, std::move(shadow_map), culling_pipeline,
-		receiver_mask_pipeline, translucent_receiver_pipeline));
+		depth_pipelines, *resolve_pipeline, culling_pipeline, receiver_mask_pipeline, translucent_receiver_pipeline));
 }
 
 
-void DirectionalShadowPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+bool DirectionalShadowPass::addPasses(FrameGraph& targets, GraphValueHandle casters, const scene::DirectionalLight& light,
+	const ShadowInputs& inputs, const GeometryFrame& geometry, bool preview, bool allow_receiver_culling,
+	const ShadowDrawBatchView& batch, ShadowFrame& result)
 {
-	ITexture::Desc desc = {};
-	desc.width = width;
-	desc.height = height;
-	desc.format = kDirectionalShadowVisibilityFormat;
-	desc.render_target = true;
-	targets.allocate(output_, desc, "DirectionalShadowVisibility", EGpuMemoryGroup::kShadows);
-}
-
-
-bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const scene::Camera& camera,
-	ITexture& depth_texture, const ITexture& world_normal, bool show_shadow_map, bool allow_receiver_culling,
-	const StaticMeshDrawList& draws, const ShadowDrawBatchView& batch, const TranslucentShadowReceivers& translucent)
-{
+	auto& graph = targets.graph;
+	const auto& camera = inputs.camera;
+	const auto& draws = inputs.opaque;
 	receiver_coverage_ = nullptr;
+	shadow_map_ = nullptr;
+	output_ = nullptr;
 #ifndef BOREAL_DEPLOY
 	volume_count_ = 0;
 #endif
-	const bool has_shadow = light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f;
-	if (!has_shadow && !show_shadow_map)
-	{
-		return false;
-	}
+	const bool active = light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f;
+	if (!active && !preview) return true;
+	ITexture::Desc desc{};
+	desc.width = desc.height = kShadowMapSize;
+	desc.format = kDirectionalShadowMapFormat;
+	const auto atlas = graph.createTexture("DirectionalShadowMap", desc, EGpuMemoryGroup::kShadows);
+	targets.shadow_atlas = atlas;
 
-	ITexture& shadow_map = getShadowMap();
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "DirectionalShadow");
-	commands.requireTextureState(shadow_map, EResourceState::kDepthWrite);
-	commands.setDepthStencil(shadow_map);
-	commands.clearDepthStencil(shadow_map);
-	if (has_shadow)
+	std::array<math::Matrix4x4, kDirectionalShadowCascadeCount> projections{};
+	float far_texel_size = 0.0f;
+	const bool cascades = active && std::min(light.cascade_shadow_distance, camera.getFarPlane()) > camera.getNearPlane();
+	if (active)
 	{
-		commands.requireTextureState(depth_texture, EResourceState::kShaderResource);
-		const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
 		sampling_constants_ = {};
 		DirectionalShadowSamplingConstants& constants = sampling_constants_;
 		constants.camera_near = camera.getNearPlane();
@@ -250,12 +235,10 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		const float cascade_far = std::min(light.cascade_shadow_distance, constants.camera_far);
 		if (cascade_far > constants.camera_near)
 		{
-			std::array<math::Matrix4x4, kDirectionalShadowCascadeCount> projections;
 			constants.split_depths_and_blend.w = kCascadeBlend;
 			const math::Vector3 direction = light.direction_to_light.normalize();
 			float split_near = constants.camera_near;
 			float overlap_near = split_near;
-			float far_texel_size = 0.0f;
 			for (uint32_t cascade = 0; cascade < kDirectionalShadowCascadeCount; ++cascade)
 			{
 				const float fraction = static_cast<float>(cascade + 1) / static_cast<float>(kDirectionalShadowCascadeCount);
@@ -275,11 +258,86 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 				overlap_near = std::lerp(split_far, split_near, kCascadeBlend);
 				split_near = split_far;
 			}
+		}
+		else
+		{
+			projections[0] = buildLightViewProjection(light);
+			storeProjection(constants, 0, projections[0]);
+#ifndef BOREAL_DEPLOY
+			volumes_[volume_count_++] = { projections[0], 0.0f };
+#endif
+			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);
+		}
+	}
 
-			const ShadowResolveConstants resolve{ inverse_view_projection, constants };
-			const ShadowReceiverMaskInputs receivers{ depth_texture, world_normal, resolve, camera, translucent };
-			const IBuffer* culled_arguments = prepareCascadeDraws(commands, projections, batch,
-				allow_receiver_culling && !show_shadow_map ? &receivers : nullptr, far_texel_size);
+	const ShadowResolveConstants resolve{ camera.buildInverseViewProjection(camera.getPosition()), sampling_constants_ };
+	struct CullResult
+	{
+		bool masked = false;
+		const IBuffer* arguments = nullptr;
+	};
+	const auto culled = std::make_shared<CullResult>();
+	std::optional<GraphBufferHandle> indirect;
+	if (cascades && culling_pipeline_ && inputs.mesh_count >= 2 && inputs.mesh_count <= kCullGroupSize * kMaxDispatchGroups)
+	{
+		constexpr auto mask_usage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
+		const auto rows = graph.createBuffer("CSM Receiver Mask", { kReceiverMaskBytes, 0, 0, mask_usage }, EGpuMemoryGroup::kShadows);
+		targets.shadow_coverage = rows;
+		if (!graph.addPass("CSM receivers", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(targets.depth, EResourceState::kShaderResource);
+			builder.read(targets.colors[1]);
+			if (geometry.use_gpu_culling) targets.readDraws(builder);
+			builder.write(rows);
+		}, [=, this, &geometry, &targets](RenderGraphContext& context)
+		{
+			auto& mask = context.getBuffer(rows);
+			SET_RENDER_OBJECT_DEBUG_NAME(mask, "CSM Receiver Mask");
+			const auto* gpu = geometry.gpuMeshes();
+			const TranslucentShadowReceivers translucent{ gpu ? &gpu->transforms : nullptr, gpu ? gpu->opaque_count : 0u, inputs.translucent_count };
+			const ShadowReceiverMaskInputs receivers{ context.getTexture(targets.depth), context.getTexture(targets.colors[1]), resolve, inputs.camera, translucent };
+			culled->masked = allow_receiver_culling && !preview && receiver_mask_pipeline_ && buildReceiverMask(context.commands, receivers, mask);
+		})) return false;
+
+		if (!graph.markOutput(rows)) return false;
+
+		constexpr auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
+		const size_t bytes = (inputs.mesh_count + kShadowDrawRangeCount) * sizeof(IndexedGeometryDraw) * kDirectionalShadowCascadeCount;
+		indirect = graph.createBuffer("CSM Culled Indirect Commands", { bytes, 0, sizeof(IndexedGeometryDraw), usage }, EGpuMemoryGroup::kShadows);
+		if (!graph.addPass("CSM casters", [&](RenderGraphBuilder& builder)
+		{
+			builder.read(casters);
+			builder.read(rows);
+			builder.write(*indirect);
+		}, [=, this, &batch](RenderGraphContext& context)
+		{
+			if (!batch.arguments || !batch.culling_candidates || !batch.candidate_count) return;
+			auto& arguments = context.getBuffer(*indirect);
+			auto& mask = context.getBuffer(rows);
+			SET_RENDER_OBJECT_DEBUG_NAME(arguments, "CSM Culled Indirect Commands");
+			culled->arguments = cullCascadeCasters(context.commands, projections, batch, arguments, mask, culled->masked, far_texel_size);
+			if (culled->arguments && culled->masked) receiver_coverage_ = &mask;
+		})) return false;
+	}
+
+	if (!graph.addPass("DirectionalShadow", [&](RenderGraphBuilder& builder)
+	{
+		if (active) builder.read(casters);
+		if (indirect) builder.read(*indirect);
+		builder.write(atlas, EResourceState::kDepthWrite);
+	}, [=, this, &draws, &batch, &result](RenderGraphContext& context)
+	{
+		auto& commands = context.commands;
+		auto& shadow_map = context.getTexture(atlas);
+		shadow_map_ = &shadow_map;
+		SET_RENDER_OBJECT_DEBUG_NAME(shadow_map, "DirectionalShadowMap");
+		if (preview) result.preview = shadow_map_;
+		commands.setDepthStencil(shadow_map);
+		commands.clearDepthStencil(shadow_map);
+		if (!active) return;
+		const auto* arguments = culled->arguments;
+		if (cascades)
+		{
 			PROFILE_GPU(commands, "Shadow cascades");
 			commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
 			for (uint32_t cascade = 0; cascade < projections.size(); ++cascade)
@@ -290,9 +348,9 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 				commands.setViewport(static_cast<float>(x), static_cast<float>(y), kCascadeSize, kCascadeSize);
 				commands.setScissorRect(x, y, x + static_cast<int32_t>(kCascadeSize), y + static_cast<int32_t>(kCascadeSize));
 				ShadowDrawBatchView cascade_batch = batch;
-				if (culled_arguments)
+				if (arguments)
 				{
-					cascade_batch.arguments = culled_arguments;
+					cascade_batch.arguments = arguments;
 					for (ShadowDrawRange& range : cascade_batch.ranges)
 					{
 						range.byte_offset += cascade * static_cast<size_t>(batch.argument_count) * sizeof(IndexedGeometryDraw);
@@ -304,46 +362,33 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 		else
 		{
 			PROFILE_GPU(commands, "Shadow map");
-			const math::Matrix4x4 projection = buildLightViewProjection(light);
-			storeProjection(constants, 0, projection);
-#ifndef BOREAL_DEPLOY
-			volumes_[volume_count_++] = { projection, 0.0f };
-#endif
-			constants.depth_biases_and_normal_bias.x = light.shadow_depth_bias / (2.0f * light.shadow_width);
 			commands.setFullscreenViewport(shadow_map);
-			drawShadowDepth(commands, draws, projection, depth_pipelines_, batch);
+			drawShadowDepth(commands, draws, projections[0], depth_pipelines_, batch);
 		}
-		commands.requireTextureState(shadow_map, EResourceState::kShaderResource);
+	})) return false;
 
-		ITexture& visibility = getOutput();
-		commands.requireTextureState(visibility, EResourceState::kRenderTarget);
-		recordResolve(commands, depth_texture, world_normal, { inverse_view_projection, constants });
-		commands.requireTextureState(visibility, EResourceState::kShaderResource);
-	}
-	render_device_.submitCommandList(commands);
-	return has_shadow;
-}
-
-
-void DirectionalShadowPass::recordSubmission(FenceValue fence)
-{
-	if (active_culling_frame_)
+	// The atlas can also be sampled by tracing, translucent geometry and the editor preview.
+	if (!graph.markOutput(atlas)) return false;
+	if (!active) return true;
+	desc.width = graph.getTexture(targets.depth)->desc.width;
+	desc.height = graph.getTexture(targets.depth)->desc.height;
+	desc.format = kDirectionalShadowVisibilityFormat;
+	desc.render_target = true;
+	const auto visibility = graph.createTexture("DirectionalShadowVisibility", desc, EGpuMemoryGroup::kShadows);
+	targets.shadow_visibility = visibility;
+	return graph.addPass("Shadow resolve", [&](RenderGraphBuilder& builder)
 	{
-		active_culling_frame_->fence = fence;
-		active_culling_frame_ = nullptr;
-	}
-}
-
-
-DirectionalShadowPass::~DirectionalShadowPass()
-{
-	for (const CullingFrame& frame : culling_frames_)
+		builder.read(targets.depth, EResourceState::kShaderResource);
+		builder.read(targets.colors[1]);
+		builder.read(atlas, EResourceState::kShaderResource);
+		builder.write(visibility, EResourceState::kRenderTarget);
+	}, [this, visibility, resolve, &result, &targets](RenderGraphContext& context)
 	{
-		if (frame.fence && !render_device_.isDirectQueueComplete(frame.fence))
-		{
-			render_device_.waitForDirectQueue(frame.fence);
-		}
-	}
+		output_ = &context.getTexture(visibility);
+		SET_RENDER_OBJECT_DEBUG_NAME(*output_, "DirectionalShadowVisibility");
+		recordResolve(context.commands, context.getTexture(targets.depth), context.getTexture(targets.colors[1]), resolve);
+		result.sun = this;
+	}) && graph.markOutput(visibility);
 }
 
 
@@ -357,64 +402,10 @@ math::Matrix4x4 DirectionalShadowPass::buildLightViewProjection(const scene::Dir
 }
 
 
-const IBuffer* DirectionalShadowPass::prepareCascadeDraws(ICommandList& commands,
-	const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-	const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers, float far_lod_error)
-{
-	if (!culling_pipeline_ || !batch.arguments || !batch.culling_candidates ||
-		batch.candidate_count == 0 || batch.candidate_count > kCullGroupSize * kMaxDispatchGroups)
-	{
-		return nullptr;
-	}
-	const auto available = std::ranges::find_if(culling_frames_, [this](const CullingFrame& frame)
-	{
-		return frame.fence == 0 || render_device_.isDirectQueueComplete(frame.fence);
-	});
-	if (available == culling_frames_.end())
-	{
-		return nullptr;
-	}
-	CullingFrame& frame = *available;
-	if (!frame.receiver_rows)
-	{
-		constexpr EBufferUsage kMaskUsage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
-		frame.receiver_rows = render_device_.getResourceManager().createUniqueBuffer({ kReceiverMaskBytes, 0, 0, kMaskUsage },
-			EGpuMemoryGroup::kShadows);
-		if (!frame.receiver_rows)
-		{
-			return nullptr;
-		}
-		SET_RENDER_OBJECT_DEBUG_NAME(*frame.receiver_rows, "CSM Receiver Mask");
-	}
-	active_culling_frame_ = &frame;
-	const bool use_receiver_mask = receivers && receiver_mask_pipeline_ && buildReceiverMask(commands, *receivers, *frame.receiver_rows);
-	const IBuffer* arguments = cullCascadeCasters(commands, projections, batch, frame, use_receiver_mask, far_lod_error);
-	if (arguments && use_receiver_mask)
-	{
-		receiver_coverage_ = frame.receiver_rows.get();
-	}
-	return arguments;
-}
-
-
 const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-	const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask, float far_lod_error)
+	const ShadowDrawBatchView& batch, IBuffer& arguments, IBuffer& rows, bool use_receiver_mask, float far_lod_error)
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	const size_t size = static_cast<size_t>(batch.argument_count) * sizeof(IndexedGeometryDraw) * projections.size();
-	if (!frame.arguments || frame.arguments->getDesc().size < size)
-	{
-		constexpr EBufferUsage kCullOutputUsage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-		auto arguments = resources.createUniqueBuffer({ size, 0, sizeof(IndexedGeometryDraw), kCullOutputUsage }, EGpuMemoryGroup::kShadows);
-		if (!arguments)
-		{
-			return nullptr;
-		}
-		SET_RENDER_OBJECT_DEBUG_NAME(*arguments, "CSM Culled Indirect Commands");
-		frame.arguments = std::move(arguments);
-	}
-
 	const UploadAllocation upload = commands.allocateUpload(sizeof(CascadeCullUpload));
 	if (!upload.isValid() || upload.offset > UINT32_MAX - sizeof(CascadeCullUpload))
 	{
@@ -432,26 +423,22 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	}
 	std::memcpy(upload.data, &data, sizeof(data));
 
-	IBuffer& arguments = *frame.arguments;
 	commands.setPipelineState(*culling_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(batch.arguments), DescriptorResource::bufferSRV(batch.culling_candidates),
-		DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferSRV(frame.receiver_rows.get()),
+		DescriptorResource::bufferSRV(upload.buffer), DescriptorResource::bufferSRV(&rows),
 		DescriptorResource::bufferUAV(&arguments) });
 	if (commands.hasDescriptorBindingFailure())
 	{
 		return nullptr;
 	}
 	PROFILE_GPU(commands, "Cull cascade casters");
-	commands.requireBufferState(arguments, EResourceState::kUnorderedAccess);
 	const CascadeCullConstants constants{
 		static_cast<uint32_t>(upload.offset), batch.candidate_count, batch.argument_count, 1, use_receiver_mask, far_lod_error };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch(1, 1, 1);
-	commands.bufferUavBarrier(arguments);
 	const uint32_t reset_counts = 0;
 	commands.setComputeRoot32BitConstants(1, 1, &reset_counts, 3);
 	commands.dispatch((batch.candidate_count + kCullGroupSize - 1) / kCullGroupSize, kDirectionalShadowCascadeCount, 1);
-	commands.requireBufferState(arguments, EResourceState::kIndirectArgument);
 	return &arguments;
 }
 
@@ -473,11 +460,9 @@ bool DirectionalShadowPass::buildReceiverMask(ICommandList& commands, const Shad
 	{
 		return false;
 	}
-	commands.requireBufferState(receiver_rows, EResourceState::kUnorderedAccess);
 	bool mask_complete = commands.clearBufferUavUint(receiver_rows, 0);
 	if (mask_complete)
 	{
-		commands.bufferUavBarrier(receiver_rows);
 		commands.setComputeRoot32BitConstants(1, sizeof(receivers.resolve) / sizeof(uint32_t), &receivers.resolve);
 		commands.dispatch((receivers.depth.getWidth() + kReceiverGroupSize - 1) / kReceiverGroupSize,
 			(receivers.depth.getHeight() + kReceiverGroupSize - 1) / kReceiverGroupSize, 1);
@@ -492,12 +477,10 @@ bool DirectionalShadowPass::buildReceiverMask(ICommandList& commands, const Shad
 			const math::Matrix4x4& view = receivers.camera.getViewMatrix();
 			const TranslucentReceiverConstants constants{ { view.m20, view.m21, view.m22, view.m23 },
 				translucent.begin, translucent.count, {}, receivers.resolve.sampling };
-			commands.bufferUavBarrier(receiver_rows);
 			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 			commands.dispatch((translucent.count + kCullGroupSize - 1) / kCullGroupSize, kDirectionalShadowCascadeCount, 1);
 		}
 	}
-	commands.requireBufferState(receiver_rows, EResourceState::kShaderResource);
 	return mask_complete;
 }
 
@@ -510,20 +493,18 @@ void DirectionalShadowPass::recordResolve(ICommandList& commands, const ITexture
 	commands.setRenderTarget(output);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setFullscreenViewport(output);
-	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(shadow_map_.get()),
+	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(shadow_map_),
 		DescriptorResource::textureSRV(&world_normal) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ShadowResolveConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 }
 
 
-DirectionalShadowPass::DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-	IPipelineState& resolve_pipeline, UniqueTexture shadow_map, IPipelineState* culling_pipeline,
+DirectionalShadowPass::DirectionalShadowPass(const ShadowDepthPipelines& depth_pipelines,
+	IPipelineState& resolve_pipeline, IPipelineState* culling_pipeline,
 	IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline)
-	: render_device_(render_device)
-	, depth_pipelines_(depth_pipelines)
+	: depth_pipelines_(depth_pipelines)
 	, resolve_pipeline_(resolve_pipeline)
-	, shadow_map_(std::move(shadow_map))
 	, culling_pipeline_(culling_pipeline)
 	, receiver_mask_pipeline_(receiver_mask_pipeline)
 	, translucent_receiver_pipeline_(translucent_receiver_pipeline)

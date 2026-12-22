@@ -1,3 +1,4 @@
+#include "rendergraph/framegraph.hpp"
 #include "screenspacereflectionspass.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -77,34 +78,17 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 }
 
 
-void ScreenSpaceReflectionsPass::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
+void ScreenSpaceReflectionsPass::declareTargets(FrameGraph& targets, bool trace, bool composite)
 {
-	stageTargets(width, height, targets, hit_texture_ != nullptr, composited_color_ != nullptr);
+	hit_texture_ = composited_color_ = nullptr;
+	if (trace) targets.reflection_hits = targets.colorAttachment("ScreenSpaceReflectionHits", kScreenSpaceReflectionHitFormat,
+		hit_texture_, EGpuMemoryGroup::kReflections);
+	if (composite) targets.reflection_color = targets.colorAttachment("SsrCompositedColor", kSceneLightingFormat,
+		composited_color_, EGpuMemoryGroup::kReflections);
 }
 
 
-bool ScreenSpaceReflectionsPass::prepareTargets(const ITexture& lighting, bool trace, bool composite)
-{
-	if (trace == static_cast<bool>(hit_texture_) && composite == static_cast<bool>(composited_color_))
-	{
-		return true;
-	}
-	FrameTargetResize targets(render_device_.getResourceManager());
-	stageTargets(lighting.getWidth(), lighting.getHeight(), targets, trace, composite);
-	return targets.apply();
-}
-
-
-void ScreenSpaceReflectionsPass::stageTargets(uint32_t width, uint32_t height, FrameTargetResize& targets, bool trace, bool composite)
-{
-	targets.requireColorTarget(hit_texture_, trace, width, height, kScreenSpaceReflectionHitFormat, "ScreenSpaceReflectionHits",
-		EGpuMemoryGroup::kReflections);
-	targets.requireColorTarget(composited_color_, composite, width, height, kSceneLightingFormat, "SsrCompositedColor",
-		EGpuMemoryGroup::kReflections);
-}
-
-
-bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs,
+bool ScreenSpaceReflectionsPass::record(ICommandList& commands, const scene::Camera& camera, const ScreenSpaceReflectionsInputs& inputs,
 	float max_trace_distance, EScreenSpaceNoisePattern noise_pattern, uint32_t step_count) const
 {
 	PROFILE_CPU("Screen-space reflections");
@@ -118,9 +102,6 @@ bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 	};
 
 	ITexture& hits = *hit_texture_;
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Screen-space reflections");
-	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
-	commands.requireTextureState(hits, EResourceState::kRenderTarget);
 	commands.setRenderTarget(hits);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(hits);
@@ -132,32 +113,25 @@ bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 	});
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ReflectionConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.requireTextureState(hits, EResourceState::kShaderResource);
-	const bool succeeded = !commands.hasDescriptorBindingFailure();
-	render_device_.submitCommandList(commands);
-	return succeeded;
+	return !commands.hasDescriptorBindingFailure();
 }
 
 
-ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response,
+ITexture& ScreenSpaceReflectionsPass::composite(ICommandList& commands, const ITexture& opaque_hdr, const ITexture& specular_ibl, const ITexture& specular_response,
 	const ITexture* software_specular, bool use_ssr, bool software_contains_ssr, EReflectionCompositeOutput output_mode) const
 {
 	ITexture& output = *composited_color_;
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Reflection composite");
-	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(composite_pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, {
-		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(use_ssr ? hit_texture_.get() : &opaque_hdr),
+		DescriptorResource::textureSRV(&opaque_hdr), DescriptorResource::textureSRV(use_ssr ? hit_texture_ : &opaque_hdr),
 		DescriptorResource::textureSRV(&specular_ibl), DescriptorResource::textureSRV(&specular_response),
 		DescriptorResource::textureSRV(software_specular ? software_specular : &specular_ibl)
 	});
 	const ReflectionCompositeConstants constants{ use_ssr ? 1u : 0u, software_specular ? 1u : 0u, output_mode, software_contains_ssr ? 1u : 0u };
 	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.requireTextureState(output, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
 	return output;
 }
 

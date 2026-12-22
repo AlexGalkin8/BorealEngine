@@ -53,7 +53,7 @@ public:
 	explicit ShadowDrawBatch(IRenderDevice& render_device);
 	~ShadowDrawBatch();
 
-	ShadowDrawBatchView prepare(std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades);
+	ShadowDrawBatchView prepare(ICommandList& commands, std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades);
 	void recordSubmission(FenceValue fence);
 
 private:
@@ -73,7 +73,7 @@ private:
 	};
 
 private:
-	bool upload(Frame& frame, std::span<const StaticMeshDraw> draws, bool cull_cascades);
+	bool upload(ICommandList& commands, Frame& frame, std::span<const StaticMeshDraw> draws, bool cull_cascades);
 
 private:
 	IRenderDevice& render_device_;

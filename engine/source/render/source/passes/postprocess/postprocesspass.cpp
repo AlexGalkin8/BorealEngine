@@ -4,6 +4,7 @@
 #include "interface/commandlist.h"
 #include "passes/lighting/lighting.hpp"
 #include "tonemappingpass.hpp"
+#include "rendergraph/framegraph.hpp"
 
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
@@ -17,7 +18,7 @@ namespace render {
 std::unique_ptr<PostprocessPass> PostprocessPass::create(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation)
 {
-	auto tone_mapping = ToneMappingPass::create(render_device, pipeline_state_manager);
+	auto tone_mapping = ToneMappingPass::create(pipeline_state_manager);
 	if (!tone_mapping)
 	{
 		return nullptr;
@@ -45,68 +46,95 @@ void PostprocessPass::invalidateExposureHistory()
 }
 
 
-PostprocessResult PostprocessPass::execute(const FrameContext& frame, const LightingResult& lighting, ITexture& output,
-	ERenderOutput render_output, float delta_seconds)
+namespace {
+
+PostprocessInputs makeInputs(const FrameContext& frame, const LightingResult& lighting)
 {
-	PROFILE_CPU("Postprocess");
-	const auto& settings = frame.settings.passes.postprocess;
-	const EDebugRenderView debug_view = lighting.plan.show_reflection_sources ? EDebugRenderView::kLightingHDR : frame.settings.debug_view;
-	const PostprocessInputs inputs = {
+	const auto gbuffer = frame.resources.getGBuffer();
+	return {
 		lighting.postprocess_color,
-		frame.gbuffer.depth,
-		frame.gbuffer.base_color,
-		frame.gbuffer.normal,
-		frame.gbuffer.material,
+		gbuffer.depth,
+		gbuffer.base_color,
+		gbuffer.normal,
+		gbuffer.material,
 		lighting.ao.outputOr(frame.resources.white()),
-		frame.gbuffer.motion,
+		gbuffer.motion,
 		lighting.shadows.preview ? *lighting.shadows.preview : lighting.shadows.visibilityOr(frame.resources.white()),
 		lighting.reflection_preview,
 		frame.view.jitter_pixels,
 		frame.view.camera.getNearPlane(),
-		frame.view.camera.getFarPlane(),
-		frame.settings.passes.isTaaActive(debug_view)
+		frame.view.camera.getFarPlane()
 	};
+}
+
+}  // namespace
+
+
+bool PostprocessPass::addPasses(FrameGraph& targets, const FrameContext& frame, const std::optional<LightingResult>& lighting,
+	PostprocessResult& result, ERenderOutput render_output, float delta_seconds, bool fxaa)
+{
+	auto& graph = targets.graph;
+	const auto& settings = frame.settings.passes.postprocess;
+	result.view = frame.settings.debug_view == EDebugRenderView::kReflectionSources ? EDebugRenderView::kLightingHDR : frame.settings.debug_view;
+	if (frame.settings.passes.isTaaActive(result.view))
+	{
+		if (!anti_aliasing_->addTemporalPass(targets, frame, result.temporal_color)) return false;
+	}
+	else anti_aliasing_->invalidateTaaHistory();
+	if (!exposure_->addPasses(targets, result.temporal_color, settings, result.view, delta_seconds, result.exposure)) return false;
+
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
-	const AntiAliasingFrame aa = anti_aliasing_->prepare(inputs, settings, debug_view);
-	const ITexture& temporal_color_hdr = aa.temporal_color ? *aa.temporal_color : inputs.lighting_hdr;
-	const bool taa_debug = aa.temporal_color && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff;
-	PostprocessResult result{
-		.view = debug_view,
-		.exposure = exposure_->prepare(temporal_color_hdr, settings, debug_view, taa_debug, delta_seconds),
-		.temporal_color = aa.temporal_color
-	};
-	if (debug_view != EDebugRenderView::kFinal)
+	const ITexture::Desc desc{ frame.settings.render_width, frame.settings.render_height, 1, 1, kBackBufferFormat, true };
+	const auto color = fxaa ? graph.createTexture("FxaaInput", desc) : targets.output;
+	const bool resolve = frame.settings.debug_view != EDebugRenderView::kFinal || !settings.enabled;
+	if (!graph.addPass(resolve ? "Resolve output" : "Postprocess", [&](RenderGraphBuilder& builder)
 	{
-		tone_mapping_->execute(inputs, inputs.lighting_hdr, output, output_state,
-			{ .exposure = result.exposure.multiplier, .debug_view = debug_view, .resolve_only = true });
-		return result;
-	}
-	if (!settings.enabled)
+		targets.readGeometry(builder);
+		builder.read(targets.scene_color);
+		builder.read(targets.hdr);
+		targets.readReflections(builder);
+		targets.readLightingOutputs(builder);
+		if (result.temporal_color) graph.read(builder, "TAA color", *result.temporal_color);
+		if (result.exposure.adapted) graph.read(builder, "Adapted exposure", *result.exposure.adapted);
+		builder.write(color, EResourceState::kRenderTarget);
+		if (!fxaa) builder.finish(color, output_state);
+	}, [&, color, fxaa, resolve](RenderGraphContext& context)
 	{
-		tone_mapping_->execute(inputs, inputs.lighting_hdr, output, output_state,
-			{ .debug_view = EDebugRenderView::kLightingHDR, .resolve_only = true });
-		return result;
-	}
+		PROFILE_CPU("Postprocess");
+		ITexture& destination = context.getTexture(color);
+		if (fxaa && destination.getName() != "FxaaInput") SET_RENDER_OBJECT_DEBUG_NAME(destination, "FxaaInput");
+		ToneMappingParams params{};
+		if (resolve)
+		{
+			params.resolve_only = true;
+			params.debug_view = result.view == EDebugRenderView::kFinal ? EDebugRenderView::kLightingHDR : result.view;
+			if (result.view != EDebugRenderView::kFinal) params.exposure = result.exposure.multiplier;
+		}
+		else if (result.temporal_color && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff)
+		{
+			params.taa_debug_view = settings.anti_aliasing.taa_debug_view;
+		}
+		else
+		{
+			params.exposure = result.exposure.multiplier;
+			params.debug_view = settings.tone_mapping.enabled ? result.view : EDebugRenderView::kLightingHDR;
+			params.auto_exposure = result.exposure.adapted;
+			if (settings.tone_mapping.enabled) result.tone_mapped_color = &destination;
+		}
+		const auto& hdr = !resolve && result.temporal_color ? *result.temporal_color : lighting->postprocess_color;
+		tone_mapping_->record(context.commands, makeInputs(frame, *lighting), hdr, destination, params);
+	})) return false;
 
-	if (taa_debug)
+	return !fxaa || graph.addPass("FXAA", [&](RenderGraphBuilder& builder)
 	{
-		tone_mapping_->execute(inputs, temporal_color_hdr, output, output_state, { .taa_debug_view = settings.anti_aliasing.taa_debug_view });
-		return result;
-	}
-
-	ITexture& tone_mapped_output = aa.fxaa_input ? *aa.fxaa_input : output;
-	result.tone_mapped_color = settings.tone_mapping.enabled ? &tone_mapped_output : nullptr;
-	const ToneMappingParams params{
-		.exposure = result.exposure.multiplier,
-		.debug_view = settings.tone_mapping.enabled ? debug_view : EDebugRenderView::kLightingHDR,
-		.auto_exposure = result.exposure.adapted
-	};
-	tone_mapping_->execute(inputs, temporal_color_hdr, tone_mapped_output, aa.fxaa_input ? EResourceState::kShaderResource : output_state, params);
-	if (aa.fxaa_input)
+		builder.read(color, EResourceState::kShaderResource);
+		builder.write(targets.output, EResourceState::kRenderTarget);
+		builder.finish(targets.output, output_state);
+	}, [&, this, color](RenderGraphContext& context)
 	{
-		anti_aliasing_->resolveFxaa(output, output_state, settings.anti_aliasing.fxaa_search_steps);
-	}
-	return result;
+		anti_aliasing_->recordFxaa(context.commands, context.getTexture(color), context.getTexture(targets.output),
+			settings.anti_aliasing.fxaa_search_steps);
+	});
 }
 
 

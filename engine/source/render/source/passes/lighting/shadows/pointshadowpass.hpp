@@ -2,6 +2,7 @@
 
 #include "interface/gpuresourcemanager.h"
 #include "shadowdrawbatch.hpp"
+#include "rendergraph/resourcehandle.hpp"
 
 #include <engine/core/utility/utility.h>
 #include <engine/render/interface/common.h>
@@ -15,6 +16,7 @@
 
 namespace render {
 
+class RenderGraph;
 class IPipelineStateManager;
 class IRenderDevice;
 
@@ -43,20 +45,14 @@ class PointShadowPass : public utility::NonCopyable
 public:
 	static std::unique_ptr<PointShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	PointShadowOutput execute(std::span<const scene::PointLight> lights, std::span<const uint32_t> light_order, const StaticMeshDrawList& draws,
-		uint32_t shadow_budget, const ShadowDrawBatchView& batch);
-	void recordSubmission(FenceValue fence);
-	~PointShadowPass();
+	bool addPass(RenderGraph& graph, GraphValueHandle casters, std::span<const scene::PointLight> lights,
+		std::span<const uint32_t> order, const StaticMeshDrawList& draws, uint32_t budget, const ShadowDrawBatchView& batch,
+		PointShadowOutput& output, std::vector<GraphTextureHandle>& maps);
 
 private:
-	PointShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines);
+	explicit PointShadowPass(const ShadowDepthPipelines& pipelines) : depth_pipelines_(pipelines) {}
 
-private:
-	IRenderDevice& render_device_;
 	ShadowDepthPipelines depth_pipelines_;
-	std::array<UniqueTexture, scene::kMaxPointShadowMaps> shadow_maps_;
-	FenceValue last_use_ = 0;
-	bool used_this_frame_ = false;
 };
 
 }  // namespace render

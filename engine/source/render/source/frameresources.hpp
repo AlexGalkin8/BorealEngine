@@ -11,7 +11,7 @@ namespace render {
 class FrameTargetResize;
 
 
-// A borrowed view of the current targets. Reacquire it after a successful resize.
+// A borrowed view of the current targets. Reacquire it for each recording.
 struct GBufferTargets
 {
 	ITexture& depth;
@@ -25,11 +25,11 @@ struct GBufferTargets
 };
 
 
-// Owns the shared targets for passes that borrow them during the frame.
+// Owns immutable defaults. Frame attachments are borrowed from the active graph until submission.
 class FrameResources final : public utility::NonCopyable
 {
 public:
-	void stageResize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void stageDefaults(FrameTargetResize& targets);
 	bool applyResize(FrameTargetResize& targets);
 
 	GBufferTargets getGBuffer() const;
@@ -40,15 +40,16 @@ public:
 	ITexture& blackCube() const { return *default_black_cube_; }
 
 private:
-	UniqueTexture depth_texture_;
-	UniqueTexture gbuffer_base_color_;
-	UniqueTexture gbuffer_normal_;
-	UniqueTexture gbuffer_material_;
-	UniqueTexture gbuffer_motion_;
-	UniqueTexture gbuffer_emissive_;
-	UniqueTexture gbuffer_specular_;
-	UniqueTexture gbuffer_geometric_normal_;
-	UniqueTexture scene_lighting_hdr_;
+	friend struct FrameGraph;
+	ITexture* depth_texture_ = nullptr;
+	ITexture* gbuffer_base_color_ = nullptr;
+	ITexture* gbuffer_normal_ = nullptr;
+	ITexture* gbuffer_material_ = nullptr;
+	ITexture* gbuffer_motion_ = nullptr;
+	ITexture* gbuffer_emissive_ = nullptr;
+	ITexture* gbuffer_specular_ = nullptr;
+	ITexture* gbuffer_geometric_normal_ = nullptr;
+	ITexture* scene_lighting_hdr_ = nullptr;
 	UniqueTexture default_white_texture_;
 	UniqueTexture default_black_texture_;
 	UniqueTexture default_black_cube_;

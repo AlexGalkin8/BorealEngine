@@ -7,6 +7,7 @@
 
 namespace render {
 
+class ICommandList;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -28,15 +29,14 @@ struct ToneMappingParams
 class ToneMappingPass final
 {
 public:
-	static std::unique_ptr<ToneMappingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+	static std::unique_ptr<ToneMappingPass> create(IPipelineStateManager& pipeline_state_manager);
 
-	void execute(const PostprocessInputs& inputs, const ITexture& color_hdr, ITexture& output,
-		EResourceState output_state, const ToneMappingParams& params) const;
+	void record(ICommandList& commands, const PostprocessInputs& inputs, const ITexture& color_hdr, ITexture& output,
+		const ToneMappingParams& params) const;
 
 private:
-	ToneMappingPass(IRenderDevice& render_device, IPipelineState& pipeline_state);
+	ToneMappingPass(IPipelineState& pipeline_state);
 
-	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 };
 

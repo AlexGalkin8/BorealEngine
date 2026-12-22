@@ -33,10 +33,6 @@ bool AmbientOcclusion::setImplementation(EAmbientOcclusion method, uint32_t widt
 	auto replacement = IAmbientOcclusionPass::create(device_, pipelines_, method);
 	ASSERT_MSG_RETURN(replacement, false, "Failed to create the requested ambient occlusion pass");
 
-	FrameTargetResize targets(device_.getResourceManager());
-	replacement->resize(width, height, targets);
-	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested ambient occlusion targets");
-
 	auto& releases = device_.getResourceManager().deferredReleases();
 	releases.retire(std::move(pass_), releases.lastSubmission());
 	pass_ = std::move(replacement);
@@ -44,25 +40,28 @@ bool AmbientOcclusion::setImplementation(EAmbientOcclusion method, uint32_t widt
 }
 
 
-AmbientOcclusionFrame AmbientOcclusion::execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs,
-	const RenderPassSettings& passes, EDebugRenderView view, bool use_diffuse_ibl, const ITexture* sky_irradiance)
+bool AmbientOcclusion::addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes,
+	bool use_diffuse_ibl, AmbientOcclusionFrame& result, GraphValueHandle receivers, GraphValueHandle ready)
 {
-	// Traced sky irradiance already includes visibility. The AO preview can still request the mask independently.
-	const bool use_for_lighting = use_diffuse_ibl && !sky_irradiance;
-	if (!passes.ambient_occlusion.enabled || (!use_for_lighting && view != EDebugRenderView::kAmbientOcclusion))
+	auto& graph = inputs.targets.graph;
+	const bool enabled = passes.ambient_occlusion.enabled && (use_diffuse_ibl || inputs.preview);
+	GraphTextureHandle visibility{};
+	if (enabled && !pass_->addPasses(camera, inputs, passes, visibility)) return false;
+	if (enabled) inputs.targets.ambient_occlusion = visibility;
+	return graph.addPass("Ambient occlusion", [&](RenderGraphBuilder& builder)
 	{
-		invalidateHistory();
-		return {};
-	}
-
-	const ITexture& visibility = pass_->execute(camera, inputs, passes);
-	return { &visibility, use_for_lighting, pass_->usedNrd() };
-}
-
-
-void AmbientOcclusion::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
-{
-	pass_->resize(width, height, targets);
+		builder.read(receivers);
+		if (enabled) builder.read(visibility);
+		builder.write(ready);
+	}, [this, enabled, visibility, inputs, use_diffuse_ibl, &result](RenderGraphContext& context)
+	{
+		if (!enabled || !inputs.needed())
+		{
+			invalidateHistory();
+			return;
+		}
+		result = { &context.getTexture(visibility), use_diffuse_ibl && !inputs.sky, pass_->usedNrd() };
+	});
 }
 
 

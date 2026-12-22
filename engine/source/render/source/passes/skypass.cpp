@@ -29,15 +29,13 @@ static_assert(sizeof(SkyConstants) == 23 * sizeof(uint32_t));
 class HdrSkyPass final : public ISkyPass
 {
 public:
-	HdrSkyPass(IRenderDevice& render_device, IPipelineState& pipeline_state)
-		: render_device_(render_device)
-		, pipeline_state_(pipeline_state)
+	explicit HdrSkyPass(IPipelineState& pipeline_state)
+		: pipeline_state_(pipeline_state)
 	{}
 
-	void execute(const scene::Camera& camera, ITexture& depth_texture, ITexture& lighting_target,
+	void record(ICommandList& command_list, const scene::Camera& camera, ITexture& depth_texture, ITexture& lighting_target,
 		const ITexture& environment_radiance, const scene::DirectionalLight* sun) override
 	{
-
 		SkyConstants constants = {};
 		constants.inverse_view_projection = camera.buildInverseViewProjection(math::Vector3(0.0f, 0.0f, 0.0f));
 		if (sun)
@@ -46,28 +44,22 @@ public:
 			constants.sun_intensity = sun->intensity;
 			constants.sun_color = sun->color;
 		}
-		ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Sky");
-		command_list.requireTextureState(lighting_target, EResourceState::kRenderTarget);
-		command_list.requireTextureState(depth_texture, EResourceState::kDepthWrite);
 		command_list.setRenderTarget(lighting_target, &depth_texture);
 		command_list.setPipelineState(pipeline_state_);
 		command_list.setFullscreenViewport(lighting_target);
 		command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&environment_radiance) });
 		command_list.setGraphicsRoot32BitConstants(1, sizeof(SkyConstants) / sizeof(uint32_t), &constants);
 		command_list.draw(3, 0);
-		command_list.requireTextureState(lighting_target, EResourceState::kShaderResource);
-		render_device_.submitCommandList(command_list);
 	}
 
 private:
-	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 };
 
 }  // namespace
 
 
-std::unique_ptr<ISkyPass> ISkyPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+std::unique_ptr<ISkyPass> ISkyPass::create(IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc sky_desc = {};
 	sky_desc.shader_state.shader_name = "sky";
@@ -79,7 +71,7 @@ std::unique_ptr<ISkyPass> ISkyPass::create(IRenderDevice& render_device, IPipeli
 	sky_desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(sky_desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the sky pipeline");
-	return std::make_unique<HdrSkyPass>(render_device, *pipeline_state);
+	return std::make_unique<HdrSkyPass>(*pipeline_state);
 }
 
 }  // namespace render

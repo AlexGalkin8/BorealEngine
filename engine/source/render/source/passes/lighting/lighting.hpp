@@ -13,11 +13,14 @@ namespace render {
 
 class DeferredLightingPass;
 class DirectLighting;
+class ICommandList;
 class IndirectDiffuse;
 class IndirectSpecular;
 class ISkyPass;
 class RayTracingScene;
 struct FrameContext;
+struct FrameGraph;
+struct GeometryFrame;
 struct SoftwareGiReceivers;
 
 
@@ -64,7 +67,7 @@ public:
 	static std::unique_ptr<Lighting> create(IRenderDevice& device, IPipelineStateManager& pipelines, const RenderSettings& settings);
 	~Lighting();
 
-	LightingResult execute(const FrameContext& inputs, const GpuMeshCullingOutput* gpu_meshes);
+	bool addPasses(FrameGraph& graph, const FrameContext& inputs, const GeometryFrame& geometry, std::optional<LightingResult>& result);
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateHistory();
 	void recordSubmission(FenceValue fence);
@@ -80,13 +83,10 @@ public:
 private:
 	struct Frame;
 	explicit Lighting(IRenderDevice& device);
-	void prepare(Frame& frame);
-	void renderShadows(Frame& frame, const GpuMeshCullingOutput* gpu_meshes);
+	LightingResult finish(Frame& frame);
 	SoftwareGiReceivers prepareReceivers(Frame& frame);
-	void renderDeferred(const Frame& frame);
-	void renderSky(Frame& frame);
-	ITexture& renderReflections(Frame& frame, const SoftwareGiReceivers& receivers);
-	RayTracingScene* getRayTracingScene(const FrameContext& inputs);
+	void renderDeferred(ICommandList& commands, const Frame& frame);
+	RayTracingScene* getRayTracingScene();
 	void configureTracing(const FrameContext& inputs);
 
 	IRenderDevice& device_;

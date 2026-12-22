@@ -120,14 +120,6 @@ enum class LightingPass
 	kBounce,
 };
 
-inline void transition(ICommandList& commands, std::initializer_list<IBuffer*> buffers, State from, State to)
-{
-	for (IBuffer* buffer : buffers)
-	{
-		commands.transitionBuffer(*buffer, from, to);
-	}
-}
-
 }  // namespace pixelgi
 
 
@@ -135,23 +127,17 @@ struct RayTracedGi::Buffers
 {
 	explicit Buffers(GpuResourceManager& resources)
 		: resources(resources)
-		, storage(resources)
 	{
-	}
-
-	IBuffer* allocateRayBuffer(uint32_t stride, const char* name)
-	{
-		return storage.allocate(ray_capacity, stride, name);
 	}
 
 	UniqueTexture allocateTexture(const char* name);
 
 	GpuResourceManager& resources;
-	RayBufferStorage storage;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t ray_capacity = 0;
-	std::unique_ptr<RayBatchBuffers> local_primary;
+	IBuffer* local_rays = nullptr;
+	IBuffer* local_hits = nullptr;
 	IBuffer* shadow_rays = nullptr;
 	IBuffer* shadow_hits = nullptr;
 	IBuffer* sun_shadow_hits = nullptr;
@@ -160,26 +146,27 @@ struct RayTracedGi::Buffers
 	IBuffer* radiance = nullptr;
 	IBuffer* sky_irradiance = nullptr;
 	IBuffer* specular_weights = nullptr;
-	std::unique_ptr<RayBatchBuffers> bounces[2];
+	IBuffer* bounce_rays[2]{};
+	IBuffer* bounce_hits[2]{};
 	IBuffer* bounce_paths = nullptr;
 	UniqueTexture light[2];
 	UniqueTexture surface[2];
 };
 
 
-// One execution borrows the pass resources for a single command list. Only the owner retains history.
+// Shared by the scheduled batches, denoiser and resolve. Only the owner retains history.
 struct RayTracedGi::Execution
 {
 	RayTracedGi& owner;
 	Buffers& buffers;
-	const TraceFrame& config;
+	TraceFrame config;
 	const scene::Camera& camera;
 	const SoftwareGiReceivers& receivers;
-	const RayTracedGiGeometry& geometry;
-	const SoftwareGiLights& lights;
+	RayTracedGiGeometry geometry;
+	SoftwareGiLights lights;
 	const SoftwareGiSky& sky;
 	const RenderPassSettings& settings;
-	const SharedPrimaryRays& primary;
+	SharedPrimaryRays primary;
 	uint64_t previous_fence;
 	SkyBounceCache* sky_cache;
 	HitLightingCache* hit_cache;
@@ -213,12 +200,12 @@ struct RayTracedGi::Execution
 	void prepareSun();
 	void prepareFilter();
 	void beginCaches(ICommandList& commands);
-	bool traceBatches(ICommandList& commands);
-	bool prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples);
+	bool prepareBatch(ICommandList& commands, uint32_t first_sample, uint32_t shared_samples, uint32_t count);
 	void reprojectHits(ICommandList& commands);
 	bool shadePrimary(ICommandList& commands, bool accumulate);
 	bool traceShadows(ICommandList& commands, IBuffer& rays, IBuffer& hits, IBuffer& shadow_hits, bool trace_sun);
-	bool traceSecondaryBounces(ICommandList& commands, IBuffer& rays, IBuffer& hits);
+	bool traceBounce(ICommandList& commands, uint32_t bounce);
+	bool traceVisibility(ICommandList& commands);
 	bool traceSkyAtHit(ICommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t bounce_index, bool terminal = false);
 	DescriptorResource raySrv(IBuffer& rays) const;
 	DescriptorResource hitSrv(IBuffer& hits) const;
@@ -227,7 +214,8 @@ struct RayTracedGi::Execution
 		const Constants& constants, IBuffer& rays, IBuffer& hits, pixelgi::LightingPass lighting = pixelgi::LightingPass::kNone);
 	bool filter(ICommandList& commands);
 	bool accumulateHistory(ICommandList& commands);
-	bool resolve(ICommandList& commands, ITexture& result, ITexture* composite_target);
+	bool resolve(ICommandList& commands, ITexture& result);
+	bool composite(ICommandList& commands, ITexture& result, ITexture* composite_target);
 	void commitHistory();
 };
 

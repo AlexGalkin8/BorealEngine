@@ -2,7 +2,9 @@
 
 #include "passes/lighting/lightingplan.hpp"
 #include "diffuseskypass.hpp"
-#include "softwaregipass.hpp"
+#include "raytracedgi.hpp"
+
+#include "rendergraph/framegraph.hpp"
 
 #include <memory>
 #include <span>
@@ -41,16 +43,55 @@ struct IndirectDiffuseFrame
 };
 
 
+// Handles are fixed at declaration. Scene readiness and successful ray ranges
+// are populated by scheduled producers and never change the allocation plan.
+struct GiGraph
+{
+	FrameGraph& targets;
+	IndirectDiffuseFrame& frame;
+	LightingPaths requested;
+	LightingPaths& paths;
+	std::optional<SoftwareGiReceivers>& receivers;
+	GraphValueHandle ready;
+	RayTracingScene* scene;
+	bool sky_ready = false;
+	std::optional<GraphTextureHandle> sky;
+	std::optional<GraphTextureHandle> diffuse;
+	std::optional<GraphTextureHandle> specular;
+	std::optional<GraphTextureHandle> screen;
+	std::optional<GraphBufferHandle> rays;
+	std::optional<GraphBufferHandle> hits;
+	std::optional<PrimaryScratch> diffuse_scratch;
+	std::optional<PrimaryScratch> specular_scratch;
+	std::vector<GraphBufferHandle> diffuse_buffers;
+	std::vector<GraphBufferHandle> specular_buffers;
+	const ITexture* specular_result = nullptr;
+
+	SharedPrimaryRays& primary()
+	{
+		return frame.sky_result.primary ? frame.sky_result.primary : frame.paired.diffuse;
+	}
+
+	void readReceivers(RenderGraphBuilder& builder) const
+	{
+		builder.read(ready);
+		targets.readGeometry(builder);
+		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+		if (targets.reflection_hits && requested.hybrid_specular) builder.read(*targets.reflection_hits);
+	}
+};
+
+
 class IndirectDiffuse final
 {
 public:
 	static std::unique_ptr<IndirectDiffuse> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 	~IndirectDiffuse();
 
-	LightingPaths prepare(IndirectDiffuseFrame& frame, RayTracingScene* scene, const ITexture& white, const ITexture& lighting);
-	void preparePrimary(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers, RayTracingScene* scene);
-	void resolve(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers,
-		const ITexture& screen_source, ITexture& lighting, ELightingModel model);
+	void initialize(GiGraph& gi, const ITexture& white);
+	LightingPaths prepare(GiGraph& gi, const ITexture& lighting);
+	bool addPrimary(GiGraph& gi);
+	bool addDiffuse(GiGraph& gi, ELightingModel model);
 
 	const ITexture& screenOutput(bool raw) const;
 	const ITexture& debugOutput(const IndirectDiffuseFrame& frame, const ITexture& fallback) const;
@@ -63,7 +104,6 @@ public:
 
 private:
 	IndirectDiffuse(IRenderDevice& device, IPipelineStateManager& pipelines, std::unique_ptr<IGlobalIlluminationPass> screen);
-	void traceSky(IndirectDiffuseFrame& frame, const LightingPaths& paths, const SoftwareGiReceivers& receivers, RayTracingScene* scene);
 
 	IRenderDevice& device_;
 	IPipelineStateManager& pipelines_;

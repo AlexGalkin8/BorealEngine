@@ -3,6 +3,7 @@
 #include "depthprepass.hpp"
 #include "gbufferpass.hpp"
 #include "framecontext.hpp"
+#include "rendergraph/framegraph.hpp"
 #include "interface/texture.h"
 #include "passes/depthpyramids.hpp"
 
@@ -22,8 +23,8 @@ MeshLodView makeLodView(const FrameContext& inputs)
 {
 	const math::Matrix4x4& view = inputs.view.camera.getViewMatrix();
 	const math::Matrix4x4& projection = inputs.view.camera.getProjectionMatrix();
-	const float projection_scale_x = std::abs(projection.m00) * static_cast<float>(inputs.gbuffer.depth.getWidth());
-	const float projection_scale_y = std::abs(projection.m11) * static_cast<float>(inputs.gbuffer.depth.getHeight());
+	const float projection_scale_x = std::abs(projection.m00) * static_cast<float>(inputs.settings.render_width);
+	const float projection_scale_y = std::abs(projection.m11) * static_cast<float>(inputs.settings.render_height);
 	const auto& geometry = inputs.settings.passes.geometry;
 	// CPU and GPU LOD selection compare projected error against a unit threshold.
 	const float lod_scale = 0.5f * std::max(projection_scale_x, projection_scale_y) / std::clamp(geometry.lod_error_pixels, 1.0f, 4.0f);
@@ -65,12 +66,11 @@ Geometry::Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferP
 Geometry::~Geometry() = default;
 
 
-GeometryFrame Geometry::execute(const FrameContext& inputs)
+bool Geometry::addPasses(FrameGraph& frame_graph, const FrameContext& inputs, GeometryFrame& frame)
 {
-	GeometryFrame frame{};
 	const auto& prepared = inputs.prepared;
 	const auto& settings = inputs.settings.passes.geometry;
-	const auto& view_projection = inputs.view.camera.getViewProjectionMatrix();
+	const auto view_projection = inputs.view.camera.getViewProjectionMatrix();
 	const std::span<const StaticMeshDraw> opaque = prepared.draws.opaque;
 	frame.lod_view = makeLodView(inputs);
 	frame.use_gpu_culling = mesh_culling_ && settings.gpu_mesh_culling &&
@@ -86,37 +86,45 @@ GeometryFrame Geometry::execute(const FrameContext& inputs)
 		.batch_depth = settings.depth_prepass,
 		.batch_gbuffer = settings.gbuffer && gbuffer_->supportsBatching(),
 	};
-	const auto cull = [&](const ITexture* hierarchy)
+	const auto add_culling = [&](bool occlusion)
 	{
-		const auto result = mesh_culling_->execute(opaque.first(prepared.opaque_mesh_count), prepared.draws.translucent,
+		return mesh_culling_->addPasses(frame_graph, frame.culling, opaque.first(prepared.opaque_mesh_count), prepared.draws.translucent,
 			view_projection, frame.lod_view, prepared.motion, prepared.snapshot_version, prepared.instance_version, prepared.transform_updates,
-			draw_settings, inputs.resources.white(), hierarchy);
-		// Keep the frustum result if the optional occlusion pass fails.
-		if (result)
-		{
-			frame.culling.emplace(*result);
-		}
+			draw_settings, inputs.resources.white(), occlusion);
 	};
-	if (frame.use_gpu_culling)
+	if (frame.use_gpu_culling && !add_culling(false)) return false;
+
+	// GPU culling can fall back to direct draws during execution.
+	const auto camera_draws = [&, opaque]
 	{
-		cull(nullptr);
+		return frame.gpuMeshes() ? opaque.subspan(prepared.opaque_mesh_count) : opaque;
+	};
+	if (settings.depth_prepass && !frame_graph.graph.addPass("Depth prepass", [&](RenderGraphBuilder& builder)
+	{
+		if (frame.use_gpu_culling) frame_graph.readDraws(builder);
+		builder.write(frame_graph.depth, EResourceState::kDepthWrite);
+	}, [&, this, camera_draws, view_projection](RenderGraphContext& context)
+	{
+		depth_->record(context.commands, context.getTexture(frame_graph.depth), camera_draws(), view_projection, frame.gpuMeshes(), frame.lod_view);
+	})) return false;
+
+	if (frame.use_gpu_culling && settings.depth_prepass && settings.gbuffer && settings.gpu_occlusion_culling)
+	{
+		if (!inputs.depth_pyramids.addOcclusion(frame_graph)) return false;
+		if (frame_graph.occlusion_pyramid && !add_culling(true)) return false;
 	}
 
-	// Foliage and terrain follow the GPU instance range and still use direct draws.
-	const auto camera_draws = frame.gpuMeshes() ? opaque.subspan(prepared.opaque_mesh_count) : opaque;
-	if (settings.depth_prepass)
+	return frame_graph.graph.addPass(settings.gbuffer ? "G-buffer" : "Clear G-buffer", [&](RenderGraphBuilder& builder)
 	{
-		depth_->execute(inputs.gbuffer.depth, camera_draws, view_projection, frame.gpuMeshes(), frame.lod_view);
-	}
-	if (frame.gpuMeshes() && settings.depth_prepass && settings.gbuffer && settings.gpu_occlusion_culling)
+		if (frame.use_gpu_culling) frame_graph.readDraws(builder);
+		if (settings.depth_prepass) builder.read(frame_graph.depth);
+		builder.write(frame_graph.depth, EResourceState::kDepthWrite);
+		for (auto color : frame_graph.colors) builder.write(color, EResourceState::kRenderTarget);
+	}, [&, this, camera_draws, view_projection](RenderGraphContext& context)
 	{
-		if (const auto* hierarchy = inputs.depth_pyramids.buildOcclusion(inputs.gbuffer.depth))
-		{
-			cull(hierarchy);
-		}
-	}
-	gbuffer_->execute(inputs.gbuffer, camera_draws, prepared.terrain, view_projection, frame.gpuMeshes(), prepared.motion, frame.lod_view, settings);
-	return frame;
+		gbuffer_->record(context.commands, inputs.resources.getGBuffer(), camera_draws(), prepared.terrain, view_projection,
+			frame.gpuMeshes(), prepared.motion, frame.lod_view, settings);
+	});
 }
 
 

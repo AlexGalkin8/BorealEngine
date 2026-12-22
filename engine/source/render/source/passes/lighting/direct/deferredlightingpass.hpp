@@ -15,9 +15,11 @@ class Camera;
 
 
 namespace render {
+struct FrameGraph;
 
 class FrameTargetResize;
 class IBuffer;
+class ICommandList;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -54,20 +56,17 @@ class DeferredLightingPass
 public:
 	static std::unique_ptr<DeferredLightingPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	const ITexture* getSpecularIbl() const { return specular_ibl_.get(); }
-	const ITexture* getSpecularResponse() const { return specular_response_.get(); }
-	const ITexture* getSsgiSourceLighting() const { return ssgi_source_lighting_.get(); }
+	ITexture* getSpecularIbl() const { return specular_ibl_; }
+	ITexture* getSpecularResponse() const { return specular_response_; }
+	ITexture* getSsgiSourceLighting() const { return ssgi_source_lighting_; }
 
-	void prepareTargets(const ITexture& lighting, bool reflections, bool ssgi);
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
-	void execute(const scene::Camera& camera,
+	void declareTargets(FrameGraph& targets, bool reflections, bool ssgi);
+	void record(ICommandList& command_list, const scene::Camera& camera,
 		const DeferredLightingInputs& inputs, ITexture& lighting_target, const RenderPassSettings& passes, EDebugRenderView debug_view);
 	void recordSubmission(FenceValue fence);
 	~DeferredLightingPass();
 
 private:
-	void stageReflections(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
-	void stageSsgiSource(uint32_t width, uint32_t height, FrameTargetResize& targets, bool needed);
 
 	struct PipelineStates
 	{
@@ -86,9 +85,9 @@ private:
 	std::array<FenceValue, kBackBufferCount> lighting_fences_{};
 	uint32_t lighting_slot_ = 0;
 	bool used_this_frame_ = false;
-	UniqueTexture specular_ibl_;
-	UniqueTexture specular_response_;
-	UniqueTexture ssgi_source_lighting_;
+	ITexture* specular_ibl_ = nullptr;
+	ITexture* specular_response_ = nullptr;
+	ITexture* ssgi_source_lighting_ = nullptr;
 };
 
 }  // namespace render

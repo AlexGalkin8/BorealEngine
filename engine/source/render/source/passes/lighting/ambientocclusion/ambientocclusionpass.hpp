@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rendergraph/framegraph.hpp"
 #include <engine/render/renderer.h>
 
 #include <cstdint>
@@ -20,10 +21,18 @@ class ITexture;
 
 struct AmbientOcclusionInputs
 {
-	ITexture& depth;
-	const ITexture& world_normal;
-	const ITexture& material;
-	const ITexture& motion;
+	FrameGraph& targets;
+	const ITexture*& sky;
+	std::optional<GraphTextureHandle> sky_handle;
+	bool preview;
+
+	bool needed() const { return preview || !sky; }
+
+	void declare(RenderGraphBuilder& builder) const
+	{
+		if (sky_handle) builder.read(*sky_handle);
+		builder.when([inputs = *this] { return inputs.needed(); });
+	}
 };
 
 
@@ -38,8 +47,7 @@ public:
 
 	virtual ~IAmbientOcclusionPass() = default;
 
-	virtual void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) = 0;
-	virtual const ITexture& execute(const scene::Camera& camera, const AmbientOcclusionInputs& inputs, const RenderPassSettings& passes) = 0;
+	virtual bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes, GraphTextureHandle& output) = 0;
 
 	virtual bool usedNrd() const { return false; }
 	virtual void invalidateHistory() {}

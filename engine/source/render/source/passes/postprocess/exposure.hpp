@@ -8,6 +8,7 @@
 
 namespace render {
 
+struct FrameGraph;
 class IPipelineState;
 class IPipelineStateManager;
 class IRenderDevice;
@@ -31,19 +32,16 @@ public:
 	Exposure(const Exposure&) = delete;
 	Exposure& operator=(const Exposure&) = delete;
 
-	ExposureFrame prepare(const ITexture& color_hdr, const PostprocessSettings& settings, EDebugRenderView debug_view,
-		bool taa_debug, float delta_seconds);
+	bool addPasses(FrameGraph& targets, const ITexture* temporal, const PostprocessSettings& settings,
+		EDebugRenderView debug_view, float delta_seconds, ExposureFrame& frame);
 	void invalidateHistory();
 
 private:
 	Exposure(IRenderDevice& render_device, IPipelineState& histogram_pipeline, IPipelineState& resolve_pipeline);
 
-	const ITexture& meter(const ITexture& scene_color_hdr, float delta_seconds, float brighten_rate, float darken_rate);
-
 	IRenderDevice& render_device_;
 	IPipelineState& histogram_pipeline_;
 	IPipelineState& resolve_pipeline_;
-	UniqueTexture histogram_;
 	UniqueTexture first_exposure_;
 	UniqueTexture second_exposure_;
 	ITexture* current_exposure_ = nullptr;

@@ -11,7 +11,7 @@ struct DirectionalLight;
 
 namespace render {
 
-class IRenderDevice;
+class ICommandList;
 class IPipelineStateManager;
 class ITexture;
 
@@ -19,11 +19,11 @@ class ITexture;
 class ISkyPass
 {
 public:
-	static std::unique_ptr<ISkyPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+	static std::unique_ptr<ISkyPass> create(IPipelineStateManager& pipeline_state_manager);
 
 	virtual ~ISkyPass() = default;
 
-	virtual void execute(const scene::Camera& camera, ITexture& depth, ITexture& lighting_target,
+	virtual void record(ICommandList& command_list, const scene::Camera& camera, ITexture& depth, ITexture& lighting_target,
 		const ITexture& environment_radiance, const scene::DirectionalLight* sun) = 0;
 };
 

@@ -1,3 +1,4 @@
+#include <engine/core/utility/assert.h>
 #include "passresourcepreview.hpp"
 
 #include "interface/commandlist.h"
@@ -51,21 +52,14 @@ PassResourcePreview::PassResourcePreview(IRenderDevice& device, IPipelineState& 
 {}
 
 
-void PassResourcePreview::draw(const ITexture& texture, ITexture& output, ERenderOutput render_output, Mode mode,
-	math::Vector2 depth_range, ITexture* depth_write_source) const
+void PassResourcePreview::draw(ICommandList& commands, const ITexture& texture, ITexture& output, Mode mode,
+	math::Vector2 depth_range) const
 {
 	if (&texture == &output)
 	{
 		return;
 	}
 
-	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Pass resource preview");
-	if (depth_write_source)
-	{
-		commands.requireTextureState(*depth_write_source, EResourceState::kShaderResource);
-	}
-	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setFullscreenViewport(output);
 	commands.setPipelineState(texture.getDesc().cube ? preview_cube_ : preview_2d_);
@@ -76,8 +70,6 @@ void PassResourcePreview::draw(const ITexture& texture, ITexture& output, ERende
 	};
 	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.requireTextureState(output, output_state);
-	render_device_.submitCommandList(commands);
 }
 
 }  // namespace render

@@ -3,6 +3,7 @@
 #include "interface/gpuresourcemanager.h"
 
 #include "shadowdrawbatch.hpp"
+#include "rendergraph/resourcehandle.hpp"
 
 #include <array>
 #include <cstdint>
@@ -22,7 +23,10 @@ struct DirectionalLight;
 
 namespace render {
 
-class FrameTargetResize;
+struct FrameGraph;
+struct GeometryFrame;
+struct ShadowFrame;
+struct ShadowInputs;
 class IBuffer;
 class ICommandList;
 class IPipelineState;
@@ -59,7 +63,6 @@ class DirectionalShadowPass
 public:
 	static std::unique_ptr<DirectionalShadowPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
-	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	ITexture& getOutput() const { return *output_; }
 	ITexture& getShadowMap() const { return *shadow_map_; }
 	const DirectionalShadowSamplingConstants& getSamplingConstants() const { return sampling_constants_; }
@@ -70,46 +73,30 @@ public:
 	std::span<const DirectionalShadowVolume> getVolumes() const { return { volumes_.data(), volume_count_ }; }
 #endif
 
-	bool execute(const scene::DirectionalLight& light, const scene::Camera& camera,
-		ITexture& depth, const ITexture& world_normal, bool show_shadow_map, bool allow_receiver_culling,
-		const StaticMeshDrawList& draws, const ShadowDrawBatchView& batch, const TranslucentShadowReceivers& translucent);
-	void recordSubmission(FenceValue fence);
-	~DirectionalShadowPass();
-
-private:
-	struct CullingFrame
-	{
-		UniqueBuffer arguments;
-		UniqueBuffer receiver_rows;
-		FenceValue fence = 0;
-	};
+	bool addPasses(FrameGraph& targets, GraphValueHandle casters, const scene::DirectionalLight& light, const ShadowInputs& inputs,
+		const GeometryFrame& geometry, bool preview, bool allow_receiver_culling, const ShadowDrawBatchView& batch, ShadowFrame& result);
 
 private:
 	math::Matrix4x4 buildLightViewProjection(const scene::DirectionalLight& light) const;
-	const IBuffer* prepareCascadeDraws(ICommandList& commands, const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-		const ShadowDrawBatchView& batch, const ShadowReceiverMaskInputs* receivers, float far_lod_error);
 	const IBuffer* cullCascadeCasters(ICommandList& commands, const std::array<math::Matrix4x4, kDirectionalShadowCascadeCount>& projections,
-		const ShadowDrawBatchView& batch, CullingFrame& frame, bool use_receiver_mask, float far_lod_error);
+		const ShadowDrawBatchView& batch, IBuffer& arguments, IBuffer& rows, bool use_receiver_mask, float far_lod_error);
 	bool buildReceiverMask(ICommandList& commands, const ShadowReceiverMaskInputs& receivers, IBuffer& receiver_rows) const;
 	void recordResolve(ICommandList& commands, const ITexture& depth, const ITexture& world_normal, const ShadowResolveConstants& constants) const;
 
-	DirectionalShadowPass(IRenderDevice& render_device, const ShadowDepthPipelines& depth_pipelines,
-		IPipelineState& resolve_pipeline, UniqueTexture shadow_map, IPipelineState* culling_pipeline,
+	DirectionalShadowPass(const ShadowDepthPipelines& depth_pipelines,
+		IPipelineState& resolve_pipeline, IPipelineState* culling_pipeline,
 		IPipelineState* receiver_mask_pipeline, IPipelineState* translucent_receiver_pipeline);
 
 private:
-	IRenderDevice& render_device_;
 	ShadowDepthPipelines depth_pipelines_;
 	IPipelineState& resolve_pipeline_;
-	UniqueTexture shadow_map_;
+	ITexture* shadow_map_ = nullptr;
 	IPipelineState* culling_pipeline_;
 	IPipelineState* receiver_mask_pipeline_;
 	IPipelineState* translucent_receiver_pipeline_;
-	std::array<CullingFrame, 3> culling_frames_{};
-	CullingFrame* active_culling_frame_ = nullptr;
 	IBuffer* receiver_coverage_ = nullptr;
 	DirectionalShadowSamplingConstants sampling_constants_{};
-	UniqueTexture output_;
+	ITexture* output_ = nullptr;
 #ifndef BOREAL_DEPLOY
 	std::array<DirectionalShadowVolume, kDirectionalShadowCascadeCount> volumes_;
 	size_t volume_count_ = 0;

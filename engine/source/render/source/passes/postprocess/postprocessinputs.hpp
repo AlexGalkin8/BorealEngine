@@ -37,7 +37,6 @@ struct PostprocessInputs
 	math::Vector2 jitter_pixels;
 	float near_plane;
 	float far_plane;
-	bool use_taa;
 };
 
 }  // namespace render
