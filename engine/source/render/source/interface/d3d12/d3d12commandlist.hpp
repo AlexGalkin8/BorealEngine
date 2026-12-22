@@ -1,19 +1,17 @@
 #pragma once
 
 #include "d3d12resource.hpp"
+#include "d3d12resourcestatetracker.hpp"
 
 #include "interface/commandlist.h"
 #include "interface/fence.hpp"
 #include "interface/resourcelayoutstate.hpp"
-#include "d3d12descriptorheap.hpp"
+#include "d3d12commandcontext.hpp"
 #include "d3d12uploadallocator.hpp"
 
-#include <array>
 #include <bitset>
 #include <memory>
 #include <initializer_list>
-#include <map>
-#include <unordered_map>
 #include <vector>
 
 
@@ -38,24 +36,11 @@ class D3D12Texture;
 
 namespace render {
 
-#ifndef BOREAL_DEPLOY
-struct BarrierStats
-{
-	int64_t transitions = 0;
-	int64_t skipped = 0;
-	int64_t batches = 0;
-	int64_t corrections = 0;
-	int64_t buffer_transitions = 0;
-	int64_t buffer_skipped = 0;
-	int64_t buffer_corrections = 0;
-	int64_t uav = 0;
-};
-#endif
-
-
 class D3D12CommandList final : public ICommandList
 {
 	friend class ICommandList;
+	friend class D3D12DescriptorContext;
+	friend class D3D12CommandBatch;
 	template<ECommandListType> friend class D3D12CommandQueue;
 	template<ECommandListType> friend class D3D12CommandListPool;
 
@@ -73,12 +58,8 @@ public:
 		flushBarriers();
 		return command_list_;
 	}
-	void flushBarriers();
-	void invalidateComputeBindings()
-	{
-		compute_root_signature_ = nullptr;
-		compute_pipeline_bound_ = false;
-	}
+	void flushBarriers() { state_tracker_.flushBarriers(); }
+	void invalidateComputeBindings() { context_.invalidateComputeBindings(); }
 	void restoreDescriptorHeap();
 
 #ifdef BOREAL_PROFILING
@@ -164,30 +145,7 @@ private:
 		ID3D12GraphicsCommandList* command_list,
 		ID3D12CommandAllocator* command_allocator);
 
-	struct TextureState
-	{
-		const D3D12Texture* texture;
-		D3D12_RESOURCE_STATES initial;
-		D3D12_RESOURCE_STATES current;
-		bool automatic_entry;
-	};
-
-	TextureState& textureState(const D3D12Texture& texture, bool automatic_entry);
-	struct BufferState
-	{
-		D3D12_RESOURCE_STATES initial;
-		D3D12_RESOURCE_STATES current;
-		bool automatic_entry;
-	};
-
-	void queueBarrier(const D3D12_RESOURCE_BARRIER& barrier);
-	void queueBufferTransition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
-	void queueTextureTransition(const ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
-	void publishTextureStates(std::vector<D3D12_RESOURCE_BARRIER>& corrections, std::vector<const D3D12Texture*>& targets);
-	void initializeTargets(const std::vector<const D3D12Texture*>& targets);
-
 	D3D12RenderDevice& getRenderDevice();
-	D3D12_GPU_DESCRIPTOR_HANDLE allocateDescriptorTable(std::span<const DescriptorResource> resources);
 	// Keep descriptor tables allocated until the fence for this submission completes.
 	void recordDescriptorTableUsage(FenceValue fence_value);
 
@@ -204,33 +162,16 @@ private:
 private:
 	ID3D12GraphicsCommandList* command_list_;
 	ID3D12CommandAllocator* command_allocator_;
-	FenceValue fence_value_;
 	D3D12UploadAllocator upload_allocator_;
-	std::array<D3D12_RESOURCE_BARRIER, 16> pending_barriers_;
-	UINT pending_barrier_count_ = 0;
-	std::unordered_map<ID3D12Resource*, BufferState> buffer_states_;
-	std::vector<TextureState> texture_states_;
+	D3D12ResourceStateTracker state_tracker_;
 	std::vector<D3D12Resource> upload_resources_;
-	std::vector<D3D12ShaderVisibleDescriptorHeap::Range> descriptor_tables_;
-	static constexpr size_t kMaxCachedTextureDescriptors = 8;
-	using TextureSrvTableKey = std::array<SIZE_T, kMaxCachedTextureDescriptors>;
-	std::map<TextureSrvTableKey, D3D12_GPU_DESCRIPTOR_HANDLE> texture_srv_tables_;
-	std::vector<const ITexture*> large_texture_srv_views_;
-	D3D12_GPU_DESCRIPTOR_HANDLE large_texture_srv_table_{};
-	ID3D12RootSignature* graphics_root_signature_ = nullptr;
-	ID3D12CommandSignature* indexed_geometry_signature_ = nullptr;
-	std::bitset<kMaxRootParameters> failed_descriptor_tables_;
-	ID3D12RootSignature* compute_root_signature_ = nullptr;
-	std::bitset<kMaxRootParameters> failed_compute_descriptor_tables_;
-	bool compute_pipeline_bound_ = false;
-	bool descriptor_exhaustion_logged_ = false;
+	D3D12CommandContext context_;
 
 #ifndef BOREAL_DEPLOY
 	bool triangle_list_ = false;
 	int64_t draw_call_count_ = 0;
 	int64_t triangle_count_ = 0;
 	int64_t compute_dispatch_count_ = 0;
-	BarrierStats barrier_stats_;
 #endif
 
 #ifdef BOREAL_PROFILING

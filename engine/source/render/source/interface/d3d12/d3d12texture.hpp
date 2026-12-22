@@ -21,7 +21,7 @@ class D3D12SwapChain;
 
 class D3D12Texture final : public ITexture
 {
-	friend class D3D12CommandList;
+	friend class D3D12ResourceStateTracker;
 
 public:
 	static std::unique_ptr<D3D12Texture> create(D3D12RenderDevice& render_device, const ITexture::Desc& desc);

@@ -3,21 +3,12 @@
 #include "interface/common.h"
 #include "d3d12commandlistpool.hpp"
 #include "d3d12common.hpp"
-#include <unordered_map>
-#ifdef BOREAL_PROFILING
+#include "d3d12commandbatch.hpp"
+
 #include <engine/core/utility/gputiming.h>
-#endif
 
 #include <memory>
 #include <mutex>
-#include <vector>
-#include <algorithm>
-#include <iterator>
-#include <functional>
-
-
-struct ID3D12CommandQueue;
-struct ID3D12CommandList;
 
 
 namespace core {
@@ -51,8 +42,8 @@ public:
 	void collectGpuTimings();
 #endif
 
-	D3D12Fence& getD3D12Fence() { return *fence_; }
-	ID3D12CommandQueue* getD3D12CommandQueue() const { return command_queue_; }
+	FenceValue completedFence() const;
+	ID3D12CommandQueue* getD3D12CommandQueue() const { return command_queue_.Get(); }
 
 	~D3D12CommandQueue();
 
@@ -61,18 +52,19 @@ private:
 	D3D12_RESOURCE_STATES pendingBufferState(ID3D12Resource* resource);
 
 	D3D12CommandQueue(
-		ID3D12CommandQueue* command_queue,
+		Microsoft::WRL::ComPtr<ID3D12CommandQueue>&& command_queue,
 		std::unique_ptr<D3D12Fence>&& fence,
 		std::unique_ptr<D3D12CommandListPool<kType>>&& command_list_pool_);
 
 #ifdef BOREAL_PROFILING
 	void updateGpuCalibration();
 #endif
+	void collectCompletedLocked();
 	D3D12CommandList& acquireLocked(const std::string& name);
 	void setGpuDebugName() override;
 
 private:
-	ID3D12CommandQueue* command_queue_;
+	Microsoft::WRL::ComPtr<ID3D12CommandQueue> command_queue_;
 	std::unique_ptr<D3D12Fence> fence_;
 
 	std::unique_ptr<D3D12CommandListPool<kType>> command_list_pool_;
@@ -83,10 +75,7 @@ private:
 #endif
 
 	std::mutex submission_mutex_;
-	// DEFAULT buffers decay to COMMON between ExecuteCommandLists calls.
-	std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES> pending_buffer_states_;
-	std::vector<std::reference_wrapper<D3D12CommandList>> pending_command_lists_;
-	std::vector<ID3D12CommandList*> d3d12_pending_command_lists_;
+	D3D12CommandBatch pending_;
 };
 
 }  // namespace render

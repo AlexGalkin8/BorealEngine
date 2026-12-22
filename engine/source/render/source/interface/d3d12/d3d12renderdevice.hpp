@@ -100,6 +100,8 @@ private:
 	static std::unique_ptr<D3D12RenderDevice> create(const CreationDesc& creation_desc);
 
 private:
+	void reclaimShaderDescriptors();
+
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;

@@ -187,10 +187,14 @@
     <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h" />
     <ClInclude Include="source\interface\d3d12\d3d12resource.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12commandbatch.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12commandcontext.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandqueue.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12common.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12descriptorcontext.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12resourcestatetracker.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12descriptorheap.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12fence.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12texturereadback.hpp" />
@@ -311,6 +315,8 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12buffer.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12uploadallocator.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12commandbatch.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12commandcontext.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandlist.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)' != 'Deploy'">$(WinPixEventRuntimeRoot)\Include\WinPixEventRuntime;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)' != 'Deploy'">USE_PIX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -318,6 +324,8 @@
     <ClCompile Include="source\interface\d3d12\d3d12commandlistpool.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandqueue.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12texturereadback.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12descriptorcontext.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12resourcestatetracker.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12fence.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp" />

@@ -438,7 +438,7 @@ void D3D12RenderDevice::copyTextureToReadback(ICommandList& commands, const ITex
 
 bool D3D12RenderDevice::isDirectQueueComplete(FenceValue value) const
 {
-	const FenceValue completed = direct_queue_->getD3D12Fence().getCompletedValue();
+	const FenceValue completed = direct_queue_->completedFence();
 	return completed != kInvalidFenceValue && completed >= value;
 }
 
@@ -584,6 +584,13 @@ void D3D12RenderDevice::setGpuWorkCollectionEnabled(bool enabled)
 #endif
 
 
+void D3D12RenderDevice::reclaimShaderDescriptors()
+{
+	cbv_srv_uav_descriptor_heap_->reclaim(ECommandListType::kDirect, direct_queue_->completedFence());
+	cbv_srv_uav_descriptor_heap_->reclaim(ECommandListType::kCompute, compute_queue_->completedFence());
+}
+
+
 D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDescriptors(
 	uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion)
 {
@@ -592,8 +599,7 @@ D3D12ShaderVisibleDescriptorHeap::Allocation D3D12RenderDevice::allocateShaderDe
 	D3D12ShaderVisibleDescriptorHeap::Allocation allocation = heap.allocate(count, fits_heap ? nullptr : exhaustion);
 	if (!allocation.isValid() && fits_heap)
 	{
-		heap.reclaim(ECommandListType::kDirect, direct_queue_->getD3D12Fence().getCompletedValue());
-		heap.reclaim(ECommandListType::kCompute, compute_queue_->getD3D12Fence().getCompletedValue());
+		reclaimShaderDescriptors();
 		allocation = heap.allocate(count, exhaustion);
 	}
 

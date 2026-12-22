@@ -408,7 +408,19 @@
     <ClInclude Include="..\..\include\engine\render\debug\gpuframecapturer.h">
       <Filter>include\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12commandbatch.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12commandcontext.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12commandlist.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12descriptorcontext.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12resourcestatetracker.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12descriptorheap.hpp">
@@ -734,7 +746,19 @@
     <ClCompile Include="source\interface\fence.cpp">
       <Filter>source\interface</Filter>
     </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12commandbatch.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12commandcontext.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12commandlist.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12descriptorcontext.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12resourcestatetracker.cpp">
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp">

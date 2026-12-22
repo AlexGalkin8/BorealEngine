@@ -1,25 +1,21 @@
 #include "d3d12commandlistpool.hpp"
 #include "d3d12commandlist.hpp"
+#include "d3d12renderdevice.hpp"
 
 #include "interface/fence.hpp"
 
 namespace render {
 
 template<ECommandListType kType>
-D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name, FenceValue completed_value)
+D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
 {
-	if (!executing_command_lists_.empty() && completed_value != kInvalidFenceValue &&
-		executing_command_lists_.front().get().fence_value_ <= completed_value)
+	if (ready_count_ != 0)
 	{
-		D3D12CommandList& command_list = executing_command_lists_.front().get();
-#ifdef BOREAL_PROFILING
-		// Acquisition and collection use the same completed fence value.
-		ASSERT_MSG(collected_timing_count_ > 0, "Collect GPU timings before reusing completed command lists");
-		--collected_timing_count_;
-#endif
-		executing_command_lists_.pop_front();
-		command_list.setName(name);
-		return command_list;
+		D3D12CommandList& list = retired_.front().list;
+		retired_.pop_front();
+		--ready_count_;
+		list.setName(name);
+		return list;
 	}
 
 	std::unique_ptr<D3D12CommandList> new_list = D3D12CommandList::create(render_device_, kType);
@@ -33,37 +29,37 @@ D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name, 
 
 
 template<ECommandListType kType>
-void D3D12CommandListPool<kType>::release(std::span<const std::reference_wrapper<D3D12CommandList>> command_lists, FenceValue fence_value)
+void D3D12CommandListPool<kType>::retire(std::span<const std::reference_wrapper<D3D12CommandList>> lists, FenceValue fence)
 {
-	for (const std::reference_wrapper<D3D12CommandList>& command_list_ref : command_lists)
+	for (D3D12CommandList& list : lists)
 	{
-		D3D12CommandList& command_list = command_list_ref.get();
-		command_list.fence_value_ = fence_value;
-		executing_command_lists_.push_back(command_list);
+		retired_.push_back({ list, fence });
 	}
 }
 
 
-#ifdef BOREAL_PROFILING
 template<ECommandListType kType>
-void D3D12CommandListPool<kType>::collectCompletedGpuTimings(FenceValue completed_value, const core::GpuQueueTiming& queue_timing)
+void D3D12CommandListPool<kType>::collectCompleted(FenceValue completed, [[maybe_unused]] const core::GpuQueueTiming& timing)
 {
-	if (completed_value == kInvalidFenceValue)
+	if (completed == kInvalidFenceValue || ready_count_ == retired_.size() || retired_[ready_count_].fence > completed)
 	{
 		return;
 	}
-	while (collected_timing_count_ < executing_command_lists_.size())
+
+	if constexpr (kType != ECommandListType::kCopy)
 	{
-		D3D12CommandList& completed = executing_command_lists_[collected_timing_count_].get();
-		if (completed.fence_value_ > completed_value)
-		{
-			break;
-		}
-		completed.collectTimestamps(queue_timing);
-		++collected_timing_count_;
+		static_cast<D3D12RenderDevice&>(render_device_).getCbvSrvUavDescriptorHeap()->reclaim(kType, completed);
+	}
+	while (ready_count_ < retired_.size() && retired_[ready_count_].fence <= completed)
+	{
+		D3D12CommandList& list = retired_[ready_count_].list;
+#ifdef BOREAL_PROFILING
+		list.collectTimestamps(timing);
+#endif
+		list.upload_resources_.clear();
+		++ready_count_;
 	}
 }
-#endif
 
 
 template<ECommandListType kType>
