@@ -58,9 +58,9 @@ void ToneMappingPass::execute(const PostprocessInputs& inputs, const ITexture& c
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, command_name);
 	if (show_shadow_map)
 	{
-		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.requireTextureState(inputs.shadow_debug_source, EResourceState::kShaderResource);
 	}
-	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
+	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
@@ -80,11 +80,7 @@ void ToneMappingPass::execute(const PostprocessInputs& inputs, const ITexture& c
 	{
 		commands.draw(3, 0);
 	}
-	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
-	if (show_shadow_map)
-	{
-		commands.transitionTexture(inputs.shadow_debug_source, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	}
+	commands.requireTextureState(output, output_state);
 	render_device_.submitCommandList(commands);
 }
 

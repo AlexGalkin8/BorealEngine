@@ -38,6 +38,7 @@ void DepthPrepass::execute(ITexture& depth, std::span<const StaticMeshDraw> draw
 {
 	PROFILE_CPU("Depth prepass");
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Depth prepass");
+	command_list.requireTextureState(depth, EResourceState::kDepthWrite);
 	command_list.setDepthStencil(depth);
 	command_list.clearDepthStencil(depth);
 	command_list.setFullscreenViewport(depth);

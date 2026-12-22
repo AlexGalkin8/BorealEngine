@@ -64,24 +64,23 @@ public:
 		};
 		ITexture& target = *raw_output_;
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Raster SSAO");
-		commands.transitionTexture(depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-		commands.transitionTexture(target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.requireTextureState(depth, EResourceState::kShaderResource);
+		commands.requireTextureState(target, EResourceState::kRenderTarget);
 		commands.setRenderTarget(target);
 		commands.setPipelineState(pipeline_state_);
 		commands.setFullscreenViewport(target);
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&world_normal) });
 		commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
-		commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		commands.requireTextureState(target, EResourceState::kShaderResource);
 		if (!passes.ambient_occlusion.blur)
 		{
-			commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 			render_device_.submitCommandList(commands);
 			return target;
 		}
 
 		ITexture& output = *output_;
-		commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.requireTextureState(output, EResourceState::kRenderTarget);
 		commands.setRenderTarget(output);
 		commands.setPipelineState(blur_pipeline_state_);
 		commands.setFullscreenViewport(output);
@@ -90,8 +89,7 @@ public:
 		});
 		commands.setGraphicsRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
-		commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-		commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+		commands.requireTextureState(output, EResourceState::kShaderResource);
 		render_device_.submitCommandList(commands);
 		return output;
 	}

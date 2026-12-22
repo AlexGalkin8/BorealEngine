@@ -134,8 +134,8 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 
 	using State = EResourceState;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, name);
-	commands.transitionTexture(depth, State::kDepthWrite, State::kShaderResource);
-	commands.transitionTexture(*chain.texture, State::kShaderResource, State::kUnorderedAccess);
+	commands.requireTextureState(depth, State::kShaderResource);
+	commands.requireTextureState(*chain.texture, State::kUnorderedAccess);
 	commands.setPipelineState(*copy_);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureUAV(*chain.texture) });
 	bool success = !commands.hasDescriptorBindingFailure();
@@ -157,8 +157,7 @@ const ITexture* DepthPyramids::build(Chain& chain, ITexture& depth, const char* 
 			commands.dispatch((width + 7) / 8, (height + 7) / 8, 1);
 		}
 	}
-	commands.transitionTexture(*chain.texture, State::kUnorderedAccess, State::kShaderResource);
-	commands.transitionTexture(depth, State::kShaderResource, State::kDepthWrite);
+	commands.requireTextureState(*chain.texture, State::kShaderResource);
 	device_.submitCommandList(commands);
 	chain.pending = true;
 	return success ? chain.texture : nullptr;

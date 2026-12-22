@@ -135,8 +135,8 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 
 	ITexture& raw_output = *raw_indirect_lighting_;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Screen-space global illumination");
-	commands.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	commands.transitionTexture(raw_output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
+	commands.requireTextureState(raw_output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(raw_output);
 	commands.setPipelineState(pipelines_.trace);
 	commands.setFullscreenViewport(raw_output);
@@ -150,22 +150,23 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 	commands.setDescriptorSet(0, trace_inputs);
 	commands.setGraphicsRoot32BitConstants(1, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.transitionTexture(raw_output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(raw_output, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 
 	const uint32_t history_index = output_index_;
 	output_index_ = diffuse.ssgi_temporal ? 1 - history_index : 0;
 	ICommandList& filter_commands = render_device_.acquireCommandList(ECommandListType::kDirect, "SSGI filter");
 	filter_commands.setFullscreenViewport(raw_output);
+	filter_commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
 	ITexture* surface = diffuse.ssgi_temporal ? history_surface_[output_index_].get() : nullptr;
 	const TemporalFilterConstants filter_constants = { constants.inverse_view_projection, previous_view_projection,
 		constants.near_plane, constants.far_plane, history_valid_ ? 1u : 0u };
 	if (surface)
 	{
-		filter_commands.transitionTexture(*surface, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		filter_commands.requireTextureState(*surface, EResourceState::kRenderTarget);
 	}
 	ITexture& output = *indirect_lighting_[output_index_];
-	filter_commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	filter_commands.requireTextureState(output, EResourceState::kRenderTarget);
 	const DescriptorResource filter_inputs[] = {
 		DescriptorResource::textureSRV(&raw_output), DescriptorResource::textureSRV(&inputs.depth),
 		DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.base_color),
@@ -189,14 +190,14 @@ void ScreenSpaceGlobalIlluminationPass::execute(const scene::Camera& camera, con
 		filter_commands.setGraphicsRoot32BitConstants(1, kFilterConstantCount, &constants.inverse_view_projection);
 	}
 	filter_commands.draw(3, 0);
-	filter_commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	filter_commands.requireTextureState(output, EResourceState::kShaderResource);
 	if (surface)
 	{
-		filter_commands.transitionTexture(*surface, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		filter_commands.requireTextureState(*surface, EResourceState::kShaderResource);
 		sequence_frame_ = (sequence_frame_ + 1) % kSequenceFrameCount;
 		history_valid_ = true;
 	}
-	filter_commands.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+
 	render_device_.submitCommandList(filter_commands);
 }
 
@@ -205,9 +206,9 @@ void ScreenSpaceGlobalIlluminationPass::clearOutput(bool raw) const
 {
 	ITexture& output = *(raw ? raw_indirect_lighting_ : indirect_lighting_[output_index_]);
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Clear indirect lighting");
-	commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.clearRenderTarget(output, 0.0f, 0.0f, 0.0f, 0.0f);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(output, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 }
 
@@ -216,14 +217,14 @@ void ScreenSpaceGlobalIlluminationPass::composite(ITexture& lighting_target) con
 {
 	const char* label = "SSGI composite";
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, label);
-	commands.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(lighting_target, EResourceState::kRenderTarget);
 	commands.setRenderTarget(lighting_target);
 	commands.setFullscreenViewport(lighting_target);
 	const ITexture* indirect_lighting = indirect_lighting_[output_index_].get();
 	commands.setPipelineState(pipelines_.composite);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(indirect_lighting) });
 	commands.draw(3, 0);
-	commands.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(lighting_target, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 }
 

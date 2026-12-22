@@ -167,16 +167,16 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 	lighting_buffer.upload(&constants, sizeof(constants));
 
 	ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "DeferredLighting");
-	command_list.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	command_list.requireTextureState(inputs.depth, EResourceState::kShaderResource);
+	command_list.requireTextureState(lighting_target, EResourceState::kRenderTarget);
 	if (output_ssgi_source)
 	{
-		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		command_list.requireTextureState(*ssgi_source_lighting_, EResourceState::kRenderTarget);
 	}
 	if (output_specular)
 	{
-		command_list.transitionTexture(*specular_ibl_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-		command_list.transitionTexture(*specular_response_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		command_list.requireTextureState(*specular_ibl_, EResourceState::kRenderTarget);
+		command_list.requireTextureState(*specular_response_, EResourceState::kRenderTarget);
 		if (output_ssgi_source)
 		{
 			command_list.setRenderTargets({ &lighting_target, specular_ibl_.get(), specular_response_.get(), ssgi_source_lighting_.get() });
@@ -226,15 +226,15 @@ void DeferredLightingPass::execute(const scene::Camera& camera,
 	command_list.draw(3, 0);
 	if (output_specular)
 	{
-		command_list.transitionTexture(*specular_ibl_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-		command_list.transitionTexture(*specular_response_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		command_list.requireTextureState(*specular_ibl_, EResourceState::kShaderResource);
+		command_list.requireTextureState(*specular_response_, EResourceState::kShaderResource);
 	}
 	if (output_ssgi_source)
 	{
-		command_list.transitionTexture(*ssgi_source_lighting_, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		command_list.requireTextureState(*ssgi_source_lighting_, EResourceState::kShaderResource);
 	}
-	command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	command_list.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	command_list.requireTextureState(lighting_target, EResourceState::kShaderResource);
+
 	render_device_.submitCommandList(command_list);
 }
 

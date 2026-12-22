@@ -94,7 +94,7 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 		return {};
 	}
 
-	commands.transitionBuffer(*masks, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*masks, EResourceState::kUnorderedAccess);
 	if (!commands.clearBufferUavUint(*masks, 0))
 	{
 		render_device_.submitCommandList(commands);
@@ -107,7 +107,6 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 		light_count, camera.getFarPlane() };
 	commands.setComputeRoot32BitConstants(1, sizeof(PointLightCullingConstants) / sizeof(uint32_t), &constants);
 	commands.dispatch(light_count, 1, 1);
-	EResourceState mask_state = EResourceState::kUnorderedAccess;
 #ifndef BOREAL_DEPLOY
 	Readback& readback = readbacks_[slot];
 	if (!readback.buffer)
@@ -116,14 +115,13 @@ PointLightCullingOutput PointLightCullingPass::execute(const scene::Camera& came
 	}
 	if (readback.buffer)
 	{
-		commands.transitionBuffer(*masks, mask_state, EResourceState::kCopySrc);
-		mask_state = EResourceState::kCopySrc;
+		commands.requireBufferState(*masks, EResourceState::kCopySrc);
 		commands.copyBufferToReadback(*masks, *readback.buffer, sizeof(uint32_t), mask_bytes);
 		readback.fence = 0;
 		readback.checked_lights = light_count;
 	}
 #endif
-	commands.transitionBuffer(*masks, mask_state, EResourceState::kShaderResource);
+	commands.requireBufferState(*masks, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 	return { masks, columns };
 }

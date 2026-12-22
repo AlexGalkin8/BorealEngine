@@ -47,14 +47,15 @@ public:
 			constants.sun_color = sun->color;
 		}
 		ICommandList& command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Sky");
-		command_list.transitionTexture(lighting_target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		command_list.requireTextureState(lighting_target, EResourceState::kRenderTarget);
+		command_list.requireTextureState(depth_texture, EResourceState::kDepthWrite);
 		command_list.setRenderTarget(lighting_target, &depth_texture);
 		command_list.setPipelineState(pipeline_state_);
 		command_list.setFullscreenViewport(lighting_target);
 		command_list.setDescriptorSet(0, { DescriptorResource::textureSRV(&environment_radiance) });
 		command_list.setGraphicsRoot32BitConstants(1, sizeof(SkyConstants) / sizeof(uint32_t), &constants);
 		command_list.draw(3, 0);
-		command_list.transitionTexture(lighting_target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+		command_list.requireTextureState(lighting_target, EResourceState::kShaderResource);
 		render_device_.submitCommandList(command_list);
 	}
 

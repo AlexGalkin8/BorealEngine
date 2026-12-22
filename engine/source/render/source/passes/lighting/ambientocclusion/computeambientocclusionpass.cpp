@@ -69,24 +69,23 @@ public:
 		const uint32_t groups_y = (output.getHeight() + kGroupSize - 1) / kGroupSize;
 
 		ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Compute SSAO");
-		commands.transitionTexture(depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-		commands.transitionTexture(raw_output, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
+		commands.requireTextureState(depth, EResourceState::kShaderResource);
+		commands.requireTextureState(raw_output, EResourceState::kUnorderedAccess);
 		commands.setPipelineState(pipeline_state_);
 		commands.setDescriptorSet(0, {
 			DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&world_normal), DescriptorResource::textureUAV(raw_output)
 		});
 		commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
 		commands.dispatch(groups_x, groups_y, 1);
-		commands.transitionTexture(raw_output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+		commands.requireTextureState(raw_output, EResourceState::kShaderResource);
 
 		if (!passes.ambient_occlusion.blur)
 		{
-			commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
 			render_device_.submitCommandList(commands);
 			return raw_output;
 		}
 
-		commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
+		commands.requireTextureState(output, EResourceState::kUnorderedAccess);
 		commands.setPipelineState(blur_pipeline_state_);
 		commands.setDescriptorSet(0, {
 			DescriptorResource::textureSRV(&raw_output), DescriptorResource::textureSRV(&depth),
@@ -94,8 +93,7 @@ public:
 		});
 		commands.setComputeRoot32BitConstants(1, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t), &constants);
 		commands.dispatch(groups_x, groups_y, 1);
-		commands.transitionTexture(output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
-		commands.transitionTexture(depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+		commands.requireTextureState(output, EResourceState::kShaderResource);
 		render_device_.submitCommandList(commands);
 		return output;
 	}

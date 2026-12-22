@@ -101,10 +101,8 @@ void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticM
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, name);
 	const auto colors = { &targets.base_color, &targets.normal, &targets.material, &targets.motion,
 		&targets.geometric_normal, &targets.emissive, &targets.specular };
-	for (ITexture* color : colors)
-	{
-		commands.transitionTexture(*color, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	}
+	commands.requireTextureStates(colors, EResourceState::kRenderTarget);
+	commands.requireTextureState(targets.depth, EResourceState::kDepthWrite);
 	commands.setRenderTargets(colors, &targets.depth);
 	for (ITexture* color : colors)
 	{
@@ -127,10 +125,7 @@ void GBufferPass::execute(const GBufferTargets& targets, std::span<const StaticM
 			motion_frame, &lod_view);
 		drawTerrainGBuffer(commands, draws.last(terrain_count), view_projection, pipelines.terrain, terrain);
 	}
-	for (ITexture* color : colors)
-	{
-		commands.transitionTexture(*color, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	}
+	commands.requireTextureStates(colors, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 }
 

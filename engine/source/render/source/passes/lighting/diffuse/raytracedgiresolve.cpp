@@ -62,10 +62,10 @@ bool RayTracedGi::Execution::accumulateHistory(ICommandList& commands)
 		geometry.distance, config.rays_per_pixel, camera.getPosition(), settings.indirect_specular.anti_aliasing ? 1u : 0u, use_ssr_fallback ? 1u : 0u
 	};
 	PROFILE_GPU(commands, "Temporal accumulation");
-	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
+	commands.requireTextureState(receivers.depth, State::kShaderResource);
 	transition(commands, { buffers.radiance }, State::kCommon, State::kShaderResource);
-	commands.transitionTexture(*buffers.light[next], State::kShaderResource, State::kUnorderedAccess);
-	commands.transitionTexture(*buffers.surface[next], State::kShaderResource, State::kUnorderedAccess);
+	commands.requireTextureState(*buffers.light[next], State::kUnorderedAccess);
+	commands.requireTextureState(*buffers.surface[next], State::kUnorderedAccess);
 	commands.setPipelineState(owner.history_);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth),
 		DescriptorResource::textureSRV(&receivers.normal), DescriptorResource::bufferSRV(buffers.radiance),
@@ -74,9 +74,8 @@ bool RayTracedGi::Execution::accumulateHistory(ICommandList& commands)
 	commands.setComputeRoot32BitConstants(1, sizeof(frame) / sizeof(uint32_t), &frame);
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
 	transition(commands, { buffers.radiance }, State::kShaderResource, State::kCommon);
-	commands.transitionTexture(*buffers.light[next], State::kUnorderedAccess, State::kShaderResource);
-	commands.transitionTexture(*buffers.surface[next], State::kUnorderedAccess, State::kShaderResource);
-	commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
+	commands.requireTextureState(*buffers.light[next], State::kShaderResource);
+	commands.requireTextureState(*buffers.surface[next], State::kShaderResource);
 	return !commands.hasDescriptorBindingFailure();
 }
 
@@ -85,8 +84,8 @@ bool RayTracedGi::Execution::resolve(ICommandList& commands, ITexture& result, I
 {
 	{
 		PROFILE_GPU(commands, "Bilateral resolve");
-		commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
-		commands.transitionTexture(result, State::kShaderResource, State::kRenderTarget);
+		commands.requireTextureState(receivers.depth, State::kShaderResource);
+		commands.requireTextureState(result, State::kRenderTarget);
 		commands.setPipelineState(owner.resolve_);
 		commands.setRenderTarget(result);
 		commands.setFullscreenViewport(result);
@@ -100,19 +99,18 @@ bool RayTracedGi::Execution::resolve(ICommandList& commands, ITexture& result, I
 		const ResolveConstants constants{ camera.getNearPlane(), camera.getFarPlane(), reblur ? 1u : 0u };
 		commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		commands.draw(3, 0);
-		commands.transitionTexture(result, State::kRenderTarget, State::kShaderResource);
-		commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
+		commands.requireTextureState(result, State::kShaderResource);
 	}
 	if (composite_target && !commands.hasDescriptorBindingFailure())
 	{
 		PROFILE_GPU(commands, "Composite");
-		commands.transitionTexture(*composite_target, State::kShaderResource, State::kRenderTarget);
+		commands.requireTextureState(*composite_target, State::kRenderTarget);
 		commands.setPipelineState(owner.composite_);
 		commands.setRenderTarget(*composite_target);
 		commands.setFullscreenViewport(*composite_target);
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&result) });
 		commands.draw(3, 0);
-		commands.transitionTexture(*composite_target, State::kRenderTarget, State::kShaderResource);
+		commands.requireTextureState(*composite_target, State::kShaderResource);
 	}
 	return !commands.hasDescriptorBindingFailure();
 }

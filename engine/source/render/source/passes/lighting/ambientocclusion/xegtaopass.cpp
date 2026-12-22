@@ -173,21 +173,21 @@ public:
 			commands.dispatch((width + group_width - 1) / group_width, (height + group_height - 1) / group_height, 1);
 		};
 
-		commands.transitionTexture(inputs.depth, EResourceState::kDepthWrite, kRead);
-		commands.transitionTexture(*depth_pyramid_, kRead, kWrite);
+		commands.requireTextureState(inputs.depth, kRead);
+		commands.requireTextureState(*depth_pyramid_, kWrite);
 		dispatch(*sampling.prefilter, "Prefilter depth", { DescriptorResource::textureSRV(&inputs.depth),
 			DescriptorResource::textureUAV(*depth_pyramid_, 0), DescriptorResource::textureUAV(*depth_pyramid_, 1),
 			DescriptorResource::textureUAV(*depth_pyramid_, 2), DescriptorResource::textureUAV(*depth_pyramid_, 3),
 			DescriptorResource::textureUAV(*depth_pyramid_, 4) }, 16, 16);
-		commands.transitionTexture(*depth_pyramid_, kWrite, kRead);
+		commands.requireTextureState(*depth_pyramid_, kRead);
 
-		commands.transitionTexture(*raw_term_, kRead, kWrite);
-		commands.transitionTexture(*edges_, kRead, kWrite);
+		commands.requireTextureState(*raw_term_, kWrite);
+		commands.requireTextureState(*edges_, kWrite);
 		dispatch(*sampling.main[quality], "Integrate horizons", { DescriptorResource::textureSRV(depth_pyramid_),
 			DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
 			DescriptorResource::textureUAV(*raw_term_), DescriptorResource::textureUAV(*edges_) }, 8, 8);
-		commands.transitionTexture(*edges_, kWrite, kRead);
-		commands.transitionTexture(*raw_term_, kWrite, kRead);
+		commands.requireTextureState(*edges_, kRead);
+		commands.requireTextureState(*raw_term_, kRead);
 
 		const ITexture* nrd_output = nullptr;
 		if (use_nrd)
@@ -214,15 +214,15 @@ public:
 			// Alternate targets so the last iteration always writes to the denoised term.
 			ITexture& destination = remaining_passes % 2 != 0 ? *denoised_term_ : *denoise_scratch_;
 			constants.final_denoise = remaining_passes == 1 ? 1u : 0u;
-			commands.transitionTexture(destination, kRead, kWrite);
+			commands.requireTextureState(destination, kWrite);
 			dispatch(pipelines_.denoise, kDenoisePassNames[pass_index], { DescriptorResource::textureSRV(denoise_source),
 				DescriptorResource::textureSRV(edges_), DescriptorResource::textureUAV(destination) }, 16, 8);
-			commands.transitionTexture(destination, kWrite, kRead);
+			commands.requireTextureState(destination, kRead);
 			denoise_source = &destination;
 		}
 
-		commands.transitionTexture(*raw_output_, kRead, kWrite);
-		commands.transitionTexture(*output_, kRead, kWrite);
+		commands.requireTextureState(*raw_output_, kWrite);
+		commands.requireTextureState(*output_, kWrite);
 		if (nrd_output)
 		{
 			dispatch(pipelines_.resolve_nrd, "Resolve NRD visibility", { DescriptorResource::textureSRV(raw_term_),
@@ -236,9 +236,8 @@ public:
 				DescriptorResource::textureSRV(denoise_source), DescriptorResource::textureSRV(&inputs.depth),
 				DescriptorResource::textureUAV(*raw_output_), DescriptorResource::textureUAV(*output_) }, 8, 8);
 		}
-		commands.transitionTexture(*raw_output_, kWrite, kRead);
-		commands.transitionTexture(*output_, kWrite, kRead);
-		commands.transitionTexture(inputs.depth, kRead, EResourceState::kDepthWrite);
+		commands.requireTextureState(*raw_output_, kRead);
+		commands.requireTextureState(*output_, kRead);
 		render_device_.submitCommandList(commands);
 		return passes.ambient_occlusion.xegtao_denoise == EXeGtaoDenoise::kOff ? *raw_output_ : *output_;
 	}

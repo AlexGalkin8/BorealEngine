@@ -264,6 +264,33 @@ In a separate test, two successive scenes used the same renderer and
 mesh reuse across scenes. It does not test CPU deduplication or texture
 sharing between different model files.
 
+### G-buffer transition batches
+
+The [G-buffer](../engine/source/render/source/passes/geometry/gbufferpass.cpp)
+transitions seven color targets before clearing and after drawing. The
+[D3D12 backend](../engine/source/render/source/interface/d3d12/d3d12commandlist.cpp)
+can batch these fourteen transitions with nearby barriers. Empty spans emit
+no calls. The measurements below predate automatic mixed batching.
+
+Offscreen Release, RTX 3070 Ti Laptop GPU, Cornell Box at 1920 x 1080 with
+studio_sky.hdr, indirect diffuse, SSR, software specular, traced sky, AO and
+TAA disabled. A temporary harness alternated individual and grouped calls
+in ABBA order within one process, waiting for each frame's direct fence
+before collecting its timestamps. Each prepass setting used 200 warm-up
+frames and 2,000 measured frames per variant. Times are medians in
+microseconds for the complete G-buffer scope, including command list
+acquisition and submission on the CPU.
+
+| Depth prepass | CPU individual | CPU grouped | GPU individual | GPU grouped |
+|---|---:|---:|---:|---:|
+| On | 22.00 | 21.95 | 70.656 | 70.656 |
+| Off | 27.70 | 27.65 | 72.704 | 72.704 |
+
+There was no consistent timing gain. Separate before and after binaries
+produced byte-identical RGBA8 output with the prepass on, off and in the
+clear-only case. D3D12 validation reported no warnings or errors for those
+paths or the nine-target readback test.
+
 ### Priorities before a render graph
 
 1. Allocate optional targets on demand. Start with SSGI and SSR, then evaluate

@@ -57,14 +57,14 @@ void FxaaPass::execute(ITexture& output, EResourceState output_state, uint32_t s
 {
 	PROFILE_CPU("FXAA");
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "FXAA");
-	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
+	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(input_) });
 	commands.setGraphicsRoot32BitConstants(1, 1, &search_steps);
 	commands.draw(3, 0);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
+	commands.requireTextureState(output, output_state);
 	render_device_.submitCommandList(commands);
 }
 

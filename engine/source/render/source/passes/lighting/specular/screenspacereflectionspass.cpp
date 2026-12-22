@@ -105,8 +105,8 @@ bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 
 	ITexture& hits = *hit_texture_;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Screen-space reflections");
-	commands.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	commands.transitionTexture(hits, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
+	commands.requireTextureState(hits, EResourceState::kRenderTarget);
 	commands.setRenderTarget(hits);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(hits);
@@ -118,8 +118,8 @@ bool ScreenSpaceReflectionsPass::execute(const scene::Camera& camera, const Scre
 	});
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ReflectionConstants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.transitionTexture(hits, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	commands.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	commands.requireTextureState(hits, EResourceState::kShaderResource);
+
 	const bool succeeded = !commands.hasDescriptorBindingFailure();
 	render_device_.submitCommandList(commands);
 	return succeeded;
@@ -131,7 +131,7 @@ ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, cons
 {
 	ITexture& output = *composited_color_;
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Reflection composite");
-	commands.transitionTexture(output, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setPipelineState(composite_pipeline_state_);
 	commands.setFullscreenViewport(output);
@@ -143,7 +143,7 @@ ITexture& ScreenSpaceReflectionsPass::composite(const ITexture& opaque_hdr, cons
 	const ReflectionCompositeConstants constants{ use_ssr ? 1u : 0u, software_specular ? 1u : 0u, output_mode, software_contains_ssr ? 1u : 0u };
 	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(output, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 	return output;
 }

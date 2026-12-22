@@ -194,7 +194,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 	const float scale_y = -2.0f / data.DisplaySize.y;
 	const float transform[] = { scale_x, scale_y, -1.0f - data.DisplayPos.x * scale_x, 1.0f - data.DisplayPos.y * scale_y };
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "ImGuiPass");
-	commands.transitionTexture(target, EResourceState::kPresent, EResourceState::kRenderTarget);
+	commands.requireTextureState(target, EResourceState::kRenderTarget);
 	commands.setRenderTarget(target);
 	if (clear_target)
 	{
@@ -256,7 +256,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 		vertex_offset += list->VtxBuffer.Size;
 	}
 
-	commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kPresent);
+	commands.requireTextureState(target, EResourceState::kPresent);
 	render_device_.submitCommandList(commands);
 	frame.fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	frame_index_ = (frame_index_ + 1) % frames_.size();

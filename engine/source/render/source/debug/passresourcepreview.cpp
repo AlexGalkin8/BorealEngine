@@ -63,9 +63,9 @@ void PassResourcePreview::draw(const ITexture& texture, ITexture& output, ERende
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Pass resource preview");
 	if (depth_write_source)
 	{
-		commands.transitionTexture(*depth_write_source, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.requireTextureState(*depth_write_source, EResourceState::kShaderResource);
 	}
-	commands.transitionTexture(output, output_state, EResourceState::kRenderTarget);
+	commands.requireTextureState(output, EResourceState::kRenderTarget);
 	commands.setRenderTarget(output);
 	commands.setFullscreenViewport(output);
 	commands.setPipelineState(texture.getDesc().cube ? preview_cube_ : preview_2d_);
@@ -76,11 +76,7 @@ void PassResourcePreview::draw(const ITexture& texture, ITexture& output, ERende
 	};
 	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
-	commands.transitionTexture(output, EResourceState::kRenderTarget, output_state);
-	if (depth_write_source)
-	{
-		commands.transitionTexture(*depth_write_source, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	}
+	commands.requireTextureState(output, output_state);
 	render_device_.submitCommandList(commands);
 }
 

@@ -225,7 +225,7 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 			settings.indirect_specular.anti_aliasing ? 1u : 0u,
 		specular_ && receivers.ssr_hits ? 1u : 0u
 	};
-	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
+	commands.requireTextureState(receivers.depth, State::kShaderResource);
 	transition(commands, { output.rays }, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(generate_);
 	const auto rays = DescriptorResource::bufferUAV(output.rays, output.first_ray, output.ray_count);
@@ -267,7 +267,6 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 		transition(commands, { buffers.specular_weights }, State::kUnorderedAccess, State::kCommon);
 	}
 	transition(commands, { output.rays }, State::kUnorderedAccess, State::kCommon);
-	commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
 	return success && !commands.hasDescriptorBindingFailure();
 }
 

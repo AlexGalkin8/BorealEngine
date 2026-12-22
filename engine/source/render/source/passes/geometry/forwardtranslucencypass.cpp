@@ -167,9 +167,10 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Forward translucency");
 	if (inputs.shadow_constants)
 	{
-		commands.transitionTexture(inputs.shadow_atlas, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.requireTextureState(inputs.shadow_atlas, EResourceState::kShaderResource);
 	}
-	commands.transitionTexture(inputs.scene_color_hdr, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(inputs.scene_color_hdr, EResourceState::kRenderTarget);
+	commands.requireTextureState(inputs.opaque_depth, EResourceState::kDepthWrite);
 	commands.setRenderTargets({ &inputs.scene_color_hdr }, &inputs.opaque_depth);
 	commands.setFullscreenViewport(inputs.scene_color_hdr);
 	if (!culling || !drawGpuSorted(commands, translucent_draws, camera, inputs, *culling, geometry_version))
@@ -198,11 +199,7 @@ void ForwardTranslucencyPass::execute(const StaticMeshDrawList& translucent_draw
 			drawStaticMeshForward(commands, draw, view_projection, inputs.diffuse_irradiance);
 		}
 	}
-	commands.transitionTexture(inputs.scene_color_hdr, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-	if (inputs.shadow_constants)
-	{
-		commands.transitionTexture(inputs.shadow_atlas, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-	}
+	commands.requireTextureState(inputs.scene_color_hdr, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 }
 
@@ -280,9 +277,9 @@ bool ForwardTranslucencyPass::drawGpuSorted(ICommandList& commands, const Static
 #endif
 		const TranslucentSortConstants constants{ getViewDepthAxis(camera.getViewMatrix()), culling.opaque_count, draw_count };
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-		commands.transitionBuffer(*frame.arguments, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+		commands.requireBufferState(*frame.arguments, EResourceState::kUnorderedAccess);
 		commands.dispatch(1, 1, 1);
-		commands.transitionBuffer(*frame.arguments, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
+		commands.requireBufferState(*frame.arguments, EResourceState::kIndirectArgument);
 	}
 
 	commands.setPipelineState(*indirect_pipeline_);

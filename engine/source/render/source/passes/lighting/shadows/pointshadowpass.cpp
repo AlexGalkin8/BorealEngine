@@ -84,8 +84,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			continue;
 		}
 		ITexture*& shadow_map = shadow_maps_[light_count];
-		const bool reuse_shadow_map = shadow_map != nullptr;
-		if (!reuse_shadow_map)
+		if (!shadow_map)
 		{
 			ITexture::Desc desc = {};
 			desc.width = kPointShadowMapSize;
@@ -110,10 +109,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 		{
 			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "PointShadow");
 		}
-		if (reuse_shadow_map)
-		{
-			commands->transitionTexture(*shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-		}
+		commands->requireTextureState(*shadow_map, EResourceState::kDepthWrite);
 		commands->setFullscreenViewport(*shadow_map);
 		const math::Matrix4x4 projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, near_plane, light.radius);
 		for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
@@ -125,7 +121,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			commands->setDepthStencil(*shadow_map, face_index);
 			drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
 		}
-		commands->transitionTexture(*shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands->requireTextureState(*shadow_map, EResourceState::kShaderResource);
 		output.maps[light_count++] = { &light, shadow_map, near_plane };
 	}
 	if (commands)

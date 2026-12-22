@@ -220,8 +220,8 @@ void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Re
 	const float viewport[] = { static_cast<float>(x), static_cast<float>(y), static_cast<float>(width), static_cast<float>(height) };
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Frame preview");
-	commands.transitionTexture(back_buffer, EResourceState::kPresent, EResourceState::kShaderResource);
-	commands.transitionTexture(preview_, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(back_buffer, EResourceState::kShaderResource);
+	commands.requireTextureState(preview_, EResourceState::kRenderTarget);
 	commands.setRenderTarget(preview_);
 	commands.setPipelineState(pipeline_state_);
 	commands.clearRenderTarget(preview_, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -231,10 +231,10 @@ void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Re
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&back_buffer) });
 	commands.setGraphicsRoot32BitConstants(1, 4, viewport);
 	commands.draw(3, 0);
-	commands.transitionTexture(back_buffer, EResourceState::kShaderResource, EResourceState::kPresent);
-	commands.transitionTexture(preview_, EResourceState::kRenderTarget, EResourceState::kCopySrc);
+	commands.requireTextureState(back_buffer, EResourceState::kPresent);
+	commands.requireTextureState(preview_, EResourceState::kCopySrc);
 	render_device_.copyTextureToReadback(commands, preview_, *readback.buffer);
-	commands.transitionTexture(preview_, EResourceState::kCopySrc, EResourceState::kShaderResource);
+	commands.requireTextureState(preview_, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 	readback.fence = render_device_.executeCommandLists(ECommandListType::kDirect);
 	readback.capture_id = capture_id;

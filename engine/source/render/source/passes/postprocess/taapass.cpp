@@ -108,16 +108,14 @@ const ITexture& ITaaPass::execute(const TaaInputs& inputs)
 	const EResourceState write_state = compute ? EResourceState::kUnorderedAccess : EResourceState::kRenderTarget;
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, name);
-	commands.transitionTexture(inputs.depth, EResourceState::kDepthWrite, EResourceState::kShaderResource);
-	commands.transitionTexture(output_color, EResourceState::kShaderResource, write_state);
-	commands.transitionTexture(output_depth, EResourceState::kShaderResource, write_state);
+	commands.requireTextureState(inputs.depth, EResourceState::kShaderResource);
+	const auto outputs = { &output_color, &output_depth };
+	commands.requireTextureStates(outputs, write_state);
 
 	// On the first frame bind initialized inputs in the history slots.
 	recordResolve(commands, output_color, output_depth, { inputs, previous_color, previous_depth }, constants);
 
-	commands.transitionTexture(output_color, write_state, EResourceState::kShaderResource);
-	commands.transitionTexture(output_depth, write_state, EResourceState::kShaderResource);
-	commands.transitionTexture(inputs.depth, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+	commands.requireTextureStates(outputs, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 
 	history_valid_ = true;

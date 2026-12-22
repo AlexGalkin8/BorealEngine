@@ -379,7 +379,7 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 
 		for (ITexture* output : outputs)
 		{
-			commands.transitionTexture(*output, State::kShaderResource, State::kUnorderedAccess);
+			commands.requireTextureState(*output, State::kUnorderedAccess);
 		}
 		commands.setPipelineState(*pipelines[dispatch.pipelineIndex]);
 		commands.setDescriptorSet(0, bindings);
@@ -391,7 +391,7 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 		for (ITexture* output : outputs)
 		{
 			// Finish UAV writes before the next dispatch reads or rewrites these textures.
-			commands.transitionTexture(*output, State::kUnorderedAccess, State::kShaderResource);
+			commands.requireTextureState(*output, State::kShaderResource);
 		}
 		if (commands.hasDescriptorBindingFailure())
 		{
@@ -547,7 +547,7 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	const auto outputs = std::span(all_outputs).first(resolve_surface ? 6 : 4);
 	for (ITexture* output : outputs)
 	{
-		commands.transitionTexture(*output, State::kShaderResource, State::kUnorderedAccess);
+		commands.requireTextureState(*output, State::kUnorderedAccess);
 	}
 	commands.setPipelineState(*prepare_inputs);
 	std::array<DescriptorResource, 12> bindings = { DescriptorResource::textureSRV(&guides.depth), DescriptorResource::textureSRV(&guides.normal),
@@ -569,7 +569,7 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
 	for (ITexture* output : outputs)
 	{
-		commands.transitionTexture(*output, State::kUnorderedAccess, State::kShaderResource);
+		commands.requireTextureState(*output, State::kShaderResource);
 	}
 }
 
@@ -613,13 +613,12 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 	}
 	const bool specular = impl_->input == EInput::kSoftwareSpecular;
 	PROFILE_GPU(commands, specular ? "NRD REBLUR Specular" : (impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse"));
-	commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
+	commands.requireTextureState(receivers.depth, State::kShaderResource);
 	commands.transitionBuffer(radiance, State::kCommon, State::kShaderResource);
 	impl_->prepareInputs(commands, camera, { receivers.depth, receivers.normal, receivers.material, receivers.motion },
 		DescriptorResource::bufferSRV(&radiance), &surface, sample_count, specular ? receivers.specular_response : nullptr,
 		specular && specular_anti_aliasing);
 	commands.transitionBuffer(radiance, State::kShaderResource, State::kCommon);
-	commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
 	auto* result = impl_->denoise(commands, camera, history != History::kReset);
 	if (impl_->edit_frames > 0)
 	{

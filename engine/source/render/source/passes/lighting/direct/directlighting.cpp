@@ -306,9 +306,9 @@ const IBuffer& DirectLighting::sortPointLights(const IBuffer& lights, const math
 			PROFILE_GPU(commands, "Sort point lights by distance");
 			const PointLightSortConstants constants{ eye, static_cast<uint32_t>(scene_lights.size()) };
 			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
-			commands.transitionBuffer(output, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+			commands.requireBufferState(output, EResourceState::kUnorderedAccess);
 			commands.dispatch(1, 1, 1);
-			commands.transitionBuffer(output, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+			commands.requireBufferState(output, EResourceState::kShaderResource);
 		}
 		render_device_.submitCommandList(commands);
 		if (bound)

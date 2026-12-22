@@ -138,7 +138,8 @@ void EditorRendering::pickMesh(const scene::Scene& scene, const StaticMeshDrawLi
 	ASSERT_MSG_RETURN_VOID(picking_target, "Failed to allocate the object ID target");
 	ITexture& target = *picking_target;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Viewport object IDs");
-	commands.transitionTexture(target, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(target, EResourceState::kRenderTarget);
+	commands.requireTextureState(depth, EResourceState::kDepthWrite);
 	commands.setRenderTarget(target, &depth);
 	commands.clearRenderTarget(target, 0.0f, 0.0f, 0.0f, 0.0f);
 	commands.setFullscreenViewport(target);
@@ -146,7 +147,7 @@ void EditorRendering::pickMesh(const scene::Scene& scene, const StaticMeshDrawLi
 	const int32_t y = static_cast<int32_t>(settings.pick_y);
 	commands.setScissorRect(x, y, x + 1, y + 1);
 	drawStaticMeshIds(commands, draws, camera.getViewProjectionMatrix(), picking_, lod_view);
-	commands.transitionTexture(target, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(target, EResourceState::kShaderResource);
 	device_.submitCommandList(commands);
 
 	const float id = device_.readFloatTexturePixel(target, settings.pick_x, settings.pick_y);
@@ -196,13 +197,14 @@ void EditorRendering::drawWorldGrid(const scene::Camera& camera, ITexture& scene
 
 	const GridConstants constants = { camera.getViewProjectionMatrix(), camera.getPosition(), spacing };
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Viewport grid");
-	commands.transitionTexture(scene_color, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	commands.requireTextureState(scene_color, EResourceState::kRenderTarget);
+	commands.requireTextureState(depth, EResourceState::kDepthWrite);
 	commands.setRenderTarget(scene_color, &depth);
 	commands.setFullscreenViewport(scene_color);
 	commands.setPipelineState(*grid_pipeline_);
 	commands.setGraphicsRoot32BitConstants(0, kConstantCount, &constants);
 	commands.draw(6, 0);
-	commands.transitionTexture(scene_color, EResourceState::kRenderTarget, EResourceState::kShaderResource);
+	commands.requireTextureState(scene_color, EResourceState::kShaderResource);
 	device_.submitCommandList(commands);
 }
 

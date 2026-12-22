@@ -128,20 +128,20 @@ const ITexture& Exposure::meter(const ITexture& scene_color_hdr, float delta_sec
 	};
 
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Exposure");
-	commands.transitionTexture(histogram_, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
+	commands.requireTextureState(histogram_, EResourceState::kUnorderedAccess);
 	commands.setPipelineState(histogram_pipeline_);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&scene_color_hdr), DescriptorResource::textureUAV(histogram_) });
 	commands.dispatch(kExposureGroups, 1, 1);
-	commands.transitionTexture(histogram_, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.requireTextureState(histogram_, EResourceState::kShaderResource);
 
-	commands.transitionTexture(next_exposure, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
+	commands.requireTextureState(next_exposure, EResourceState::kUnorderedAccess);
 	commands.setPipelineState(resolve_pipeline_);
 	commands.setDescriptorSet(0, {
 		DescriptorResource::textureSRV(&histogram_), DescriptorResource::textureSRV(&previous_exposure), DescriptorResource::textureUAV(next_exposure)
 	});
 	commands.setComputeRoot32BitConstants(1, sizeof(ExposureResolveConstants) / sizeof(uint32_t), &constants);
 	commands.dispatch(1, 1, 1);
-	commands.transitionTexture(next_exposure, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.requireTextureState(next_exposure, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
 
 	current_exposure_ = &next_exposure;

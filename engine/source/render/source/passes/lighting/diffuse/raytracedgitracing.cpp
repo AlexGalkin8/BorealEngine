@@ -254,7 +254,7 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 			const auto outputs = { buffers.shadow_rays, &csm_results };
 			transition(commands, inputs, State::kCommon, State::kShaderResource);
 			transition(commands, outputs, State::kCommon, State::kUnorderedAccess);
-			commands.transitionTexture(shadow_map, State::kDepthWrite, State::kShaderResource);
+			commands.requireTextureState(shadow_map, State::kShaderResource);
 			commands.setPipelineState(*owner.csm_shadow_);
 			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), DescriptorResource::bufferSRV(&geometry.vertices),
 				DescriptorResource::textureSRV(&shadow_map), DescriptorResource::bufferSRV(receiver_coverage),
@@ -263,7 +263,6 @@ bool RayTracedGi::Execution::traceShadows(ICommandList& commands, IBuffer& rays,
 				csm_depth_coverage, {}, csm->getSamplingConstants() };
 			commands.setComputeRoot32BitConstants(1, sizeof(csm_constants) / sizeof(uint32_t), &csm_constants);
 			commands.dispatch((ray_count + 63) / 64, 1, 1);
-			commands.transitionTexture(shadow_map, State::kShaderResource, State::kDepthWrite);
 			transition(commands, outputs, State::kUnorderedAccess, State::kCommon);
 			transition(commands, inputs, State::kShaderResource, State::kCommon);
 		}
@@ -403,14 +402,13 @@ void RayTracedGi::Execution::reprojectHits(ICommandList& commands)
 	}
 	if (owner.screen_trace_)
 	{
-		commands.transitionTexture(receivers.depth, State::kDepthWrite, State::kShaderResource);
+		commands.requireTextureState(receivers.depth, State::kShaderResource);
 		transition(commands, { &rays }, State::kCommon, State::kUnorderedAccess);
 		transition(commands, { &hits, &geometry.vertices }, State::kCommon, State::kShaderResource);
 		owner.screen_trace_->reproject(commands, camera, receivers.depth, *receivers.geometric_normal, rays, hits, geometry.vertices,
 			*active_primary.screen_hits, buffers.width, buffers.height, active_primary.first_ray, ray_count);
 		transition(commands, { &hits, &geometry.vertices }, State::kShaderResource, State::kCommon);
 		transition(commands, { &rays }, State::kUnorderedAccess, State::kCommon);
-		commands.transitionTexture(receivers.depth, State::kShaderResource, State::kDepthWrite);
 	}
 }
 

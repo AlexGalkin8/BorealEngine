@@ -153,8 +153,8 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 
 	ITexture& trace_target = resample ? *filter_target_ : output;
 	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Indirect Diffuse/Primary Rays");
-	commands.transitionTexture(depth, State::kDepthWrite, State::kShaderResource);
-	commands.transitionTexture(trace_target, State::kShaderResource, State::kUnorderedAccess);
+	commands.requireTextureState(depth, State::kShaderResource);
+	commands.requireTextureState(trace_target, State::kUnorderedAccess);
 	used_this_frame_ = true;
 	const uint32_t groups_x = (width + kSkyGroupSize - 1) / kSkyGroupSize;
 	const uint32_t groups_y = (height + kSkyGroupSize - 1) / kSkyGroupSize;
@@ -248,7 +248,7 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 		primary.screen_hits = use_screen_trace ? screen_trace_->getHits() : nullptr;
 		primary.adaptive_samples = use_adaptive ? adaptive_.get() : nullptr;
 	}
-	commands.transitionTexture(trace_target, State::kUnorderedAccess, State::kShaderResource);
+	commands.requireTextureState(trace_target, State::kShaderResource);
 	const ITexture* denoised = nullptr;
 	if (resolved && use_nrd)
 	{
@@ -268,9 +268,9 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 			}
 			else
 			{
-				commands.transitionTexture(output, State::kShaderResource, State::kUnorderedAccess);
+				commands.requireTextureState(output, State::kUnorderedAccess);
 				commands.dispatch(groups_x, (height + kSkyGroupSize - 1) / kSkyGroupSize, 1);
-				commands.transitionTexture(output, State::kUnorderedAccess, State::kShaderResource);
+				commands.requireTextureState(output, State::kShaderResource);
 			}
 		}
 	}
@@ -286,11 +286,11 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 		if (resolved)
 		{
 			const SkyFilterConstants constants{ camera.getNearPlane(), camera.getFarPlane() };
-			commands.transitionTexture(output, State::kShaderResource, State::kUnorderedAccess);
+			commands.requireTextureState(output, State::kUnorderedAccess);
 			commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 			commands.dispatch((output.getWidth() + kSkyGroupSize - 1) / kSkyGroupSize,
 				(output.getHeight() + kSkyGroupSize - 1) / kSkyGroupSize, 1);
-			commands.transitionTexture(output, State::kUnorderedAccess, State::kShaderResource);
+			commands.requireTextureState(output, State::kShaderResource);
 		}
 	}
 	if (resolved && denoised)
@@ -298,7 +298,6 @@ DiffuseSkyResult DiffuseSkyPass::execute(const RayTracingSceneGeometry& geometry
 		last_sky_frame_ = current_frame;
 		history_sample_index_ = sample_index;
 	}
-	commands.transitionTexture(depth, State::kShaderResource, State::kDepthWrite);
 	device_.submitCommandList(commands);
 	return resolved ? DiffuseSkyResult{ &output, primary } : DiffuseSkyResult{};
 }

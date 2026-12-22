@@ -263,14 +263,14 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	}
 
 	// GPU-local buffers decay to COMMON when the previous direct queue submission completes.
-	commands.transitionBuffer(*frame.arguments, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*frame.arguments, EResourceState::kUnorderedAccess);
 	if (!commands.clearBufferUavUint(*frame.arguments, 0))
 	{
 		render_device_.submitCommandList(commands);
 		return std::nullopt;
 	}
 	commands.bufferUavBarrier(*frame.arguments);
-	commands.transitionBuffer(*frame.indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*frame.indices, EResourceState::kUnorderedAccess);
 
 	const CullingConstants constants{ extractCullingFrustum(view_projection), view_projection, static_cast<uint32_t>(work_.size()),
 		static_cast<uint32_t>(opaque.size()), static_cast<uint32_t>(batches_.size()), static_cast<uint32_t>(translucent.size()), lod_view,
@@ -281,13 +281,11 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		PROFILE_GPU(commands, occlusion_depth ? "Hi-Z test and frustum culling" : "Frustum culling");
 		commands.dispatch(static_cast<uint32_t>(group_count), 1, 1);
 	}
-	commands.transitionBuffer(*frame.indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
-	EResourceState arguments_state = EResourceState::kUnorderedAccess;
+	commands.requireBufferState(*frame.indices, EResourceState::kShaderResource);
 	const IBuffer* sorted_opaque_indices = frame.indices;
 	if (can_sort_depth)
 	{
-		commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kShaderResource);
-		arguments_state = EResourceState::kShaderResource;
+		commands.requireBufferState(*frame.arguments, EResourceState::kShaderResource);
 		if (sortDepthInstances(commands, frame, sort_axis))
 		{
 			sorted_opaque_indices = frame.sorted_opaque_indices;
@@ -306,11 +304,7 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 		}
 		if (!draw_templates_.empty())
 		{
-			if (arguments_state != EResourceState::kShaderResource)
-			{
-				commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kShaderResource);
-				arguments_state = EResourceState::kShaderResource;
-			}
+			commands.requireBufferState(*frame.arguments, EResourceState::kShaderResource);
 			has_draw_commands = buildDrawCommands(commands, frame);
 		}
 	}
@@ -318,15 +312,14 @@ std::optional<GpuMeshCullingOutput> GpuMeshCullingPass::execute(std::span<const 
 	const size_t readback_size = draw_count * GpuMeshCullingOutput::kArgumentBytes;
 	if (reserveBuffer(resources, frame.readback, readback_size, 0, EBufferUsage::kCpuRead))
 	{
-		commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kCopySrc);
-		arguments_state = EResourceState::kCopySrc;
+		commands.requireBufferState(*frame.arguments, EResourceState::kCopySrc);
 		commands.copyBufferToReadback(*frame.arguments, *frame.readback, readback_size);
 		frame.readback_batch_count = static_cast<uint32_t>(draw_count);
 		frame.readback_instance_count = static_cast<uint32_t>(instance_count);
 		frame.occlusion_filtered = occlusion_depth != nullptr;
 	}
 #endif
-	commands.transitionBuffer(*frame.arguments, arguments_state, EResourceState::kIndirectArgument);
+	commands.requireBufferState(*frame.arguments, EResourceState::kIndirectArgument);
 	render_device_.submitCommandList(commands);
 	return GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
 		has_draw_commands ? frame.draw_commands : nullptr, depth_ranges_,
@@ -543,12 +536,12 @@ bool GpuMeshCullingPass::buildDrawCommands(ICommandList& commands, Frame& frame)
 	}
 	const uint32_t record_count = static_cast<uint32_t>(draw_templates_.size());
 	commands.setComputeRoot32BitConstants(1, 1, &record_count);
-	commands.transitionBuffer(*frame.draw_commands, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*frame.draw_commands, EResourceState::kUnorderedAccess);
 	{
 		PROFILE_GPU(commands, "Build opaque draw commands");
 		commands.dispatch((record_count + kGroupSize - 1) / kGroupSize, 1, 1);
 	}
-	commands.transitionBuffer(*frame.draw_commands, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
+	commands.requireBufferState(*frame.draw_commands, EResourceState::kIndirectArgument);
 	return true;
 }
 
@@ -674,8 +667,8 @@ bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame
 	}
 
 	PROFILE_GPU(commands, "Sort opaque instances by depth");
-	commands.transitionBuffer(*frame.sorted_opaque_indices, EResourceState::kCommon, EResourceState::kUnorderedAccess);
-	commands.transitionBuffer(*frame.depth_sort_scratch, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*frame.sorted_opaque_indices, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*frame.depth_sort_scratch, EResourceState::kUnorderedAccess);
 
 	const uint32_t group_count = static_cast<uint32_t>(depth_sort_work_.empty() ? work_.size() : depth_sort_work_.size());
 	const uint32_t work_offset = depth_sort_work_.empty() ? 0 : static_cast<uint32_t>(work_.size());
@@ -691,7 +684,7 @@ bool GpuMeshCullingPass::sortDepthInstances(ICommandList& commands, Frame& frame
 		commands.dispatch(group_count, 1, 1);
 		std::swap(constants.source_offset, constants.destination_offset);
 	}
-	commands.transitionBuffer(*frame.sorted_opaque_indices, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.requireBufferState(*frame.sorted_opaque_indices, EResourceState::kShaderResource);
 	return true;
 }
 
@@ -790,12 +783,12 @@ bool GpuMeshCullingPass::scatterTransforms(ICommandList& commands, std::span<con
 	const ScatterConstants constants{ static_cast<uint32_t>(upload.offset), static_cast<uint32_t>(updates.size()), frame_index };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	// All writes and reads use the direct queue. Buffers decay to COMMON between submissions.
-	commands.transitionBuffer(*instances_, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(*instances_, EResourceState::kUnorderedAccess);
 	{
 		PROFILE_GPU(commands, "Scatter mesh transforms");
 		commands.dispatch((constants.count + kGroupSize - 1) / kGroupSize, 1, 1);
 	}
-	commands.transitionBuffer(*instances_, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.requireBufferState(*instances_, EResourceState::kShaderResource);
 	return true;
 }
 

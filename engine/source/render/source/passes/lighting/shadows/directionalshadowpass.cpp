@@ -223,11 +223,12 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 
 	ITexture& shadow_map = getShadowMap();
 	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "DirectionalShadow");
+	commands.requireTextureState(shadow_map, EResourceState::kDepthWrite);
 	commands.setDepthStencil(shadow_map);
 	commands.clearDepthStencil(shadow_map);
 	if (has_shadow)
 	{
-		commands.transitionTexture(depth_texture, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.requireTextureState(depth_texture, EResourceState::kShaderResource);
 		const math::Matrix4x4 inverse_view_projection = camera.buildInverseViewProjection(camera.getPosition());
 		sampling_constants_ = {};
 		DirectionalShadowSamplingConstants& constants = sampling_constants_;
@@ -312,14 +313,12 @@ bool DirectionalShadowPass::execute(const scene::DirectionalLight& light, const 
 			commands.setFullscreenViewport(shadow_map);
 			drawShadowDepth(commands, draws, projection, depth_pipelines_, batch);
 		}
-		commands.transitionTexture(shadow_map, EResourceState::kDepthWrite, EResourceState::kShaderResource);
+		commands.requireTextureState(shadow_map, EResourceState::kShaderResource);
 
 		ITexture& visibility = getOutput();
-		commands.transitionTexture(visibility, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+		commands.requireTextureState(visibility, EResourceState::kRenderTarget);
 		recordResolve(commands, depth_texture, world_normal, { inverse_view_projection, constants });
-		commands.transitionTexture(visibility, EResourceState::kRenderTarget, EResourceState::kShaderResource);
-		commands.transitionTexture(depth_texture, EResourceState::kShaderResource, EResourceState::kDepthWrite);
-		commands.transitionTexture(shadow_map, EResourceState::kShaderResource, EResourceState::kDepthWrite);
+		commands.requireTextureState(visibility, EResourceState::kShaderResource);
 	}
 	render_device_.submitCommandList(commands);
 	return has_shadow;
@@ -442,7 +441,7 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 		return nullptr;
 	}
 	PROFILE_GPU(commands, "Cull cascade casters");
-	commands.transitionBuffer(arguments, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(arguments, EResourceState::kUnorderedAccess);
 	const CascadeCullConstants constants{
 		static_cast<uint32_t>(upload.offset), batch.candidate_count, batch.argument_count, 1, use_receiver_mask, far_lod_error };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
@@ -451,7 +450,7 @@ const IBuffer* DirectionalShadowPass::cullCascadeCasters(ICommandList& commands,
 	const uint32_t reset_counts = 0;
 	commands.setComputeRoot32BitConstants(1, 1, &reset_counts, 3);
 	commands.dispatch((batch.candidate_count + kCullGroupSize - 1) / kCullGroupSize, kDirectionalShadowCascadeCount, 1);
-	commands.transitionBuffer(arguments, EResourceState::kUnorderedAccess, EResourceState::kIndirectArgument);
+	commands.requireBufferState(arguments, EResourceState::kIndirectArgument);
 	return &arguments;
 }
 
@@ -473,7 +472,7 @@ bool DirectionalShadowPass::buildReceiverMask(ICommandList& commands, const Shad
 	{
 		return false;
 	}
-	commands.transitionBuffer(receiver_rows, EResourceState::kCommon, EResourceState::kUnorderedAccess);
+	commands.requireBufferState(receiver_rows, EResourceState::kUnorderedAccess);
 	bool mask_complete = commands.clearBufferUavUint(receiver_rows, 0);
 	if (mask_complete)
 	{
@@ -497,7 +496,7 @@ bool DirectionalShadowPass::buildReceiverMask(ICommandList& commands, const Shad
 			commands.dispatch((translucent.count + kCullGroupSize - 1) / kCullGroupSize, kDirectionalShadowCascadeCount, 1);
 		}
 	}
-	commands.transitionBuffer(receiver_rows, EResourceState::kUnorderedAccess, EResourceState::kShaderResource);
+	commands.requireBufferState(receiver_rows, EResourceState::kShaderResource);
 	return mask_complete;
 }
 
