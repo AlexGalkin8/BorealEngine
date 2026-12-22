@@ -1,6 +1,7 @@
 #pragma once
 
 #include "resourcecache.hpp"
+#include "interface/gpuresourcemanager.h"
 
 #include <chrono>
 #include <cstdint>
@@ -65,6 +66,7 @@ public:
 
 public:
 	RenderMeshCache(IRenderDevice& render_device, ITexture& default_white_texture);
+	~RenderMeshCache();
 
 #ifndef BOREAL_DEPLOY
 	ResourceCacheStats getResourceCacheStats() const { return cache_.getStats(); }
@@ -83,7 +85,8 @@ private:
 	using FileEntry = ResourceCache::Model;
 	using MaterialTextures = ResourceCache::MaterialTextures;
 
-	bool prepareTerrainIndexBuffer();
+	UniqueBuffer createTerrainIndexBuffer();
+	void retireTerrain(FenceValue last_use);
 	void applyTerrainMaterial(const std::shared_ptr<FileEntry>& file);
 	void applyMaterial(RenderMesh& mesh, const FileEntry* file, int32_t material_index) const;
 	FileEntry prepareFile(std::shared_ptr<const asset::LoadedModelData> model, std::span<asset::LoadedTextureData> textures,
@@ -96,17 +99,19 @@ private:
 	ITexture& default_white_texture_;
 	ResourceCache cache_;
 	std::chrono::steady_clock::time_point next_budget_check_{};
-	IBuffer* terrain_index_buffer_ = nullptr;
+	UniqueBuffer terrain_index_buffer_;
 	std::shared_ptr<FileEntry> terrain_material_file_ = nullptr;
 	std::shared_ptr<FileEntry> terrain_cover_file_ = nullptr;
 	RenderMesh terrain_cover_mesh_;
 	float terrain_cover_tile_size_ = 0.0f;
 	float terrain_tile_size_meters_ = 1.0f;
+	// RenderMesh borrows the shared indices and the corresponding chunk vertex buffer.
+	std::vector<UniqueBuffer> terrain_vertex_buffers_;
 	std::vector<RenderMesh> terrain_meshes_;
 	std::vector<uint64_t> terrain_chunk_revisions_;
 	std::shared_ptr<const scene::Terrain> foliage_terrain_;
 	std::shared_ptr<const scene::FoliageLayer> foliage_layer_;
-	IBuffer* foliage_instances_buffer_ = nullptr;
+	UniqueBuffer foliage_instances_buffer_;
 	uint32_t foliage_instance_count_ = 0;
 };
 

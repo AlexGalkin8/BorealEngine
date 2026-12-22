@@ -40,6 +40,29 @@ RenderMeshCache::RenderMeshCache(IRenderDevice& render_device, ITexture& default
 {}
 
 
+RenderMeshCache::~RenderMeshCache()
+{
+	auto& releases = resources_.deferredReleases();
+	const FenceValue last_use = releases.lastSubmission();
+	retireTerrain(last_use);
+	releases.retire(std::move(foliage_instances_buffer_), last_use);
+}
+
+
+void RenderMeshCache::retireTerrain(FenceValue last_use)
+{
+	terrain_meshes_.clear();
+	terrain_chunk_revisions_.clear();
+	auto& releases = resources_.deferredReleases();
+	for (auto& vertices : terrain_vertex_buffers_)
+	{
+		releases.retire(std::move(vertices), last_use);
+	}
+	terrain_vertex_buffers_.clear();
+	releases.retire(std::move(terrain_index_buffer_), last_use);
+}
+
+
 FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 {
 	PROFILE_CPU("Upload model resources");
@@ -152,10 +175,8 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 {
 	if (!terrain)
 	{
-		if (terrain_material_file_)
-		{
-			applyTerrainMaterial(nullptr);
-		}
+		retireTerrain(last_use);
+		terrain_material_file_.reset();
 		terrain_cover_file_.reset();
 		terrain_cover_mesh_ = {};
 		return {};
@@ -216,9 +237,14 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 		}
 		return result(material_changed || cover_changed);
 	}
-	if (!prepareTerrainIndexBuffer())
+	UniqueBuffer new_indices;
+	if (!terrain_index_buffer_)
 	{
-		return result(cover_changed);
+		new_indices = createTerrainIndexBuffer();
+		if (!new_indices)
+		{
+			return result(cover_changed);
+		}
 	}
 
 	PROFILE_CPU("Update terrain chunks");
@@ -227,43 +253,10 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 	if (initialize)
 	{
 		terrain_meshes_.reserve(chunk_count);
+		terrain_vertex_buffers_.reserve(chunk_count);
 		terrain_chunk_revisions_.reserve(chunk_count);
 	}
-	class TerrainBufferReplacements
-	{
-	public:
-		explicit TerrainBufferReplacements(GpuResourceManager& resources)
-			: resources_(resources)
-		{}
-
-		~TerrainBufferReplacements()
-		{
-			for (IBuffer* buffer : buffers_)
-			{
-				if (buffer)
-				{
-					resources_.releaseBuffer(*buffer);
-				}
-			}
-		}
-
-		TerrainBufferReplacements(const TerrainBufferReplacements&) = delete;
-		TerrainBufferReplacements& operator=(const TerrainBufferReplacements&) = delete;
-
-		IBuffer* allocate(uint32_t chunk, const IBuffer::Desc& desc)
-		{
-			IBuffer* buffer = resources_.createBuffer(desc);
-			buffers_[chunk] = buffer;
-			return buffer;
-		}
-
-		IBuffer* take(uint32_t chunk) { return std::exchange(buffers_[chunk], nullptr); }
-
-	private:
-		GpuResourceManager& resources_;
-		std::array<IBuffer*, kMaxChunkCount> buffers_{};
-	};
-	TerrainBufferReplacements replacements(resources_);
+	std::array<UniqueBuffer, kMaxChunkCount> replacements{};
 	IBuffer::Desc vertex_desc{};
 	vertex_desc.size = vertices.size() * sizeof(asset::LoadedMeshData::Vertex);
 	vertex_desc.usage = EBufferUsage::kVertex | EBufferUsage::kCpuWrite;
@@ -297,7 +290,8 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 				vertex.color[3] = static_cast<float>(terrain->getExposure()[sample_z * stride + sample_x]) / 255.0f;
 			}
 		}
-		IBuffer* vertex_buffer = replacements.allocate(chunk, vertex_desc);
+		auto& vertex_buffer = replacements[chunk];
+		vertex_buffer = resources_.createUniqueBuffer(vertex_desc);
 		if (!vertex_buffer)
 		{
 			LOG_ERROR("Render", "Could not allocate terrain chunk ({}, {}) vertices.", chunk_x, chunk_z);
@@ -308,14 +302,21 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 	}
 
 	// Publish all changed chunks together so shared edges use the same snapshot.
+	auto& releases = resources_.deferredReleases();
 	if (initialize)
 	{
-		for (const RenderMesh& previous : terrain_meshes_)
+		if (new_indices)
 		{
-			resources_.retireBuffer(*previous.vertex_buffer, last_use);
+			terrain_index_buffer_ = std::move(new_indices);
 		}
+		// Shrinking drops the tail. All remaining slots are replaced by the dirty loop below.
+		for (size_t chunk = chunk_count; chunk < terrain_vertex_buffers_.size(); ++chunk)
+		{
+			releases.retire(std::move(terrain_vertex_buffers_[chunk]), last_use);
+		}
+		terrain_vertex_buffers_.resize(chunk_count);
 		RenderMesh mesh;
-		mesh.index_buffer = terrain_index_buffer_;
+		mesh.index_buffer = terrain_index_buffer_.get();
 		mesh.vertex_stride = sizeof(asset::LoadedMeshData::Vertex);
 		mesh.index_count = kCells * kCells * 6;
 		terrain_meshes_.assign(chunk_count, mesh);
@@ -323,12 +324,10 @@ TerrainMeshes RenderMeshCache::prepareTerrain(const scene::Terrain* terrain, con
 	}
 	for (const uint32_t chunk : dirty)
 	{
-		RenderMesh& mesh = terrain_meshes_[chunk];
-		if (mesh.vertex_buffer)
-		{
-			resources_.retireBuffer(*mesh.vertex_buffer, last_use);
-		}
-		mesh.vertex_buffer = replacements.take(chunk);
+		auto& vertices_owner = terrain_vertex_buffers_[chunk];
+		releases.retire(std::move(vertices_owner), last_use);
+		vertices_owner = std::move(replacements[chunk]);
+		terrain_meshes_[chunk].vertex_buffer = vertices_owner.get();
 		terrain_chunk_revisions_[chunk] = revisions[chunk];
 	}
 	if (initialize || material_changed)
@@ -345,7 +344,7 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 {
 	if (terrain == foliage_terrain_ && layer == foliage_layer_)
 	{
-		return { foliage_instances_buffer_, foliage_instance_count_, false };
+		return { foliage_instances_buffer_.get(), foliage_instance_count_, false };
 	}
 
 	struct InstanceData
@@ -376,14 +375,14 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 		}
 	}
 
-	IBuffer* replacement = nullptr;
+	UniqueBuffer replacement;
 	if (!instances.empty())
 	{
 		IBuffer::Desc desc = {};
 		desc.size = instances.size() * sizeof(InstanceData);
 		desc.stride = sizeof(InstanceData);
 		desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
-		replacement = resources_.createBuffer(desc);
+		replacement = resources_.createUniqueBuffer(desc);
 		if (!replacement)
 		{
 			return { nullptr, 0, foliage_instance_count_ != 0 };
@@ -392,25 +391,18 @@ FoliageInstances RenderMeshCache::prepareFoliage(const std::shared_ptr<const sce
 		replacement->upload(instances.data(), desc.size);
 	}
 
-	if (foliage_instances_buffer_)
-	{
-		resources_.retireBuffer(*foliage_instances_buffer_, last_use);
-	}
+	resources_.deferredReleases().retire(std::move(foliage_instances_buffer_), last_use);
 	const bool changed = foliage_instance_count_ != 0 || !instances.empty();
-	foliage_instances_buffer_ = replacement;
+	foliage_instances_buffer_ = std::move(replacement);
 	foliage_instance_count_ = static_cast<uint32_t>(instances.size());
 	foliage_terrain_ = terrain;
 	foliage_layer_ = layer;
-	return { foliage_instances_buffer_, foliage_instance_count_, changed };
+	return { foliage_instances_buffer_.get(), foliage_instance_count_, changed };
 }
 
 
-bool RenderMeshCache::prepareTerrainIndexBuffer()
+UniqueBuffer RenderMeshCache::createTerrainIndexBuffer()
 {
-	if (terrain_index_buffer_)
-	{
-		return true;
-	}
 	constexpr uint32_t kCells = scene::Terrain::kCellsPerChunk;
 	constexpr uint32_t kSamples = kCells + 1;
 	std::vector<uint32_t> indices;
@@ -428,15 +420,15 @@ bool RenderMeshCache::prepareTerrainIndexBuffer()
 	IBuffer::Desc index_desc{};
 	index_desc.size = indices.size() * sizeof(uint32_t);
 	index_desc.usage = EBufferUsage::kIndex | EBufferUsage::kCpuWrite;
-	terrain_index_buffer_ = resources_.createBuffer(index_desc);
-	if (!terrain_index_buffer_)
+	auto buffer = resources_.createUniqueBuffer(index_desc);
+	if (!buffer)
 	{
 		LOG_ERROR("Render", "Could not allocate the terrain index buffer.");
-		return false;
+		return {};
 	}
-	SET_RENDER_OBJECT_DEBUG_NAME(*terrain_index_buffer_, "Terrain shared indices");
-	terrain_index_buffer_->upload(indices.data(), index_desc.size);
-	return true;
+	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "Terrain shared indices");
+	buffer->upload(indices.data(), index_desc.size);
+	return buffer;
 }
 
 
@@ -627,7 +619,7 @@ const RenderMesh* RenderMeshCache::uploadMesh(uint64_t key, FileEntry& file, con
 	{
 		indices = mesh.indices;
 		gpu_data.lods = {};
-		index_buffer.reset(resources_.createBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex }));
+		index_buffer = resources_.createUniqueBuffer({ indices.size_bytes(), 0, 0, EBufferUsage::kIndex });
 	}
 	creation_timer.finish();
 	if (!index_buffer)

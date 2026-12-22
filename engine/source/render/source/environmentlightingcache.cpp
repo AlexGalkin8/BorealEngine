@@ -1,7 +1,6 @@
 #include "environmentlightingcache.hpp"
 
 #include "environmentlighting.hpp"
-#include "interface/gpuresourcemanager.h"
 
 #include <engine/core/asset/hdrimageloader.h>
 #include <engine/core/utility/log.h>
@@ -24,7 +23,7 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 	const auto [entry, inserted] = environment_textures_.try_emplace(path);
 	if (!inserted)
 	{
-		return entry->second;
+		return entry->second.view();
 	}
 
 	const asset::LoadedHdrImage image = asset::loadHdrImage(path);
@@ -34,9 +33,9 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		return {};
 	}
 
-	const auto upload = [&](const ITexture::Desc& desc, const std::vector<float>& pixels, const char* name) -> ITexture*
+	const auto upload = [&](const ITexture::Desc& desc, const std::vector<float>& pixels, const char* name) -> UniqueTexture
 	{
-		ITexture* texture = resource_manager_.createTexture(desc);
+		auto texture = resource_manager_.createUniqueTexture(desc);
 		if (!texture)
 		{
 			LOG_WARNING("Sky", "Failed to allocate {} for HDR environment '{}'.", name, path);
@@ -57,7 +56,7 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		return upload(desc, source.pixels, name);
 	};
 
-	EnvironmentTextures& environment = entry->second;
+	Entry& environment = entry->second;
 	environment.radiance = upload_image(image, "SkyEnvironment");
 	environment.diffuse_irradiance = upload_image(buildDiffuseIrradiance(image), "DiffuseIrradiance");
 
@@ -76,7 +75,7 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		cube_desc.cube = true;
 		environment.specular_radiance = upload(cube_desc, specular.pixels, "PrefilteredSpecularEnvironment");
 	}
-	return environment;
+	return environment.view();
 }
 
 }  // namespace render
