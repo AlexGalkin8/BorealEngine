@@ -69,7 +69,8 @@ bool RayTracedGi::Execution::accumulateHistory(ICommandList& commands)
 	commands.setPipelineState(owner.history_);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&receivers.depth),
 		DescriptorResource::textureSRV(&receivers.normal), DescriptorResource::bufferSRV(buffers.radiance),
-		DescriptorResource::textureSRV(buffers.light[owner.history_index_]), DescriptorResource::textureSRV(buffers.surface[owner.history_index_]),
+		DescriptorResource::textureSRV(buffers.light[owner.history_index_].get()),
+		DescriptorResource::textureSRV(buffers.surface[owner.history_index_].get()),
 		DescriptorResource::textureUAV(*buffers.light[next]), DescriptorResource::textureUAV(*buffers.surface[next]) });
 	commands.setComputeRoot32BitConstants(1, sizeof(frame) / sizeof(uint32_t), &frame);
 	commands.dispatch((buffers.width + 7) / 8, (buffers.height + 7) / 8, 1);
@@ -92,7 +93,8 @@ bool RayTracedGi::Execution::resolve(ICommandList& commands, ITexture& result, I
 		const std::array bindings{ DescriptorResource::textureSRV(&receivers.depth), DescriptorResource::textureSRV(&receivers.normal),
 			DescriptorResource::textureSRV(&receivers.base_color), DescriptorResource::textureSRV(&receivers.material),
 			DescriptorResource::textureSRV(&receivers.emissive), DescriptorResource::textureSRV(&receivers.specular),
-			DescriptorResource::textureSRV(filtered ? filtered : buffers.light[next]), DescriptorResource::textureSRV(buffers.surface[next]),
+			DescriptorResource::textureSRV(filtered ? filtered : buffers.light[next].get()),
+			DescriptorResource::textureSRV(buffers.surface[next].get()),
 			DescriptorResource::textureSRV(receivers.specular_response ? receivers.specular_response : &receivers.specular) };
 		commands.setDescriptorSet(0, std::span(bindings).first(owner.specular_ ? 9 : 8));
 		const bool reblur = filtered && owner.denoiser_.rayMethod() == ESoftwareGiDenoiser::kReblur;

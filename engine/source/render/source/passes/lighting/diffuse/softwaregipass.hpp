@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include <engine/math/vector.h>
 
 #include <cstdint>
@@ -19,11 +21,8 @@ namespace render {
 class RayTracingScene;
 class IPipelineState;
 class IPipelineStateManager;
-class IBuffer;
 class ICommandList;
 class IRenderDevice;
-class ITexture;
-class GpuResourceManager;
 class RayTracedGi;
 class HitLightingCache;
 class DirectionalShadowPass;
@@ -106,17 +105,14 @@ public:
 	IBuffer& keys() const { return *keys_; }
 	IBuffer& lighting() const { return *lighting_; }
 
-	~SkyBounceCache();
-
 private:
-	explicit SkyBounceCache(GpuResourceManager& resources) : resources_(resources) {}
+	SkyBounceCache() = default;
 
 private:
 	static constexpr uint32_t kCapacity = 1u << 20;
-	GpuResourceManager& resources_;
-	IBuffer* owners_ = nullptr;
-	IBuffer* keys_ = nullptr;
-	IBuffer* lighting_ = nullptr;
+	UniqueBuffer owners_;
+	UniqueBuffer keys_;
+	UniqueBuffer lighting_;
 	const ITexture* environment_ = nullptr;
 	bool terminal_ = false;
 	uint32_t batch_ = 0;
@@ -150,20 +146,19 @@ public:
 private:
 	struct TracePath
 	{
-		TracePath(GpuResourceManager& resources, bool specular);
+		explicit TracePath(bool specular);
 		~TracePath();
 		void invalidateHistory();
 
-		GpuResourceManager& resources;
 		const bool specular;
 		bool initialized = false;
 		std::unique_ptr<RayTracedGi> trace;
-		ITexture* output = nullptr;
+		UniqueTexture output;
 	};
 
 	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RayTracingScene& ray_scene, IPipelineState& composite);
 
-	bool ensureOutput(ITexture*& output, const ITexture& depth, const char* name);
+	bool ensureOutput(UniqueTexture& output, const ITexture& depth, const char* name);
 	bool prepareTrace(TracePath& path);
 	RayTracedGiGeometry getTraceGeometry() const;
 	SkyBounceCache* getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "passes/lighting/shadows/pointshadowpass.hpp"
 
 #include <array>
@@ -68,12 +69,12 @@ private:
 		std::span<const scene::PointLight> scene_lights, uint32_t count, uint32_t frame_slot, bool use_gpu);
 
 	IRenderDevice& render_device_;
-	std::array<IBuffer*, kBackBufferCount> point_light_buffers_{};
-	std::array<IBuffer*, kBackBufferCount> point_light_index_buffers_{};
-	std::array<IBuffer*, kBackBufferCount> gpu_point_light_index_buffers_{};
+	std::array<UniqueBuffer, kBackBufferCount> point_light_buffers_{};
+	std::array<UniqueBuffer, kBackBufferCount> point_light_index_buffers_{};
+	std::array<UniqueBuffer, kBackBufferCount> gpu_point_light_index_buffers_{};
 	IPipelineState* point_light_sort_pipeline_ = nullptr;
 	std::unique_ptr<PointLightCullingPass> point_light_culling_pass_;
-	IBuffer* point_tile_fallback_ = nullptr;
+	UniqueBuffer point_tile_fallback_;
 	std::vector<PointLightConstants> point_lights_;
 	std::vector<PointLightConstants> uploaded_point_lights_;
 	std::vector<uint32_t> fallback_point_light_order_;

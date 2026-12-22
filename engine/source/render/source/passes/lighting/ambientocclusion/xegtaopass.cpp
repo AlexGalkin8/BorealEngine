@@ -86,16 +86,6 @@ public:
 		{
 			render_device_.waitForDirectQueue(last_nrd_use_);
 		}
-		GpuResourceManager& resources = render_device_.getResourceManager();
-		const std::array targets = { &depth_pyramid_, &raw_term_, &denoised_term_, &denoise_scratch_, &edges_, &raw_output_, &output_ };
-		for (ITexture** target : targets)
-		{
-			if (*target)
-			{
-				resources.releaseTexture(**target);
-				*target = nullptr;
-			}
-		}
 	}
 
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
@@ -183,7 +173,7 @@ public:
 
 		commands.requireTextureState(*raw_term_, kWrite);
 		commands.requireTextureState(*edges_, kWrite);
-		dispatch(*sampling.main[quality], "Integrate horizons", { DescriptorResource::textureSRV(depth_pyramid_),
+		dispatch(*sampling.main[quality], "Integrate horizons", { DescriptorResource::textureSRV(depth_pyramid_.get()),
 			DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureSRV(&inputs.depth),
 			DescriptorResource::textureUAV(*raw_term_), DescriptorResource::textureUAV(*edges_) }, 8, 8);
 		commands.requireTextureState(*edges_, kRead);
@@ -206,7 +196,7 @@ public:
 			invalidateHistory();
 		}
 
-		ITexture* denoise_source = raw_term_;
+		ITexture* denoise_source = raw_term_.get();
 		const uint32_t denoise_passes = nrd_output ? 0 : spatial_passes;
 		for (uint32_t pass_index = 0; pass_index < denoise_passes; ++pass_index)
 		{
@@ -216,7 +206,7 @@ public:
 			constants.final_denoise = remaining_passes == 1 ? 1u : 0u;
 			commands.requireTextureState(destination, kWrite);
 			dispatch(pipelines_.denoise, kDenoisePassNames[pass_index], { DescriptorResource::textureSRV(denoise_source),
-				DescriptorResource::textureSRV(edges_), DescriptorResource::textureUAV(destination) }, 16, 8);
+				DescriptorResource::textureSRV(edges_.get()), DescriptorResource::textureUAV(destination) }, 16, 8);
 			commands.requireTextureState(destination, kRead);
 			denoise_source = &destination;
 		}
@@ -225,14 +215,14 @@ public:
 		commands.requireTextureState(*output_, kWrite);
 		if (nrd_output)
 		{
-			dispatch(pipelines_.resolve_nrd, "Resolve NRD visibility", { DescriptorResource::textureSRV(raw_term_),
+			dispatch(pipelines_.resolve_nrd, "Resolve NRD visibility", { DescriptorResource::textureSRV(raw_term_.get()),
 				DescriptorResource::textureSRV(nrd_output), DescriptorResource::textureSRV(&inputs.depth),
 				DescriptorResource::textureSRV(&inputs.world_normal), DescriptorResource::textureUAV(*raw_output_),
 				DescriptorResource::textureUAV(*output_) }, 8, 8);
 		}
 		else
 		{
-			dispatch(pipelines_.resolve, "Resolve visibility", { DescriptorResource::textureSRV(raw_term_),
+			dispatch(pipelines_.resolve, "Resolve visibility", { DescriptorResource::textureSRV(raw_term_.get()),
 				DescriptorResource::textureSRV(denoise_source), DescriptorResource::textureSRV(&inputs.depth),
 				DescriptorResource::textureUAV(*raw_output_), DescriptorResource::textureUAV(*output_) }, 8, 8);
 		}
@@ -269,13 +259,13 @@ public:
 private:
 	IRenderDevice& render_device_;
 	XeGtaoPipelines pipelines_;
-	ITexture* depth_pyramid_ = nullptr;
-	ITexture* raw_term_ = nullptr;
-	ITexture* denoised_term_ = nullptr;
-	ITexture* denoise_scratch_ = nullptr;
-	ITexture* edges_ = nullptr;
-	ITexture* raw_output_ = nullptr;
-	ITexture* output_ = nullptr;
+	UniqueTexture depth_pyramid_;
+	UniqueTexture raw_term_;
+	UniqueTexture denoised_term_;
+	UniqueTexture denoise_scratch_;
+	UniqueTexture edges_;
+	UniqueTexture raw_output_;
+	UniqueTexture output_;
 	Denoiser denoiser_{ Denoiser::Signal::kXeGtao };
 	std::optional<XeGtaoHistorySettings> history_settings_;
 	FenceValue last_nrd_use_ = 0;

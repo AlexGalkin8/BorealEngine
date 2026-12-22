@@ -2,7 +2,6 @@
 #include "raytracing/raybatch.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
@@ -12,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 
 namespace render {
@@ -60,15 +60,6 @@ DiffuseScreenTrace::DiffuseScreenTrace(IRenderDevice& device, IPipelineState& pi
 {}
 
 
-DiffuseScreenTrace::~DiffuseScreenTrace()
-{
-	if (hits_)
-	{
-		device_.getResourceManager().releaseBuffer(*hits_);
-	}
-}
-
-
 bool DiffuseScreenTrace::prepare(uint32_t ray_count, FenceValue previous_fence)
 {
 	if (ray_count <= capacity_)
@@ -76,22 +67,15 @@ bool DiffuseScreenTrace::prepare(uint32_t ray_count, FenceValue previous_fence)
 		return hits_ != nullptr;
 	}
 	auto& resources = device_.getResourceManager();
-	IBuffer* next = resources.createBuffer({ size_t{ray_count} * kScreenHitStride, 0, kScreenHitStride,
+	auto next = resources.createUniqueBuffer({ size_t{ray_count} * kScreenHitStride, 0, kScreenHitStride,
 		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
 	if (!next)
 	{
 		return false;
 	}
 	SET_RENDER_OBJECT_DEBUG_NAME(*next, "DiffuseScreenHits");
-	if (hits_)
-	{
-		if (previous_fence)
-		{
-			device_.waitForDirectQueue(previous_fence);
-		}
-		resources.releaseBuffer(*hits_);
-	}
-	hits_ = next;
+	resources.deferredReleases().retire(std::move(hits_), previous_fence);
+	hits_ = std::move(next);
 	capacity_ = ray_count;
 	return true;
 }
@@ -120,7 +104,7 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 			camera.getNearPlane(), camera.getFarPlane(), distance, depth_pyramid ? depth_pyramid->getDesc().mipCount : 0u };
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),
 			DescriptorResource::textureSRV(depth_pyramid ? depth_pyramid : &depth),
-			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_, offset, count) });
+			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_.get(), offset, count) });
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		success = !commands.hasDescriptorBindingFailure();
 		if (success)

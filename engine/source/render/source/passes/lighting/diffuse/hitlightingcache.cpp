@@ -1,7 +1,6 @@
 #include "hitlightingcache.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
@@ -22,12 +21,12 @@ std::unique_ptr<HitLightingCache> HitLightingCache::create(IRenderDevice& device
 	{
 		return nullptr;
 	}
-	auto cache = std::unique_ptr<HitLightingCache>(new HitLightingCache(device, *query));
+	auto cache = std::unique_ptr<HitLightingCache>(new HitLightingCache(*query));
 	auto& resources = device.getResourceManager();
-	cache->owners_ = resources.createBuffer({ size_t{kCapacity} * sizeof(uint32_t), 0, sizeof(uint32_t),
+	cache->owners_ = resources.createUniqueBuffer({ size_t{kCapacity} * sizeof(uint32_t), 0, sizeof(uint32_t),
 		EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
 	constexpr uint32_t kEntryStride = 8 * sizeof(uint32_t);
-	cache->entries_ = resources.createBuffer({ size_t{kCapacity} * kEntryStride, 0, kEntryStride,
+	cache->entries_ = resources.createUniqueBuffer({ size_t{kCapacity} * kEntryStride, 0, kEntryStride,
 		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
 	if (!cache->owners_ || !cache->entries_)
 	{
@@ -39,19 +38,9 @@ std::unique_ptr<HitLightingCache> HitLightingCache::create(IRenderDevice& device
 }
 
 
-HitLightingCache::HitLightingCache(IRenderDevice& device, IPipelineState& query)
-	: device_(device)
-	, query_(query)
+HitLightingCache::HitLightingCache(IPipelineState& query)
+	: query_(query)
 {}
-
-
-HitLightingCache::~HitLightingCache()
-{
-	for (IBuffer* buffer : { owners_, entries_ })
-	{
-		if (buffer) device_.getResourceManager().releaseBuffer(*buffer);
-	}
-}
 
 
 bool HitLightingCache::begin(ICommandList& commands)
@@ -70,7 +59,7 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 {
 	PROFILE_GPU(commands, "Query shared hit lighting cache");
 	using State = EResourceState;
-	for (IBuffer* buffer : { &hits, &vertices, owners_, entries_, &specular_weights })
+	for (IBuffer* buffer : { &hits, &vertices, owners_.get(), entries_.get(), &specular_weights })
 	{
 		commands.transitionBuffer(*buffer, State::kCommon, State::kShaderResource);
 	}
@@ -80,7 +69,8 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 	}
 	commands.setPipelineState(query_);
 	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(&hits, first_ray, ray_count), DescriptorResource::bufferSRV(&vertices),
-		DescriptorResource::bufferSRV(owners_), DescriptorResource::bufferSRV(entries_), DescriptorResource::bufferSRV(&specular_weights, 0, ray_count),
+		DescriptorResource::bufferSRV(owners_.get()), DescriptorResource::bufferSRV(entries_.get()),
+		DescriptorResource::bufferSRV(&specular_weights, 0, ray_count),
 		DescriptorResource::bufferUAV(&rays, first_ray, ray_count),
 		DescriptorResource::bufferUAV(&results, 0, ray_count) });
 	const uint32_t constants[] = { ray_count, mask() };
@@ -94,7 +84,7 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 	{
 		commands.transitionBuffer(*buffer, State::kUnorderedAccess, State::kCommon);
 	}
-	for (IBuffer* buffer : { &hits, &vertices, owners_, entries_, &specular_weights })
+	for (IBuffer* buffer : { &hits, &vertices, owners_.get(), entries_.get(), &specular_weights })
 	{
 		commands.transitionBuffer(*buffer, State::kShaderResource, State::kCommon);
 	}

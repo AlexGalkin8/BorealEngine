@@ -83,7 +83,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 		{
 			continue;
 		}
-		ITexture*& shadow_map = shadow_maps_[light_count];
+		UniqueTexture& shadow_map = shadow_maps_[light_count];
 		if (!shadow_map)
 		{
 			ITexture::Desc desc = {};
@@ -91,7 +91,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			desc.height = kPointShadowMapSize;
 			desc.format = kPointShadowMapFormat;
 			desc.cube = true;
-			shadow_map = render_device_.getResourceManager().createTexture(desc);
+			shadow_map = render_device_.getResourceManager().createUniqueTexture(desc);
 			if (!shadow_map)
 			{
 #ifndef BOREAL_DEPLOY
@@ -122,7 +122,7 @@ PointShadowOutput PointShadowPass::execute(std::span<const scene::PointLight> li
 			drawShadowDepth(*commands, draws, view_projection, depth_pipelines_, batch);
 		}
 		commands->requireTextureState(*shadow_map, EResourceState::kShaderResource);
-		output.maps[light_count++] = { &light, shadow_map, near_plane };
+		output.maps[light_count++] = { &light, shadow_map.get(), near_plane };
 	}
 	if (commands)
 	{
@@ -152,14 +152,6 @@ PointShadowPass::~PointShadowPass()
 	if (last_use_ != 0 && !render_device_.isDirectQueueComplete(last_use_))
 	{
 		render_device_.waitForDirectQueue(last_use_);
-	}
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	for (ITexture* shadow_map : shadow_maps_)
-	{
-		if (shadow_map)
-		{
-			resources.releaseTexture(*shadow_map);
-		}
 	}
 }
 

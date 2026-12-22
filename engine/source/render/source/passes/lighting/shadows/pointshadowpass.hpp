@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "shadowdrawbatch.hpp"
 
 #include <engine/core/utility/utility.h>
@@ -16,7 +17,6 @@ namespace render {
 
 class IPipelineStateManager;
 class IRenderDevice;
-class ITexture;
 
 
 struct PointShadowMap
@@ -54,7 +54,7 @@ private:
 private:
 	IRenderDevice& render_device_;
 	ShadowDepthPipelines depth_pipelines_;
-	std::array<ITexture*, scene::kMaxPointShadowMaps> shadow_maps_{};
+	std::array<UniqueTexture, scene::kMaxPointShadowMaps> shadow_maps_;
 	FenceValue last_use_ = 0;
 	bool used_this_frame_ = false;
 };

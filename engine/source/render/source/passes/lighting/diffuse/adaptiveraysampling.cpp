@@ -2,12 +2,13 @@
 
 #include "softwaregipass.hpp"
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
 #include <engine/render/debug/gpuprofiler.h>
 #include <engine/scene/camera.h>
+
+#include <utility>
 
 
 namespace render {
@@ -73,15 +74,6 @@ AdaptiveRaySampling::AdaptiveRaySampling(IRenderDevice& device, IPipelineState& 
 {}
 
 
-AdaptiveRaySampling::~AdaptiveRaySampling()
-{
-	if (representatives_)
-	{
-		device_.getResourceManager().releaseBuffer(*representatives_);
-	}
-}
-
-
 bool AdaptiveRaySampling::prepare(uint32_t width, uint32_t height, FenceValue previous_fence)
 {
 	if (representatives_ && width_ == width && height_ == height)
@@ -89,22 +81,15 @@ bool AdaptiveRaySampling::prepare(uint32_t width, uint32_t height, FenceValue pr
 		return true;
 	}
 	auto& resources = device_.getResourceManager();
-	IBuffer* next = resources.createBuffer({ size_t{width} * height * sizeof(uint32_t), 0, sizeof(uint32_t),
+	auto next = resources.createUniqueBuffer({ size_t{width} * height * sizeof(uint32_t), 0, sizeof(uint32_t),
 		EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
 	if (!next)
 	{
 		return false;
 	}
 	SET_RENDER_OBJECT_DEBUG_NAME(*next, "AdaptiveRayRepresentatives");
-	if (representatives_)
-	{
-		if (previous_fence != 0)
-		{
-			device_.waitForDirectQueue(previous_fence);
-		}
-		resources.releaseBuffer(*representatives_);
-	}
-	representatives_ = next;
+	resources.deferredReleases().retire(std::move(representatives_), previous_fence);
+	representatives_ = std::move(next);
 	width_ = width;
 	height_ = height;
 	return true;
@@ -120,7 +105,7 @@ bool AdaptiveRaySampling::classify(ICommandList& commands, const scene::Camera& 
 	const auto depth_srv = DescriptorResource::textureSRV(&depth);
 	const auto normal_srv = DescriptorResource::textureSRV(&normal);
 	const auto geometric_srv = DescriptorResource::textureSRV(&geometric_normal);
-	const auto output = DescriptorResource::bufferUAV(representatives_);
+	const auto output = DescriptorResource::bufferUAV(representatives_.get());
 	if (specular_receivers)
 	{
 		const auto& receivers = *specular_receivers;
@@ -150,7 +135,7 @@ bool AdaptiveRaySampling::mask(ICommandList& commands, IBuffer& rays, uint32_t f
 	commands.transitionBuffer(*representatives_, State::kCommon, State::kShaderResource);
 	commands.bufferUavBarrier(rays);
 	commands.setPipelineState(mask_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(representatives_), DescriptorResource::bufferUAV(&rays, first_ray, ray_count) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(representatives_.get()), DescriptorResource::bufferUAV(&rays, first_ray, ray_count) });
 	const AdaptiveRayConstants constants{ width_, height_, 0, 0, 0.0f, 0.0f, ray_count };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch((width_ * height_ + 63) / 64, 1, 1);
@@ -166,7 +151,7 @@ bool AdaptiveRaySampling::reconstruct(ICommandList& commands, IBuffer& radiance)
 	commands.transitionBuffer(*representatives_, State::kCommon, State::kShaderResource);
 	commands.transitionBuffer(radiance, State::kCommon, State::kUnorderedAccess);
 	commands.setPipelineState(reconstruct_);
-	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(representatives_), DescriptorResource::bufferUAV(&radiance) });
+	commands.setDescriptorSet(0, { DescriptorResource::bufferSRV(representatives_.get()), DescriptorResource::bufferUAV(&radiance) });
 	const AdaptiveRayConstants constants{ width_, height_, 0, 0, 0.0f, 0.0f, 0 };
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch((width_ * height_ + 63) / 64, 1, 1);

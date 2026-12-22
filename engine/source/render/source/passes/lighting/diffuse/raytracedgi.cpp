@@ -20,31 +20,19 @@ namespace render {
 using namespace pixelgi;
 
 
-ITexture* RayTracedGi::Buffers::allocateTexture(const char* name)
+UniqueTexture RayTracedGi::Buffers::allocateTexture(const char* name)
 {
 	ITexture::Desc desc{};
 	desc.width = width;
 	desc.height = height;
 	desc.format = kSceneLightingFormat;
 	desc.unordered_access = true;
-	ITexture* texture = resources.createTexture(desc);
+	auto texture = resources.createUniqueTexture(desc);
 	if (texture)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);
 	}
 	return texture;
-}
-
-
-RayTracedGi::Buffers::~Buffers()
-{
-	for (ITexture* texture : { light[0], light[1], surface[0], surface[1] })
-	{
-		if (texture)
-		{
-			resources.releaseTexture(*texture);
-		}
-	}
 }
 
 

@@ -27,19 +27,6 @@ public:
 		, blur_pipeline_state_(blur_pipeline_state)
 	{}
 
-	~ComputeAmbientOcclusionPass() override
-	{
-		GpuResourceManager& resources = render_device_.getResourceManager();
-		if (raw_output_)
-		{
-			resources.releaseTexture(*raw_output_);
-		}
-		if (output_)
-		{
-			resources.releaseTexture(*output_);
-		}
-	}
-
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets) override
 	{
 		ITexture::Desc desc = {};
@@ -102,8 +89,8 @@ private:
 	IRenderDevice& render_device_;
 	IPipelineState& pipeline_state_;
 	IPipelineState& blur_pipeline_state_;
-	ITexture* raw_output_ = nullptr;
-	ITexture* output_ = nullptr;
+	UniqueTexture raw_output_;
+	UniqueTexture output_;
 };
 
 }  // namespace

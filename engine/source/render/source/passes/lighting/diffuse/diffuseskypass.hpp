@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "passes/lighting/denoising/denoiser.hpp"
 #include "raytracing/raytracingscene.hpp"
 
@@ -18,7 +19,6 @@ class DiffuseScreenTrace;
 struct RayBatchBuffers;
 class IPipelineState;
 class IRenderDevice;
-class ITexture;
 struct MeshMotionFrame;
 struct RenderPassSettings;
 struct RayTracingSceneGeometry;
@@ -81,8 +81,8 @@ private:
 	bool unpack_initialized_ = false;
 	std::optional<SkyHistoryFrame> last_sky_frame_;
 	uint32_t history_sample_index_ = 0;
-	ITexture* irradiance_ = nullptr;
-	ITexture* filter_target_ = nullptr;
+	UniqueTexture irradiance_;
+	UniqueTexture filter_target_;
 	std::unique_ptr<RayBatchBuffers> trace_buffers_;
 	FenceValue last_use_ = 0;
 	bool used_this_frame_ = false;

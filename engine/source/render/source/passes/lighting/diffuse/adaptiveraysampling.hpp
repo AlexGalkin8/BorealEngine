@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interface/common.h"
+#include "interface/gpuresourcemanager.h"
 
 #include <memory>
 
@@ -9,11 +9,9 @@ namespace scene { class Camera; }
 
 namespace render {
 
-class IBuffer;
 class ICommandList;
 class IPipelineState;
 class IRenderDevice;
-class ITexture;
 struct SoftwareGiReceivers;
 
 
@@ -22,7 +20,6 @@ class AdaptiveRaySampling final
 {
 public:
 	static std::unique_ptr<AdaptiveRaySampling> create(IRenderDevice& device, bool specular);
-	~AdaptiveRaySampling();
 	AdaptiveRaySampling(const AdaptiveRaySampling&) = delete;
 	AdaptiveRaySampling& operator=(const AdaptiveRaySampling&) = delete;
 	bool prepare(uint32_t width, uint32_t height, FenceValue previous_fence);
@@ -43,7 +40,7 @@ private:
 	IPipelineState& classify_large_;
 	IPipelineState& mask_;
 	IPipelineState& reconstruct_;
-	IBuffer* representatives_ = nullptr;
+	UniqueBuffer representatives_;
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
 };

@@ -90,7 +90,7 @@ struct Textures
 	explicit Textures(GpuResourceManager& resources, uint32_t width, uint32_t height)
 		: resources(resources), width(width), height(height) {}
 
-	ITexture* allocate(ETextureFormat format, uint32_t scale, const char* name)
+	UniqueTexture allocate(ETextureFormat format, uint32_t scale, const char* name)
 	{
 		if (format == ETextureFormat::kUnknown || scale == 0)
 		{
@@ -101,27 +101,26 @@ struct Textures
 		desc.height = (height + scale - 1) / scale;
 		desc.format = format;
 		desc.unordered_access = true;
-		if (ITexture* texture = resources.createTexture(desc))
+		auto texture = resources.createUniqueTexture(desc);
+		if (texture)
 		{
 			SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);
-			owned.push_back(texture);
-			return texture;
 		}
-		return nullptr;
+		return texture;
 	}
 
-	bool allocatePool(const nrd::TextureDesc* descriptions, uint32_t count, std::vector<ITexture*>& pool, const char* label)
+	bool allocatePool(const nrd::TextureDesc* descriptions, uint32_t count, std::vector<UniqueTexture>& pool, const char* label)
 	{
+		pool.reserve(count);
 		for (uint32_t index = 0; index < count; ++index)
 		{
 			const auto& desc = descriptions[index];
 			const auto name = std::string(label) + std::to_string(index);
-			ITexture* texture = allocate(translateFormat(desc.format), desc.downsampleFactor, name.c_str());
-			if (!texture)
+			pool.push_back(allocate(translateFormat(desc.format), desc.downsampleFactor, name.c_str()));
+			if (!pool.back())
 			{
 				return false;
 			}
-			pool.push_back(texture);
 		}
 		return true;
 	}
@@ -131,42 +130,33 @@ struct Textures
 		switch (description.type)
 		{
 			case nrd::ResourceType::IN_DIFF_CONFIDENCE:
-			case nrd::ResourceType::IN_SPEC_CONFIDENCE: return confidence;
-			case nrd::ResourceType::IN_MV: return motion;
-			case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return normal;
-			case nrd::ResourceType::IN_VIEWZ: return depth;
+			case nrd::ResourceType::IN_SPEC_CONFIDENCE: return confidence.get();
+			case nrd::ResourceType::IN_MV: return motion.get();
+			case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return normal.get();
+			case nrd::ResourceType::IN_VIEWZ: return depth.get();
 			case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST:
-			case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return noisy;
+			case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return noisy.get();
 			case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST:
-			case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return filtered;
+			case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return filtered.get();
 			case nrd::ResourceType::PERMANENT_POOL:
-				return description.indexInPool < permanent.size() ? permanent[description.indexInPool] : nullptr;
+				return description.indexInPool < permanent.size() ? permanent[description.indexInPool].get() : nullptr;
 			case nrd::ResourceType::TRANSIENT_POOL:
-				return description.indexInPool < transient.size() ? transient[description.indexInPool] : nullptr;
+				return description.indexInPool < transient.size() ? transient[description.indexInPool].get() : nullptr;
 			default: return nullptr;
-		}
-	}
-
-	~Textures()
-	{
-		for (ITexture* texture : owned)
-		{
-			resources.releaseTexture(*texture);
 		}
 	}
 
 	GpuResourceManager& resources;
 	uint32_t width;
 	uint32_t height;
-	ITexture* confidence = nullptr;
-	ITexture* noisy = nullptr;
-	ITexture* normal = nullptr;
-	ITexture* motion = nullptr;
-	ITexture* depth = nullptr;
-	ITexture* filtered = nullptr;
-	std::vector<ITexture*> owned;
-	std::vector<ITexture*> permanent;
-	std::vector<ITexture*> transient;
+	UniqueTexture confidence;
+	UniqueTexture noisy;
+	UniqueTexture normal;
+	UniqueTexture motion;
+	UniqueTexture depth;
+	UniqueTexture filtered;
+	std::vector<UniqueTexture> permanent;
+	std::vector<UniqueTexture> transient;
 };
 
 }  // namespace
@@ -543,7 +533,8 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	const ITexture* specular_response, bool specular_anti_aliasing)
 {
 	const auto& buffers = *textures;
-	const std::array all_outputs{ buffers.noisy, buffers.normal, buffers.motion, buffers.depth, resolve_surface, buffers.confidence };
+	const std::array all_outputs{ buffers.noisy.get(), buffers.normal.get(), buffers.motion.get(), buffers.depth.get(),
+		resolve_surface, buffers.confidence.get() };
 	const auto outputs = std::span(all_outputs).first(resolve_surface ? 6 : 4);
 	for (ITexture* output : outputs)
 	{
@@ -676,7 +667,7 @@ ITexture* NrdDenoiser::Impl::denoise(ICommandList& commands, const scene::Camera
 	history_valid = !commands.hasDescriptorBindingFailure() && recordDispatches(commands, settings);
 	previous = settings;
 	previous_uv_jitter = uv_jitter;
-	return history_valid ? textures->filtered : nullptr;
+	return history_valid ? textures->filtered.get() : nullptr;
 }
 
 #else

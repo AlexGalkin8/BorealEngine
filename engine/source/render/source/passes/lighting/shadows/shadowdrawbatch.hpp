@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "staticmeshdraw.hpp"
 
 #include <engine/core/utility/utility.h>
@@ -58,9 +59,9 @@ public:
 private:
 	struct Frame
 	{
-		IBuffer* arguments = nullptr;
-		IBuffer* instances = nullptr;
-		IBuffer* culling_candidates = nullptr;
+		UniqueBuffer arguments;
+		UniqueBuffer instances;
+		UniqueBuffer culling_candidates;
 		std::vector<DescriptorResource> textures;
 		std::array<ShadowDrawRange, kShadowDrawRangeCount> ranges{};
 		uint64_t version = 0;

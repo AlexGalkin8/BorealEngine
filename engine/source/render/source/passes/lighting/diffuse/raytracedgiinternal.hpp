@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
 #include "raytracedgi.hpp"
 #include "raytracing/raybatch.hpp"
 #include "interface/commandlist.h"
@@ -143,8 +144,7 @@ struct RayTracedGi::Buffers
 		return storage.allocate(ray_capacity, stride, name);
 	}
 
-	ITexture* allocateTexture(const char* name);
-	~Buffers();
+	UniqueTexture allocateTexture(const char* name);
 
 	GpuResourceManager& resources;
 	RayBufferStorage storage;
@@ -164,8 +164,8 @@ struct RayTracedGi::Buffers
 	IBuffer* bounce_rays[2]{};
 	IBuffer* bounce_hits[2]{};
 	IBuffer* bounce_paths = nullptr;
-	ITexture* light[2]{};
-	ITexture* surface[2]{};
+	UniqueTexture light[2];
+	UniqueTexture surface[2];
 };
 
 

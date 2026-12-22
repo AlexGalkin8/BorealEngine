@@ -42,10 +42,10 @@ bool canCacheHitLighting(const RenderPassSettings& settings, const SoftwareGiSky
 
 std::unique_ptr<SkyBounceCache> SkyBounceCache::create(GpuResourceManager& resources)
 {
-	auto cache = std::unique_ptr<SkyBounceCache>(new SkyBounceCache(resources));
+	auto cache = std::unique_ptr<SkyBounceCache>(new SkyBounceCache());
 	const auto allocate = [&](uint32_t stride, EBufferUsage usage, const char* name)
 	{
-		IBuffer* buffer = resources.createBuffer({ size_t{kCapacity} * stride, 0, stride, usage | EBufferUsage::kUnorderedAccess });
+		auto buffer = resources.createUniqueBuffer({ size_t{kCapacity} * stride, 0, stride, usage | EBufferUsage::kUnorderedAccess });
 		if (buffer)
 		{
 			SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
@@ -81,18 +81,6 @@ bool SkyBounceCache::beginBatch(ICommandList& commands, const ITexture& environm
 	}
 	++batch_;
 	return true;
-}
-
-
-SkyBounceCache::~SkyBounceCache()
-{
-	for (IBuffer* buffer : { owners_, keys_, lighting_ })
-	{
-		if (buffer)
-		{
-			resources_.releaseBuffer(*buffer);
-		}
-	}
 }
 
 
@@ -386,11 +374,11 @@ const ITexture* SoftwareGiPass::resolvePixels(TracePath& path, const scene::Came
 		cached_hit_geometry_version_ = geometry.version;
 		hit_lighting_cache_ready_ = true;
 	}
-	return success ? path.output : nullptr;
+	return success ? path.output.get() : nullptr;
 }
 
 
-bool SoftwareGiPass::ensureOutput(ITexture*& output, const ITexture& depth, const char* name)
+bool SoftwareGiPass::ensureOutput(UniqueTexture& output, const ITexture& depth, const char* name)
 {
 	if (output && output->getWidth() == depth.getWidth() && output->getHeight() == depth.getHeight())
 	{
@@ -454,20 +442,12 @@ void SoftwareGiPass::recordSubmission(uint64_t fence)
 }
 
 
-SoftwareGiPass::TracePath::TracePath(GpuResourceManager& resources, bool specular)
-	: resources(resources)
-	, specular(specular)
-{
-}
+SoftwareGiPass::TracePath::TracePath(bool specular)
+	: specular(specular)
+{}
 
 
-SoftwareGiPass::TracePath::~TracePath()
-{
-	if (output)
-	{
-		resources.releaseTexture(*output);
-	}
-}
+SoftwareGiPass::TracePath::~TracePath() = default;
 
 
 void SoftwareGiPass::TracePath::invalidateHistory()
@@ -493,8 +473,8 @@ SoftwareGiPass::SoftwareGiPass(IRenderDevice& device, const ITexture& white_text
 	: device_(device)
 	, white_texture_(white_texture)
 	, ray_scene_(ray_scene)
-	, diffuse_(device.getResourceManager(), false)
-	, specular_(device.getResourceManager(), true)
+	, diffuse_(false)
+	, specular_(true)
 	, composite_pipeline_(composite)
 {
 }

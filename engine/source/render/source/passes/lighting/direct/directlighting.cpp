@@ -3,7 +3,6 @@
 #include "passes/pointlightcullingpass.hpp"
 #include "passes/lighting/pointlightorder.hpp"
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
 
@@ -40,13 +39,13 @@ static_assert(scene::kMaxPointLights == 1024);
 constexpr uint32_t kMinTiledPointLights = 16;
 static_assert(sizeof(PointLightConstants) == 32);
 
-IBuffer* createStructuredUploadBuffer(GpuResourceManager& resources, size_t size, uint32_t stride)
+UniqueBuffer createStructuredUploadBuffer(GpuResourceManager& resources, size_t size, uint32_t stride)
 {
 	IBuffer::Desc desc = {};
 	desc.size = size;
 	desc.stride = stride;
 	desc.usage = EBufferUsage::kStructured | EBufferUsage::kCpuWrite;
-	return resources.createBuffer(desc);
+	return resources.createUniqueBuffer(desc);
 }
 
 }  // namespace
@@ -66,24 +65,24 @@ std::unique_ptr<DirectLighting> DirectLighting::create(IRenderDevice& render_dev
 	sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointLightSortConstants) / sizeof(uint32_t));
 	pass->point_light_sort_pipeline_ = pipeline_state_manager.createPipelineState(sort_desc);
 	pass->point_light_culling_pass_ = PointLightCullingPass::create(render_device, pipeline_state_manager);
-	pass->point_tile_fallback_ = resources.createBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite });
+	pass->point_tile_fallback_ = resources.createUniqueBuffer({ sizeof(uint32_t), 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite });
 	ASSERT_MSG_RETURN_NULL(pass->point_tile_fallback_, "Failed to allocate fallback point-light masks");
 	const uint32_t empty_mask = 0;
 	pass->point_tile_fallback_->upload(&empty_mask, sizeof(empty_mask));
 	for (uint32_t index = 0; index < kBackBufferCount; ++index)
 	{
-		IBuffer*& lights = pass->point_light_buffers_[index];
+		UniqueBuffer& lights = pass->point_light_buffers_[index];
 		lights = createStructuredUploadBuffer(resources, scene::kMaxPointLights * sizeof(PointLightConstants), sizeof(PointLightConstants));
 		ASSERT_MSG_RETURN_NULL(lights, "Failed to allocate deferred point lights");
 		SET_RENDER_OBJECT_DEBUG_NAME(*lights, "DirectLighting {}", index);
-		IBuffer*& order = pass->point_light_index_buffers_[index];
-		order = resources.createBuffer(index_desc);
+		UniqueBuffer& order = pass->point_light_index_buffers_[index];
+		order = resources.createUniqueBuffer(index_desc);
 		ASSERT_MSG_RETURN_NULL(order, "Failed to allocate sorted point light indices");
 		SET_RENDER_OBJECT_DEBUG_NAME(*order, "PointLightIndices {}", index);
 		if (pass->point_light_sort_pipeline_)
 		{
-			IBuffer*& gpu_order = pass->gpu_point_light_index_buffers_[index];
-			gpu_order = resources.createBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+			UniqueBuffer& gpu_order = pass->gpu_point_light_index_buffers_[index];
+			gpu_order = resources.createUniqueBuffer({ index_desc.size, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
 			if (gpu_order)
 			{
 				SET_RENDER_OBJECT_DEBUG_NAME(*gpu_order, "GpuPointLightIndices {}", index);
@@ -105,21 +104,6 @@ DirectLighting::~DirectLighting()
 	if (last_use && !render_device_.isDirectQueueComplete(last_use))
 	{
 		render_device_.waitForDirectQueue(last_use);
-	}
-	auto& resources = render_device_.getResourceManager();
-	if (point_tile_fallback_)
-	{
-		resources.releaseBuffer(*point_tile_fallback_);
-	}
-	for (uint32_t index = 0; index < kBackBufferCount; ++index)
-	{
-		for (IBuffer* buffer : { point_light_buffers_[index], point_light_index_buffers_[index], gpu_point_light_index_buffers_[index] })
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
 	}
 }
 
@@ -205,7 +189,7 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 	const IBuffer& point_light_buffer = *point_light_buffers_[point_light_slot_];
 	const IBuffer& point_light_index_buffer = sortPointLights(point_light_buffer, camera.getPosition(),
 		scene_lights, count, frame_slot, passes.geometry.gpu_sorting);
-	const IBuffer* point_tile_buffer = point_tile_fallback_;
+	const IBuffer* point_tile_buffer = point_tile_fallback_.get();
 	if (passes.direct.tiled_point_lights && point_light_culling_pass_ && count >= kMinTiledPointLights)
 	{
 		const PointLightCullingOutput culling = point_light_culling_pass_->execute(camera, point_light_buffer, point_light_index_buffer,
@@ -238,7 +222,7 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 	point_light_sort_status_ = !passes.geometry.gpu_sorting ? ERenderPassStatus::kDisabled : ERenderPassStatus::kNothingToSort;
 	if (passes.geometry.gpu_sorting && count > 1)
 	{
-		point_light_sort_status_ = &point_light_index_buffer == gpu_point_light_index_buffers_[frame_slot]
+		point_light_sort_status_ = &point_light_index_buffer == gpu_point_light_index_buffers_[frame_slot].get()
 			? ERenderPassStatus::kScheduled : ERenderPassStatus::kGpuFallback;
 	}
 	if (point_light_culling_pass_ && columns == 0)

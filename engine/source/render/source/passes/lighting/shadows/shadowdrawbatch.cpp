@@ -1,6 +1,5 @@
 #include "shadowdrawbatch.hpp"
 
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "passes/geometry/culling/gpucullingpass.hpp"
 #include "pipelinestatemanager.hpp"
@@ -11,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <utility>
 
 
 namespace render {
@@ -42,23 +42,19 @@ static_assert(asset::kMeshLodCount == 2);
 static_assert(sizeof(MeshLodRange) == 3 * sizeof(uint32_t));
 static_assert(sizeof(ShadowCullCandidate) == 14 * sizeof(uint32_t));
 
-bool reserveBuffer(GpuResourceManager& resources, IBuffer*& buffer, size_t size, uint32_t stride, const char* name)
+bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t size, uint32_t stride, const char* name)
 {
 	if (buffer && buffer->getDesc().size >= size)
 	{
 		return true;
 	}
-	IBuffer* replacement = resources.createBuffer({ size, 0, stride, EBufferUsage::kStructured });
+	auto replacement = resources.createUniqueBuffer({ size, 0, stride, EBufferUsage::kStructured });
 	if (!replacement)
 	{
 		return false;
 	}
-	if (buffer)
-	{
-		resources.releaseBuffer(*buffer);
-	}
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "{}", name);
-	buffer = replacement;
+	buffer = std::move(replacement);
 	return true;
 }
 
@@ -72,20 +68,14 @@ ShadowDrawBatch::ShadowDrawBatch(IRenderDevice& render_device)
 
 ShadowDrawBatch::~ShadowDrawBatch()
 {
-	GpuResourceManager& resources = render_device_.getResourceManager();
-	for (Frame& frame : frames_)
+	FenceValue last_use = 0;
+	for (const Frame& frame : frames_)
 	{
-		if (frame.last_use && !render_device_.isDirectQueueComplete(frame.last_use))
-		{
-			render_device_.waitForDirectQueue(frame.last_use);
-		}
-		for (IBuffer* buffer : { frame.arguments, frame.instances, frame.culling_candidates })
-		{
-			if (buffer)
-			{
-				resources.releaseBuffer(*buffer);
-			}
-		}
+		last_use = std::max(last_use, frame.last_use);
+	}
+	if (last_use && !render_device_.isDirectQueueComplete(last_use))
+	{
+		render_device_.waitForDirectQueue(last_use);
 	}
 }
 
@@ -124,7 +114,7 @@ ShadowDrawBatchView ShadowDrawBatch::prepare(std::span<const StaticMeshDraw> dra
 		available->culling_requested = cull_cascades;
 	}
 	const Frame& frame = *active_frame_;
-	return { frame.arguments, frame.instances, frame.textures, frame.ranges, draws.size(), frame.culling_candidates,
+	return { frame.arguments.get(), frame.instances.get(), frame.textures, frame.ranges, draws.size(), frame.culling_candidates.get(),
 		frame.candidate_count, frame.argument_count };
 }
 

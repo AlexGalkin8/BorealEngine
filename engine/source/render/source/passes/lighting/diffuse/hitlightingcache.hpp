@@ -1,11 +1,12 @@
 #pragma once
 
+#include "interface/gpuresourcemanager.h"
+
 #include <cstdint>
 #include <memory>
 
 namespace render {
 
-class IBuffer;
 class ICommandList;
 class IPipelineState;
 class IRenderDevice;
@@ -15,7 +16,6 @@ class HitLightingCache final
 {
 public:
 	static std::unique_ptr<HitLightingCache> create(IRenderDevice& device);
-	~HitLightingCache();
 	HitLightingCache(const HitLightingCache&) = delete;
 	HitLightingCache& operator=(const HitLightingCache&) = delete;
 	bool begin(ICommandList& commands);
@@ -26,14 +26,13 @@ public:
 	IBuffer& entries() const { return *entries_; }
 
 private:
-	HitLightingCache(IRenderDevice& device, IPipelineState& query);
+	explicit HitLightingCache(IPipelineState& query);
 
 private:
 	static constexpr uint32_t kCapacity = 1u << 20;
-	IRenderDevice& device_;
 	IPipelineState& query_;
-	IBuffer* owners_ = nullptr;
-	IBuffer* entries_ = nullptr;
+	UniqueBuffer owners_;
+	UniqueBuffer entries_;
 };
 
 }  // namespace render

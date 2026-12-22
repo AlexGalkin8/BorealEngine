@@ -316,15 +316,6 @@ void DiffuseSkyPass::recordSubmission(FenceValue fence)
 DiffuseSkyPass::~DiffuseSkyPass()
 {
 	waitForLastUse();
-	GpuResourceManager& resources = device_.getResourceManager();
-	if (irradiance_)
-	{
-		resources.releaseTexture(*irradiance_);
-	}
-	if (filter_target_)
-	{
-		resources.releaseTexture(*filter_target_);
-	}
 }
 
 
