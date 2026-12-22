@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef BOREAL_DEPLOY
-#include <engine/render/interface/common.h>
+#include <engine/render/interface/gpuresourcemanager.h>
 #include <engine/render/raytracestats.h>
 
 #include <array>
@@ -12,7 +12,6 @@ namespace render {
 
 class D3D12CommandList;
 class D3D12RenderDevice;
-class IBuffer;
 class IPipelineState;
 
 
@@ -20,7 +19,6 @@ class RadeonRaysStats final
 {
 public:
 	explicit RadeonRaysStats(D3D12RenderDevice& device);
-	~RadeonRaysStats();
 
 	RadeonRaysStats(const RadeonRaysStats&) = delete;
 	RadeonRaysStats& operator=(const RadeonRaysStats&) = delete;
@@ -41,7 +39,7 @@ private:
 
 	struct Readback
 	{
-		IBuffer* buffer = nullptr;
+		UniqueBuffer buffer;
 		FenceValue fence = 0;
 		RayTraceStats stats;
 	};
@@ -50,7 +48,7 @@ private:
 	std::array<Readback, kBackBufferCount> readbacks_{};
 	std::optional<RayTraceStats> latest_;
 	Readback* active_ = nullptr;
-	IBuffer* counters_ = nullptr;
+	UniqueBuffer counters_;
 	IPipelineState* pipeline_ = nullptr;
 	bool pipeline_attempted_ = false;
 	bool written_ = false;

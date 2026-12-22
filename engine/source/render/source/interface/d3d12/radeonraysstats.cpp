@@ -4,7 +4,6 @@
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12renderdevice.hpp"
-#include "interface/gpuresourcemanager.h"
 #include "pipelinestatemanager.hpp"
 
 #include <engine/render/debug/gpuprofiler.h>
@@ -23,24 +22,6 @@ using TraceGpuCounts = std::array<std::array<uint32_t, 4>, kRayStageCount + 2>;
 RadeonRaysStats::RadeonRaysStats(D3D12RenderDevice& device)
 	: device_(device)
 {
-}
-
-
-RadeonRaysStats::~RadeonRaysStats()
-{
-	// The owner waits for the last direct queue submission before destroying us.
-	auto& resources = device_.getResourceManager();
-	for (const auto& readback : readbacks_)
-	{
-		if (readback.buffer)
-		{
-			resources.releaseBuffer(*readback.buffer);
-		}
-	}
-	if (counters_)
-	{
-		resources.releaseBuffer(*counters_);
-	}
 }
 
 
@@ -108,7 +89,7 @@ void RadeonRaysStats::beginFrame(bool enabled, uint64_t frame, bool sample_trave
 	auto& resources = device_.getResourceManager();
 	if (!counters_)
 	{
-		counters_ = resources.createBuffer({ sizeof(TraceGpuCounts), 0, sizeof(TraceGpuCounts::value_type),
+		counters_ = resources.createUniqueBuffer({ sizeof(TraceGpuCounts), 0, sizeof(TraceGpuCounts::value_type),
 			EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess });
 	}
 	if (!counters_)
@@ -123,7 +104,7 @@ void RadeonRaysStats::beginFrame(bool enabled, uint64_t frame, bool sample_trave
 		}
 		if (!readback.buffer)
 		{
-			readback.buffer = resources.createBuffer({ sizeof(TraceGpuCounts), 0, 0, EBufferUsage::kCpuRead });
+			readback.buffer = resources.createUniqueBuffer({ sizeof(TraceGpuCounts), 0, 0, EBufferUsage::kCpuRead });
 		}
 		if (readback.buffer)
 		{

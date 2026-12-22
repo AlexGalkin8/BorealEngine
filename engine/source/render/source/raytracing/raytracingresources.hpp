@@ -1,15 +1,15 @@
 #pragma once
 
 #include "raytracinggeometry.hpp"
-#include "interface/buffer.h"
+#include "interface/gpuresourcemanager.h"
 
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 
 namespace render {
 
-class GpuResourceManager;
 class IRenderDevice;
 struct RayTracingSceneGeometry;
 
@@ -48,7 +48,7 @@ public:
 	private:
 		GpuResourceManager& manager_;
 		IRayTracing& tracer_;
-		std::vector<IBuffer*> buffers_;
+		std::vector<UniqueBuffer> buffers_;
 	};
 
 	struct Build

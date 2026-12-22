@@ -1,20 +1,12 @@
 #include "raybatch.hpp"
 
 #include "interface/commandlist.h"
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
+
+#include <utility>
 
 
 namespace render {
-
-RayBufferStorage::~RayBufferStorage()
-{
-	for (IBuffer* buffer : buffers_)
-	{
-		resources_.releaseBuffer(*buffer);
-	}
-}
-
 
 IBuffer* RayBufferStorage::allocate(uint32_t count, uint32_t stride, [[maybe_unused]] const char* name)
 {
@@ -23,13 +15,13 @@ IBuffer* RayBufferStorage::allocate(uint32_t count, uint32_t stride, [[maybe_unu
 		return nullptr;
 	}
 	const auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
-	IBuffer* buffer = resources_.createBuffer({ size_t{count} * stride, 0, stride, usage });
-	if (buffer)
+	auto buffer = resources_.createUniqueBuffer({ size_t{count} * stride, 0, stride, usage });
+	if (!buffer)
 	{
-		buffers_.push_back(buffer);
-		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
+		return nullptr;
 	}
-	return buffer;
+	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
+	return buffers_.emplace_back(std::move(buffer)).get();
 }
 
 

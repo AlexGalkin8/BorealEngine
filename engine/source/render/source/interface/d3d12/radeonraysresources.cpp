@@ -2,7 +2,6 @@
 
 #include "d3d12renderdevice.hpp"
 #include "radeonrayscontext.hpp"
-#include "interface/gpuresourcemanager.h"
 
 #include <algorithm>
 #include <utility>
@@ -16,16 +15,9 @@ RadeonRaysResources::RadeonRaysResources(D3D12RenderDevice& device)
 }
 
 
-void RadeonRaysResources::ReleaseBuffer::operator()(IBuffer* buffer) const
+UniqueBuffer RadeonRaysResources::allocate(const IBuffer::Desc& desc, [[maybe_unused]] const char* name)
 {
-	manager->releaseBuffer(*buffer);
-}
-
-
-RadeonRaysResources::Buffer RadeonRaysResources::allocate(const IBuffer::Desc& desc, [[maybe_unused]] const char* name)
-{
-	auto& manager = device_.getResourceManager();
-	Buffer buffer(manager.createBuffer(desc), ReleaseBuffer{ &manager });
+	auto buffer = device_.getResourceManager().createUniqueBuffer(desc);
 	if (buffer)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
@@ -43,7 +35,7 @@ IBuffer* RadeonRaysResources::allocateTemporary(const IBuffer::Desc& desc, const
 }
 
 
-void RadeonRaysResources::retire(Buffer buffer)
+void RadeonRaysResources::retire(UniqueBuffer buffer)
 {
 	if (buffer)
 	{
@@ -53,7 +45,7 @@ void RadeonRaysResources::retire(Buffer buffer)
 }
 
 
-void RadeonRaysResources::replace(Buffer& current, Buffer next)
+void RadeonRaysResources::replace(UniqueBuffer& current, UniqueBuffer next)
 {
 	retire(std::move(current));
 	current = std::move(next);

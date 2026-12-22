@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 
+#include <engine/render/interface/gpuresourcemanager.h>
 #include <engine/render/raytracestats.h>
 
 
@@ -12,8 +13,6 @@ namespace render {
 
 class D3D12CommandList;
 class D3D12RenderDevice;
-class GpuResourceManager;
-class IBuffer;
 class IPipelineState;
 
 // GPU-resident wide hierarchy built from an immutable Radeon Rays flat BVH.
@@ -23,7 +22,6 @@ class D3D12WideBvh final
 public:
 	static std::unique_ptr<D3D12WideBvh> create(D3D12RenderDevice& device, D3D12CommandList& commands,
 		IBuffer& binary, uint32_t triangle_count, uint32_t leaf_triangles);
-	~D3D12WideBvh();
 
 	D3D12WideBvh(const D3D12WideBvh&) = delete;
 	D3D12WideBvh& operator=(const D3D12WideBvh&) = delete;
@@ -39,16 +37,15 @@ public:
 #endif
 
 private:
-	explicit D3D12WideBvh(GpuResourceManager& resources);
+	D3D12WideBvh() = default;
 
-	GpuResourceManager& resources_;
-	IBuffer* children_ = nullptr;
-	IBuffer* addresses_ = nullptr;
-	IBuffer* counter_ = nullptr;
-	IBuffer* triangles_ = nullptr;
+	UniqueBuffer children_;
+	UniqueBuffer addresses_;
+	UniqueBuffer counter_;
+	UniqueBuffer triangles_;
 	std::array<IPipelineState*, 4> trace_pipelines_{};
 #ifndef BOREAL_DEPLOY
-	IBuffer* stats_readback_ = nullptr;
+	UniqueBuffer stats_readback_;
 	uint64_t stats_fence_ = 0;
 	BvhMemoryStats memory_;
 	std::optional<uint32_t> node_count_;

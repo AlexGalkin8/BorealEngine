@@ -1,36 +1,26 @@
 #pragma once
 
-#include <engine/render/interface/buffer.h>
+#include <engine/render/interface/gpuresourcemanager.h>
 
 #include <array>
-#include <memory>
 #include <vector>
 
 
 namespace render {
 
 class D3D12RenderDevice;
-class GpuResourceManager;
 class RadeonRaysContext;
 
 
 class RadeonRaysResources final
 {
-	struct ReleaseBuffer
-	{
-		GpuResourceManager* manager = nullptr;
-		void operator()(IBuffer* buffer) const;
-	};
-
 public:
-	using Buffer = std::unique_ptr<IBuffer, ReleaseBuffer>;
-
 	struct CompactionBuffers
 	{
-		Buffer rays;
-		Buffer hits;
-		Buffer indices;
-		Buffer count;
+		UniqueBuffer rays;
+		UniqueBuffer hits;
+		UniqueBuffer indices;
+		UniqueBuffer count;
 
 		std::array<IBuffer*, 4> all() const { return { rays.get(), hits.get(), indices.get(), count.get() }; }
 	};
@@ -47,29 +37,29 @@ public:
 	const CompactionBuffers& getCompaction() const { return compaction_; }
 	IBuffer& getSortBuckets() const { return *sort_buckets_; }
 
-	Buffer allocate(const IBuffer::Desc& desc, const char* name);
+	UniqueBuffer allocate(const IBuffer::Desc& desc, const char* name);
 	// The returned buffer is borrowed through the next direct queue submission.
 	IBuffer* allocateTemporary(const IBuffer::Desc& desc, const char* name);
-	void replace(Buffer& current, Buffer next);
+	void replace(UniqueBuffer& current, UniqueBuffer next);
 
 	void recordSubmission(FenceValue fence);
 	FenceValue getLastFence() const { return last_fence_; }
 
 private:
-	void retire(Buffer buffer);
+	void retire(UniqueBuffer buffer);
 
 	struct RetiredBuffer
 	{
-		Buffer buffer;
+		UniqueBuffer buffer;
 		FenceValue fence = 0;
 	};
 
 	D3D12RenderDevice& device_;
-	Buffer trace_scratch_;
+	UniqueBuffer trace_scratch_;
 	uint32_t trace_capacity_ = 0;
 	CompactionBuffers compaction_;
 	uint32_t compaction_capacity_ = 0;
-	Buffer sort_buckets_;
+	UniqueBuffer sort_buckets_;
 	std::vector<RetiredBuffer> retired_;
 	FenceValue last_fence_ = 0;
 };

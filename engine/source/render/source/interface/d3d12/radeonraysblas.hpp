@@ -72,9 +72,9 @@ public:
 	// Owned by the registered scene, including partially recorded builds.
 	struct Shared
 	{
-		RadeonRaysResources::Buffer arena;
-		RadeonRaysResources::Buffer geometries;
-		RadeonRaysResources::Buffer roots;
+		UniqueBuffer arena;
+		UniqueBuffer geometries;
+		UniqueBuffer roots;
 		size_t triangle_offset = 0;
 		std::vector<SharedBlasInstance> instances;
 
@@ -84,7 +84,7 @@ public:
 
 	private:
 		friend class RadeonRaysBLAS;
-		RadeonRaysResources::Buffer counts_readback;
+		UniqueBuffer counts_readback;
 		FenceValue counts_fence = 0;
 		std::vector<SharedWideGeometry> build_geometries;
 		std::vector<uint32_t> node_counts;

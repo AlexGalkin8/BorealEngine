@@ -18,7 +18,7 @@ class RadeonRaysTLAS final
 public:
 	struct SharedHierarchy
 	{
-		RadeonRaysResources::Buffer nodes;
+		UniqueBuffer nodes;
 		RadeonRaysBLAS::Shared blas;
 		size_t transform_offset = 0;
 		uint32_t top_node_count = 0;
@@ -27,7 +27,7 @@ public:
 		uint32_t shared_node_bits = 0;
 #ifndef BOREAL_DEPLOY
 		BvhMemoryStats memory;
-		RadeonRaysResources::Buffer alternate_readback;
+		UniqueBuffer alternate_readback;
 		uint64_t alternate_fence = 0;
 		uint32_t alternate_entry_count = 0;
 		uint32_t alternate_node_count = 0;

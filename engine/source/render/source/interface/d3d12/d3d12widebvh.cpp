@@ -3,7 +3,6 @@
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12renderdevice.hpp"
-#include "interface/gpuresourcemanager.h"
 #include "pipelinestatemanager.hpp"
 
 #include <engine/core/utility/log.h>
@@ -37,28 +36,6 @@ size_t getTracePipelineIndex(bool closest_hit, bool indirect)
 
 }  // namespace
 
-D3D12WideBvh::D3D12WideBvh(GpuResourceManager& resources)
-	: resources_(resources)
-{
-}
-
-D3D12WideBvh::~D3D12WideBvh()
-{
-	for (IBuffer* buffer : { children_, addresses_, counter_, triangles_ })
-	{
-		if (buffer)
-		{
-			resources_.releaseBuffer(*buffer);
-		}
-	}
-#ifndef BOREAL_DEPLOY
-	if (stats_readback_)
-	{
-		resources_.releaseBuffer(*stats_readback_);
-	}
-#endif
-}
-
 std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3D12CommandList& commands,
 	IBuffer& binary, uint32_t triangle_count, uint32_t leaf_triangles)
 {
@@ -73,7 +50,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 		return nullptr;
 	}
 	auto& resources = device.getResourceManager();
-	auto result = std::unique_ptr<D3D12WideBvh>(new D3D12WideBvh(resources));
+	auto result = std::unique_ptr<D3D12WideBvh>(new D3D12WideBvh());
 	auto& pipeline_state_manager = device.getPipelineStateManager();
 	const auto leaf_define = std::to_wstring(leaf_triangles);
 	ComputePipelineDesc build_desc{};
@@ -150,10 +127,10 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 #else
 	const size_t counter_bytes = 3 * sizeof(uint32_t);
 #endif
-	result->children_ = resources.createBuffer({ child_bytes, 0, child_stride, usage });
-	result->addresses_ = resources.createBuffer({ address_bytes, 0, sizeof(uint32_t), usage });
-	result->counter_ = resources.createBuffer({ counter_bytes, 0, sizeof(uint32_t), usage });
-	result->triangles_ = resources.createBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage });
+	result->children_ = resources.createUniqueBuffer({ child_bytes, 0, child_stride, usage });
+	result->addresses_ = resources.createUniqueBuffer({ address_bytes, 0, sizeof(uint32_t), usage });
+	result->counter_ = resources.createUniqueBuffer({ counter_bytes, 0, sizeof(uint32_t), usage });
+	result->triangles_ = resources.createUniqueBuffer({ triangle_bytes, 0, kPackedTriangleStride, usage });
 	if (!result->children_ || !result->addresses_ || !result->counter_ || !result->triangles_)
 	{
 		return nullptr;
@@ -163,7 +140,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	SET_RENDER_OBJECT_DEBUG_NAME(*result->counter_, "RadeonWideChildCounter");
 	SET_RENDER_OBJECT_DEBUG_NAME(*result->triangles_, "RadeonWideLeafTriangles");
 #ifndef BOREAL_DEPLOY
-	for (const IBuffer* buffer : { result->children_, result->addresses_, result->counter_, result->triangles_ })
+	for (const IBuffer* buffer : { result->children_.get(), result->addresses_.get(), result->counter_.get(), result->triangles_.get() })
 	{
 		if (buffer)
 		{
@@ -171,7 +148,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 			result->memory_.allocated_bytes += static_cast<const D3D12Buffer&>(*buffer).getAllocationSize();
 		}
 	}
-	result->stats_readback_ = resources.createBuffer({ counter_bytes, 0, 0, EBufferUsage::kCpuRead });
+	result->stats_readback_ = resources.createUniqueBuffer({ counter_bytes, 0, 0, EBufferUsage::kCpuRead });
 	if (result->stats_readback_)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*result->stats_readback_, "RadeonWideBuildStats");
@@ -259,8 +236,7 @@ void D3D12WideBvh::recordSubmission(D3D12RenderDevice& device, uint64_t fence)
 		const uint32_t child_links = counts[2];
 		// A rooted tree has one more node than child links, including a single-leaf tree.
 		leaf_count_ = child_links + 1 - *node_count_;
-		resources_.releaseBuffer(*stats_readback_);
-		stats_readback_ = nullptr;
+		stats_readback_.reset();
 	}
 }
 

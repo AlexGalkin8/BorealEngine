@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/render/interface/gpuresourcemanager.h>
 #include <engine/render/interface/raytracing.h>
 #include <engine/render/renderer.h>
 
@@ -10,8 +11,6 @@
 
 namespace render {
 
-class GpuResourceManager;
-class IBuffer;
 class ICommandList;
 class IRenderDevice;
 
@@ -27,13 +26,12 @@ public:
 	explicit RayBufferStorage(GpuResourceManager& resources) : resources_(resources) {}
 	RayBufferStorage(const RayBufferStorage&) = delete;
 	RayBufferStorage& operator=(const RayBufferStorage&) = delete;
-	~RayBufferStorage();
 
 	IBuffer* allocate(uint32_t count, uint32_t stride, const char* name);
 
 private:
 	GpuResourceManager& resources_;
-	std::vector<IBuffer*> buffers_;
+	std::vector<UniqueBuffer> buffers_;
 };
 
 struct RayBatchBuffers

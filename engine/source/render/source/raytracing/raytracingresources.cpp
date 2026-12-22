@@ -1,11 +1,13 @@
 #include "raytracingresources.hpp"
 #include "raytracingscene.hpp"
 
-#include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 #include "rendermeshcache.hpp"
 
+#include <engine/core/utility/assert.h>
+
 #include <algorithm>
+#include <utility>
 
 
 namespace render {
@@ -30,10 +32,6 @@ RayTracingResources::Buffers::~Buffers()
 	{
 		tracer_.releaseScene(*registered_bvh);
 	}
-	for (IBuffer* buffer : buffers_)
-	{
-		manager_.releaseBuffer(*buffer);
-	}
 }
 
 
@@ -43,19 +41,26 @@ IBuffer* RayTracingResources::Buffers::allocate(size_t size, uint32_t stride, EB
 	{
 		return nullptr;
 	}
-	IBuffer* buffer = manager_.createBuffer({ size, 0, stride, usage });
-	if (buffer)
+	auto buffer = manager_.createUniqueBuffer({ size, 0, stride, usage });
+	if (!buffer)
 	{
-		SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
-		buffers_.push_back(buffer);
+		return nullptr;
 	}
-	return buffer;
+	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, name);
+	return buffers_.emplace_back(std::move(buffer)).get();
 }
 
 void RayTracingResources::Buffers::transferTo(Buffers& destination, IBuffer& buffer)
 {
-	destination.buffers_.push_back(&buffer);
-	std::erase(buffers_, &buffer);
+	const auto owner = std::find_if(buffers_.begin(), buffers_.end(), [&buffer](const UniqueBuffer& entry) {
+		return entry.get() == &buffer;
+	});
+	ASSERT_MSG_RETURN_VOID(owner != buffers_.end(), "Cannot transfer an unowned ray tracing buffer");
+	if (this != &destination)
+	{
+		destination.buffers_.push_back(std::move(*owner));
+		buffers_.erase(owner);
+	}
 }
 
 

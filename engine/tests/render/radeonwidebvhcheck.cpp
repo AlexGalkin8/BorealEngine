@@ -43,6 +43,7 @@ struct TestContext
 {
 	IRenderDevice& device;
 	IRayTracing& tracer;
+	std::vector<UniqueBuffer> buffers;
 
 	IRayScheduling& scheduling() const
 	{
@@ -56,12 +57,13 @@ struct TestContext
 
 	IBuffer& allocate(size_t size, uint32_t stride, EBufferUsage usage)
 	{
-		IBuffer* buffer = device.getResourceManager().createBuffer({ size, 0, stride, usage });
+		auto buffer = device.getResourceManager().createUniqueBuffer({ size, 0, stride, usage });
 		if (!buffer)
 		{
 			throw std::runtime_error("GPU buffer allocation failed");
 		}
-		return *buffer;
+		buffers.push_back(std::move(buffer));
+		return *buffers.back();
 	}
 
 	void flush(ICommandList& commands)
@@ -265,7 +267,7 @@ void checkTreeletRestructure(TestContext& test)
 	std::puts("Crossed four-triangle treelet reconstructed optimal pairs and preserved all leaves.");
 }
 
-IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float, 3>>& positions)
+UniqueBuffer buildTestGeometry(TestContext& test, const std::vector<std::array<float, 3>>& positions)
 {
 	const uint32_t triangle_count = static_cast<uint32_t>(positions.size() / 3);
 	std::vector<uint32_t> indices(positions.size());
@@ -278,7 +280,12 @@ IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float
 	{
 		throw std::runtime_error("BVH size query failed");
 	}
-	IBuffer& geometry = test.allocate(result_size, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
+	auto result = test.device.getResourceManager().createUniqueBuffer({ result_size, 0, sizeof(uint32_t), EBufferUsage::kUnorderedAccess });
+	if (!result)
+	{
+		throw std::runtime_error("BVH allocation failed");
+	}
+	IBuffer& geometry = *result;
 	IBuffer& scratch = test.allocate(scratch_size, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
 	ICommandList& build = test.device.acquireCommandList(ECommandListType::kDirect, "Build check geometry");
 	test.upload(build, vertices, positions, State::kUnorderedAccess);
@@ -291,7 +298,7 @@ IBuffer& buildTestGeometry(TestContext& test, const std::vector<std::array<float
 	}
 	build.transitionBuffer(geometry, State::kUnorderedAccess, State::kCommon);
 	test.flush(build);
-	return geometry;
+	return result;
 }
 
 // Run before the other traces so the second batch must grow both scratch and compaction buffers.
@@ -299,7 +306,8 @@ void checkTraceBufferGrowth(TestContext& test)
 {
 	constexpr uint32_t first_count = 64;
 	constexpr uint32_t second_count = 256;
-	IBuffer& geometry = buildTestGeometry(test, { { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } });
+	auto geometry_owner = buildTestGeometry(test, { { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } });
+	IBuffer& geometry = *geometry_owner;
 	std::vector<Ray> rays(first_count + second_count);
 	for (size_t i = 0; i < rays.size(); ++i)
 	{
@@ -346,7 +354,8 @@ void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 
 	const std::vector<Ray>& rays, std::span<const uint32_t> known_primitives = {})
 {
 	const uint32_t triangle_count = static_cast<uint32_t>(positions.size() / 3);
-	IBuffer& geometry = buildTestGeometry(test, positions);
+	auto geometry_owner = buildTestGeometry(test, positions);
+	IBuffer& geometry = *geometry_owner;
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
 	ICommandList& upload = test.device.acquireCommandList(ECommandListType::kDirect, "Upload check rays");
 	test.upload(upload, ray_buffer, rays, State::kCommon);
@@ -378,7 +387,8 @@ void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 
 		{ Compaction::kAnyHit, Sorting::kOriginDirection } };
 	for (const uint32_t leaf_triangles : { 1u, 2u, 4u, 8u })
 	{
-		IBuffer& source = buildTestGeometry(test, positions);
+		auto source_owner = buildTestGeometry(test, positions);
+		IBuffer& source = *source_owner;
 		ICommandList& convert = test.device.acquireCommandList(ECommandListType::kDirect, "Convert check BVH");
 		convert.transitionBuffer(source, State::kCommon, State::kUnorderedAccess);
 		auto* nodes = test.tracer.getBvhOptimization()->optimizeBLAS(convert, source, triangle_count, leaf_triangles);
@@ -389,7 +399,7 @@ void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 
 		convert.transitionBuffer(source, State::kUnorderedAccess, State::kCommon);
 		test.flush(convert);
 		// The conversion fence has completed. Every traversal below must be independent of the source.
-		test.device.getResourceManager().releaseBuffer(source);
+		source_owner.reset();
 		for (const QueryMode query : queries)
 		{
 			compareClosest(expected_closest, test.trace<Hit>(*nodes, ray_buffer, query.compaction, query.sorting));
@@ -493,7 +503,8 @@ IBuffer& buildTestScene(RadeonTestContext& test, std::span<const RayTracingInsta
 void checkSingleTriangle(RadeonTestContext& test, const std::vector<std::array<float, 3>>& positions, const math::Matrix4x4& world,
 	std::span<const Ray> samples)
 {
-	IBuffer& geometry = buildTestGeometry(test, positions);
+	auto geometry_owner = buildTestGeometry(test, positions);
+	IBuffer& geometry = *geometry_owner;
 	const RayTracingInstance instances[] = { { &geometry, world, 1 } };
 	const uint32_t first_world = world == math::Matrix4x4::identity() ? 0u : 1u;
 	std::vector<Ray> rays(kRayCount + kRayOffset);
@@ -964,18 +975,18 @@ void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
 void checkWideSurfaceUpdates(IRenderDevice& device)
 {
 	auto scene = RayTracingScene::create(device);
-	ITexture* white = device.getResourceManager().createTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
+	auto white = device.getResourceManager().createUniqueTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
 	if (!scene || !white)
 	{
 		throw std::runtime_error("Unable to create the wide BVH surface fixture");
 	}
-	ITexture* texture = device.getResourceManager().createTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
+	auto texture = device.getResourceManager().createUniqueTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
 	if (!texture)
 	{
 		throw std::runtime_error("Unable to create the material fixture texture");
 	}
 	checkRayTracingMaterials(*white, *texture);
-	device.getResourceManager().releaseTexture(*texture);
+	texture.reset();
 	scene->setBvhMode(ERayTracingBvhMode::kSpatialSharedWide, kDefaultRayTracingClusterTriangles, 1);
 	TestContext test{ device, scene->tracer() };
 	ICommandList& upload = device.acquireCommandList(ECommandListType::kDirect, "Upload surface fixture");
@@ -1029,7 +1040,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 		scene->recordSubmission(fence);
 		device.waitForDirectQueue(fence);
 	};
-	prepare(1, 1, white);
+	prepare(1, 1, white.get());
 	const RayTracingSceneGeometry initial = scene->geometry();
 	draws[1].previous_world = world;
 	world.m00 = world.m11 = 0.0f;
@@ -1039,7 +1050,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	world.m03 = 7.0f;
 	world.m13 = -4.0f;
 	world.m23 = 1.0f;
-	prepare(2, 1, white);
+	prepare(2, 1, white.get());
 
 	const auto& updated = scene->geometry();
 	if (!updated.vertices || !updated.materials || !updated.triangles || !updated.surface_vertices || !updated.bvh ||
@@ -1091,7 +1102,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	}
 	const auto sky_version = scene->geometry().version;
 	IBuffer* sky_bvh = scene->geometry().bvh;
-	prepare(3, 2, white);
+	prepare(3, 2, white.get());
 	const auto late_stats = scene->getBvhStats();
 	if (scene->geometry().bvh != sky_bvh || scene->geometry().version != sky_version || !late_stats || late_stats->revision != sky_version)
 	{
