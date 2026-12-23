@@ -1,4 +1,5 @@
 #include "passprofile.hpp"
+#include "graphinspection.hpp"
 #include "passcontrols.hpp"
 #include "widgets.hpp"
 #include <imgui_internal.h>
@@ -230,7 +231,8 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 	};
 	static constexpr const char* kMeshCulling[] = {
 		"/Deferred renderer/Scatter mesh transforms", "/Deferred renderer/Upload mesh instances",
-		"/Deferred renderer/Build opaque draw commands", "/Deferred renderer/Finalize indirect arguments", "/Deferred renderer/GPU mesh culling", "/Deferred renderer/GPU occlusion depth hierarchy",
+		"/Deferred renderer/Build opaque draw commands", "/Deferred renderer/Finalize indirect arguments",
+		"/Deferred renderer/GPU mesh culling", "/Deferred renderer/GPU occlusion depth hierarchy",
 		"/Deferred renderer/GPU occlusion culling",
 	};
 	static constexpr const char* kSsr[] = {
@@ -305,6 +307,30 @@ static std::span<const char* const> getPassTimingPaths(const PassControls& pass,
 }
 
 
+bool matchesGraphPass(const PassControls& pass, const render::RenderSettings& settings,
+	const render::RenderPassFrameStatus& status, std::string_view node)
+{
+	if (pass.pass == Pass::kGlobalIllumination)
+	{
+		for (Pass method : { Pass::kSsgi, Pass::kSoftwareGi })
+		{
+			const auto* child = findPassMapPass(method);
+			if (child && (getGiMethodPasses(status.gi_method) & passMask(method)) && matchesGraphPass(*child, settings, status, node))
+				return true;
+		}
+		return false;
+	}
+	for (std::string_view path : getPassTimingPaths(pass, settings, status))
+	{
+		constexpr std::string_view root = "/Deferred renderer/";
+		if (!path.starts_with(root)) continue;
+		path.remove_prefix(root.size());
+		if (path == node || (path.starts_with(node) && path[node.size()] == '/')) return true;
+	}
+	return false;
+}
+
+
 static const core::Profiler::Timing* findGpuTiming(const core::Profiler::Snapshot& timings, std::string_view path)
 {
 	const auto timing = std::find_if(timings.gpu.begin(), timings.gpu.end(), [path](const core::Profiler::Timings::value_type& entry)
@@ -374,16 +400,16 @@ void updatePassMapGpuTimings(std::span<PassMapGpuTiming> cached_timings, const c
 
 #ifdef BOREAL_PROFILING
 
-static std::span<const char* const> getPassProfilePaths(const PassControls& pass, const render::IRenderer& renderer)
+static std::span<const char* const> getPassProfilePaths(const PassControls& pass, const render::RenderSettings& settings,
+	const render::RenderPassFrameStatus& frame)
 {
 	static constexpr const char* kTranslucency[] = { "/Deferred renderer/Forward translucency" };
-	const auto& frame = renderer.getPassFrameStatus();
 	switch (pass.pass)
 	{
 	case Pass::kForwardTranslucency: return kTranslucency;
 	default: break;
 	}
-	return getPassTimingPaths(pass, renderer.getRenderSettings(), frame);
+	return getPassTimingPaths(pass, settings, frame);
 }
 
 
@@ -458,7 +484,7 @@ static void drawPassProfileTimings(std::span<const char* const> paths, const cor
 
 
 void drawPassProfile(const PassControls& pass, const render::IRenderer& renderer, const core::Profiler::Snapshot& timings,
-	bool detailed_timings_enabled)
+	bool detailed_timings_enabled, const PassMapFrameSnapshot* frozen)
 {
 	if (!detailed_timings_enabled)
 	{
@@ -466,14 +492,22 @@ void drawPassProfile(const PassControls& pass, const render::IRenderer& renderer
 		return;
 	}
 
-	const auto& frame = renderer.getPassFrameStatus();
+	const auto& frame = frozen ? frozen->statuses : renderer.getPassFrameStatus();
+	const auto& settings = frozen ? frozen->graph.settings : renderer.getPassMapFrameGraph().settings;
+	const auto* sample = frozen ? (frozen->graph.gpu ? frozen->graph.gpu->tryRead() : nullptr) : &timings;
+	if (!sample)
+	{
+		ImGui::TextDisabled("No completed GPU timings for the selected frame.");
+		return;
+	}
+	if (frozen) ImGui::TextDisabled("Frozen frame #%llu", static_cast<unsigned long long>(frozen->graph.frame_id));
 	const auto status = frame.get(pass.pass);
 	if (!wasPassScheduled(status))
 	{
 		ImGui::TextDisabled("%s", getPassStatusLabel(status));
 		return;
 	}
-	if (pass.pass == Pass::kSsao && frame.ao_method != renderer.getRenderSettings().ambient_occlusion)
+	if (pass.pass == Pass::kSsao && frame.ao_method != settings.ambient_occlusion)
 	{
 		ImGui::TextDisabled("Waiting for the selected Ambient Occlusion method.");
 		return;
@@ -486,20 +520,20 @@ void drawPassProfile(const PassControls& pass, const render::IRenderer& renderer
 		{
 			if ((executed & passMask(method)) != 0)
 			{
-				const auto method_paths = getPassProfilePaths(*findPassMapPass(method), renderer);
+				const auto method_paths = getPassProfilePaths(*findPassMapPass(method), settings, frame);
 				paths.insert(paths.end(), method_paths.begin(), method_paths.end());
 			}
 		}
-		drawPassProfileTimings(paths, timings.gpu);
+		drawPassProfileTimings(paths, sample->gpu);
 		return;
 	}
-	const auto paths = getPassProfilePaths(pass, renderer);
+	const auto paths = getPassProfilePaths(pass, settings, frame);
 	if (paths.empty())
 	{
 		ImGui::TextDisabled("No separate GPU timing.");
 		return;
 	}
-	drawPassProfileTimings(paths, timings.gpu);
+	drawPassProfileTimings(paths, sample->gpu);
 }
 
 #endif

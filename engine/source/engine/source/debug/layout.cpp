@@ -20,7 +20,7 @@ namespace engine {
 static constexpr char kDebugLayoutSettingsType[] = "BorealDebug";
 static constexpr char kRenderQualityName[] = "Render Quality";
 static constexpr char kProfileModeSettingsName[] = "Profile Stats Mode";
-static constexpr char kPassMapSettingsName[] = "Pass Map View";
+static constexpr char kPassMapSettingsName[] = "Render Graph View";
 
 
 static std::string getDebugLayoutPath(const std::string& settings_file_name)
@@ -56,7 +56,7 @@ static std::string getDebugLayoutPath(const std::string& settings_file_name)
 }
 
 
-static void readPassMapCanvasSettings(std::string_view text, PassMapCanvasView& view)
+static void readPassMapCanvasSettings(std::string_view text, PassMapNavigation& view)
 {
 	std::array<float, 3> values{};
 	for (float& value : values)
@@ -89,60 +89,20 @@ static void readPassMapSettings(PassMapNavigation& navigation, std::string_view 
 	}
 	const std::string_view key = line.substr(0, separator);
 	const std::string_view value = line.substr(separator + 1);
-	const auto read_option = [value](auto& option, const auto& names)
+	if (key == "FrameCanvas")
 	{
-		const auto found = std::ranges::find(names, value);
-		if (found != std::end(names))
-		{
-			option = static_cast<std::remove_reference_t<decltype(option)>>(found - std::begin(names));
-		}
-	};
-	if (key == "ActiveTab")
-	{
-		read_option(navigation.active_tab, kPassMapTabNames);
-		navigation.requested_tab = navigation.active_tab;
+		readPassMapCanvasSettings(value, navigation);
+		navigation.fit_pending = false;
 	}
-	else if (key == "FrameCanvas")
-	{
-		readPassMapCanvasSettings(value, navigation.getView(EPassMapTab::kFrame));
-	}
-	else if (key == "PostprocessCanvas")
-	{
-		readPassMapCanvasSettings(value, navigation.getView(EPassMapTab::kPostprocess));
-	}
-	else if (key == "StatusFilter")
-	{
-		read_option(navigation.status_filter, kPassMapStatusNames);
-	}
-	else if (key == "DependencyDirection")
-	{
-		read_option(navigation.dependency_mode, kPassMapDependencyNames);
-	}
-	else if (key == "GiExpanded")
-	{
-		navigation.gi_expanded = value == "1";
-	}
-	else if ((key == "ColorGpuLoad" || key == "HighlightGpuTop") && (value == "0" || value == "1"))
-	{
-		navigation.color_gpu_load = value == "1";
-	}
+	else if (key == "AllLinks") navigation.all_links = value == "1";
 }
 
 
 static void writePassMapSettings(const PassMapNavigation& navigation, ImGuiTextBuffer& output)
 {
-	const PassMapCanvasView& frame = navigation.views[static_cast<size_t>(EPassMapTab::kFrame)];
-	const PassMapCanvasView& postprocess = navigation.views[static_cast<size_t>(EPassMapTab::kPostprocess)];
-	const std::string settings = std::format(
-		"[{}][{}]\nActiveTab={}\nFrameCanvas={} {} {}\nPostprocessCanvas={} {} {}\nStatusFilter={}\n"
-		"DependencyDirection={}\nColorGpuLoad={}\nGiExpanded={}\n\n",
-		kDebugLayoutSettingsType, kPassMapSettingsName, kPassMapTabNames[static_cast<size_t>(navigation.active_tab)],
-		frame.zoom, frame.offset_x, frame.offset_y, postprocess.zoom, postprocess.offset_x, postprocess.offset_y,
-		kPassMapStatusNames[static_cast<size_t>(navigation.status_filter)],
-		kPassMapDependencyNames[static_cast<size_t>(navigation.dependency_mode)], navigation.color_gpu_load ? 1 : 0, navigation.gi_expanded ? 1 : 0);
-	output.append(settings.data(), settings.data() + settings.size());
+	output.appendf("[%s][%s]\nFrameCanvas=%f %f %f\nAllLinks=%d\n\n", kDebugLayoutSettingsType, kPassMapSettingsName,
+		navigation.zoom, navigation.offset_x, navigation.offset_y, navigation.all_links ? 1 : 0);
 }
-
 
 void DebugMenu::configureLayout(const std::string& settings_file_name)
 {
@@ -167,7 +127,7 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		{
 			return menu.statistics_.get();
 		}
-		if (std::string_view(name) == kPassMapSettingsName)
+		if (std::string_view(name) == kPassMapSettingsName || std::string_view(name) == "Pass Map View")
 		{
 			return &menu.pass_map_navigation_;
 		}
@@ -232,7 +192,7 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		};
 		write_window("Directional light", menu.directional_light_);
 		write_window("Point lights", menu.point_lights_);
-		write_window("Pass Map", menu.pass_map_);
+		write_window(kRenderGraphWindowName, menu.pass_map_);
 		writePassMapSettings(menu.pass_map_navigation_, *output);
 		write_window("Profile Stats", menu.profile_stats_);
 #ifdef BOREAL_PROFILING
@@ -252,6 +212,7 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	ImGui::GetIO().IniFilename = layout_ini_path_.c_str();
 	ImGui::LoadIniSettingsFromDisk(layout_ini_path_.c_str());
 	const std::pair<const char*, const char*> renamed_windows[] = {
+		{ "Pass Map", kRenderGraphWindowName },
 		{ "Global Illumination", "Indirect Diffuse" },
 		{ "Software Specular Reflections", "Indirect Specular" },
 	};
@@ -276,6 +237,7 @@ DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
 	const std::pair<std::string_view, WindowState*> windows[] = {
 		{ "Directional light", &directional_light_ },
 		{ "Point lights", &point_lights_ },
+		{ kRenderGraphWindowName, &pass_map_ },
 		{ "Pass Map", &pass_map_ },
 		{ "Profile Stats", &profile_stats_ },
 #ifdef BOREAL_PROFILING

@@ -33,6 +33,9 @@
     <ClInclude Include="source\debug\passprofile.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\graphinspection.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="source\debug\passsettings.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
@@ -84,6 +87,9 @@
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passprofile.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\graphinspection.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passsettings.cpp">

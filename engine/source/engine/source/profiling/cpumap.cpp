@@ -1,4 +1,5 @@
 #include "cpumap.hpp"
+#include "../debug/graphinspection.hpp"
 
 #include <imgui.h>
 
@@ -48,68 +49,45 @@ void drawArrow(ImDrawList& draw, ImVec2 from, ImVec2 to, ImU32 color, float scal
 }  // namespace
 
 
-void CpuMap::draw(bool capture_enabled)
+void CpuMap::draw(PassMapFrameState& state, bool capture_enabled)
 {
-	const std::shared_ptr<const core::CpuTimeline::Frame> latest = core::CpuTimeline::getLatestFrame();
-	if (latest && (history_.empty() || latest->number > history_.back()->number))
+	drawFrameSelection(state);
+	if (state.history.empty()) history_.clear();
+	else
 	{
-		history_.push_back(std::make_shared<FrameSample>(summarizeFrame(*latest)));
-		if (history_.size() > kHistorySize)
+		while (!history_.empty() && history_.front()->number < state.history.front().graph.frame_id) history_.pop_front();
+		for (const auto& entry : state.history)
 		{
-			history_.pop_front();
+			if (entry.cpu && (history_.empty() || entry.cpu->number > history_.back()->number))
+				history_.push_back(std::make_shared<FrameSample>(summarizeFrame(*entry.cpu)));
 		}
+	}
+	if (!state.baseline || !state.baseline->cpu) baseline_.reset();
+	else if (!baseline_ || baseline_->number != state.baseline->cpu->number)
+		baseline_ = std::make_shared<FrameSample>(summarizeFrame(*state.baseline->cpu));
+
+	if (state.frozen && !state.frozen->cpu)
+	{
+		ImGui::TextDisabled("CPU data unavailable for this frame.");
+		return;
 	}
 	if (history_.empty())
 	{
 		ImGui::TextDisabled("%s", capture_enabled ? "Waiting for a completed frame." : "Enable detailed timings to capture CPU frames.");
 		return;
 	}
-
-	if (ImGui::Button(isFrozen() ? "Resume Live###CpuMapFreeze" : "Freeze Frame###CpuMapFreeze"))
+	if (state.frozen && (!isFrozen() || frozen_frame_->number != state.frozen->cpu->number))
+		selectFrame(std::make_shared<FrameSample>(summarizeFrame(*state.frozen->cpu)));
+	if (!state.frozen && isFrozen())
 	{
-		if (isFrozen())
-		{
-			frozen_frame_.reset();
-			selected_job_id_ = 0;
-			show_job_details_ = false;
-		}
-		else
-		{
-			frozen_frame_ = history_.back();
-		}
+		frozen_frame_.reset();
+		selected_job_id_ = 0;
+		show_job_details_ = false;
 	}
-	ImGui::SameLine();
-	if (ImGui::Button("Pin as A"))
-	{
-		baseline_ = isFrozen() ? frozen_frame_ : history_.back();
-	}
-	if (baseline_)
-	{
-		ImGui::SameLine();
-		if (ImGui::Button("Clear A"))
-		{
-			baseline_.reset();
-		}
-	}
-	if (!capture_enabled && !isFrozen())
-	{
-		ImGui::SameLine();
-		ImGui::TextDisabled("Capture paused");
-	}
-
 	drawHistory();
 	const FrameSample& frame = *(isFrozen() ? frozen_frame_ : history_.back());
-	if (baseline_)
-	{
-		ImGui::Text("A #%llu  %.2f ms", displayId(baseline_->number), baseline_->duration_ms);
-		ImGui::SameLine();
-	}
-	ImGui::Text("B #%llu  %.2f ms", displayId(frame.number), frame.duration_ms);
-	if (baseline_)
-	{
-		ImGui::SameLine();
-		ImGui::TextDisabled("%+.2f ms", frame.duration_ms - baseline_->duration_ms);
-	}
+	const auto entry = std::ranges::find_if(state.history, [&](const auto& item) { return item.graph.frame_id == frame.number; });
+	if (entry != state.history.end() && entry->cpu) drawThreadActivity(*entry->cpu, state.baseline ? state.baseline->cpu.get() : nullptr);
 	if (frame.truncated || (baseline_ && baseline_->truncated))
 	{
 		ImGui::TextDisabled("Capture limit reached in %s frame.", frame.truncated ? "selected" : "reference");
@@ -118,6 +96,8 @@ void CpuMap::draw(bool capture_enabled)
 	const JobSample* job = findSelectedJob(frame);
 	drawMap(frame, job);
 	drawDetails(frame, job);
+	if (isFrozen() && entry != state.history.end() && (!state.frozen || state.frozen->graph.frame_id != frame.number))
+		state.frozen = *entry;
 }
 
 

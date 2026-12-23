@@ -1,4 +1,5 @@
 #include "passsettings.hpp"
+#include "graphinspection.hpp"
 #include "passcontrols.hpp"
 #include "passprofile.hpp"
 #include "widgets.hpp"
@@ -656,7 +657,8 @@ static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettin
 	changed |= ImGui::Checkbox("Sky Bounce Cache", &settings.ray_tracing.sky_bounce_cache);
 	ImGui::SetItemTooltip("Reuse same-frame sky irradiance at terminal or separate diffuse bounces. Sharp reflections retain individual rays.");
 	changed |= ImGui::Checkbox("Shared hit lighting cache", &settings.ray_tracing.hit_lighting_cache);
-	ImGui::SetItemTooltip("Reuse diffuse radiance for sufficiently wide reflection footprints (one diffuse bounce). Sharp reflections trace normally.");
+	ImGui::SetItemTooltip("Reuse diffuse radiance for sufficiently wide reflection footprints "
+				"(one diffuse bounce). Sharp reflections trace normally.");
 	return changed;
 }
 
@@ -695,7 +697,7 @@ static void drawGiPreview(render::IRenderer& renderer, const RenderPassSettings&
 	const DebugView current = renderer.getRenderSettings().debug_view;
 	const auto selected = std::ranges::find(kPreviews, current, &Preview::view);
 	const bool resource_preview = renderer.getPassResourcePreview() != Resource::kNone;
-	const char* label = resource_preview ? "Pass Map resource" : (selected != std::end(kPreviews) ? selected->label : "Other debug view");
+	const char* label = resource_preview ? "Render Graph resource" : (selected != std::end(kPreviews) ? selected->label : "Other debug view");
 	if (!ImGui::BeginCombo("Debug View", label))
 	{
 		return;
@@ -783,7 +785,7 @@ static void drawDebugViewPicker(render::IRenderer& renderer, std::span<const ren
 	const DebugView current = renderer.getRenderSettings().debug_view;
 	const bool resource_preview = renderer.getPassResourcePreview() != Resource::kNone;
 	const auto active = std::ranges::find(views, current, &render::DebugRenderViewEntry::mode);
-	const char* preview = resource_preview ? "Pass Map resource" : (active != views.end() ? active->label : "Other debug view");
+	const char* preview = resource_preview ? "Render Graph resource" : (active != views.end() ? active->label : "Other debug view");
 	if (ImGui::BeginCombo("Debug View", preview))
 	{
 		for (const auto& view : views)
@@ -833,10 +835,117 @@ static void drawReflectionPreview(render::IRenderer& renderer)
 }
 
 
+void drawGraphSettings(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer,
+	bool& advanced_settings, RenderQualityPreferences& preferences)
+{
+	if (!pass.enabled)
+	{
+		drawReflectionPreview(renderer);
+		return;
+	}
+	const bool gi_group = pass.pass == Pass::kGlobalIllumination;
+	const bool specular_pass = pass.pass == Pass::kSoftwareSpecular;
+	const bool ao_pass = pass.pass == Pass::kSsao;
+	const bool has_mode = gi_group || ao_pass;
+	RenderPassSettings settings = renderer.getRenderSettings().passes;
+	bool changed = drawPassEnabled("Enabled", pass, settings);
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Reset to Defaults"))
+	{
+		resetRenderPass(settings, pass.pass, scene.getExposureEv());
+		preferences.remember(pass.pass, ERenderQuality::kCustom);
+		if (ao_pass)
+		{
+			renderer.setAmbientOcclusion(render::RenderSettings{}.ambient_occlusion);
+		}
+		else if (pass.pass == Pass::kTaa)
+		{
+			renderer.setTaaImplementation(render::RenderSettings{}.taa_implementation);
+		}
+		ImGui::MarkIniSettingsDirty();
+		changed = true;
+	}
+	ImGui::SetItemTooltip("Restore pass defaults. Scene lights and shared ray tracing settings are preserved.");
+	if (has_mode)
+	{
+		const auto& frame = renderer.getPassFrameStatus();
+		if (gi_group)
+		{
+			changed |= drawGiMethodPicker("Mode", renderer, settings);
+			drawGiFrameStatus(frame, getConfiguredGiMethod(settings), settings.indirect_diffuse.enabled);
+			drawGiPreview(renderer, settings);
+		}
+		else
+		{
+			drawAoMethodPicker("Mode", renderer);
+			const auto state = frame.get(Pass::kSsao);
+			const char* active = wasPassScheduled(state) ? getAoMethodLabel(frame.ao_method) : getPassStatusLabel(state);
+			drawMethodFrameStatus(state, active, frame.ao_method == renderer.getRenderSettings().ambient_occlusion);
+			if (wasPassScheduled(state) && frame.ao_method == AoMethod::kXeGtao &&
+				settings.ambient_occlusion.xegtao_denoise == render::EXeGtaoDenoise::kNrdRelax)
+			{
+				ImGui::TextDisabled("%s", frame.ao_nrd_active ? "NRD RELAX active" : "Soft fallback");
+			}
+			drawAoPreview(renderer);
+		}
+	}
+	const bool has_quality = gi_group || specular_pass || ao_pass || pass.pass == Pass::kSsr ||
+		pass.pass == Pass::kPointShadows || pass.pass == Pass::kDirectionalShadows || pass.pass == Pass::kGBuffer ||
+		pass.pass == Pass::kDepthPrepass || pass.pass == Pass::kFxaa || pass.pass == Pass::kPostprocess;
+	if (has_quality)
+	{
+		bool advanced = advanced_settings;
+		if (drawProfileButton("Simple", !advanced))
+		{
+			advanced = false;
+		}
+		ImGui::SameLine();
+		if (drawProfileButton("Advanced", advanced))
+		{
+			advanced = true;
+		}
+		if (advanced_settings != advanced)
+		{
+			advanced_settings = advanced;
+			ImGui::MarkIniSettingsDirty();
+		}
+		ImGui::Spacing();
+	}
+	if (has_quality && !advanced_settings)
+	{
+		if (gi_group && getConfiguredGiMethod(settings) == GiMethod::kNone)
+		{
+			ImGui::TextDisabled("Choose a GI method first.");
+		}
+		else if (pass.pass == Pass::kSsr && settings.indirect_specular.ssr_trace_method != render::ESsgiTraceMethod::kLinear)
+		{
+			ImGui::TextDisabled("FidelityFX SSSR uses adaptive traversal. See Advanced for trace distance.");
+		}
+		else
+		{
+			changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion }, preferences);
+		}
+	}
+	else if (gi_group)
+	{
+		changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
+	}
+	else if (ao_pass)
+	{
+		changed |= drawAmbientOcclusionSettings(renderer.getRenderSettings().ambient_occlusion, settings);
+	}
+	else
+	{
+		changed |= drawPassSettings(pass, scene, renderer, settings);
+	}
+	if (changed) renderer.setPassSettings(settings);
+}
+
+
 void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRenderer& renderer, bool& is_open, bool& pinned,
 	bool& advanced_settings, RenderQualityPreferences& preferences
 #ifdef BOREAL_PROFILING
-	, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled
+	, const core::Profiler::Snapshot& timings, bool detailed_timings_enabled, const PassMapFrameSnapshot* frozen
 #endif
 )
 {
@@ -851,115 +960,36 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 		{
 			drawReflectionPreview(renderer);
 #ifdef BOREAL_PROFILING
-			drawPassProfile(pass, renderer, timings, detailed_timings_enabled);
+			if (ImGui::CollapsingHeader("Shaders"))
+			{
+				const auto& graph = frozen ? frozen->graph : renderer.getPassMapFrameGraph();
+				drawGraphShaders(graph.recording, &pass, graph.settings, frozen ? frozen->statuses : renderer.getPassFrameStatus());
+			}
+			drawPassProfile(pass, renderer, timings, detailed_timings_enabled, frozen);
 #else
 			ImGui::TextDisabled("GPU profiling is unavailable in this build.");
 #endif
 			ImGui::End();
 			return;
 		}
-		RenderPassSettings settings = renderer.getRenderSettings().passes;
-		bool changed = drawPassEnabled("Enabled", pass, settings);
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Reset to Defaults"))
-		{
-			resetRenderPass(settings, pass.pass, scene.getExposureEv());
-			preferences.remember(pass.pass, ERenderQuality::kCustom);
-			if (ao_pass)
-			{
-				renderer.setAmbientOcclusion(render::RenderSettings{}.ambient_occlusion);
-			}
-			else if (pass.pass == Pass::kTaa)
-			{
-				renderer.setTaaImplementation(render::RenderSettings{}.taa_implementation);
-			}
-			ImGui::MarkIniSettingsDirty();
-			changed = true;
-		}
-		ImGui::SetItemTooltip("Restore pass defaults. Scene lights and shared ray tracing settings are preserved.");
-		if (has_mode)
-		{
-			const auto& frame = renderer.getPassFrameStatus();
-			if (gi_group)
-			{
-				changed |= drawGiMethodPicker("Mode", renderer, settings);
-				drawGiFrameStatus(frame, getConfiguredGiMethod(settings), settings.indirect_diffuse.enabled);
-				drawGiPreview(renderer, settings);
-			}
-			else
-			{
-				drawAoMethodPicker("Mode", renderer);
-				const auto state = frame.get(Pass::kSsao);
-				const char* active = wasPassScheduled(state) ? getAoMethodLabel(frame.ao_method) : getPassStatusLabel(state);
-				drawMethodFrameStatus(state, active, frame.ao_method == renderer.getRenderSettings().ambient_occlusion);
-				if (wasPassScheduled(state) && frame.ao_method == AoMethod::kXeGtao &&
-					settings.ambient_occlusion.xegtao_denoise == render::EXeGtaoDenoise::kNrdRelax)
-				{
-					ImGui::TextDisabled("%s", frame.ao_nrd_active ? "NRD RELAX active" : "Soft fallback");
-				}
-				drawAoPreview(renderer);
-			}
-		}
-
 		if (ImGui::BeginTabBar("Pass sections"))
 		{
 			if (ImGui::BeginTabItem("Settings"))
 			{
-				const bool has_quality = gi_group || specular_pass || ao_pass || pass.pass == Pass::kSsr ||
-					pass.pass == Pass::kPointShadows || pass.pass == Pass::kDirectionalShadows || pass.pass == Pass::kGBuffer ||
-					pass.pass == Pass::kDepthPrepass || pass.pass == Pass::kFxaa || pass.pass == Pass::kPostprocess;
-				if (has_quality)
-				{
-					bool advanced = advanced_settings;
-					if (drawProfileButton("Simple", !advanced))
-					{
-						advanced = false;
-					}
-					ImGui::SameLine();
-					if (drawProfileButton("Advanced", advanced))
-					{
-						advanced = true;
-					}
-					if (advanced_settings != advanced)
-					{
-						advanced_settings = advanced;
-						ImGui::MarkIniSettingsDirty();
-					}
-					ImGui::Spacing();
-				}
-				if (has_quality && !advanced_settings)
-				{
-					if (gi_group && getConfiguredGiMethod(settings) == GiMethod::kNone)
-					{
-						ImGui::TextDisabled("Choose a GI method first.");
-					}
-					else if (pass.pass == Pass::kSsr && settings.indirect_specular.ssr_trace_method != render::ESsgiTraceMethod::kLinear)
-					{
-						ImGui::TextDisabled("FidelityFX SSSR uses adaptive traversal. See Advanced for trace distance.");
-					}
-					else
-					{
-						changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion }, preferences);
-					}
-				}
-				else if (gi_group)
-				{
-					changed |= drawGlobalIlluminationSettings(scene, renderer, settings);
-				}
-				else if (ao_pass)
-				{
-					changed |= drawAmbientOcclusionSettings(renderer.getRenderSettings().ambient_occlusion, settings);
-				}
-				else
-				{
-					changed |= drawPassSettings(pass, scene, renderer, settings);
-				}
+				drawGraphSettings(pass, scene, renderer, advanced_settings, preferences);
 				ImGui::EndTabItem();
 			}
 #ifdef BOREAL_PROFILING
+			if (ImGui::BeginTabItem("Shaders"))
+			{
+				const auto& graph = frozen ? frozen->graph : renderer.getPassMapFrameGraph();
+				ImGui::TextDisabled("Bound shaders  |  Frame #%llu", static_cast<unsigned long long>(graph.frame_id));
+				drawGraphShaders(graph.recording, &pass, graph.settings, frozen ? frozen->statuses : renderer.getPassFrameStatus());
+				ImGui::EndTabItem();
+			}
 			if (ImGui::BeginTabItem("Profile"))
 			{
-				drawPassProfile(pass, renderer, timings, detailed_timings_enabled);
+				drawPassProfile(pass, renderer, timings, detailed_timings_enabled, frozen);
 				ImGui::EndTabItem();
 			}
 #endif
@@ -974,10 +1004,6 @@ void drawPassWindow(const PassControls& pass, scene::Scene& scene, render::IRend
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
-		}
-		if (changed)
-		{
-			renderer.setPassSettings(settings);
 		}
 	}
 	ImGui::End();

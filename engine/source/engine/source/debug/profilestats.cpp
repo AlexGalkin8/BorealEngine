@@ -1,5 +1,6 @@
 #include "../debugmenu.h"
 #include "frametimings.hpp"
+#include "graphinspection.hpp"
 #include "gpumemorybreakdown.hpp"
 #include "passprofile.hpp"
 #include "widgets.hpp"
@@ -62,13 +63,13 @@ public:
 			FrameHistoryBucket& bucket = frame_history_[static_cast<size_t>(latest_frame_bucket_ % kFrameHistoryBucketCount)];
 			if (bucket.index != latest_frame_bucket_ || milliseconds > bucket.worst_ms)
 			{
-				bucket = { latest_frame_bucket_, frame_count_, milliseconds, pending_cpu_times_ };
+				bucket = { latest_frame_bucket_, pending_frame_id_, milliseconds, pending_cpu_times_ };
 			}
 		}
 		for (FrameEvent& event : pending_frame_events_)
 		{
 			event.bucket_index = latest_frame_bucket_;
-			event.frame_number = has_cpu_times ? frame_count_ : 0;
+			event.frame_number = has_cpu_times ? pending_frame_id_ : 0;
 			frame_events_.push_back(std::move(event));
 		}
 		pending_frame_events_.clear();
@@ -98,8 +99,9 @@ public:
 		cpu_ui_times_.add(times.ui_ms, now);
 		cpu_present_times_.add(times.present_ms, now);
 		pending_cpu_times_ = times;
+		pending_frame_id_ = core::FrameDiagnostics::current();
 		cpu_times_pending_ = true;
-		++frame_count_;
+		++rendered_sample_count_;
 	}
 
 	bool isAdvanced() const { return advanced_; }
@@ -509,7 +511,7 @@ private:
 		};
 		draw_phase("Before Present", cpu_frame_times_, "Total before Present. Includes Update, Render, UI, and additional work.");
 		draw_phase("Update", cpu_update_times_, "Scene transition work on the main thread, input, and game and scene updates.");
-		draw_phase("Render", cpu_render_times_, "CPU time inside the renderer, including command recording and submission.");
+		draw_phase("Render", cpu_render_times_, "Main thread render interval, including any overlap with the next simulation. See Inspection for thread spans.");
 		draw_phase("UI", cpu_ui_times_, "Debug menu construction and rendering the game overlay and ImGui.");
 		draw_phase("Present", cpu_present_times_, "CPU time spent in the swap chain Present call, including waits.");
 		ImGui::EndTable();
@@ -1196,7 +1198,7 @@ private:
 		gpu_usage_ = sampleGpuUsage();
 		gpu_busy_estimate_ = -1.0;
 		const render::GpuWorkStatistics gpu_work = render_device.getGpuWorkStatistics();
-		const uint64_t frames = frame_count_ - previous_frame_count_;
+		const uint64_t frames = rendered_sample_count_ - previous_rendered_sample_count_;
 		for (size_t index = 0; index < gpu_work.size(); ++index)
 		{
 			const render::GpuQueueWork& work = gpu_work[index];
@@ -1211,7 +1213,7 @@ private:
 			}
 		}
 		previous_gpu_work_ = gpu_work;
-		previous_frame_count_ = frame_count_;
+		previous_rendered_sample_count_ = rendered_sample_count_;
 		last_sample_ms_ = now_ms;
 	}
 
@@ -1283,12 +1285,13 @@ private:
 	std::vector<FrameEvent> pending_frame_events_;
 	FrameHistoryBucket selected_frame_;
 	CpuFrameTimes pending_cpu_times_ = {};
+	core::FrameId pending_frame_id_ = 0;
 	int64_t latest_frame_bucket_ = -1;
 	int64_t frozen_frame_bucket_ = -1;
 	uint64_t last_sample_ms_ = 0;
 	uint64_t previous_cpu_ticks_ = 0;
-	uint64_t frame_count_ = 0;
-	uint64_t previous_frame_count_ = 0;
+	uint64_t rendered_sample_count_ = 0;
+	uint64_t previous_rendered_sample_count_ = 0;
 	ProcessMemory process_memory_;
 	MemoryBaseline memory_baseline_;
 	render::ResourceCacheStats cache_stats_;
@@ -1528,6 +1531,21 @@ void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_h
 						ImGui::EndTabItem();
 					}
 #ifdef BOREAL_PROFILING
+					if (ImGui::BeginTabItem("Inspection"))
+					{
+						timing_trees_visible_ = true;
+						drawFrameSelection(pass_map_frame_);
+						const auto* selected = pass_map_frame_.frozen ? &*pass_map_frame_.frozen :
+							pass_map_frame_.history.empty() ? nullptr : &pass_map_frame_.history.back();
+						if (selected && selected->cpu)
+						{
+							drawThreadActivity(*selected->cpu, pass_map_frame_.baseline ? pass_map_frame_.baseline->cpu.get() : nullptr);
+							ImGui::SeparatorText("Graph recording");
+							drawGraphSchedule(selected->graph.recording);
+						}
+						else ImGui::TextDisabled("Waiting for CPU capture. Enable detailed timings.");
+						ImGui::EndTabItem();
+					}
 					if (ImGui::BeginTabItem("Timing Trees"))
 					{
 						if (ImGui::BeginChild("Timing trees"))

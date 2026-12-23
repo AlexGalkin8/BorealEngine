@@ -105,6 +105,7 @@
     <ClInclude Include="source\debug\passmap.hpp" />
     <ClInclude Include="source\debug\gpumemorybreakdown.hpp" />
     <ClInclude Include="source\debug\passprofile.hpp" />
+    <ClInclude Include="source\debug\graphinspection.hpp" />
     <ClInclude Include="source\debug\passsettings.hpp" />
     <ClInclude Include="source\debug\widgets.hpp" />
     <ClInclude Include="source\renderquality.hpp" />
@@ -121,6 +122,7 @@
     <ClCompile Include="source\debug\passmap.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\gpumemorybreakdown.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\passprofile.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\graphinspection.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\passsettings.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\profilestats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\widgets.cpp" Condition="'$(Configuration)' != 'Deploy'" />

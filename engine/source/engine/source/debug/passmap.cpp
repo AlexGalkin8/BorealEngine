@@ -1,1514 +1,1618 @@
 #include "passmap.hpp"
+#include "graphinspection.hpp"
 #include "passcontrols.hpp"
 #include "passprofile.hpp"
+#include "passsettings.hpp"
 #include "widgets.hpp"
 #include <engine/render/imguibackend.h>
-#include <engine/render/interface/renderdevice.h>
-#include <engine/render/interface/gpuresourcemanager.h>
-#include <unordered_map>
+
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <format>
-#include <type_traits>
-#include <vector>
+#include <map>
+#include <ranges>
+#include <set>
 
 
 namespace engine {
+namespace {
 
-static constexpr ImVec4 kPassMapLowGpuLoadColor(0.40f, 0.67f, 0.98f, 1.0f);
+using Graph = render::GraphRecording;
+using Intervals = std::vector<std::pair<double, double>>;
+
+enum Stage : size_t { Geometry, Shadows, Occlusion, Lighting, Diffuse, Specular, Composition, Post, Count };
+constexpr const char* kStages[] = { "Geometry", "Shadows", "Ambient occlusion", "Direct lighting", "Indirect diffuse",
+	"Indirect specular", "Composition", "Postprocess" };
 
 
-struct PassMapNode
+Pass getOwner(const std::string& name, const render::PassMapFrameGraph& graph, const render::RenderPassFrameStatus& status)
 {
-	Pass pass;
-	int column;
-	int row;
-	const char* label = nullptr;
-	EPassMapTab linked_tab = EPassMapTab::kNone;
+	if (name == "Forward translucency") return Pass::kForwardTranslucency;
+	if (name == "Postprocess") return Pass::kToneMapping;
+	if (name == "Resolve output") return Pass::kPostprocess;
+	if (name == "Ambient occlusion") return Pass::kSsao;
+	if (name == "Build shadow draw commands") return Pass::kDirectionalShadows;
+#ifdef BOREAL_PROFILING
+	for (const auto& pass : kPasses)
+	{
+		if (pass.pass != Pass::kPostprocess && matchesGraphPass(pass, graph.settings, status, name)) return pass.pass;
+	}
+#endif
+	for (const auto& pass : kPasses) if (name == pass.name) return pass.pass;
+	if (name.starts_with("Diffuse ") || name.starts_with("Indirect Diffuse")) return Pass::kGlobalIllumination;
+	if (name.starts_with("Specular ")) return Pass::kSoftwareSpecular;
+	if (name.starts_with("CSM ") || name == "DirectionalShadow") return Pass::kDirectionalShadows;
+	if (name.starts_with("PointShadow")) return Pass::kPointShadows;
+	if (name == "DeferredLighting") return Pass::kDeferredLighting;
+	if (name.starts_with("Exposure")) return Pass::kExposure;
+	if (name.ends_with(" TAA")) return Pass::kTaa;
+	return Pass::kCount;
+}
+
+
+Stage stageFor(Pass pass)
+{
+	switch (pass)
+	{
+	case Pass::kDirectionalShadows:
+	case Pass::kPointShadows: return Shadows;
+	case Pass::kSsao: return Occlusion;
+	case Pass::kPointLightCulling:
+	case Pass::kDeferredLighting: return Lighting;
+	case Pass::kGlobalIllumination:
+	case Pass::kSsgi:
+	case Pass::kSoftwareGi: return Diffuse;
+	case Pass::kSoftwareSpecular:
+	case Pass::kSsr: return Specular;
+	case Pass::kReflectionComposite:
+	case Pass::kSky:
+	case Pass::kForwardTranslucency: return Composition;
+	case Pass::kTaa:
+	case Pass::kExposure:
+	case Pass::kToneMapping:
+	case Pass::kPostprocess:
+	case Pass::kFxaa: return Post;
+	default: return Geometry;
+	}
+}
+
+
+struct Card
+{
+	size_t node;
+	Pass owner;
+	Stage stage;
+	size_t row;
+	std::string key;
+	std::string thread;
+	double cpu = 0;
+	double gpu = 0;
+	ImVec2 pos{};
+	std::vector<size_t> children;
+	std::string group_key;
+	bool mixed_queue = false;
 };
 
 
-struct PassMapResourceEntry
+struct Column
 {
-	const char* name;
-	std::optional<DebugView> view;
-	bool buffer = false;
-};
-
-static constexpr PassMapResourceEntry kPassMapResources[] = {
-	{ "", std::nullopt },
-	{ "Visible instance indices", std::nullopt, true },
-	{ "Indirect draw arguments", std::nullopt, true },
-	{ "Opaque draw indices", std::nullopt, true },
-	{ "Scene depth", std::nullopt },
-	{ "G-buffer albedo", DebugView::kAlbedo },
-	{ "G-buffer world normals", DebugView::kWorldNormal },
-	{ "G-buffer roughness / metallic", DebugView::kRoughness },
-	{ "G-buffer motion vectors", DebugView::kMotionVectors },
-	{ "CSM visibility", DebugView::kShadowVisibility },
-	{ "Point shadow depth (first light)", std::nullopt },
-	{ "Ambient occlusion", DebugView::kAmbientOcclusion },
-	{ "Point light tile masks", std::nullopt, true },
-	{ "SSGI source lighting", std::nullopt },
-	{ "Scene lighting HDR", DebugView::kLightingHDR },
-	{ "SSGI filtered lighting", std::nullopt },
-	{ "SSGI raw", DebugView::kSsgiRaw },
-	{ "Indirect Diffuse (surface lighting)", std::nullopt },
-	{ "SSR hits", DebugView::kScreenSpaceReflectionHits },
-	{ "Indirect Specular (traced radiance)", std::nullopt },
-	{ "Specular IBL", std::nullopt },
-	{ "Specular BRDF response", std::nullopt },
-	{ "Opaque HDR (reflection composite)", std::nullopt },
-	{ "Reflection source weights", DebugView::kReflectionSources },
-	{ "Indirect Specular contribution after blending", DebugView::kSoftwareSpecularContribution },
-	{ "Postprocess HDR input", std::nullopt },
-	{ "TAA resolve", std::nullopt },
-	{ "Auto exposure (EV)", std::nullopt },
-	{ "Tone-mapped color", std::nullopt },
-	{ "Diffuse Sky HDR", std::nullopt },
-};
-
-static_assert(std::size(kPassMapResources) == render::kPassMapResourceCount);
-
-
-struct PassMapLink
-{
-	uint32_t getId() const
-	{
-		return 1u + static_cast<uint32_t>(source) * static_cast<uint32_t>(render::kRenderPassCount) + static_cast<uint32_t>(target);
-	}
-
-	Pass source;
-	Pass target;
-	std::vector<Resource> resources;
-	bool overview = false;
-	bool direct = false;
-	bool upstream = false;
-	bool downstream = false;
+	size_t rows = 0;
+	double gpu = 0;
+	float left = 0;
 };
 
 
-static constexpr const char* kFrameMapColumns[] = { "Geometry", "Lighting inputs", "Lighting", "Indirect light", "Reflections", "Composition" };
-static constexpr PassMapNode kFrameMapNodes[] = {
-	{ Pass::kGpuMeshCulling, 0, 0 },
-	{ Pass::kGpuSorting, 0, 1 },
-	{ Pass::kDepthPrepass, 0, 2 },
-	{ Pass::kGBuffer, 0, 4 },
-	{ Pass::kDirectionalShadows, 1, 0 },
-	{ Pass::kPointShadows, 1, 1 },
-	{ Pass::kSsao, 1, 2 },
-	{ Pass::kPointLightCulling, 1, 3 },
-	{ Pass::kDeferredLighting, 2, 4 },
-	{ Pass::kGlobalIllumination, 3, 0 },
-	{ Pass::kSsgi, 3, 2 },
-	{ Pass::kSoftwareGi, 3, 3 },
-	{ Pass::kSky, 5, 4 },
-	{ Pass::kSsr, 4, 5, "SSR" },
-	{ Pass::kSoftwareSpecular, 4, 6 },
-	{ Pass::kReflectionComposite, 5, 6 },
-	{ Pass::kForwardTranslucency, 5, 7, "Translucency" },
-	{ Pass::kPostprocess, 5, 8, "Postprocess  >", EPassMapTab::kPostprocess },
-};
-static constexpr unsigned kDeferredLightingInputCount = 6;
-static constexpr float kPassMapBypassMargin = 12.0f;
-
-static constexpr const char* kPostprocessMapColumns[] = {
-	"Input", "Anti-aliasing (HDR)", "Exposure", "Tone Mapping", "Anti-aliasing (LDR)",
-};
-static constexpr PassMapNode kPostprocessMapNodes[] = {
-	{ Pass::kPostprocess, 0, 1, "<  Frame HDR", EPassMapTab::kFrame },
-	{ Pass::kTaa, 1, 0 },
-	{ Pass::kExposure, 2, 2 },
-	{ Pass::kToneMapping, 3, 1 },
-	{ Pass::kFxaa, 4, 1 },
-};
-
-
-struct PassMapDependencies
+struct Link
 {
-	PassMask upstream = 0;
-	PassMask downstream = 0;
-
-	bool operator==(const PassMapDependencies&) const = default;
-};
-
-
-static PassMapDependencies getPassMapDependencies(std::span<const render::PassMapConnection> connections, Pass pass, EPassMapDependencyMode mode)
-{
-	if (pass == Pass::kCount)
+	struct Binding
 	{
-		return {};
-	}
-	const PassMask selected = pass == Pass::kGlobalIllumination ? passMask(pass) | kGiPasses : passMask(pass);
-	PassMapDependencies chain{
-		mode == EPassMapDependencyMode::kDownstream ? 0u : selected,
-		mode == EPassMapDependencyMode::kUpstream ? 0u : selected
-	};
-	PassMapDependencies previous;
-	do
-	{
-		previous = chain;
-		for (const render::PassMapConnection& edge : connections)
-		{
-			if ((chain.upstream & passMask(edge.target)) != 0)
-			{
-				chain.upstream |= passMask(edge.source);
-			}
-			if ((chain.downstream & passMask(edge.source)) != 0)
-			{
-				chain.downstream |= passMask(edge.target);
-			}
-		}
-	}
-	while (chain != previous);
-	return chain;
-}
+		const Graph::Access* writer;
+		const Graph::Access* reader;
 
-
-static bool isPassMapOverviewConnection(const render::PassMapConnection& edge, bool gbuffer_reads_prepass)
-{
-	if (edge.target == Pass::kPostprocess)
-	{
-		return true;
-	}
-	switch (edge.resource)
-	{
-	case Resource::kOpaqueDrawIndices: return edge.target == Pass::kDepthPrepass || !gbuffer_reads_prepass;
-	case Resource::kDepth: return edge.target == Pass::kGBuffer;
-	case Resource::kGBufferAlbedo: return edge.target == Pass::kDeferredLighting || edge.target == Pass::kSoftwareGi;
-	case Resource::kDrawArguments:
-	case Resource::kGBufferNormal:
-	case Resource::kGBufferMaterial:
-	case Resource::kGBufferMotion:
-	case Resource::kSpecularIbl:
-	case Resource::kSpecularResponse: return false;
-	default: return true;
-	}
-}
-
-
-static std::vector<PassMapLink> getPassMapLinks(std::span<const render::PassMapConnection> connections, EPassMapTab tab,
-	const PassMapDependencies& dependencies, Pass focused_pass, PassMask visible_passes, bool gi_expanded)
-{
-	const bool gbuffer_reads_prepass = std::ranges::any_of(connections, [](const render::PassMapConnection& edge)
-	{
-		return edge.source == Pass::kDepthPrepass && edge.target == Pass::kGBuffer && edge.resource == Resource::kDepth;
-	});
-	std::vector<PassMapLink> links;
-	for (const render::PassMapConnection& edge : connections)
-	{
-		Pass source = edge.source;
-		Pass target = edge.target;
-		if (!gi_expanded)
-		{
-			if (isGiPass(source))
-			{
-				source = Pass::kGlobalIllumination;
-			}
-			if (isGiPass(target))
-			{
-				target = Pass::kGlobalIllumination;
-			}
-			if (source == target)
-			{
-				continue;
-			}
-		}
-		// Use the shared navigation card to route edges across tabs.
-		if (tab == EPassMapTab::kFrame)
-		{
-			if (source >= Pass::kPostprocess)
-			{
-				continue;
-			}
-			target = std::min(target, Pass::kPostprocess);
-		}
-		else
-		{
-			if (target <= Pass::kPostprocess)
-			{
-				continue;
-			}
-			source = std::max(source, Pass::kPostprocess);
-		}
-
-		const PassMask endpoints = passMask(source) | passMask(target);
-		if ((visible_passes & endpoints) != endpoints)
-		{
-			continue;
-		}
-		const auto same_endpoints = [source, target](const PassMapLink& link) { return link.source == source && link.target == target; };
-		const auto existing = std::ranges::find_if(links, same_endpoints);
-		PassMapLink& link = existing == links.end() ? links.emplace_back(PassMapLink{ source, target, {} }) : *existing;
-		if (std::ranges::find(link.resources, edge.resource) == link.resources.end())
-		{
-			link.resources.push_back(edge.resource);
-		}
-		const PassMask mask = passMask(edge.source) | passMask(edge.target);
-		const bool upstream = (dependencies.upstream & mask) == mask;
-		const bool downstream = (dependencies.downstream & mask) == mask;
-		link.overview |= isPassMapOverviewConnection(edge, gbuffer_reads_prepass);
-		const PassMask focused = focused_pass == Pass::kCount ? 0 :
-			(focused_pass == Pass::kGlobalIllumination ? kGiPasses : passMask(focused_pass));
-		link.direct |= (upstream && (passMask(edge.target) & focused) != 0) || (downstream && (passMask(edge.source) & focused) != 0);
-		link.upstream |= upstream;
-		link.downstream |= downstream;
-	}
-	return links;
-}
-
-
-static unsigned getDeferredInputSlot(Pass source)
-{
-	// Keep the lighting input slots ordered by source row.
-	switch (source)
-	{
-	case Pass::kDirectionalShadows: return 1;
-	case Pass::kPointShadows: return 2;
-	case Pass::kSsao: return 3;
-	case Pass::kPointLightCulling: return 4;
-	case Pass::kGBuffer: return 5;
-	case Pass::kDepthPrepass: return 6;
-	default: return 0;
-	}
-}
-
-
-static bool matchesPassMapStatus(render::ERenderPassStatus status, EPassMapStatusFilter filter)
-{
-	using State = render::ERenderPassStatus;
-	switch (filter)
-	{
-	case EPassMapStatusFilter::kAll: return true;
-	case EPassMapStatusFilter::kExecuted: return wasPassScheduled(status);
-	case EPassMapStatusFilter::kSkipped: return status != State::kPending && !wasPassScheduled(status);
-	}
-	return false;
-}
-
-
-static PassMask getPassMapVisiblePasses(const render::RenderPassFrameStatus& statuses, EPassMapStatusFilter filter)
-{
-	PassMask visible = 0;
-	for (const PassControls& pass : kPasses)
-	{
-		if (pass.pass != Pass::kPostprocess && matchesPassMapStatus(statuses.get(pass.pass), filter))
-		{
-			visible |= passMask(pass.pass);
-		}
-	}
-	return visible;
-}
-
-
-static std::optional<float> getPassMapMaxGpuTime(const render::RenderPassFrameStatus& statuses, const PassMapGpuTimings& timings,
-	bool show_average)
-{
-	std::optional<float> maximum;
-	for (const PassControls& pass : kPasses)
-	{
-		const PassMapGpuTiming& timing = timings[static_cast<size_t>(pass.pass)];
-		const float milliseconds = getPassMapGpuMilliseconds(timing, show_average);
-		if (pass.pass != Pass::kPostprocess && wasPassScheduled(statuses.get(pass.pass)) && hasPassMapGpuTime(timing, milliseconds))
-		{
-			maximum = std::max(maximum.value_or(0.0f), milliseconds);
-		}
-	}
-	return maximum;
-}
-
-
-static ImVec4 getPassMapGpuLoadColor(float milliseconds, float maximum)
-{
-	const float load = maximum > 0.0f ? std::clamp(milliseconds / maximum, 0.0f, 1.0f) : 0.0f;
-	return load <= 0.5f ? ImLerp(kPassMapLowGpuLoadColor, kElevatedMetricColor, 2.0f * load) :
-		ImLerp(kElevatedMetricColor, kCriticalMetricColor, 2.0f * load - 1.0f);
-}
-
-
-static const char* getPassMapTextureFormat(render::ETextureFormat format)
-{
-	using enum render::ETextureFormat;
-	switch (format)
-	{
-	case kRG8_Unorm: return "RG8_UNORM";
-	case kRGBA8_Unorm: return "RGBA8_UNORM";
-	case kRGBA8_Unorm_Srgb: return "RGBA8_UNORM_SRGB";
-	case kRGBA8_Snorm: return "RGBA8_SNORM";
-	case kRG16_Float: return "RG16_FLOAT";
-	case kRGBA16_Float: return "RGBA16_FLOAT";
-	case kRGBA16_SNorm: return "RGBA16_SNORM";
-	case kRG32_Float: return "RG32_FLOAT";
-	case kRGB32_Float: return "RGB32_FLOAT";
-	case kRGBA32_Float: return "RGBA32_FLOAT";
-	case D16_Unorm: return "D16_UNORM";
-	case D24_Unorm_S8_Uint: return "D24_UNORM_S8_UINT";
-	case D32_Float: return "D32_FLOAT";
-	case kR32_Float: return "R32_FLOAT";
-	case kR32_Uint: return "R32_UINT";
-	default: return "Unknown format";
-	}
-}
-
-
-static const PassMapResourceEntry& getPassMapResource(Resource resource)
-{
-	return kPassMapResources[static_cast<size_t>(resource)];
-}
-
-
-static bool canPreviewPassMapResource(Resource resource, const render::PassMapResourceInfos& infos)
-{
-	const PassMapResourceEntry& entry = getPassMapResource(resource);
-	return !entry.buffer && (entry.view.has_value() || infos[static_cast<size_t>(resource)].isTexture());
-}
-
-
-static void showPassMapResource(render::IRenderer& renderer, Resource resource)
-{
-	const PassMapResourceEntry& entry = getPassMapResource(resource);
-	if (entry.view)
-	{
-		renderer.setDebugView(*entry.view);
-	}
-	else
-	{
-		renderer.setPassResourcePreview(resource);
-	}
-}
-
-
-static void drawPassMapResourceInfo(Resource resource, const render::PassMapResourceInfos& infos)
-{
-	const PassMapResourceEntry& entry = getPassMapResource(resource);
-	const render::PassMapResourceInfo& info = infos[static_cast<size_t>(resource)];
-	ImGui::TextUnformatted(entry.name);
-	if (info.isTexture())
-	{
-		const char* format = getPassMapTextureFormat(info.format);
-		if (info.layers > 1)
-		{
-			ImGui::TextDisabled("%s  |  %u x %u  |  %u slices", format, info.width, info.height, info.layers);
-		}
-		else
-		{
-			ImGui::TextDisabled("%s  |  %u x %u", format, info.width, info.height);
-		}
-	}
-	else if (info.buffer_bytes != 0 && info.buffer_stride != 0)
-	{
-		ImGui::TextDisabled("%s  |  %zu elements  |  %zu bytes",
-			info.indirect_arguments ? "Indexed draw arguments" : "uint32", info.buffer_bytes / info.buffer_stride, info.buffer_bytes);
-	}
-	else
-	{
-		ImGui::TextDisabled("No resource in this frame");
-	}
-}
-
-
-static constexpr ImVec4 kPassMapReaderColor(0.55f, 0.76f, 0.96f, 1.0f);
-static constexpr ImVec4 kPassMapReadWriteColor(0.75f, 0.68f, 0.98f, 1.0f);
-static constexpr ImVec4 kPassMapUpstreamColor = kPassMapReaderColor;
-static constexpr ImVec4 kPassMapDownstreamColor = kNormalMetricColor;
-
-
-static std::optional<ImVec4> getPassMapDependencyColor(PassMask passes, const PassMapDependencies& chain)
-{
-	const bool upstream = (chain.upstream & passes) == passes;
-	const bool downstream = (chain.downstream & passes) == passes;
-	if (upstream && downstream)
-	{
-		return kPassMapReadWriteColor;
-	}
-	if (upstream || downstream)
-	{
-		return upstream ? kPassMapUpstreamColor : kPassMapDownstreamColor;
-	}
-	return std::nullopt;
-}
-
-
-static bool isPassMapLinkVisible(const PassMapLink& link, Resource resource)
-{
-	if (resource != Resource::kNone)
-	{
-		return std::ranges::find(link.resources, resource) != link.resources.end();
-	}
-	return link.overview || link.direct;
-}
-
-
-static std::optional<ImVec4> getPassMapLinkColor(const PassMapLink& link, Resource resource)
-{
-	if (resource != Resource::kNone)
-	{
-		if (std::ranges::find(link.resources, resource) != link.resources.end())
-		{
-			return kNormalMetricColor;
-		}
-		return std::nullopt;
-	}
-	if (link.upstream && link.downstream)
-	{
-		return kPassMapReadWriteColor;
-	}
-	if (link.upstream || link.downstream)
-	{
-		return link.upstream ? kPassMapUpstreamColor : kPassMapDownstreamColor;
-	}
-	return std::nullopt;
-}
-
-
-static void drawPassMapAccessList(const char* label, PassMask passes, const ImVec4& color)
-{
-	ImGui::TextColored(color, "%s", label);
-	ImGui::SetItemTooltip("Resource access in the displayed frame.");
-	std::string names;
-	for (const PassControls& pass : kPasses)
-	{
-		if ((passes & passMask(pass.pass)) == 0)
-		{
-			continue;
-		}
-		if (!names.empty())
-		{
-			names += ", ";
-		}
-		names += pass.name;
-	}
-	if (names.empty())
-	{
-		ImGui::TextDisabled("None");
-	}
-	else
-	{
-		ImGui::TextWrapped("%s", names.c_str());
-	}
-}
-
-
-static void drawPassMapFocusControls(PassMapFocus& focus, EPassMapDependencyMode& mode, float width)
-{
-	const PassControls* pass = findPassMapPass(focus.pass);
-	const char* label = pass ? pass->name : (focus.resource != Resource::kNone ? getPassMapResource(focus.resource).name : "Focus");
-	ImGui::SetNextItemWidth(width);
-	if (ImGui::BeginCombo("##PassMapFocus", label, ImGuiComboFlags_HeightLarge))
-	{
-		if (focus.isActive() && ImGui::Selectable("Clear focus"))
-		{
-			focus = {};
-		}
-		if (focus.pass != Pass::kCount)
-		{
-			ImGui::SeparatorText("Dependencies");
-			for (size_t index = 0; index < std::size(kPassMapDependencyNames); ++index)
-			{
-				const auto option = static_cast<EPassMapDependencyMode>(index);
-				const ImVec4 color = option == EPassMapDependencyMode::kUpstream ? kPassMapUpstreamColor :
-					(option == EPassMapDependencyMode::kDownstream ? kPassMapDownstreamColor : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-				ImGui::PushStyleColor(ImGuiCol_Text, color);
-				if (ImGui::Selectable(kPassMapDependencyNames[index].data(), option == mode))
-				{
-					mode = option;
-					ImGui::MarkIniSettingsDirty();
-				}
-				ImGui::PopStyleColor();
-			}
-		}
-		ImGui::SeparatorText("Resources");
-		for (size_t index = 1; index < std::size(kPassMapResources); ++index)
-		{
-			const auto resource = static_cast<Resource>(index);
-			if (ImGui::Selectable(kPassMapResources[index].name, resource == focus.resource))
-			{
-				focus.setResource(resource);
-			}
-		}
-		ImGui::EndCombo();
-	}
-	ImGui::SetItemTooltip("Focus a pass to reveal its inputs and outputs, or focus a resource to show only its connections.");
-}
-
-
-static bool drawPassMapResourceDetails(const render::PassMapResourceInfos& infos, const render::PassMapFrameGraph& graph, Resource resource,
-	bool preview_active)
-{
-	if (resource == Resource::kNone)
-	{
-		return false;
-	}
-
-	const render::PassMapResourceAccess& access = graph.getAccess(resource);
-	drawPassMapResourceInfo(resource, infos);
-	if (ImGui::BeginTable("Resource access", 2, ImGuiTableFlags_SizingStretchSame))
-	{
-		ImGui::TableNextColumn();
-		drawPassMapAccessList("Written by", access.writers, kNormalMetricColor);
-		ImGui::TableNextColumn();
-		drawPassMapAccessList("Read by", access.readers, kPassMapReaderColor);
-		ImGui::EndTable();
-	}
-	if (preview_active)
-	{
-		ImGui::TextDisabled("Right-click here to return to Final");
-		return ImGui::IsItemClicked(ImGuiMouseButton_Right);
-	}
-	return false;
-}
-
-
-static constexpr int kPassMapCurveSegments = 24;
-
-struct PassMapArrow
-{
-	const PassMapLink* link;
-	ImVec2 start;
-	ImVec2 end;
-	bool vertical;
-	std::optional<ImVec4> highlight;
-	std::array<ImVec2, 6> path{};
-	int point_count = 0;
-};
-
-
-static float getPassMapArrowDistanceSquared(const PassMapArrow& arrow, ImVec2 point)
-{
-	const auto distance_squared = [point](ImVec2 closest) { return ImLengthSqr(ImVec2(closest.x - point.x, closest.y - point.y)); };
-	if (arrow.point_count != 0)
-	{
-		float nearest = distance_squared(ImLineClosestPoint(arrow.path[0], arrow.path[1], point));
-		for (int index = 2; index < arrow.point_count; ++index)
-		{
-			const ImVec2 closest = ImLineClosestPoint(arrow.path[index - 1], arrow.path[index], point);
-			nearest = std::min(nearest, distance_squared(closest));
-		}
-		return nearest;
-	}
-	const float midpoint = (arrow.start.x + arrow.end.x) * 0.5f;
-	const ImVec2 closest = arrow.vertical ? ImLineClosestPoint(arrow.start, arrow.end, point) :
-		ImBezierCubicClosestPoint(arrow.start, ImVec2(midpoint, arrow.start.y), ImVec2(midpoint, arrow.end.y),
-			arrow.end, point, kPassMapCurveSegments);
-	return distance_squared(closest);
-}
-
-
-static bool isPassMapLinkPreviewActive(const PassMapLink& link, const render::IRenderer& renderer)
-{
-	const Resource resource_preview = renderer.getPassResourcePreview();
-	if (resource_preview != Resource::kNone)
-	{
-		return std::ranges::find(link.resources, resource_preview) != link.resources.end();
-	}
-	const DebugView debug_view = renderer.getRenderSettings().debug_view;
-	return debug_view != DebugView::kFinal && std::ranges::any_of(link.resources, [debug_view](Resource resource)
-	{
-		return getPassMapResource(resource).view == debug_view || (resource == Resource::kGBufferMaterial && debug_view == DebugView::kMetallic);
-	});
-}
-
-
-static void handlePassMapResourceLinks(std::span<const PassMapArrow> arrows, const PassMapArrow* hovered,
-	const render::PassMapResourceInfos& displayed_resources, render::IRenderer& renderer, PassMapFocus& focus, uint32_t& preview_link)
-{
-	const render::PassMapResourceInfos& live_resources = renderer.getPassMapResourceInfos();
-	const auto select_resource = [&](const PassMapLink& link, Resource resource)
-	{
-		focus.setResource(resource);
-		if (canPreviewPassMapResource(resource, live_resources))
-		{
-			showPassMapResource(renderer, resource);
-			preview_link = link.getId();
-		}
+		bool operator==(const Binding&) const = default;
 	};
 
-	for (const PassMapArrow& arrow : arrows)
-	{
-		ImGui::PushID(static_cast<int>(arrow.link->getId()));
-		if (&arrow == hovered)
-		{
-			const auto& resources = arrow.link->resources;
-			const bool active_preview = preview_link == arrow.link->getId() && isPassMapLinkPreviewActive(*arrow.link, renderer);
-			if (ImGui::BeginTooltip())
-			{
-				const PassControls* source = findPassMapPass(arrow.link->source);
-				const PassControls* target = findPassMapPass(arrow.link->target);
-				if (source && target)
-				{
-					ImGui::Text("%s -> %s", source->name, target->name);
-					ImGui::Separator();
-				}
-				for (Resource resource : resources)
-				{
-					drawPassMapResourceInfo(resource, displayed_resources);
-				}
-				ImGui::Separator();
-				const char* hint = "Click to choose a resource";
-				if (resources.size() == 1)
-				{
-					hint = canPreviewPassMapResource(resources.front(), live_resources) ?
-						"Click to focus and open Debug View" : "Click to focus resource";
-				}
-				ImGui::TextDisabled("%s", hint);
-				if (active_preview)
-				{
-					ImGui::TextDisabled("Right-click to return to Final");
-				}
-				ImGui::EndTooltip();
-			}
-			if (active_preview && !ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-			{
-				renderer.setDebugView(DebugView::kFinal);
-				preview_link = 0;
-			}
-			else if (!ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-			{
-				if (resources.size() == 1)
-				{
-					select_resource(*arrow.link, resources.front());
-				}
-				else
-				{
-					ImGui::OpenPopup("Link resources");
-				}
-			}
-		}
-		if (ImGui::BeginPopup("Link resources"))
-		{
-			for (Resource resource : arrow.link->resources)
-			{
-				const char* name = resource == Resource::kGBufferMaterial ? "G-buffer roughness" : getPassMapResource(resource).name;
-				if (ImGui::MenuItem(name))
-				{
-					select_resource(*arrow.link, resource);
-				}
-				if (resource == Resource::kGBufferMaterial && ImGui::MenuItem("G-buffer metallic"))
-				{
-					focus.setResource(resource);
-					renderer.setDebugView(DebugView::kMetallic);
-					preview_link = arrow.link->getId();
-				}
-			}
-			ImGui::EndPopup();
-		}
-		ImGui::PopID();
-	}
-}
+	std::vector<Binding> bindings;
+	bool sync = false;
 
-
-static void drawPassMapLink(ImDrawList& draw_list, const PassMapArrow& arrow, ImU32 color, float scale)
-{
-	const ImVec2 start = arrow.start;
-	const ImVec2 end = arrow.end;
-	if (arrow.point_count != 0)
-	{
-		draw_list.AddPolyline(arrow.path.data(), arrow.point_count, color, ImDrawFlags_None, 1.5f * scale);
-		const float incoming_x = arrow.path[arrow.point_count - 2].x;
-		const float arrow_base_x = end.x + (incoming_x > end.x ? 5.0f : -5.0f) * scale;
-		draw_list.AddTriangleFilled(end, ImVec2(arrow_base_x, end.y - 3.0f * scale), ImVec2(arrow_base_x, end.y + 3.0f * scale), color);
-		return;
-	}
-	if (arrow.vertical)
-	{
-		draw_list.AddLine(start, end, color, 1.5f * scale);
-		draw_list.AddTriangleFilled(end, ImVec2(end.x - 4.0f * scale, end.y - 6.0f * scale),
-			ImVec2(end.x + 4.0f * scale, end.y - 6.0f * scale), color);
-		return;
-	}
-
-	const float midpoint = (start.x + end.x) * 0.5f;
-	draw_list.AddBezierCubic(start, ImVec2(midpoint, start.y), ImVec2(midpoint, end.y), end, color, 1.5f * scale, kPassMapCurveSegments);
-	draw_list.AddTriangleFilled(end, ImVec2(end.x - 6.0f * scale, end.y - 4.0f * scale),
-		ImVec2(end.x - 6.0f * scale, end.y + 4.0f * scale), color);
-}
-
-
-struct PassMapCanvasLayout
-{
-	float scale = ImGui::GetFontSize() / 13.0f;
-	float width = 180.0f * scale;
-	float height = 2.0f * ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + 7.0f * scale;
-	float column_stride = width + 36.0f * scale;
-	float row_stride = height + 15.0f * scale;
-	float header_height = ImGui::GetTextLineHeightWithSpacing() + 8.0f * scale;
-	float method_control_height = 0.0f;
-
-	ImVec2 getNodePosition(const PassMapNode& node) const
-	{
-		float offset = node.row > 0 ? method_control_height : 0.0f;
-		if (node.pass == Pass::kPointLightCulling)
-		{
-			offset += method_control_height;
-		}
-		return ImVec2(node.column * column_stride, header_height + node.row * row_stride + offset);
-	}
-
-	float getNodeHeight(const PassMapNode& node) const
-	{
-		if (node.linked_tab != EPassMapTab::kNone)
-		{
-			return 34.0f * scale;
-		}
-		const bool has_method_picker = node.pass == Pass::kGlobalIllumination || node.pass == Pass::kSsao;
-		return height + (has_method_picker ? method_control_height : 0.0f);
-	}
+	bool operator==(const Link&) const = default;
 };
 
 
-static void updatePassMapCanvasView(PassMapCanvasView& view, const PassMapCanvasLayout& layout, std::span<const PassMapNode> nodes,
-	size_t column_count, const ImVec2& anchor, const ImVec2& canvas_size)
+struct Map
 {
-	const PassMapCanvasView previous = view;
-	if (view.fit_pending)
+	std::vector<Card> cards;
+	std::array<Column, Count> columns{};
+	std::map<std::pair<size_t, size_t>, Link> links;
+	double duration = 0;
+	size_t frames = 0;
+	uint64_t latest = 0;
+	double latest_gpu = 0;
+};
+
+
+double recordingTime(const Graph::Node& node)
+{
+	if (node.command_lists) return node.recording_ms;
+	if (node.recordings.empty()) return 0;
+	auto first = node.recordings.front().begin;
+	auto last = node.recordings.front().end;
+	for (const auto& lane : node.recordings)
 	{
-		const PassMapNode& last = *std::ranges::max_element(nodes, {}, &PassMapNode::row);
-		const float graph_width = static_cast<float>(column_count - 1) * layout.column_stride + layout.width + kPassMapBypassMargin * layout.scale;
-		const ImVec2 graph_size(graph_width, layout.getNodePosition(last).y + std::max(layout.height, layout.getNodeHeight(last)));
-		const float padding = 10.0f * layout.scale;
-		const float fit_zoom = std::min((canvas_size.x - 2.0f * padding) / graph_size.x, (canvas_size.y - 2.0f * padding) / graph_size.y);
-		view.zoom = std::clamp(fit_zoom, kPassMapMinimumZoom, kPassMapMaximumZoom);
-		view.offset_x = (canvas_size.x - graph_size.x * view.zoom) * 0.5f;
-		view.offset_y = (canvas_size.y - graph_size.y * view.zoom) * 0.5f;
-		view.fit_pending = false;
+		first = std::min(first, lane.begin);
+		last = std::max(last, lane.end);
 	}
-	const bool hovered = ImGui::IsWindowHovered();
-	const ImGuiIO& io = ImGui::GetIO();
-	view.dragging &= ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-	if (view.dragging)
-	{
-		view.offset_x += io.MouseDelta.x;
-		view.offset_y += io.MouseDelta.y;
-	}
-	else if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-	{
-		view.dragging = true;
-	}
-	else if (hovered && !ImGui::IsAnyItemActive() && io.MouseWheel != 0.0f)
-	{
-		const float zoom = std::clamp(view.zoom * std::exp2(io.MouseWheel * 0.22f), kPassMapMinimumZoom, kPassMapMaximumZoom);
-		const ImVec2 mouse = ImGui::GetMousePos();
-		const float x = mouse.x - anchor.x;
-		const float y = mouse.y - anchor.y;
-		const float ratio = zoom / view.zoom;
-		view.offset_x = x - (x - view.offset_x) * ratio;
-		view.offset_y = y - (y - view.offset_y) * ratio;
-		view.zoom = zoom;
-	}
-	if (view.dragging)
-	{
-		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-	}
-	if (view.zoom != previous.zoom || view.offset_x != previous.offset_x || view.offset_y != previous.offset_y)
-	{
-		ImGui::MarkIniSettingsDirty();
-	}
+	return std::chrono::duration<double, std::milli>(last - first).count();
 }
 
 
-static constexpr ImVec4 kPassMapCanvasBackground(0.058f, 0.071f, 0.082f, 1.0f);
-static constexpr ImU32 kPassMapGridColor = IM_COL32(141, 160, 177, 14);
-
-
-static void drawPassMapGrid(ImDrawList& draw_list, const ImVec2& origin, float scale)
+Map buildMap(const render::PassMapFrameGraph& graph, const render::RenderPassFrameStatus& status)
 {
-	float spacing = 32.0f * scale;
-	// Keep the grid readable when zooming out by drawing every other line.
-	while (spacing < 18.0f)
-	{
-		spacing *= 2.0f;
-	}
-
-	const ImVec2 minimum = draw_list.GetClipRectMin();
-	const ImVec2 maximum = draw_list.GetClipRectMax();
-	const auto first_grid_line = [spacing](float edge, float grid_origin)
-	{
-		const float offset = std::fmod(grid_origin - edge, spacing);
-		return edge + (offset < 0.0f ? offset + spacing : offset);
-	};
-	for (float x = first_grid_line(minimum.x, origin.x); x < maximum.x; x += spacing)
-	{
-		draw_list.AddLine(ImVec2(x, minimum.y), ImVec2(x, maximum.y), kPassMapGridColor);
-	}
-	for (float y = first_grid_line(minimum.y, origin.y); y < maximum.y; y += spacing)
-	{
-		draw_list.AddLine(ImVec2(minimum.x, y), ImVec2(maximum.x, y), kPassMapGridColor);
-	}
-}
-
-
-static const PassControls* drawPassMapCanvas(const char* id, std::span<const char* const> columns, std::span<const PassMapNode> nodes,
-	std::span<const PassMapLink> links, RenderPassSettings& settings, const render::RenderPassFrameStatus& statuses,
-	const render::PassMapResourceInfos& resources, const PassMapGpuTimings& gpu_timings, render::IRenderer& renderer, PassMapFocus& focus,
-	const render::PassMapFrameGraph& graph, const PassMapDependencies& dependencies, PassMask visible_passes, std::optional<float> max_gpu_time,
-	bool show_average,
-	PassMapNavigation& navigation, EPassMapTab tab, ImFont* title_font, bool& changed)
-{
-	const PassControls* selection = nullptr;
-	PassMapCanvasView& view = navigation.getView(tab);
-	constexpr ImGuiWindowFlags kCanvasFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-	ImGui::PushStyleColor(ImGuiCol_ChildBg, kPassMapCanvasBackground);
-	const bool canvas_visible = ImGui::BeginChild(id, ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, kCanvasFlags);
-	ImGui::PopStyleColor();
-	if (canvas_visible)
-	{
-		PassMapCanvasLayout layout;
-		if (tab == EPassMapTab::kFrame)
-		{
-			layout.method_control_height = ImGui::GetFrameHeight() + 3.0f * layout.scale;
-		}
-		const ImVec2 anchor = ImGui::GetCursorScreenPos();
-		const ImVec2 canvas_size = ImGui::GetContentRegionAvail();
-		updatePassMapCanvasView(view, layout, nodes, columns.size(), anchor, canvas_size);
-		const float scale = layout.scale * view.zoom;
-		const float width = layout.width * view.zoom;
-		const auto node_height = [&](const PassMapNode& node) { return layout.getNodeHeight(node) * view.zoom; };
-		const ImVec2 origin(anchor.x + view.offset_x, anchor.y + view.offset_y);
-		const auto position = [&](const PassMapNode& node)
-		{
-			const ImVec2 local = layout.getNodePosition(node);
-			return ImVec2(origin.x + local.x * view.zoom, origin.y + local.y * view.zoom);
-		};
-
-		const ImGuiStyle& style = ImGui::GetStyle();
-		const auto scaled = [&](const ImVec2& value) { return ImVec2(value.x * view.zoom, value.y * view.zoom); };
-		std::optional<render::ImGuiFontScope> canvas_font(std::in_place, view.zoom);
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, scaled(style.FramePadding));
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, scaled(style.ItemSpacing));
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, scaled(style.ItemInnerSpacing));
-
-		ImDrawList& draw_list = *ImGui::GetWindowDrawList();
-		drawPassMapGrid(draw_list, origin, scale);
-		for (size_t index = 0; index < columns.size(); ++index)
-		{
-			const ImVec2 header(origin.x + static_cast<float>(index) * layout.column_stride * view.zoom, origin.y);
-			draw_list.AddText(header, ImGui::GetColorU32(kNormalMetricColor), columns[index]);
-		}
-		const PassControls* focused_pass = findPassMapPass(focus.pass);
-		const render::PassMapResourceAccess* focused_resource = focus.resource == Resource::kNone ? nullptr : &graph.getAccess(focus.resource);
-		const bool focus_active = focus.isActive();
-		std::vector<PassMapArrow> arrows;
-		arrows.reserve(links.size());
-		const ImVec2 mouse = ImGui::GetMousePos();
-		const bool can_point_at_link = !view.dragging && ImGui::IsWindowHovered() && !std::ranges::any_of(nodes, [&](const PassMapNode& node)
-		{
-			const ImVec2 top_left = position(node);
-			return (visible_passes & passMask(node.pass)) != 0 &&
-				ImRect(top_left, ImVec2(top_left.x + width, top_left.y + node_height(node))).Contains(mouse);
-		});
-		const PassMapArrow* hovered = nullptr;
-		float hover_distance_squared = 36.0f * scale * scale;
-		for (const PassMapLink& link : links)
-		{
-			const bool preview = navigation.preview_link == link.getId() && isPassMapLinkPreviewActive(link, renderer);
-			const PassMask endpoints = passMask(link.source) | passMask(link.target);
-			if ((visible_passes & endpoints) != endpoints || (!preview && !isPassMapLinkVisible(link, focus.resource)))
-			{
-				continue;
-			}
-			const auto source = std::ranges::find(nodes, link.source, &PassMapNode::pass);
-			const auto target = std::ranges::find(nodes, link.target, &PassMapNode::pass);
-			if (source == nodes.end() || target == nodes.end())
-			{
-				continue;
-			}
-
-			const ImVec2 from = position(*source);
-			const ImVec2 to = position(*target);
-			const bool vertical = source->column == target->column;
-			const float source_height = node_height(*source);
-			const float target_height = node_height(*target);
-			const float column_gap = (layout.column_stride - layout.width) * view.zoom;
-			const auto occupies_span = [&](const PassMapNode& node)
-			{
-				if ((visible_passes & passMask(node.pass)) == 0)
-				{
-					return false;
-				}
-				if (vertical)
-				{
-					return node.column == source->column && source->row < node.row && node.row < target->row;
-				}
-				return source->column < node.column && node.column < target->column &&
-					std::min(source->row, target->row) <= node.row && node.row <= std::max(source->row, target->row);
-			};
-			const bool bypass_cards = std::ranges::any_of(nodes, occupies_span);
-			ImVec2 start = vertical ? ImVec2(from.x + width * 0.5f, from.y + source_height) :
-				ImVec2(from.x + width, from.y + source_height * 0.5f);
-			ImVec2 end = vertical ? ImVec2(to.x + width * 0.5f, to.y) : ImVec2(to.x, to.y + target_height * 0.5f);
-			std::optional<float> bend_x;
-			const unsigned deferred_slot = link.target == Pass::kDeferredLighting ? getDeferredInputSlot(link.source) : 0;
-			if (deferred_slot != 0)
-			{
-				const float slot = static_cast<float>(deferred_slot) / (kDeferredLightingInputCount + 1);
-				start.y = from.y + source_height * 0.65f;
-				end.y = to.y + target_height * slot;
-				bend_x = to.x - column_gap * slot;
-			}
-			else if (link.target == Pass::kReflectionComposite && (link.source == Pass::kSsr || link.source == Pass::kSoftwareSpecular))
-			{
-				end.y = to.y + target_height * (link.source == Pass::kSsr ? 0.35f : 0.65f);
-			}
-			else if (vertical && bypass_cards)
-			{
-				// Route around the cards for the stages bypassed by this connection.
-				start = ImVec2(from.x + width, from.y + source_height * 0.5f);
-				end = ImVec2(to.x + width, to.y + target_height * 0.5f);
-				bend_x = start.x + kPassMapBypassMargin * scale;
-			}
-			const auto highlight = preview ? std::optional{ kElevatedMetricColor } : getPassMapLinkColor(link, focus.resource);
-			PassMapArrow& arrow = arrows.emplace_back(PassMapArrow{ &link, start, end, vertical, highlight });
-			if (!vertical && bypass_cards)
-			{
-				// Keep long links in a gap between rows and clear of the column headings.
-				const float row_gap = (layout.row_stride - layout.height) * view.zoom;
-				const float lane = 0.35f + 0.15f * (source->row % 3);
-				const float lane_y = target->row == 0 ? to.y + node_height(*target) + row_gap * lane : to.y - row_gap * lane;
-				const float exit_x = start.x + column_gap * lane;
-				const float entry_x = bend_x.value_or(end.x - column_gap * 0.5f);
-				arrow.path = { start, ImVec2(exit_x, start.y), ImVec2(exit_x, lane_y), ImVec2(entry_x, lane_y), ImVec2(entry_x, end.y), end };
-				arrow.point_count = 6;
-			}
-			else if (bend_x)
-			{
-				arrow.path = { start, ImVec2(*bend_x, start.y), ImVec2(*bend_x, end.y), end };
-				arrow.point_count = 4;
-			}
-			if (can_point_at_link)
-			{
-				const float distance_squared = getPassMapArrowDistanceSquared(arrow, mouse);
-				if (distance_squared < hover_distance_squared)
-				{
-					hovered = &arrow;
-					hover_distance_squared = distance_squared;
-				}
-			}
-		}
-
-		for (const PassMapArrow& arrow : arrows)
-		{
-			if (!arrow.highlight)
-			{
-				const ImU32 color = focus_active ? IM_COL32(64, 73, 78, 102) : IM_COL32(91, 150, 141, 220);
-				drawPassMapLink(draw_list, arrow, color, scale);
-			}
-		}
-		for (const PassMapArrow& arrow : arrows)
-		{
-			if (arrow.highlight)
-			{
-				drawPassMapLink(draw_list, arrow, ImGui::GetColorU32(*arrow.highlight), scale);
-			}
-		}
-		if (hovered)
-		{
-			ImVec4 color = hovered->highlight.value_or(kNormalMetricColor);
-			color.w *= !focus_active || hovered->highlight ? 1.0f : 0.48f;
-			drawPassMapLink(draw_list, *hovered, ImGui::GetColorU32(color), scale);
-		}
-
-		for (const PassMapNode& node : nodes)
-		{
-			const PassControls* pass = findPassMapPass(node.pass);
-			if (!pass || (visible_passes & passMask(node.pass)) == 0)
-			{
-				continue;
-			}
-
-			const ImVec2 minimum = position(node);
-			const float height = node_height(node);
-			const ImVec2 maximum(minimum.x + width, minimum.y + height);
-			if (!ImGui::IsRectVisible(minimum, maximum))
-			{
-				continue;
-			}
-			if (node.linked_tab != EPassMapTab::kNone)
-			{
-				const auto color = getPassMapDependencyColor(passMask(pass->pass), dependencies);
-				ImGui::SetCursorScreenPos(minimum);
-				ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, scale);
-				ImGui::PushStyleColor(ImGuiCol_Border, color.value_or(kNormalMetricColor));
-				if (ImGui::Button(node.label, ImVec2(width, height)))
-				{
-					navigation.requested_tab = node.linked_tab;
-				}
-				ImGui::SetItemTooltip("Go to the %s tab.", kPassMapTabNames[static_cast<size_t>(node.linked_tab)].data());
-				ImGui::PopStyleColor();
-				ImGui::PopStyleVar();
-				continue;
-			}
-			const bool gi_group = pass->pass == Pass::kGlobalIllumination;
-			const bool ao_pass = pass->pass == Pass::kSsao;
-			const bool gi_child = isGiPass(pass->pass);
-			using State = render::ERenderPassStatus;
-			const State state = statuses.get(pass->pass);
-			const bool scheduled = wasPassScheduled(state);
-			const bool enabled = pass->enabled ? pass->enabled(settings) && (!gi_child || settings.indirect_diffuse.enabled) : scheduled;
-			const bool selected = focused_pass == pass;
-			const PassMask mask = passMask(pass->pass) | (gi_group ? kGiPasses : 0);
-			const bool writes = focused_resource && (focused_resource->writers & mask) != 0;
-			const bool reads = focused_resource && (focused_resource->readers & mask) != 0;
-			const auto dependency_color = getPassMapDependencyColor(passMask(pass->pass), dependencies);
-			const bool on_resource_link = focused_resource && std::ranges::any_of(arrows, [&pass](const PassMapArrow& arrow)
-			{
-				return arrow.highlight && (arrow.link->source == pass->pass || arrow.link->target == pass->pass);
-			});
-			const bool dimmed = focus_active && !selected && !writes && !reads && !on_resource_link && !dependency_color;
-			const PassMapGpuTiming& timing = gpu_timings[static_cast<size_t>(pass->pass)];
-			const float milliseconds = getPassMapGpuMilliseconds(timing, show_average);
-			const bool has_gpu_time = hasPassMapGpuTime(timing, milliseconds) && (show_average || scheduled);
-			const auto gpu_color = max_gpu_time && has_gpu_time && scheduled
-				? std::optional{ getPassMapGpuLoadColor(milliseconds, *max_gpu_time) } : std::nullopt;
-			ImU32 background = dimmed ? IM_COL32(24, 29, 32, 255) :
-				(enabled ? IM_COL32(25, 43, 46, 255) : IM_COL32(27, 31, 35, 255));
-			if (gpu_color)
-			{
-				const float tint = dimmed ? 0.08f : 0.22f;
-				background = ImGui::ColorConvertFloat4ToU32(ImLerp(ImGui::ColorConvertU32ToFloat4(background), *gpu_color, tint));
-			}
-			ImU32 border = dimmed ? IM_COL32(45, 53, 57, 255) :
-				(enabled ? IM_COL32(77, 130, 120, 255) : IM_COL32(63, 71, 76, 255));
-			if (selected || writes || reads)
-			{
-				const ImVec4 color = writes && reads ? kPassMapReadWriteColor : (reads ? kPassMapReaderColor : kNormalMetricColor);
-				border = ImGui::GetColorU32(color);
-			}
-			else if (dependency_color)
-			{
-				border = ImGui::GetColorU32(*dependency_color);
-			}
-			draw_list.AddRectFilled(minimum, maximum, background, 5.0f * scale);
-			const float border_width = selected || writes || reads ? 2.0f : (dependency_color ? 1.5f : 1.0f);
-			draw_list.AddRect(minimum, maximum, border, 5.0f * scale, 0, border_width * scale);
-			if (gpu_color)
-			{
-				const ImVec2 mark_min(minimum.x + 2.0f * scale, minimum.y + 6.0f * scale);
-				const ImVec2 mark_max(minimum.x + 5.0f * scale, maximum.y - 6.0f * scale);
-				ImVec4 marker_color = *gpu_color;
-				marker_color.w *= dimmed ? 0.52f : 1.0f;
-				draw_list.AddRectFilled(mark_min, mark_max, ImGui::GetColorU32(marker_color), 1.0f * scale);
-			}
-
-			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (dimmed ? 0.52f : 1.0f));
-			ImGui::PushID(pass->name);
-			const float padding = 8.0f * scale;
-			ImGui::SetCursorScreenPos(ImVec2(minimum.x + padding, minimum.y + 4.0f * scale));
-			{
-				const render::ImGuiFontScope title(1.0f, title_font);
-				ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled));
-				if (ImGui::Selectable(node.label ? node.label : pass->name, selected, 0, ImVec2(width - 2.0f * padding, ImGui::GetTextLineHeight())))
-				{
-					focus.setPass(pass->pass);
-				}
-				ImGui::PopStyleColor();
-			}
-			const char* access = writes && reads ? "\nReads and writes the focused resource." : (writes ? "\nWrites the focused resource." :
-				(reads ? "\nReads the focused resource." : ""));
-			ImGui::SetItemTooltip("%s\nLeft-click to focus. Right-click to clear focus.%s", pass->name, access);
-			ImGui::SetCursorScreenPos(ImVec2(minimum.x + padding, minimum.y + ImGui::GetFrameHeight() + 3.0f * scale));
-			if (pass->enabled && !gi_child)
-			{
-				changed |= drawPassEnabled("Enabled", *pass, settings);
-				ImGui::SameLine();
-			}
-			if (ImGui::SmallButton(pass->enabled ? "Settings" : "Profile"))
-			{
-				selection = gi_child ? findPassMapPass(Pass::kGlobalIllumination) : pass;
-			}
-			ImGui::SetItemTooltip(pass->enabled ? "Open Settings / Profile for %s." : "Open Profile for %s.",
-				gi_child ? "Indirect Diffuse" : pass->name);
-			if (gi_group)
-			{
-				ImGui::SameLine();
-				if (ImGui::SmallButton(navigation.gi_expanded ? "-##GiPasses" : "+##GiPasses"))
-				{
-					navigation.gi_expanded = !navigation.gi_expanded;
-					if (!navigation.gi_expanded && isGiPass(focus.pass))
-					{
-						focus.setPass(Pass::kGlobalIllumination);
-					}
-					ImGui::MarkIniSettingsDirty();
-				}
-				ImGui::SetItemTooltip(navigation.gi_expanded ? "Collapse GI passes" : "Expand GI passes");
-			}
-
-			const char* timing_prefix = show_average ? "AVG" : "GPU";
-			char timing_label[64];
-			if (has_gpu_time)
-			{
-				std::snprintf(timing_label, sizeof(timing_label), "%s %.3f ms", timing_prefix, milliseconds);
-				if (ImGui::CalcTextSize(timing_label).x > (width - 2.0f * padding) * 0.6f)
-				{
-					std::snprintf(timing_label, sizeof(timing_label), "%s %.3g ms", timing_prefix, milliseconds);
-				}
-			}
-			else
-			{
-				std::snprintf(timing_label, sizeof(timing_label), "%s --", timing_prefix);
-			}
-
-			float metrics_y = minimum.y + 2.0f * ImGui::GetFrameHeight() + 3.0f * scale;
-			const float left_x = minimum.x + padding;
-			if (gi_group || ao_pass)
-			{
-				ImGui::SetCursorScreenPos(ImVec2(left_x, metrics_y));
-				ImGui::SetNextItemWidth(width - 2.0f * padding);
-				if (ao_pass)
-				{
-					drawAoMethodPicker("##AOMode", renderer);
-				}
-				else if (drawGiMethodPicker("##GIMode", renderer, settings, true))
-				{
-					changed = true;
-					if (renderer.getPassResourcePreview() == Resource::kNone && renderer.getRenderSettings().debug_view == DebugView::kFinal)
-					{
-						navigation.preview_link = 0;
-					}
-				}
-				metrics_y += layout.method_control_height * view.zoom;
-			}
-			const float timing_x = std::max(left_x, maximum.x - padding - ImGui::CalcTextSize(timing_label).x);
-			const float status_right = std::max(left_x, timing_x - 8.0f * scale);
-			const float text_height = ImGui::GetTextLineHeight();
-			const ImVec2 status_start(left_x, metrics_y);
-			const ImVec2 status_end(status_right, metrics_y + text_height);
-			const bool has_skip_reason = !scheduled && state != State::kDisabled && state != State::kPending;
-			const ImVec4 status_color = scheduled ? kNormalMetricColor :
-				(has_skip_reason ? kElevatedMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-			const char* status_label = getPassStatusLabel(state);
-			const char* active_method = nullptr;
-			if (gi_group && scheduled)
-			{
-				active_method = getGiMethodLabel(statuses.gi_method);
-				status_label = statuses.gi_method == getConfiguredGiMethod(settings) ? "Running" : getGiMethodLabel(statuses.gi_method, true);
-			}
-			else if (ao_pass && scheduled)
-			{
-				active_method = getAoMethodLabel(statuses.ao_method);
-				status_label = statuses.ao_method == renderer.getRenderSettings().ambient_occlusion ? "Running" : active_method;
-			}
-			ImGui::SetCursorScreenPos(status_start);
-			ImGui::Dummy(ImVec2(status_right - left_x, text_height));
-			ImGui::PushStyleColor(ImGuiCol_Text, status_color);
-			ImGui::RenderTextEllipsis(&draw_list, status_start, status_end, status_right, status_right, status_label, nullptr, nullptr);
-			ImGui::PopStyleColor();
-			ImGui::SetItemTooltip(has_skip_reason ? "Skipped: %s" : "Frame status: %s", active_method ? active_method : status_label);
-
-			ImGui::SetCursorScreenPos(ImVec2(timing_x, metrics_y));
-			if (has_gpu_time)
-			{
-				ImGui::TextUnformatted(timing_label);
-				const char* tooltip = show_average ? "Average GPU time across %u scope(s)." : "Latest GPU sample at freeze (%u scope(s)).";
-				ImGui::SetItemTooltip(tooltip, timing.sample_count);
-			}
-			else
-			{
-				ImGui::TextDisabled("%s", timing_label);
-				ImGui::SetItemTooltip("No GPU timing sample available.");
-			}
-			if (!view.dragging && ImGui::IsWindowHovered() && ImRect(minimum, maximum).Contains(mouse))
-			{
-				if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-				{
-					focus = {};
-				}
-				else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive())
-				{
-					focus.setPass(pass->pass);
-				}
-			}
-			ImGui::PopID();
-			ImGui::PopStyleVar();
-		}
-
-		ImGui::PopStyleVar(3);
-		canvas_font.reset();
-		handlePassMapResourceLinks(arrows, hovered, resources, renderer, focus, navigation.preview_link);
-		ImGui::SetCursorScreenPos(anchor);
-		ImGui::Dummy(canvas_size);
-	}
-	ImGui::EndChild();
-	return selection;
-}
-
-
-static void drawPassMapToolbar(PassMapNavigation& navigation, PassMapFocus& focus, PassMapFrameState& frame,
-	const render::RenderPassFrameStatus& live_statuses, const render::PassMapResourceInfos& live_resources,
-	const render::PassMapFrameGraph& live_graph)
-{
-	const float scale = ImGui::GetFontSize() / 13.0f;
-	const float status_width = 106.0f * scale;
-	const float focus_width = 168.0f * scale;
-	const ImGuiStyle& style = ImGui::GetStyle();
-	const float freeze_width = std::max(ImGui::CalcTextSize("Freeze Frame").x, ImGui::CalcTextSize("Resume Live").x);
-	const bool canvas = navigation.active_tab != EPassMapTab::kRenderGraph;
-	const float toolbar_width = !canvas ? freeze_width + 2.0f * style.FramePadding.x :
-		ImGui::CalcTextSize("Fit to View").x + ImGui::CalcTextSize("250%").x + freeze_width +
-		ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("GPU load").x + status_width + focus_width +
-		4.0f * style.FramePadding.x + 5.0f * style.ItemSpacing.x;
-	const bool scroll_toolbar = ImGui::GetContentRegionAvail().x < toolbar_width;
-	constexpr ImGuiWindowFlags kToolbarFlags = ImGuiWindowFlags_AlwaysHorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-	const float toolbar_height = ImGui::GetFrameHeight() + style.ScrollbarSize;
-	if (!scroll_toolbar || ImGui::BeginChild("Pass Map Toolbar", ImVec2(0.0f, toolbar_height), ImGuiChildFlags_None, kToolbarFlags))
-	{
-		if (canvas)
-		{
-			PassMapCanvasView& active_view = navigation.getView(navigation.active_tab);
-			if (ImGui::Button("Fit to View"))
-			{
-				active_view.fit_pending = true;
-			}
-			ImGui::SetItemTooltip("Scroll to zoom. Drag with the middle mouse button to pan.");
-			ImGui::SameLine();
-			ImGui::TextDisabled("%.0f%%", active_view.zoom * 100.0f);
-
-			ImGui::SameLine();
-		}
-		const ImVec4 freeze_color = frame.frozen ? kElevatedMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_Text);
-		ImGui::PushStyleColor(ImGuiCol_Text, freeze_color);
-		if (ImGui::Button(frame.frozen ? "Resume Live###FreezeFrame" : "Freeze Frame###FreezeFrame"))
-		{
-			if (frame.frozen)
-			{
-				frame.frozen.reset();
-			}
-			else
-			{
-				frame.frozen = PassMapFrameSnapshot{ live_statuses, live_resources, live_graph, frame.gpu_timings };
-			}
-		}
-		ImGui::PopStyleColor();
-		ImGui::SetItemTooltip("Freeze pass statuses, connections, resource parameters, and GPU timings. Debug View shows live rendering.");
-
-		if (canvas)
-		{
-			ImGui::SameLine();
-			int selected = static_cast<int>(navigation.status_filter);
-			ImGui::SetNextItemWidth(status_width);
-			if (ImGui::Combo("##PassStatus", &selected, "All passes\0Executed\0Skipped\0"))
-			{
-				navigation.status_filter = static_cast<EPassMapStatusFilter>(selected);
-				ImGui::MarkIniSettingsDirty();
-			}
-			ImGui::SetItemTooltip("Filter cards and links by the displayed frame status.");
-
-			ImGui::SameLine();
-			if (ImGui::Checkbox("GPU load", &navigation.color_gpu_load))
-			{
-				ImGui::MarkIniSettingsDirty();
-			}
-			ImGui::SetItemTooltip("Color passes by the displayed GPU time across both tabs. Blue is low, amber is medium, and red is high.");
-			ImGui::SameLine();
-			drawPassMapFocusControls(focus, navigation.dependency_mode, focus_width);
-		}
-	}
-	if (scroll_toolbar)
-	{
-		ImGui::EndChild();
-	}
-}
-
-
-static void drawRecordedGraph(const render::GraphRecording& frame, render::IRenderDevice& device)
-{
-	if (frame.nodes.empty())
-	{
-		ImGui::TextDisabled("Waiting for a recorded frame");
-		return;
-	}
-	std::unordered_map<uint64_t, uint64_t> allocations;
-	for (const auto& entry : device.getResourceManager().getGpuMemoryBreakdown())
-	{
-		allocations[entry.id] = entry.bytes;
-	}
-	const auto& stats = frame.stats;
-	ImGui::TextDisabled("%zu nodes    %zu resources    %zu culled    %zu skipped by guard",
-		frame.nodes.size(), frame.resources.size(), frame.culled, stats.guarded);
-	ImGui::Text("CPU (ms)   Declare %.3f    Compile %.3f    Bind %.3f    Record %.3f",
-		stats.declare_ms, stats.compile_ms, stats.bind_ms, stats.record_ms);
-	ImGui::Text("Graph states   %zu requested    %zu reused    %zu UAV barriers",
-		stats.state_requests, stats.reused_states, stats.uav_barriers);
-	constexpr double mib = 1024.0 * 1024.0;
-	ImGui::Text("Transient plan (DEFAULT)   %zu resources / %.2f MiB    %zu slots / %.2f MiB    Saved %.2f MiB",
-		stats.logical_count, stats.logical_bytes / mib, stats.slot_count, stats.physical_bytes / mib,
-		(stats.logical_bytes - stats.physical_bytes) / mib);
-	if (!frame.issues.empty() && ImGui::TreeNode("Access issues", "Access issues (%zu)", frame.issues.size()))
-	{
-		for (const auto& issue : frame.issues)
-			ImGui::TextColored(ImVec4(1.f, .55f, .3f, 1.f), "%s / %s - %s", frame.nodes[issue.node].name.c_str(),
-				issue.resource.c_str(), issue.reason.c_str());
-		ImGui::TreePop();
-	}
-	if (!ImGui::BeginTable("Recorded passes", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
-		ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV))
-	{
-		return;
-	}
-	ImGui::TableSetupScrollFreeze(0, 1);
-	ImGui::TableSetupColumn("Pass / resource", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-	ImGui::TableSetupColumn("Access");
-	ImGui::TableSetupColumn("Producer");
-	ImGui::TableSetupColumn("First - last");
-	ImGui::TableSetupColumn("Physical ID");
-	ImGui::TableSetupColumn("Memory");
-	ImGui::TableHeadersRow();
-	std::vector<size_t> producer(frame.resources.size());
+	const auto& frame = graph.recording;
+	Map map;
+	std::map<std::string_view, size_t> occurrences;
+	std::vector<size_t> writers(frame.resources.size(), SIZE_MAX);
+	std::vector<const Graph::Access*> writes(frame.resources.size());
+	std::map<size_t, size_t> schedule;
 	for (size_t i = 0; i < frame.nodes.size(); ++i)
 	{
 		const auto& node = frame.nodes[i];
-		ImGui::PushID(static_cast<int>(i));
-		ImGui::TableNextRow();
-		ImGui::TableSetColumnIndex(0);
-		const bool open = ImGui::TreeNodeEx("Pass", ImGuiTreeNodeFlags_SpanFullWidth, "%03zu   %s", i + 1, node.name.c_str());
-		ImGui::TableSetColumnIndex(1);
-		ImGui::TextDisabled("%s", node.group ? "Group" : "GPU");
+		if (node.group) continue;
+		const auto index = map.cards.size();
+		const Pass owner = getOwner(node.name, graph, status);
+		const Stage stage = stageFor(owner);
+		std::set<std::string_view> threads;
+		for (const auto& lane : node.recordings) threads.insert(lane.thread);
+		auto thread = threads.empty() ? std::string("--") : threads.size() > 1 ?
+			std::format("{} threads", threads.size()) : std::string(*threads.begin());
+		if (thread == "Render Thread") thread = "Render";
+		map.cards.push_back({ i, owner, stage, map.columns[stage].rows++, std::format("{}#{}", node.name, ++occurrences[node.name]),
+			std::move(thread), recordingTime(node) });
+		schedule[node.schedule_position + 1] = index;
 		for (const auto& access : node.accesses)
 		{
-			const auto& resource = frame.resources[access.resource];
-			auto& writer = producer[access.resource];
-			if (open)
+			auto& writer = writers[access.resource];
+			if (access.read && writer != SIZE_MAX && writer != index)
+				map.links[{ writer, index }].bindings.push_back({ writes[access.resource], &access });
+			if (access.write)
 			{
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::TextUnformatted(resource.name.c_str());
-				if (ImGui::IsItemHovered())
-				{
-					if (resource.width) ImGui::SetTooltip("%u x %u", resource.width, resource.height);
-					else if (resource.bytes) ImGui::SetTooltip("%zu bytes", resource.bytes);
-				}
-				ImGui::TableSetColumnIndex(1);
-				ImGui::TextUnformatted(access.write ? (access.read ? "Read + write" : "Write") : "Read");
-				ImGui::TableSetColumnIndex(2);
-				if (access.read && writer)
-				{
-					ImGui::Text("%03zu", writer);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", frame.nodes[writer - 1].name.c_str());
-				}
-				else if (access.read) ImGui::TextDisabled("External");
-				ImGui::TableSetColumnIndex(3);
-				ImGui::Text("%zu - %zu", resource.first + 1, resource.last + 1);
-				if (resource.id != render::internal::kInvalidResourceID)
-				{
-					ImGui::TableSetColumnIndex(4);
-					ImGui::Text("%llu%s", static_cast<unsigned long long>(resource.id), resource.transient ? " (pool)" : "");
-					ImGui::TableSetColumnIndex(5);
-					if (const auto it = allocations.find(resource.id); it != allocations.end())
-						ImGui::Text("%.2f MiB", double(it->second) / 1048576.0);
-					else ImGui::TextDisabled("--");
-				}
+				writer = index;
+				writes[access.resource] = &access;
 			}
-			if (access.write) writer = i + 1;
 		}
-		if (open) ImGui::TreePop();
-		ImGui::PopID();
+		for (size_t q = 0; q < node.waits.size(); ++q)
+		{
+			const auto source = schedule.find(node.waits[q]);
+			if (source != schedule.end() && source->second < index && q != static_cast<size_t>(node.queue))
+				map.links[{ source->second, index }].sync = true;
+		}
 	}
-	ImGui::EndTable();
+	return map;
 }
 
 
-const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevice& device, bool& open, bool& pinned, PassMapFrameState& frame,
-	PassMapFocus& focus, PassMapNavigation& navigation, ImFont* title_font)
+// Contract only contiguous runs. Merging two runs across a consumer could create a cycle.
+Map groupPasses(const Map& source, const Graph& graph, const PassMapNavigation& nav)
 {
-	const PassControls* selection = nullptr;
-	const ImVec2 viewport_size = ImGui::GetMainViewport()->WorkSize;
-	ImGui::SetNextWindowSize(ImVec2(std::min(1120.0f, viewport_size.x * 0.94f), std::min(740.0f, viewport_size.y * 0.92f)), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowBgAlpha(0.98f);
-	if (beginPinnableWindow("Pass Map", open, pinned))
+	Map result;
+	std::vector<size_t> visible(source.cards.size());
+	for (size_t first = 0; first < source.cards.size();)
 	{
-		RenderPassSettings settings = renderer.getRenderSettings().passes;
-		const render::RenderPassFrameStatus& live_statuses = renderer.getPassFrameStatus();
-		const render::PassMapResourceInfos& live_resources = renderer.getPassMapResourceInfos();
-		bool changed = false;
-		const render::PassMapFrameGraph& live_graph = renderer.getPassMapFrameGraph();
-		if (renderer.getPassResourcePreview() == Resource::kNone && renderer.getRenderSettings().debug_view == DebugView::kFinal)
-		{
-			navigation.preview_link = 0;
-		}
-		drawPassMapToolbar(navigation, focus, frame, live_statuses, live_resources, live_graph);
-		const render::RenderPassFrameStatus& statuses = frame.frozen ? frame.frozen->statuses : live_statuses;
-		const render::PassMapResourceInfos& resources = frame.frozen ? frame.frozen->resources : live_resources;
-		PassMapGpuTimings gpu_timings = frame.frozen ? frame.frozen->gpu_timings : frame.gpu_timings;
-		gpu_timings[static_cast<size_t>(Pass::kGlobalIllumination)] = getGiGpuTiming(statuses, gpu_timings);
-		const bool show_average = !frame.frozen;
-		const auto max_gpu_time = navigation.color_gpu_load && navigation.status_filter != EPassMapStatusFilter::kSkipped
-			? getPassMapMaxGpuTime(statuses, gpu_timings, show_average) : std::nullopt;
-		const render::PassMapFrameGraph& graph = frame.frozen ? frame.frozen->graph : live_graph;
-		if (drawPassMapResourceDetails(resources, graph, focus.resource, navigation.preview_link != 0))
-		{
-			renderer.setDebugView(DebugView::kFinal);
-			navigation.preview_link = 0;
-		}
+		const auto& head = source.cards[first];
+		size_t end = first + 1;
+		while (head.owner != Pass::kCount && end < source.cards.size() && source.cards[end].owner == head.owner)
+			++end;
 
-		const auto connections = graph.getConnections();
-		const PassMapDependencies dependencies = getPassMapDependencies(connections, focus.pass, navigation.dependency_mode);
-		const PassMask visible_passes = getPassMapVisiblePasses(statuses, navigation.status_filter) &
-			(navigation.gi_expanded ? ~PassMask{ 0 } : ~kGiPasses);
-		if (ImGui::BeginTabBar("Pass Map Views"))
+		const bool grouped = end > first + 1;
+		const bool collapsed = grouped && !nav.expanded.contains(head.key);
+		for (size_t i = first; i < end; ++i)
 		{
-			const auto select_tab = [&](EPassMapTab tab)
+			const auto& item = source.cards[i];
+			if (collapsed && i != first)
 			{
-				if (navigation.requested_tab == tab)
-				{
-					navigation.requested_tab = EPassMapTab::kNone;
-				}
-				if (navigation.requested_tab == EPassMapTab::kNone && navigation.active_tab != tab)
-				{
-					navigation.active_tab = tab;
-					ImGui::MarkIniSettingsDirty();
-				}
-			};
-			const auto draw_tab = [&](EPassMapTab tab, const char* label, const char* canvas, std::span<const char* const> columns,
-				std::span<const PassMapNode> nodes)
-			{
-				const ImGuiTabItemFlags flags = navigation.requested_tab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-				const PassMask related_passes = focus.pass == Pass::kCount ? 0 :
-					(dependencies.upstream | dependencies.downstream) & ~passMask(focus.pass) & visible_passes;
-				const auto count = std::ranges::count_if(nodes, [related_passes](const PassMapNode& node)
-				{
-					return (related_passes & passMask(node.pass)) != 0;
-				});
-				const std::string tab_label = count != 0 ? std::format("{} ({})###{}", label, count, label) : std::format("{}###{}", label, label);
-				if (ImGui::BeginTabItem(tab_label.c_str(), nullptr, flags))
-				{
-					select_tab(tab);
-					const bool has_visible_passes = std::ranges::any_of(nodes, [visible_passes](const PassMapNode& node)
-					{
-						return (visible_passes & passMask(node.pass)) != 0;
-					});
-					if (has_visible_passes)
-					{
-						const PassMask canvas_passes = visible_passes | passMask(Pass::kPostprocess);
-						const auto links = getPassMapLinks(connections, tab, dependencies, focus.pass, canvas_passes, navigation.gi_expanded);
-						selection = drawPassMapCanvas(canvas, columns, nodes, links, settings, statuses, resources, gpu_timings, renderer,
-							focus, graph, dependencies, canvas_passes, max_gpu_time, show_average, navigation, tab, title_font, changed);
-					}
-					else
-					{
-						ImGui::TextDisabled("No passes match this filter.");
-					}
-					ImGui::EndTabItem();
-				}
-			};
-			draw_tab(EPassMapTab::kFrame, "Frame", "Frame Passes", kFrameMapColumns, kFrameMapNodes);
-			draw_tab(EPassMapTab::kPostprocess, "Postprocess", "Postprocess Passes", kPostprocessMapColumns, kPostprocessMapNodes);
-			const auto flags = navigation.requested_tab == EPassMapTab::kRenderGraph ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-			if (ImGui::BeginTabItem("Render Graph", nullptr, flags))
-			{
-				select_tab(EPassMapTab::kRenderGraph);
-				drawRecordedGraph(graph.recording, device);
-				ImGui::EndTabItem();
+				auto& parent = result.cards.back();
+				visible[i] = visible[first];
+				parent.children.push_back(item.node);
+				parent.cpu += item.cpu;
+				parent.mixed_queue |= graph.nodes[item.node].queue != graph.nodes[head.node].queue;
+				if (parent.thread != item.thread) parent.thread = "Multiple";
+				continue;
 			}
-			ImGui::EndTabBar();
+			visible[i] = result.cards.size();
+			auto& card = result.cards.emplace_back(item);
+			card.row = result.columns[card.stage].rows++;
+			if (grouped) card.group_key = head.key;
 		}
-		if (changed)
+		first = end;
+	}
+	for (const auto& [edge, link] : source.links)
+	{
+		const auto a = visible[edge.first], b = visible[edge.second];
+		if (a == b) continue;
+		auto& merged = result.links[{ a, b }];
+		merged.sync |= link.sync;
+		merged.bindings.insert(merged.bindings.end(), link.bindings.begin(), link.bindings.end());
+	}
+	return result;
+}
+
+
+std::string groupName(const Card& card, const std::string& first)
+{
+	if (card.owner == Pass::kGpuMeshCulling)
+		return first.starts_with("GPU occlusion") ? "Occlusion culling" : "Mesh culling";
+	if (card.stage == Diffuse)
+		return first.ends_with("Primary Rays") ? "Diffuse primary" : "Diffuse lighting";
+	if (card.owner == Pass::kSoftwareSpecular) return "Indirect specular";
+	if (const auto* pass = findPassMapPass(card.owner)) return pass->name;
+	return first;
+}
+
+
+// The union measures busy time within a stage. The frame itself spans first start to last end, including gaps.
+double busyTime(Intervals& intervals)
+{
+	std::sort(intervals.begin(), intervals.end());
+	double total = 0;
+	double end = -INFINITY;
+	for (const auto& [start, stop] : intervals)
+	{
+		total += std::max(0.0, stop - std::max(start, end));
+		end = std::max(end, stop);
+	}
+	return total;
+}
+
+
+#ifdef BOREAL_PROFILING
+void accumulate(Map& map, const Graph& live, const render::PassMapFrameGraph& sample)
+{
+	const auto& frame = sample.recording;
+	if (!sample.gpu || !sample.gpu->tryRead() || !frame.list_timings || frame.nodes.size() != live.nodes.size()) return;
+	for (size_t i = 0; i < frame.nodes.size(); ++i)
+	{
+		const auto& a = frame.nodes[i];
+		const auto& b = live.nodes[i];
+		if (a.name != b.name || a.queue != b.queue || a.group != b.group) return;
+	}
+
+	std::vector<Intervals> nodes(frame.nodes.size());
+	std::array<Intervals, Count> stages;
+	double first = INFINITY;
+	double last = -INFINITY;
+	bool calibrated = true;
+	unsigned queues = 0;
+	for (const auto& list : *frame.list_timings)
+	{
+		if (list.milliseconds < 0 || list.node >= nodes.size()) return;
+		const double end = list.begin_ms + list.milliseconds;
+		first = std::min(first, list.begin_ms);
+		last = std::max(last, end);
+		nodes[list.node].emplace_back(list.begin_ms, end);
+		calibrated &= list.calibrated;
+		queues |= 1u << static_cast<unsigned>(list.queue);
+	}
+	if (!(last > first) || (!calibrated && (queues & (queues - 1)))) return;
+	for (const auto& card : map.cards)
+	{
+		if (nodes[card.node].empty()) return;
+		for (const auto child : card.children) if (nodes[child].empty()) return;
+	}
+	for (auto& card : map.cards)
+	{
+		auto& intervals = nodes[card.node];
+		if (!map.frames) card.cpu = 0;
+		for (const auto child : card.children)
 		{
-			renderer.setPassSettings(settings);
+			intervals.insert(intervals.end(), nodes[child].begin(), nodes[child].end());
+			card.cpu += recordingTime(frame.nodes[child]);
+		}
+		auto& group = stages[card.stage];
+		group.insert(group.end(), intervals.begin(), intervals.end());
+		card.gpu += busyTime(intervals);
+		card.cpu += recordingTime(frame.nodes[card.node]);
+	}
+	for (size_t i = 0; i < Count; ++i) map.columns[i].gpu += busyTime(stages[i]);
+	map.duration += last - first;
+	if (sample.frame_id >= map.latest)
+	{
+		map.latest = sample.frame_id;
+		map.latest_gpu = last - first;
+	}
+	++map.frames;
+}
+#endif
+
+
+ImVec4 heat(double ratio)
+{
+	if (ratio < 0) return ImVec4(.53f, .59f, .65f, 1);
+	const ImVec4 cool(.475f, .737f, 1.f, 1);
+	const ImVec4 warm(1.f, .737f, .388f, 1);
+	const ImVec4 hot(1.f, .506f, .486f, 1);
+	const float t = std::clamp(float((ratio - (ratio < .35 ? .15 : .35)) / .20), 0.f, 1.f);
+	const float blend = t * t * (3 - 2 * t);
+	return ratio < .35 ? ImLerp(cool, warm, blend) : ImLerp(warm, hot, blend);
+}
+
+
+void drawRecording(const Graph::Node& node, const Graph& graph, uint64_t frame)
+{
+	ImGui::SeparatorText(std::format("CPU recording   /   {}   /   #{}", node.name, frame).c_str());
+	const auto& lanes = node.recordings;
+	if (lanes.size() < 2)
+	{
+		if (lanes.empty()) ImGui::TextDisabled("No thread samples");
+		else ImGui::Text("%s    %.3f ms", lanes.front().thread.c_str(), recordingTime(node));
+	}
+	else
+	{
+		auto first = lanes.front().begin;
+		auto last = lanes.front().end;
+		for (const auto& lane : lanes)
+		{
+			first = std::min(first, lane.begin);
+			last = std::max(last, lane.end);
+		}
+		const auto ms = [](auto duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
+		const auto span = std::max(.000001, ms(last-first));
+		ImGui::Text("Recording span  %.3f ms    /    %zu command lists", recordingTime(node), node.command_lists ? node.command_lists : lanes.size());
+		if (ImGui::BeginTable("Recording lanes", 3, ImGuiTableFlags_RowBg))
+		{
+			ImGui::TableSetupColumn("Thread", ImGuiTableColumnFlags_WidthFixed, 145);
+			ImGui::TableSetupColumn("Concurrent recording", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("Time (ms)", ImGuiTableColumnFlags_WidthFixed, 80);
+			ImGui::TableHeadersRow();
+			for (const auto& lane : lanes)
+			{
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(lane.thread.c_str());
+				ImGui::TableNextColumn();
+				const ImVec2 pos = ImGui::GetCursorScreenPos();
+				const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+				const float x = pos.x + width*float(ms(lane.begin-first)/span);
+				const float end = pos.x + width*float(ms(lane.end-first)/span);
+				ImGui::GetWindowDrawList()->AddRectFilled({ x, pos.y+3 }, { std::max(end,x+1), pos.y+ImGui::GetFontSize()-3 },
+					IM_COL32(104,184,239,255), 2);
+				ImGui::Dummy({ width, ImGui::GetFontSize() });
+				ImGui::SetItemTooltip("Start +%.3f ms    End +%.3f ms", ms(lane.begin-first), ms(lane.end-first));
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", ms(lane.end-lane.begin));
+			}
+			ImGui::EndTable();
 		}
 	}
+	for (size_t i = 0; i < node.waits.size(); ++i)
+	{
+		if (!node.waits[i]) continue;
+		const auto source = std::ranges::find_if(graph.nodes, [&](const auto& n)
+		{
+			return n.schedule_position + 1 == node.waits[i] && static_cast<size_t>(n.queue) == i;
+		});
+		ImGui::TextDisabled("%s queue waits for %s / %s", kGraphQueues[static_cast<size_t>(node.queue)],
+			kGraphQueues[i], source != graph.nodes.end() ? source->name.c_str() : "Fence");
+	}
+}
+
+
+
+#ifdef BOREAL_PROFILING
+struct TimingSample
+{
+	const PassMapFrameSnapshot* snapshot = nullptr;
+	double total = 0;
+	std::vector<double> stages;
+};
+
+
+TimingSample measure(const Graph& live, const std::vector<size_t>& nodes, const PassMapFrameSnapshot& snapshot, bool cpu)
+{
+	const auto& graph = snapshot.graph.recording;
+	TimingSample sample{ &snapshot };
+	Intervals combined;
+	uint32_t queues = 0;
+	bool calibrated = true;
+	if (!cpu && (!snapshot.graph.gpu || !snapshot.graph.gpu->tryRead() || !graph.list_timings)) return {};
+	for (const auto index : nodes)
+	{
+		if (index >= graph.nodes.size()) return {};
+		const auto& node = graph.nodes[index];
+		if (node.name != live.nodes[index].name || node.queue != live.nodes[index].queue || node.group) return {};
+		if (cpu)
+		{
+			if (node.recordings.empty() && !node.command_lists) return {};
+			sample.stages.push_back(recordingTime(node));
+			sample.total += sample.stages.back();
+			continue;
+		}
+		Intervals intervals;
+		for (const auto& list : *graph.list_timings)
+		{
+			if (list.node != index) continue;
+			if (list.milliseconds < 0) return {};
+			queues |= 1u << static_cast<unsigned>(list.queue);
+			calibrated &= list.calibrated;
+			intervals.emplace_back(list.begin_ms, list.begin_ms + list.milliseconds);
+		}
+		if (intervals.empty()) return {};
+		sample.stages.push_back(busyTime(intervals));
+		combined.insert(combined.end(), intervals.begin(), intervals.end());
+	}
+	if (!calibrated && (queues & (queues - 1))) return {};
+	if (!cpu) sample.total = busyTime(combined);
+	return sample;
+}
+
+
+struct TimingRange
+{
+	int seconds;
+	int interval_ms;
+
+	int count() const { return seconds * 1000 / interval_ms; }
+};
+
+constexpr int kFrameCounts[] = { 30, 60, 120, 300, 600, 1200 };
+constexpr TimingRange kTimingRanges[] = { {5, 100}, {10, 200}, {30, 250}, {60, 500} };
+
+
+void updateTimingPlot(PassTimingHistory& plot, const std::vector<TimingSample>& samples)
+{
+	for (const auto& sample : samples)
+	{
+		const auto& frame = *sample.snapshot;
+		if (frame.graph.frame_id <= plot.last_frame) continue;
+		plot.last_frame = frame.graph.frame_id;
+		const double ms = std::chrono::duration<double, std::milli>(frame.captured.time_since_epoch()).count();
+		// Preserve gaps when the pass did not run. Each frame shares its snapshot with any time peaks.
+		auto snapshot = std::make_shared<const PassMapFrameSnapshot>(frame);
+		auto& frames = plot.frames;
+		const auto id = int64_t(plot.last_frame);
+		frames.position = double(id);
+		while (!frames.buckets.empty() && frames.buckets.front().interval <= id - kFrameCounts[plot.frame_range])
+			frames.buckets.pop_front();
+		auto& point = frames.buckets.emplace_back();
+		point.interval = id;
+		point.sum = point.peak = sample.total;
+		point.minimum = float(sample.total);
+		point.values.push_back(point.minimum);
+		point.peak_frame = snapshot;
+		for (size_t i = 0; i < plot.windows.size(); ++i)
+		{
+			const auto range = kTimingRanges[i];
+			auto& window = plot.windows[i];
+			window.position = ms / range.interval_ms;
+			const auto interval = int64_t(window.position);
+			auto& buckets = window.buckets;
+			while (!buckets.empty() && buckets.front().interval <= interval - range.count())
+				buckets.pop_front();
+			if (buckets.empty() || buckets.back().interval != interval)
+				buckets.emplace_back().interval = interval;
+			auto& bucket = buckets.back();
+			const auto value = float(sample.total);
+			bucket.minimum = bucket.values.empty() ? value : std::min(value, bucket.minimum);
+			bucket.values.push_back(value);
+			bucket.sum += sample.total;
+			if (sample.total > bucket.peak)
+			{
+				bucket.peak = sample.total;
+				bucket.peak_frame = snapshot;
+			}
+		}
+	}
+}
+
+
+void timingControls(PassTimingHistory& plot)
+{
+	int axis = plot.by_frame ? 0 : 1;
+	ImGui::SetNextItemWidth(100);
+	if (ImGui::Combo("##Axis", &axis, "Frames\0Time\0"))
+	{
+		plot.by_frame = axis == 0;
+		plot.paused.reset();
+		if (!plot.fixed_scale) plot.scale = 0;
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(plot.by_frame ? 142.f : 84.f);
+	const bool changed = plot.by_frame ?
+		ImGui::Combo("##Frames", &plot.frame_range, "30 frames\0" "60 frames\0" "120 frames\0" "300 frames\0" "600 frames\0" "1200 frames\0") :
+		ImGui::Combo("##Range", &plot.range, "5 s\0" "10 s\0" "30 s\0" "60 s\0");
+	if (changed) plot.paused.reset();
+	ImGui::SameLine();
+	int mode = plot.fixed_scale ? 1 : 0;
+	ImGui::SetNextItemWidth(134);
+	if (ImGui::Combo("##Scale", &mode, "Auto Scale\0Fixed Scale\0"))
+		plot.fixed_scale = mode == 1;
+	if (plot.fixed_scale)
+	{
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(102);
+		ImGui::DragFloat("##Max", &plot.scale, std::max(.001f, plot.scale * .005f), .001f, 10000.f, "%.3f ms", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Upper limit. Peaks above it are marked at the top.");
+	}
+	ImGui::SameLine();
+	if (plot.by_frame) ImGui::TextColored({ .45f,.74f,1.f,1.f }, "Per frame");
+	else
+	{
+		ImGui::TextColored({ .45f,.74f,1.f,1.f }, "Avg %d ms", kTimingRanges[plot.range].interval_ms);
+		ImGui::SameLine();
+		ImGui::TextColored({ .48f,.65f,.8f,1.f }, "Min-Max");
+	}
+	ImGui::SameLine();
+	ImGui::TextColored({ .42f,.87f,.73f,1.f }, "-- P95");
+}
+
+
+void updateTimingScale(PassTimingHistory& plot, float peak, float delta)
+{
+	if (plot.fixed_scale && plot.scale > 0) return;
+	const float required = std::max(.001f, peak);
+	const float target = std::exp2(std::ceil(std::log2(required * 1.1f) * 2.f) * .5f);
+	if (required > plot.scale) plot.scale = target;
+	else if (target < plot.scale * .85f)
+		plot.scale += (target - plot.scale) * (1.f - std::exp(-delta / 2.f));
+}
+
+
+const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen, std::vector<float>& history)
+{
+	timingControls(plot);
+	const auto range = kTimingRanges[plot.range];
+	const ImVec2 start = ImGui::GetCursorScreenPos();
+	const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+	const float right = start.x + width - 16;
+	const float left = std::min(start.x + 75, right - 1);
+	const int frame_count = kFrameCounts[plot.frame_range];
+	const float pitch = (right-left) / (plot.by_frame ? frame_count : range.count());
+	ImGui::InvisibleButton("##History", { width, 150 });
+	const bool hover = ImGui::IsItemHovered();
+	const auto& live = plot.by_frame ? plot.frames : plot.windows[plot.range];
+	if (hover && !plot.paused) plot.paused = live;
+	if (!hover && !frozen) plot.paused.reset();
+	const auto& view = plot.paused ? *plot.paused : live;
+	const auto& buckets = view.buckets;
+	const auto first = plot.by_frame ? std::ranges::lower_bound(buckets, int64_t(view.position) - frame_count + 1, {}, &PassTimingBucket::interval) : buckets.begin();
+	const auto visible = std::ranges::subrange(first, buckets.end());
+	const auto& peak = *std::ranges::max_element(visible, {}, &PassTimingBucket::peak);
+	for (const auto& bucket : visible)
+		history.insert(history.end(), bucket.values.begin(), bucket.values.end());
+	std::sort(history.begin(), history.end());
+	const auto p95 = history[(history.size()*95-1)/100];
+	if ((!hover && !frozen) || plot.scale == 0)
+		updateTimingScale(plot, float(peak.peak), ImGui::GetIO().DeltaTime);
+
+	auto& draw = *ImGui::GetWindowDrawList();
+	draw.AddRectFilled(start, { start.x+width, start.y+150 }, IM_COL32(16,23,30,255), 4);
+	const float top = start.y + 12;
+	const float bottom = start.y + 122;
+	const auto y = [&](double ms) { return bottom - (bottom-top) * std::min(1.f, float(ms / plot.scale)); };
+	for (int i = 0; i <= 4; ++i)
+	{
+		const float tick = plot.scale * i / 4;
+		draw.AddLine({ left, y(tick) }, { right, y(tick) }, IM_COL32(48,65,82,255));
+		draw.AddText({ start.x+6, y(tick)-ImGui::GetFontSize()*.5f }, IM_COL32(162,182,201,255),
+			std::format("{:.3f}", tick).c_str());
+	}
+	const int divisions = width < 420 ? 1 : plot.by_frame || range.seconds <= 10 ? 5 : 6;
+	for (int i = 0; i <= divisions; ++i)
+	{
+		const float x = right - (right-left) * i / divisions;
+		const auto label = plot.by_frame ? std::format("{}f", -frame_count*i/divisions) :
+			std::format("{}s", -range.seconds*i/divisions);
+		draw.AddLine({ x, top }, { x, bottom }, IM_COL32(40,54,70,255));
+		draw.AddText({ x-ImGui::CalcTextSize(label.c_str()).x*.5f, bottom+4 }, IM_COL32(162,182,201,255), label.c_str());
+	}
+
+	const auto x = [&](const PassTimingBucket& b) { return right - pitch * float(std::max(0., view.position - b.interval - (plot.by_frame ? 0 : 1))); };
+	const auto mean = [](const PassTimingBucket& b) { return b.sum / b.values.size(); };
+	const PassTimingBucket* selected = nullptr;
+	float distance = pitch * .5f;
+	const PassTimingBucket* previous = nullptr;
+	for (const auto& b : visible)
+	{
+		const float px = x(b);
+		const float dx = std::abs(ImGui::GetMousePos().x - px);
+		// When several frames land on one screen pixel, prefer its most expensive frame.
+		const bool same_pixel = plot.by_frame && pitch < 1.f && std::round(px) == std::round(ImGui::GetMousePos().x);
+		if (hover && (pitch < 1.f && plot.by_frame ? same_pixel && (!selected || b.peak > selected->peak) : dx <= distance))
+		{
+			selected = &b;
+			distance = dx;
+		}
+		if (previous && b.interval == previous->interval + 1)
+		{
+			const float prev = x(*previous);
+			if (!plot.by_frame)
+				draw.AddQuadFilled({ prev,y(previous->peak) }, { px,y(b.peak) }, { px,y(b.minimum) },
+					{ prev,y(previous->minimum) }, IM_COL32(94,168,234,64));
+			draw.AddLine({ prev,y(mean(*previous)) }, { px,y(mean(b)) }, IM_COL32(113,188,253,255), 2.f);
+		}
+		else draw.AddCircleFilled({ px,y(mean(b)) }, 2.f, IM_COL32(113,188,253,255));
+		if (b.peak > plot.scale) draw.AddCircleFilled({ px,top }, 2.f, IM_COL32(255,175,98,255));
+		previous = &b;
+	}
+	if (p95 <= plot.scale)
+		for (float px = left; px < right; px += 10)
+			draw.AddLine({ px,y(p95) }, { std::min(px+5,right),y(p95) }, IM_COL32(107,222,186,220));
+	draw.AddCircleFilled({ x(peak),y(peak.peak) }, 4.f, IM_COL32(255,175,98,255));
+	const PassMapFrameSnapshot* pick = nullptr;
+	if (selected)
+	{
+		const auto& b = *selected;
+		draw.AddLine({ x(b),top }, { x(b),bottom }, IM_COL32(215,232,255,166));
+		draw.AddCircleFilled({ x(b),y(mean(b)) }, 4.f, IM_COL32(215,232,255,255));
+		const auto id = static_cast<unsigned long long>(b.peak_frame->graph.frame_id);
+		if (plot.by_frame)
+			ImGui::SetTooltip("Frame #%llu    %.3f ms\nClick to freeze this frame", id, b.peak);
+		else
+			ImGui::SetTooltip("Paused   /   %zu frames\nMin %.3f   Avg %.3f   Max %.3f ms\nClick to freeze peak #%llu",
+				b.values.size(), b.minimum, mean(b), b.peak, id);
+		if (ImGui::IsItemClicked()) pick = b.peak_frame.get();
+	}
+	if (ImGui::Button("Peak")) pick = peak.peak_frame.get();
+	ImGui::SameLine();
+	ImGui::Text("Peak %.3f ms    P95 %.3f ms", peak.peak, p95);
+	return pick;
+}
+
+
+void drawTimings(const Card& card, const Graph& graph, const Graph::Node& selected, PassMapFrameState& state, const PassMapFrameSnapshot*& freeze, bool& resumeLive)
+{
+	auto* storage = ImGui::GetStateStorage();
+	const auto key = ImGui::GetID("CPU recording");
+	bool cpu = storage->GetBool(key);
+	if (ImGui::RadioButton("GPU execution", !cpu)) cpu = false;
+	ImGui::SameLine();
+	if (ImGui::RadioButton("CPU recording", cpu)) cpu = true;
+	storage->SetBool(key, cpu);
+	ImGui::SameLine();
+	ImGui::TextDisabled("%s", cpu ? "Sum of pass recording spans" : "Overlapping GPU intervals counted once");
+
+	std::vector<size_t> nodes{ card.node };
+	nodes.insert(nodes.end(), card.children.begin(), card.children.end());
+	std::vector<TimingSample> samples;
+	std::vector<float> history;
+	const auto append = [&](const PassMapFrameSnapshot& snapshot)
+	{
+		if (state.frozen && snapshot.graph.frame_id >= state.frozen->graph.frame_id) return;
+		auto sample = measure(graph, nodes, snapshot, cpu);
+		if (!sample.snapshot) return;
+
+		samples.push_back(std::move(sample));
+	};
+	for (const auto& item : state.history) append(item);
+	if (state.frozen)
+	{
+		auto frozen = measure(graph, nodes, *state.frozen, cpu);
+		if (!frozen.snapshot)
+		{
+			ImGui::TextDisabled("No matching timings for the frozen frame.");
+			return;
+		}
+
+		samples.push_back(std::move(frozen));
+	}
+	if (samples.empty())
+	{
+		ImGui::TextDisabled("Waiting for completed %s timings.", cpu ? "CPU" : "GPU");
+		return;
+	}
+	const auto& latest = samples.back();
+	auto& plot = state.plot;
+	auto identity = std::format("{}:{}", card.key, cpu);
+	for (const auto index : nodes) identity += std::format("/{}:{}", graph.nodes[index].name, int(graph.nodes[index].queue));
+	if (plot.key != identity)
+	{
+		const bool by_frame = plot.by_frame;
+		const int frame_range = plot.frame_range;
+		const int range = plot.range;
+		const bool fixed = plot.fixed_scale;
+		const float scale = plot.scale;
+		plot = {};
+		plot.by_frame = by_frame;
+		plot.frame_range = frame_range;
+		plot.range = range;
+		plot.fixed_scale = fixed;
+		if (fixed) plot.scale = scale;
+		plot.key = std::move(identity);
+	}
+	updateTimingPlot(plot, samples);
+	const size_t window = state.frozen ? 1 : std::min<size_t>(16, samples.size());
+	double average = 0;
+	std::vector<double> costs(nodes.size());
+	for (size_t i = samples.size()-window; i < samples.size(); ++i)
+	{
+		average += samples[i].total / window;
+		for (size_t j = 0; j < costs.size(); ++j) costs[j] += samples[i].stages[j] / window;
+	}
+	const auto frame_id = static_cast<unsigned long long>(latest.snapshot->graph.frame_id);
+	ImGui::TextColored({ .55f,.8f,1.f,1.f }, "%s #%llu   %.3f ms", state.frozen ? "Frozen" : "Latest", frame_id, latest.total);
+	const auto* pick = drawTimingPlot(plot, state.frozen.has_value(), history);
+	ImGui::SameLine();
+	const bool resume = state.frozen && ImGui::Button("Resume live");
+	if (state.frozen) ImGui::SameLine();
+	if (ImGui::Button("Set A")) state.baseline = *latest.snapshot;
+	if (state.baseline)
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Clear A")) state.baseline.reset();
+	}
+	const auto baseline = state.baseline ? measure(graph, nodes, *state.baseline, cpu) : TimingSample{};
+	const bool compare = baseline.snapshot != nullptr;
+	if (compare)
+		ImGui::Text("A #%llu   %.3f ms    B #%llu   %.3f ms    Delta %+.3f ms",
+			static_cast<unsigned long long>(baseline.snapshot->graph.frame_id), baseline.total, frame_id, latest.total, latest.total-baseline.total);
+	else if (state.baseline) ImGui::TextDisabled("A has no matching pass layout or timings.");
+	if (nodes.size() == 1)
+	{
+		ImGui::SeparatorText(std::format("Pass statistics   /   {} frames", history.size()).c_str());
+		double total = 0;
+		for (const auto value : history) total += value;
+		if (ImGui::BeginTable("Pass statistics", 4, ImGuiTableFlags_RowBg))
+		{
+			const auto metric = [](const char* label, double value)
+			{
+				ImGui::TableNextColumn();
+				ImGui::TextDisabled("%s", label);
+				ImGui::Text("%.3f ms", value);
+			};
+			metric("Minimum", history.front());
+			metric("Average", total/history.size());
+			metric("Median", (history[history.size()/2]+history[(history.size()-1)/2])*.5);
+			metric("Peak - min", history.back()-history.front());
+			ImGui::EndTable();
+		}
+	}
+	else
+	{
+		ImGui::SeparatorText(compare ? "Stages   /   Frame comparison" : state.frozen ? "Stages   /   Frozen frame" :
+			std::format("Stages   /   Average of {} frames", window).c_str());
+		if (ImGui::BeginTable("Stage costs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable))
+		{
+			ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+			ImGui::TableSetupColumn(compare ? "A (ms)" : "Cost", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+			ImGui::TableSetupColumn(compare ? "B (ms)" : "Time (ms)");
+			ImGui::TableSetupColumn(compare ? "Delta (ms)" : "Share");
+			ImGui::TableHeadersRow();
+			for (size_t i = 0; i < nodes.size(); ++i)
+			{
+				const auto& node = graph.nodes[nodes[i]];
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				if (&node == &selected) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(33,58,83,255));
+				ImGui::TextUnformatted(node.name.c_str());
+				ImGui::SetItemTooltip("%s / %s", kGraphQueues[static_cast<size_t>(node.queue)], node.name.c_str());
+				ImGui::TableNextColumn();
+				const double share = average > 0 ? costs[i]/average : 0;
+				if (compare) ImGui::Text("%.3f", baseline.stages[i]);
+				else
+				{
+					ImGui::PushStyleColor(ImGuiCol_PlotHistogram, heat(share));
+					ImGui::ProgressBar(float(share), { -1, ImGui::GetTextLineHeight() }, "");
+					ImGui::PopStyleColor();
+				}
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", compare ? latest.stages[i] : costs[i]);
+				ImGui::TableNextColumn();
+				if (compare)
+				{
+					const double delta = latest.stages[i]-baseline.stages[i];
+					ImGui::TextColored(delta > 0 ? ImVec4(1,.65f,.45f,1) : ImVec4(.45f,.85f,.7f,1), "%+.3f", delta);
+				}
+				else ImGui::Text("%.1f%%", 100*share);
+			}
+			ImGui::EndTable();
+		}
+	}
+	const auto& recording = latest.snapshot->graph.recording;
+	drawRecording(recording.nodes[size_t(&selected - graph.nodes.data())], recording, frame_id);
+	// Delay changes until all references into the previous snapshot have been consumed.
+	if (resume) resumeLive = true;
+	else if (pick) freeze = pick;
+}
+
+
+#endif
+
+void inspect(const Card& card, const Map& map, const Graph& frame, scene::Scene& scene, render::IRenderer& renderer,
+	RenderQualityPreferences& preferences, PassMapNavigation& navigation, const GraphFonts& fonts, PassMapFrameState& state)
+{
+	const PassMapFrameSnapshot* freeze = nullptr;
+	bool resume = false;
+	const auto& node = frame.nodes[card.node];
+	bool open = true;
+	ImGui::PushFont(fonts.label);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(26,34,43,255));
+	ImGui::PushStyleColor(ImGuiCol_TitleBg, IM_COL32(26,34,43,255));
+	ImGui::PushStyleColor(ImGuiCol_TitleBgActive, IM_COL32(32,43,54,255));
+	ImGui::PushStyleColor(ImGuiCol_Tab, IM_COL32(16,21,27,255));
+	ImGui::PushStyleColor(ImGuiCol_TabSelected, IM_COL32(39,57,74,255));
+	ImGui::PushStyleColor(ImGuiCol_TabHovered, IM_COL32(45,66,86,255));
+	ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, IM_COL32(121,188,255,255));
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 10, 5 });
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 14, 12 });
+	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { 6, 4 });
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f);
+	ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, IM_COL32(37,54,72,255));
+	ImGui::PushStyleColor(ImGuiCol_TableRowBg, IM_COL32(17,24,31,255));
+	ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(21,29,38,255));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
+	const auto size = ImGui::GetMainViewport()->WorkSize;
+	ImGui::SetNextWindowSize({ std::min(940.f, size.x*.88f), std::min(560.f, size.y*.9f) }, ImGuiCond_FirstUseEver);
+	const auto title = (!card.children.empty() ? groupName(card, node.name) :
+		node.name == "Postprocess" ? std::string("Tone mapping") : node.name) + "###Graph node inspector";
+	const auto* selected = &node;
+	const bool visible = ImGui::Begin(title.c_str(), &open);
+	if (visible)
+	{
+		ImGui::TextColored({ .56f,.8f,1.f,1.f }, "%s", kStages[card.stage]);
+		ImGui::SameLine();
+		ImGui::TextDisabled(" /  %s queue  /  %s", card.mixed_queue ? "Mixed" : kGraphQueues[static_cast<size_t>(node.queue)], card.thread.c_str());
+		if (map.frames)
+		{
+			ImGui::SameLine();
+			ImGui::TextColored(heat(card.gpu / map.duration), "   GPU %.3f ms   %.1f%%", card.gpu / map.frames,
+				100 * card.gpu / map.duration);
+		}
+		ImGui::Spacing();
+	}
+	if (visible && !card.children.empty())
+	{
+		auto* state = ImGui::GetStateStorage();
+		const auto key = ImGui::GetID(card.key.c_str());
+		const int current = std::clamp(state->GetInt(key), 0, int(card.children.size()));
+		const auto member = [&](int i) { return i ? &frame.nodes[card.children[i-1]] : &node; };
+		selected = member(current);
+		ImGui::SetNextItemWidth(-1);
+		if (ImGui::BeginCombo("##Internal pass", selected->name.c_str()))
+		{
+			for (int i = 0; i <= int(card.children.size()); ++i)
+			{
+				ImGui::PushID(i);
+				if (ImGui::Selectable(member(i)->name.c_str(), i == current))
+				{
+					selected = member(i);
+					state->SetInt(key, i);
+				}
+				ImGui::PopID();
+			}
+			ImGui::EndCombo();
+		}
+	}
+	if (visible && ImGui::BeginTabBar("Node", ImGuiTabBarFlags_DrawSelectedOverline))
+	{
+		if (ImGui::BeginTabItem("Settings"))
+		{
+			if (const auto* pass = findPassMapPass(card.owner))
+			{
+				ImGui::TextDisabled("Live settings / %s", pass->name);
+				drawGraphSettings(*pass, scene, renderer, navigation.advanced, preferences);
+				if ((card.stage == Diffuse || card.stage == Specular) && ImGui::CollapsingHeader("BVH")) drawBvhStats(renderer);
+				if (card.stage == Diffuse && ImGui::CollapsingHeader("Rays")) drawGiRayStats(renderer);
+			}
+			else ImGui::TextDisabled("No editable parameters for this internal pass.");
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Shaders"))
+		{
+			drawGraphShaders(frame, nullptr, renderer.getRenderSettings(), renderer.getPassFrameStatus(), selected);
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Timings"))
+		{
+#ifdef BOREAL_PROFILING
+			drawTimings(card, frame, *selected, state, freeze, resume);
+#else
+			drawRecording(*selected, frame, state.frozen ? state.frozen->graph.frame_id : renderer.getPassMapFrameGraph().frame_id);
+#endif
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Resources"))
+		{
+			drawGraphResources(frame, *selected, renderer, state.frozen.has_value());
+			ImGui::EndTabItem();
+		}
+		ImGui::EndTabBar();
+	}
 	ImGui::End();
-	return selection;
+	ImGui::PopStyleVar(5);
+	ImGui::PopStyleColor(10);
+	ImGui::PopFont();
+	if (!open) navigation.inspected.clear();
+	if (resume) state.frozen.reset();
+	else if (freeze) state.frozen = *freeze;
+}
+
+
+constexpr float kWidth = 174;
+constexpr float kHeight = 112;
+constexpr float kFirstRow = 104;
+constexpr float kStepX = kWidth + 46;
+constexpr float kStepY = kHeight + 32;
+
+
+struct Wire
+{
+	size_t from, to;
+	const Link* link;
+	std::vector<ImVec2> points;
+	ImU32 color;
+};
+
+
+float wireDistance(const Wire& wire, ImVec2 mouse)
+{
+	float distance = FLT_MAX;
+	for (size_t i = 1; i < wire.points.size(); ++i)
+	{
+		const auto p = ImLineClosestPoint(wire.points[i-1], wire.points[i], mouse);
+		distance = std::min(distance, std::hypot(mouse.x-p.x, mouse.y-p.y));
+	}
+	return distance;
+}
+
+
+void wireDetails(const Wire& wire, const Map& map, const Graph& graph, bool preview)
+{
+	const auto describe = [&](size_t index)
+	{
+		const auto& card = map.cards[index];
+		const auto& node = graph.nodes[card.node];
+		return std::format("{}  ({})", card.children.empty() ? node.name : groupName(card, node.name),
+			card.mixed_queue ? "Mixed" : kGraphQueues[size_t(node.queue)]);
+	};
+	ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(wire.color), "%s  ->  %s",
+		describe(wire.from).c_str(), describe(wire.to).c_str());
+	if (wire.link->sync) ImGui::TextColored({1.f,.8f,.48f,1.f}, "Sync   /   Signal -> Wait");
+	std::set<size_t> shown;
+	for (const auto& binding : wire.link->bindings)
+	{
+		const size_t id = binding.reader->resource;
+		if (shown.insert(id).second && (!preview || shown.size() <= 4))
+			drawGraphLinkResource(graph.resources[id], *binding.writer, *binding.reader);
+	}
+	if (preview && shown.size() > 4) ImGui::TextDisabled("+%zu more   /   Click to inspect all", shown.size()-4);
+}
+
+
+std::string portName(const Link& link, const Graph& graph)
+{
+	std::set<size_t> ids;
+	std::string name;
+	for (const auto& binding : link.bindings)
+	{
+		const auto id = binding.reader->resource;
+		if (ids.insert(id).second && name.empty()) name = graph.resources[id].name;
+	}
+	if (ids.size() > 1) name += std::format(" +{}", ids.size()-1);
+	return name.empty() ? "Sync" : name;
+}
+
+
+void drawPort(ImDrawList& draw, ImVec2 center, ImU32 color, float radius, ImFont* font, size_t number)
+{
+	constexpr ImU32 background = IM_COL32(13,22,31,255);
+	draw.AddCircleFilled(center, radius+1, background);
+	draw.AddCircleFilled(center, radius, color);
+	if (number && radius >= 8.f)
+	{
+		const auto text = std::to_string(number);
+		const float pixels = number < 10 ? 15.f : 13.f;
+		const auto size = font->CalcTextSizeA(pixels, FLT_MAX, 0, text.c_str());
+		draw.AddText(font, pixels, { std::round(center.x-size.x*.5f), std::round(center.y-size.y*.5f) }, background, text.c_str());
+	}
+	else draw.AddCircleFilled(center, radius*.55f, background);
+}
+
+
+// Keep the port list at screen resolution even when the graph is zoomed out.
+void drawPorts(ImDrawList& draw, const std::vector<Wire>& wires, const Map& map, const Graph& graph,
+	const GraphFonts& fonts, size_t focus, bool show_names, float zoom, const Wire* hit)
+{
+	const bool numbered = show_names && !hit && focus != SIZE_MAX;
+	size_t inputs = 0;
+	for (const auto& wire : wires)
+		if (wire.to == focus) ++inputs;
+	const size_t outputs = wires.size()-inputs;
+	const float radius = std::clamp(5.f*zoom, 3.f, 7.f);
+	for (size_t i = 0; i < wires.size(); ++i)
+	{
+		const auto& wire = wires[i];
+		const auto source = wire.points.front();
+		const auto target = wire.points.back();
+		const bool input = wire.to == focus;
+		const bool show_id = numbered && zoom >= .24f;
+		drawPort(draw, source, wire.color, show_id && input ? 9.f : radius, fonts.emphasis, show_id ? i+1 : 0);
+		drawPort(draw, target, wire.color, show_id && !input ? 9.f : radius, fonts.emphasis, show_id ? i+1 : 0);
+	}
+	if (!numbered || wires.empty()) return;
+
+	const ImRect clip(draw.GetClipRectMin(), draw.GetClipRectMax());
+	const float width = clip.GetWidth()-12;
+	if (width < 100 || clip.GetHeight() < 70) return;
+	const auto& card = map.cards[focus];
+	const float center = card.pos.x + kWidth*zoom*.5f;
+	const float above = card.pos.y - clip.Min.y;
+	const float below = clip.Max.y - card.pos.y - kHeight*zoom;
+	const float space = std::max(above, below);
+	const size_t max_columns = std::max(1, int(width/209.f));
+	const bool split = inputs && outputs && max_columns >= 2;
+	const bool compact = below < 44.f + 21.f*(split ? std::max(inputs,outputs) : wires.size());
+	const size_t columns = compact ? std::min(max_columns,wires.size()) : split ? 2 : 1;
+	const size_t rows = compact ? (wires.size()+columns-1)/columns : split ? std::max(inputs,outputs) : wires.size();
+	const float column_width = std::min(width/columns, compact ? 216.f : 239.f);
+	const float height = (compact ? 6.f : 32.f) + 21.f*rows;
+	const float left = std::clamp(center-column_width*columns*.5f, clip.Min.x+5, clip.Max.x-column_width*columns-5);
+	const float top = below >= height+6 || below >= above ? card.pos.y+kHeight*zoom+5 : card.pos.y-height-5;
+	// Use a separate tooltip for dense fan-outs that cannot fit above or below the card.
+	const bool popup = space < height+6;
+	if (popup)
+	{
+		ImGui::SetNextWindowBgAlpha(1.f);
+		ImGui::BeginTooltip();
+	}
+	const ImVec2 origin = popup ? ImGui::GetCursorScreenPos() : ImVec2(left,top);
+	auto& panel = popup ? *ImGui::GetWindowDrawList() : draw;
+	const ImVec2 end(origin.x+column_width*columns,origin.y+height);
+	panel.AddRectFilled(origin,end,IM_COL32(15,24,33,255),5.f);
+	panel.AddRect(origin,end,IM_COL32(73,96,117,255),5.f);
+	constexpr ImU32 blue = IM_COL32(112,189,255,255);
+	constexpr ImU32 green = IM_COL32(101,219,172,255);
+	if (!compact)
+		panel.AddText(fonts.title,16,{origin.x+10,origin.y+5},inputs ? blue : green,
+			split || !outputs ? "Inputs" : !inputs ? "Outputs" : "Inputs / Outputs");
+	if (split && !compact)
+	{
+		const float divider = origin.x+column_width;
+		panel.AddLine({divider,origin.y+6},{divider,end.y-6},IM_COL32(55,74,91,255));
+		panel.AddText(fonts.title,16,{divider+10,origin.y+5},green,"Outputs");
+	}
+	for (size_t i = 0; i < wires.size(); ++i)
+	{
+		const auto& wire = wires[i];
+		const bool second = split && wire.from == focus;
+		const size_t column = compact ? i/rows : size_t(second);
+		const size_t row = compact ? i%rows : second ? i-inputs : i;
+		const float x = origin.x + column_width*column;
+		const float y = origin.y + (compact ? 13.f : 35.f) + row*21.f;
+		drawPort(panel,{x+17,y},wire.color,9,fonts.emphasis,i+1);
+		const auto name = portName(*wire.link,graph);
+		panel.PushClipRect({x+30,y-10},{x+column_width-5,y+10},true);
+		const float text_width = fonts.label->CalcTextSizeA(17,FLT_MAX,0,name.c_str()).x;
+		const float pixels = std::clamp(17.f*(column_width-38)/std::max(1.f,text_width),14.f,17.f);
+		panel.AddText(fonts.label,pixels,{x+32,y-pixels*.5f},IM_COL32(236,244,252,255),name.c_str());
+		panel.PopClipRect();
+	}
+	if (popup)
+	{
+		ImGui::Dummy({column_width*columns,height});
+		ImGui::EndTooltip();
+	}
+}
+
+
+std::vector<ImVec2> routeArrow(const Card& a, const Card& b, float zoom, float port, float target)
+{
+	const float w = kWidth * zoom;
+	const float h = kHeight * zoom;
+	const bool vertical = a.stage == b.stage;
+	const float dir = a.pos.x <= b.pos.x ? 1.f : -1.f;
+	std::vector<ImVec2> points;
+	if (vertical)
+	{
+		points.push_back({ a.pos.x + w / 2, a.pos.y + h });
+		if (b.row > a.row + 1)
+		{
+			const float lane = a.pos.x + w + 17 * zoom;
+			points.push_back({ lane, a.pos.y + h });
+			points.push_back({ lane, b.pos.y - 13 * zoom });
+			points.push_back({ b.pos.x + w / 2, b.pos.y - 13 * zoom });
+		}
+		points.push_back({ b.pos.x + w / 2, b.pos.y });
+	}
+	else
+	{
+		const float x = a.pos.x + (dir > 0 ? w : 0);
+		const float u = b.pos.x + (dir > 0 ? 0 : w);
+		const float y = a.pos.y + h * (.5f + port);
+		const float v = b.pos.y + h * (.5f + target);
+		points.push_back({ x, y });
+		if (std::abs(u - x) > kStepX * zoom)
+		{
+			const float lane = std::min(a.pos.y - kStepY * a.row * zoom, b.pos.y - kStepY * b.row * zoom) - (15 + port*22) * zoom;
+			points.push_back({ x + dir * (22 + port*28) * zoom, y });
+			points.push_back({ x + dir * (22 + port*28) * zoom, lane });
+			points.push_back({ u - dir * (22 + target*28) * zoom, lane });
+		}
+		else points.push_back({ u - dir * (22 + target*28) * zoom, y });
+		points.push_back({ u - dir * (22 + target*28) * zoom, v });
+		points.push_back({ u, v });
+	}
+	points.erase(std::unique(points.begin(), points.end(), [](ImVec2 a, ImVec2 b)
+	{
+		return a.x == b.x && a.y == b.y;
+	}), points.end());
+	return points;
+}
+
+
+void drawArrow(ImDrawList& draw, const Wire& wire, float zoom, bool animate)
+{
+	const auto& points = wire.points;
+	const auto color = wire.color;
+	const bool sync = wire.link->sync;
+	const bool vertical = points.back().x == points[points.size()-2].x;
+	const float dir = points.front().x <= points.back().x ? 1.f : -1.f;
+	const float thickness = std::max(1.35f, 1.95f * zoom) + (animate ? .6f : 0.f);
+	float travel = 0;
+	float length_total = 0;
+	if (animate)
+		for (size_t i = 1; i < points.size(); ++i)
+			length_total += std::hypot(points[i].x-points[i-1].x, points[i].y-points[i-1].y);
+	const float pulse = std::fmod(float(ImGui::GetTime()*74), length_total+35.f);
+	for (size_t i = 1; i < points.size(); ++i)
+	{
+		const auto p = points[i - 1], q = points[i];
+		const float length = std::hypot(q.x - p.x, q.y - p.y);
+		if (animate && length > 0)
+		{
+			if (pulse >= travel && pulse < travel+length)
+				draw.AddCircleFilled(ImLerp(p,q,(pulse-travel)/length), thickness+1.f, IM_COL32(225,245,255,245));
+			travel += length;
+		}
+		if (!sync)
+		{
+			if (length < .01f) continue;
+			const auto inset = [](ImVec2 pivot, ImVec2 end)
+			{
+				const float distance = std::hypot(end.x-pivot.x, end.y-pivot.y);
+				return distance > 0 ? ImLerp(pivot, end, std::min(.5f, 7.f / distance)) : pivot;
+			};
+			const ImVec2 begin = i == 1 ? p : inset(p, q);
+			const ImVec2 stop = i+1 == points.size() ? q : inset(q, p);
+			draw.AddLine(begin, stop, color, thickness);
+			if (i+1 < points.size()) draw.AddBezierQuadratic(stop, q, inset(q, points[i+1]), color, thickness, 5);
+		}
+		else for (float d = 0; d < length; d += 7)
+			draw.AddLine(ImLerp(p, q, d / length), ImLerp(p, q, std::min(d + 4, length) / length), color, thickness);
+	}
+	auto tip = points.back();
+	const float inset = std::clamp(5.f*zoom, 3.f, 7.f);
+	if (vertical) tip.y -= inset;
+	else tip.x -= dir*inset;
+	const float r = std::max(3.5f, 5.5f * zoom);
+
+	if (vertical) draw.AddTriangleFilled(tip, { tip.x - r, tip.y - 2*r }, { tip.x + r, tip.y - 2*r }, color);
+	else draw.AddTriangleFilled(tip, { tip.x - dir*2*r, tip.y - r }, { tip.x - dir*2*r, tip.y + r }, color);
+}
+
+
+void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFonts& fonts)
+{
+	const ImVec2 start = ImGui::GetCursorScreenPos();
+	const ImVec2 size = ImGui::GetContentRegionAvail();
+	const ImGuiIO& io = ImGui::GetIO();
+	const bool hovered = ImGui::IsWindowHovered();
+	float width = 0, height = 0;
+	for (auto& col : map.columns)
+	{
+		if (!col.rows) continue;
+		col.left = width;
+		width += kStepX;
+		height = std::max(height, kFirstRow + kStepY * col.rows);
+	}
+	if (width <= 0) return;
+	if (nav.fit_pending)
+	{
+		nav.zoom = std::clamp(std::min(size.x / width, size.y / height), kPassMapMinimumZoom, 1.f);
+		nav.offset_x = (size.x - width * nav.zoom) / 2;
+		nav.offset_y = (size.y - height * nav.zoom) / 2;
+		nav.fit_pending = false;
+		ImGui::MarkIniSettingsDirty();
+	}
+	if (hovered && io.MouseWheel != 0.f)
+	{
+		const float next = std::clamp(nav.zoom * std::pow(1.15f, io.MouseWheel), kPassMapMinimumZoom, kPassMapMaximumZoom);
+		nav.offset_x += (io.MousePos.x - start.x - nav.offset_x) * (1 - next / nav.zoom);
+		nav.offset_y += (io.MousePos.y - start.y - nav.offset_y) * (1 - next / nav.zoom);
+		nav.zoom = next;
+		ImGui::MarkIniSettingsDirty();
+	}
+	if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+	{
+		nav.offset_x += io.MouseDelta.x;
+		nav.offset_y += io.MouseDelta.y;
+		ImGui::MarkIniSettingsDirty();
+	}
+	const float z = nav.zoom;
+	auto& draw = *ImGui::GetWindowDrawList();
+	const ImVec2 origin(start.x + nav.offset_x, start.y + nav.offset_y);
+	const float step = std::max(10.f, 16*z);
+	for (float x = std::fmod(nav.offset_x, step); x < size.x; x += step)
+		for (float y = std::fmod(nav.offset_y, step); y < size.y; y += step)
+			draw.AddCircleFilled({ start.x+x, start.y+y }, 1.f, IM_COL32(52,65,78,206), 6);
+
+	const auto fontAt = [z](ImFont* font) { return render::ImGuiBackend::getFontForScale(font, z); };
+	auto* title = fontAt(fonts.title);
+	auto* label = fontAt(fonts.label);
+	auto* number = fontAt(fonts.number);
+	auto* emphasis = fontAt(fonts.emphasis);
+	const auto text = [&](ImVec2 at, ImFont* font, float size_px, ImU32 color, const std::string& value, float align = 0.f)
+	{
+		const float pixels = size_px * z;
+		if (align) at.x -= font->CalcTextSizeA(pixels, FLT_MAX, 0, value.c_str()).x * align;
+		draw.AddText(font, pixels, { std::round(at.x), std::round(at.y) }, color, value.c_str());
+	};
+	constexpr ImU32 white = IM_COL32(237,243,250,255);
+	constexpr ImU32 muted = IM_COL32(173,189,206,255);
+	constexpr ImU32 line = IM_COL32(52,65,78,255);
+	for (size_t i = 0; i < Count; ++i)
+	{
+		const auto& col = map.columns[i];
+		if (!col.rows) continue;
+		const float x = origin.x + (col.left + 23) * z;
+		draw.AddRectFilled({ x - 7*z, origin.y + 6*z }, { x + (kWidth + 7)*z, origin.y + (height-12)*z },
+			IM_COL32(26,34,43,110), 6*z);
+		const float center = x + kWidth*z/2;
+		text({ center, origin.y + 7*z }, title, 21, white, kStages[i], .5f);
+		const double ratio = map.frames ? col.gpu / map.duration : -1;
+		const auto total = map.frames ? std::format("{:.1f} ms · {:.0f}%", col.gpu / map.frames, ratio*100) : "--";
+		text({ center, origin.y + 31*z }, emphasis, 17, ImGui::GetColorU32(heat(ratio)), total, .5f);
+		draw.AddLine({ x, origin.y + 52*z }, { x+kWidth*z, origin.y + 52*z }, line, 2*z);
+	}
+
+	size_t hover = SIZE_MAX, focus = SIZE_MAX;
+	for (size_t i = 0; i < map.cards.size(); ++i)
+	{
+		auto& c = map.cards[i];
+		c.pos = { origin.x + (map.columns[c.stage].left + 23)*z, origin.y + (kFirstRow + kStepY*c.row)*z };
+		const ImVec2 end(c.pos.x + kWidth*z, c.pos.y + kHeight*z);
+		if (hovered && ImGui::IsMouseHoveringRect(c.pos, end))
+		{
+			hover = i;
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			{
+				if (!c.group_key.empty() && ImGui::IsMouseHoveringRect({ c.pos.x + 6*z, c.pos.y + 6*z },
+					{ c.pos.x + 31*z, c.pos.y + 33*z }))
+				{
+					if (c.children.empty()) nav.expanded.erase(c.group_key);
+					else nav.expanded.insert(c.group_key);
+				}
+				else
+				{
+					nav.inspected = c.key;
+					ImGui::SetWindowFocus("###Graph node inspector");
+				}
+			}
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) nav.focus = nav.focus == c.key ? "" : c.key;
+		}
+		if (nav.focus == c.key) focus = i;
+	}
+	if (focus == SIZE_MAX) nav.focus.clear();
+	const bool isolate = focus != SIZE_MAX && hover != SIZE_MAX && hover != focus &&
+		(map.links.contains({ focus, hover }) || map.links.contains({ hover, focus }));
+	if (!isolate && hover != SIZE_MAX) focus = hover;
+	// Preserve the highlighted route while the pointer moves from a card onto its wire.
+	if (focus == SIZE_MAX && hovered && !nav.hover_source.empty())
+	{
+		for (size_t i = 0; i < map.cards.size(); ++i)
+			if (map.cards[i].key == nav.hover_source) focus = i;
+	}
+	std::set<size_t> inputs, outputs, connected;
+	std::vector<Wire> wires;
+	std::vector<int> incoming(map.cards.size()), outgoing(map.cards.size());
+	for (const auto& [pair, link] : map.links)
+	{
+		const auto [a,b] = pair;
+		if (nav.sync_only && !link.sync) continue;
+		const bool active = a == focus || b == focus;
+		if (focus != SIZE_MAX && !active) continue;
+		if (isolate && a != hover && b != hover) continue;
+		const auto& from = map.cards[a];
+		const auto& to = map.cards[b];
+		if (!active && !nav.all_links && !link.sync)
+		{
+			if (from.stage == to.stage && to.row != from.row + 1) continue;
+			if (connected.contains(b)) continue;
+			if (std::abs(from.pos.x - to.pos.x) > (kStepX+1)*z &&
+				!(from.owner == Pass::kGBuffer && (to.stage == Occlusion || to.stage == Lighting))) continue;
+		}
+		connected.insert(b);
+		if (from.stage != to.stage)
+		{
+			++outgoing[a];
+			++incoming[b];
+		}
+		const auto color = link.sync ? IM_COL32(255,204,122,255) : !active ? IM_COL32(140,177,208,180) :
+			b == focus ? IM_COL32(112,189,255,255) : IM_COL32(101,219,172,255);
+		wires.push_back({ a, b, &link, {}, color });
+	}
+	std::vector<int> in_slot(map.cards.size()), out_slot(map.cards.size());
+	const auto port = [](int index, int total)
+	{
+		return total < 2 ? 0.f : .78f * (float(index)/(total-1) - .5f);
+	};
+	const Wire* hit = nullptr;
+	float closest = 6.f;
+	for (auto& wire : wires)
+	{
+		const auto a = wire.from, b = wire.to;
+		const auto& from = map.cards[a];
+		const auto& to = map.cards[b];
+		const bool vertical = from.stage == to.stage;
+		wire.points = routeArrow(from, to, z, vertical ? 0.f : port(out_slot[a]++, outgoing[a]),
+			vertical ? 0.f : port(in_slot[b]++, incoming[b]));
+		if (hovered && hover == SIZE_MAX)
+		{
+			const float distance = wireDistance(wire, io.MousePos);
+			if (distance < closest)
+			{
+				closest = distance;
+				hit = &wire;
+			}
+		}
+	}
+	nav.hover_source = (hit || hover != SIZE_MAX) && focus != SIZE_MAX ? map.cards[focus].key : "";
+	if (hovered && hover == SIZE_MAX && !hit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) nav.focus.clear();
+	for (auto& wire : wires)
+	{
+		const bool shared = hit && hit != &wire && wire.from == hit->from &&
+			std::ranges::any_of(wire.link->bindings, [&](const auto& binding)
+			{
+				return std::ranges::any_of(hit->link->bindings, [&](const auto& other)
+				{
+					return binding.writer == other.writer;
+				});
+			});
+		if (hit && hit != &wire && !shared)
+			wire.color = (wire.color & ~IM_COL32_A_MASK) | IM_COL32(0,0,0,52);
+		else
+		{
+			if (wire.from == focus || hit) outputs.insert(wire.to);
+			if (wire.to == focus || hit) inputs.insert(wire.from);
+		}
+		if (&wire != hit) drawArrow(draw, wire, z, !hit && focus != SIZE_MAX);
+	}
+	if (hit)
+	{
+		drawArrow(draw, *hit, z, true);
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			nav.link_from = map.cards[hit->from].key;
+			nav.link_to = map.cards[hit->to].key;
+			ImGui::OpenPopup("Link resources");
+		}
+		if (!ImGui::IsPopupOpen("Link resources"))
+		{
+			ImGui::BeginTooltip();
+			wireDetails(*hit, map, graph, true);
+			ImGui::EndTooltip();
+		}
+	}
+
+	for (size_t i = 0; i < map.cards.size(); ++i)
+	{
+		const auto& card = map.cards[i];
+		const auto& node = graph.nodes[card.node];
+		const double share = map.frames ? card.gpu / map.duration : -1;
+		const auto tone = heat(share);
+		const auto color = ImGui::GetColorU32(tone);
+		const auto at = [&](float x, float y) { return ImVec2(card.pos.x + x*z, card.pos.y + y*z); };
+		const auto end = at(kWidth, kHeight);
+		const auto border = ImGui::GetColorU32(ImLerp(ImGui::ColorConvertU32ToFloat4(line), tone, .55f));
+		const auto fill = ImGui::GetColorU32(ImLerp(ImVec4(.063f,.082f,.106f,1), tone, .10f));
+		draw.AddRectFilled(card.pos, end, fill, 4*z);
+		draw.AddRect(card.pos, end, focus == i ? color : border, 4*z, 0, focus == i ? 2.f : 1.f);
+		draw.AddRectFilled(card.pos, at(3, kHeight), color, 3*z, ImDrawFlags_RoundCornersLeft);
+		draw.PushClipRect(at(5, 1), at(kWidth-5, kHeight-1), true);
+		auto name = !card.children.empty() ? groupName(card, node.name) : node.name == "Postprocess" ? std::string("Tone mapping") : node.name;
+		if (auto slash = name.rfind('/'); slash != std::string::npos) name.erase(0, slash+1);
+		if (card.group_key.empty()) text(at(11, 11), number, 15, muted, std::format("{:02}", i+1));
+		else
+		{
+			const auto accent = IM_COL32(145,206,255,255);
+			draw.AddRectFilled(at(8, 9), at(29, 30), IM_COL32(52,81,110,255), 4*z);
+			draw.AddLine(at(13, 19), at(24, 19), accent, 2*z);
+			if (!card.children.empty()) draw.AddLine(at(18, 14), at(18, 25), accent, 2*z);
+		}
+		const float available = (kWidth-45) * z;
+		if (title->CalcTextSizeA(18*z, FLT_MAX, 0, name.c_str()).x > available)
+		{
+			auto split = name.find_last_of(' ');
+			while (split != std::string::npos && title->CalcTextSizeA(18*z, FLT_MAX, 0, name.c_str(), name.c_str()+split).x > available)
+				split = split ? name.find_last_of(' ', split-1) : std::string::npos;
+			if (split != std::string::npos)
+			{
+				text(at(32, 9), title, 18, white, name.substr(0, split));
+				name.erase(0, split+1);
+				text(at(11, 27), title, 18, white, name);
+			}
+			else text(at(32, 9), title, 18, white, name);
+		}
+		else text(at(32, 9), title, 18, white, name);
+		text(at(11, 52), emphasis, 17, color, map.frames ? std::format("GPU {:.2f}", card.gpu/map.frames) : "GPU --");
+		const double cpu = map.frames ? card.cpu / map.frames : card.cpu;
+		text(at(kWidth-10, 52), number, 15, muted, cpu > 0 ? std::format("CPU {:.2f}", cpu) : "CPU --", 1.f);
+		text(at(11, 71), label, 16, node.queue == render::ECommandListType::kCompute ? IM_COL32(196,162,255,255) : white,
+			card.mixed_queue ? "Mixed" : kGraphQueues[static_cast<size_t>(node.queue)]);
+		text(at(kWidth-10, 71), label, 16, white, card.thread, 1.f);
+		draw.AddRectFilled(at(11, 97), at(kWidth-10, 101), line, 2*z);
+		if (share > 0) draw.AddRectFilled(at(11, 97), at(11 + std::max(1.f, float(share)*(kWidth-21)), 101), color, 2*z);
+		draw.PopClipRect();
+		if (inputs.contains(i) || outputs.contains(i))
+			draw.AddRect(card.pos, end, inputs.contains(i) ? IM_COL32(112,189,255,255) : IM_COL32(101,219,172,255), 4*z, 0, 2.f);
+		else if (focus != SIZE_MAX && focus != i)
+			draw.AddRectFilled(card.pos, end, IM_COL32(17,24,31,161), 5*z);
+	}
+	drawPorts(draw, wires, map, graph, fonts, focus, hover != SIZE_MAX, z, hit);
+	ImGui::SetNextWindowSizeConstraints({ 0,0 }, { size.x, std::max(120.f,size.y*.8f) });
+	if (ImGui::BeginPopup("Link resources"))
+	{
+		bool found = false;
+		for (const auto& [pair, link] : map.links)
+		{
+			const auto [a,b] = pair;
+			if (map.cards[a].key != nav.link_from || map.cards[b].key != nav.link_to) continue;
+			wireDetails({ a,b,&link,{},white }, map, graph, false);
+			found = true;
+			break;
+		}
+		if (!found) ImGui::TextDisabled("Link unavailable in this frame.");
+		ImGui::EndPopup();
+	}
+}
+
+}  // namespace
+
+
+void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences, bool& open, bool& pinned,
+	PassMapFrameState& frame, PassMapNavigation& nav, const GraphFonts& fonts)
+{
+	const auto viewport = ImGui::GetMainViewport()->WorkSize;
+	ImGui::SetNextWindowSize({ viewport.x * .96f, viewport.y * .94f }, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints({ std::min(520.f, viewport.x), std::min(240.f, viewport.y) }, viewport);
+	ImGui::PushFont(fonts.label);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 12, 9 });
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 9, 5 });
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(26,34,43,255));
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(16,21,27,255));
+	ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(52,65,78,255));
+	ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(237,243,250,255));
+	const auto finish = []()
+	{
+		ImGui::End();
+		ImGui::PopStyleColor(4);
+		ImGui::PopStyleVar(5);
+		ImGui::PopFont();
+	};
+	if (!beginPinnableWindow(kRenderGraphWindowName, open, pinned, ImGuiWindowFlags_NoScrollbar))
+	{
+		finish();
+		return;
+	}
+	const auto& live = renderer.getPassMapFrameGraph();
+	ImGui::AlignTextToFramePadding();
+	const auto top = ImGui::GetCursorPos();
+	const float available = ImGui::GetContentRegionAvail().x;
+	const float controls = ImGui::CalcTextSize("Fit to View100%All linksFreeze Frame").x + 124;
+	const bool two_rows = available < controls + 476;
+	if (two_rows) ImGui::SetCursorPosY(top.y + ImGui::GetFrameHeightWithSpacing() + 4);
+	ImGui::SetCursorPosX(top.x + std::max(0.f, available-controls));
+	if (ImGui::Button(std::format("{:.0f}%###GraphZoom", nav.zoom*100).c_str()))
+	{
+		nav.zoom = 1.f;
+		nav.offset_x = nav.offset_y = 0.f;
+		ImGui::MarkIniSettingsDirty();
+	}
+	ImGui::SetItemTooltip("Reset zoom and pan to 100%%");
+	ImGui::SameLine();
+	if (ImGui::Button("Fit to View")) nav.fit_pending = true;
+	ImGui::SetItemTooltip("Wheel to zoom, middle drag to pan");
+	ImGui::SameLine();
+	int mode = nav.sync_only ? 2 : nav.all_links ? 1 : 0;
+	ImGui::SetNextItemWidth(106);
+	if (ImGui::Combo("##Links", &mode, "Focus\0All links\0Sync\0"))
+	{
+		nav.sync_only = mode == 2;
+		nav.all_links = mode == 1;
+		nav.focus.clear();
+		nav.hover_source.clear();
+		ImGui::MarkIniSettingsDirty();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button(frame.frozen ? "Resume Live###Freeze" : "Freeze Frame###Freeze"))
+	{
+		if (frame.frozen) frame.frozen.reset();
+		else if (!frame.history.empty() && frame.history.back().graph.frame_id == live.frame_id) frame.frozen = frame.history.back();
+		else frame.frozen.emplace(renderer.getPassFrameStatus(), renderer.getPassMapResourceInfos(), live);
+	}
+	const float below = ImGui::GetCursorPosY();
+	const auto& graph = frame.frozen ? frame.frozen->graph : live;
+	const auto& status = frame.frozen ? frame.frozen->statuses : renderer.getPassFrameStatus();
+	const auto passes = buildMap(graph, status);
+	auto map = groupPasses(passes, graph.recording, nav);
+#ifdef BOREAL_PROFILING
+	if (frame.frozen) accumulate(map, graph.recording, graph);
+	else
+	{
+		for (auto it = frame.history.rbegin(); it != frame.history.rend() && map.frames < 16; ++it)
+			accumulate(map, graph.recording, it->graph);
+		if (frame.history.empty() || frame.history.back().graph.frame_id != live.frame_id) accumulate(map, graph.recording, live);
+	}
+#endif
+	const auto number = map.frames ? map.latest : graph.frame_id;
+	const auto sample = std::ranges::find_if(frame.history, [&](const auto& item) { return item.graph.frame_id == number; });
+	const auto* snapshot = frame.frozen ? &*frame.frozen : sample == frame.history.end() ? nullptr : &*sample;
+	ImGui::SetCursorPos(top);
+	{
+		render::ImGuiFontScope scaled(1.25f, fonts.title);
+		ImGui::AlignTextToFramePadding();
+		ImGui::Text("Frame  #%llu", static_cast<unsigned long long>(number));
+		ImGui::SetItemTooltip("Latest complete GPU frame when available. Live cards average up to 16 frames.");
+		ImGui::SameLine(0, 24);
+		const auto cpu = snapshot ? snapshot->cpu : nullptr;
+		const auto time = cpu && cpu->number == number ?
+			std::format("{:.2f} ms", std::chrono::duration<double, std::milli>(cpu->end-cpu->begin).count()) : "--";
+		ImGui::TextColored({ .44f,.85f,.72f,1.f }, "CPU  %s", time.c_str());
+		ImGui::SetItemTooltip("Total CPU frame duration, including waits. Parallel threads are not summed.");
+		ImGui::SameLine(0, 24);
+		const auto gpu = map.frames ? std::format("{:.2f} ms", map.latest_gpu) : "--";
+		ImGui::TextColored({ .52f,.78f,1.f,1.f }, "GPU  %s", gpu.c_str());
+		ImGui::SetItemTooltip("First to last GPU timestamp in this frame, including gaps across queues.");
+	}
+	ImGui::SetCursorPosY(std::max(below, ImGui::GetCursorPosY()));
+	ImGui::Separator();
+	ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(16,21,27,255));
+	if (ImGui::BeginChild("Frame canvas", { 0, -2.f*ImGui::GetTextLineHeightWithSpacing()-12 }, ImGuiChildFlags_None,
+		ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoMove))
+	{
+		if (map.cards.empty()) ImGui::TextDisabled("Waiting for graph recording");
+		else canvas(map, graph.recording, nav, fonts);
+	}
+	ImGui::EndChild();
+	ImGui::PopStyleColor();
+	std::array<size_t, 3> queues{};
+	for (const auto& card : passes.cards) ++queues[static_cast<size_t>(graph.recording.nodes[card.node].queue)];
+	ImGui::PushFont(fonts.number);
+	ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu", passes.cards.size(), queues[0], queues[1], queues[2]);
+	ImGui::PopFont();
+	ImGui::Separator();
+	ImGui::PushFont(fonts.emphasis);
+	ImGui::TextColored(ImVec4(.47f,.74f,1.f,1.f), "--> Inputs");
+	ImGui::SameLine();
+	ImGui::TextColored(ImVec4(.42f,.84f,.70f,1.f), "Outputs -->");
+	ImGui::SameLine();
+	ImGui::TextColored({ 1.f,.8f,.48f,1.f }, "- - Sync");
+	ImGui::PopFont();
+	if (ImGui::GetWindowWidth() > 980)
+	{
+		ImGui::SameLine();
+		ImGui::TextUnformatted("RMB: pin   Click link: resources");
+	}
+	ImGui::SameLine(std::max(285.f, ImGui::GetWindowWidth() - 320.f));
+	ImGui::TextDisabled("GPU frame share");
+	for (const int percent : { 15, 35, 55 })
+	{
+		ImGui::SameLine();
+		const auto marker = ImGui::GetCursorScreenPos();
+		ImGui::GetWindowDrawList()->AddRectFilled({ marker.x, marker.y+4 }, { marker.x+9, marker.y+13 }, ImGui::GetColorU32(heat(percent / 100.)), 2.f);
+		ImGui::Dummy({ 9, 14 });
+		ImGui::SameLine(0, 4);
+		ImGui::TextDisabled("%s", percent == 15 ? "< 15%" : percent == 55 ? ">= 55%" : "35%");
+	}
+	finish();
+	if (!nav.inspected.empty())
+	{
+		const auto it = std::ranges::find(map.cards, nav.inspected, &Card::key);
+		if (it != map.cards.end()) inspect(*it, map, graph.recording, scene, renderer, preferences, nav, fonts, frame);
+		else nav.inspected.clear();
+	}
 }
 
 }  // namespace engine

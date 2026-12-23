@@ -1,13 +1,21 @@
 #pragma once
 
+#include <engine/core/utility/cputimeline.h>
 #include <engine/render/passmapresources.h>
 #include <engine/render/renderpassstatus.h>
 #include <array>
+#include <chrono>
+#include <deque>
+#include <vector>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
+#include <string>
 
 struct ImFont;
-namespace render { class IRenderer; class IRenderDevice; }
+namespace scene { class Scene; }
+namespace render { class IRenderer; }
 
 
 namespace engine {
@@ -15,73 +23,34 @@ namespace engine {
 struct PassControls;
 
 
+inline constexpr char kRenderGraphWindowName[] = "Render Graph";
 inline constexpr float kPassMapMinimumZoom = 0.08f;
 inline constexpr float kPassMapMaximumZoom = 2.5f;
-inline constexpr std::string_view kPassMapTabNames[] = { "Frame", "Postprocess", "Render Graph" };
-inline constexpr std::string_view kPassMapStatusNames[] = { "All", "Executed", "Skipped" };
-inline constexpr std::string_view kPassMapDependencyNames[] = { "Both", "Upstream", "Downstream" };
 
-
-struct PassMapFocus
+struct GraphFonts
 {
-	render::ERenderPass pass = render::ERenderPass::kCount;
-	render::EPassMapResource resource = render::EPassMapResource::kNone;
-
-	bool isActive() const { return pass != render::ERenderPass::kCount || resource != render::EPassMapResource::kNone; }
-	void setPass(render::ERenderPass selected) { *this = { selected, render::EPassMapResource::kNone }; }
-	void setResource(render::EPassMapResource selected) { *this = { render::ERenderPass::kCount, selected }; }
-};
-
-
-struct PassMapCanvasView
-{
-	float zoom = 1.0f;
-	float offset_x = 0.0f;
-	float offset_y = 0.0f;
-	bool dragging = false;
-	bool fit_pending = false;
-};
-
-
-enum class EPassMapTab
-{
-	kFrame,
-	kPostprocess,
-	kRenderGraph,
-	kNone,
-};
-
-
-enum class EPassMapDependencyMode
-{
-	kBoth,
-	kUpstream,
-	kDownstream,
-};
-
-
-enum class EPassMapStatusFilter
-{
-	kAll,
-	kExecuted,
-	kSkipped,
+	ImFont* title = nullptr;
+	ImFont* label = nullptr;
+	ImFont* number = nullptr;
+	ImFont* emphasis = nullptr;
 };
 
 
 struct PassMapNavigation
 {
-	bool gi_expanded = false;
-	std::array<PassMapCanvasView, 2> views{};
-	EPassMapTab active_tab = EPassMapTab::kFrame;
-	EPassMapTab requested_tab = EPassMapTab::kNone;
-	EPassMapDependencyMode dependency_mode = EPassMapDependencyMode::kBoth;
-	EPassMapStatusFilter status_filter = EPassMapStatusFilter::kAll;
-	bool color_gpu_load = false;
-	uint32_t preview_link = 0;
-
-	PassMapCanvasView& getView(EPassMapTab tab) { return views[static_cast<size_t>(tab)]; }
+	float zoom = 1.0f;
+	float offset_x = 0.0f;
+	float offset_y = 0.0f;
+	bool fit_pending = false;
+	bool all_links = false;
+	bool sync_only = false;
+	std::string hover_source;
+	std::string link_from, link_to;
+	std::string focus;
+	std::set<std::string> expanded;
+	std::string inspected;
+	bool advanced = false;
 };
-
 
 struct PassMapGpuTiming
 {
@@ -100,18 +69,58 @@ struct PassMapFrameSnapshot
 	render::RenderPassFrameStatus statuses;
 	render::PassMapResourceInfos resources;
 	render::PassMapFrameGraph graph;
-	PassMapGpuTimings gpu_timings;
+	PassMapGpuTimings gpu_timings{};
+	bool timings_ready = false;
+	std::shared_ptr<const core::CpuTimeline::Frame> cpu;
+	std::chrono::steady_clock::time_point captured = std::chrono::steady_clock::now();
+};
+
+
+struct PassTimingBucket
+{
+	int64_t interval = 0;
+	std::vector<float> values;
+	double sum = 0;
+	double peak = -1;
+	float minimum = 0;
+	std::shared_ptr<const PassMapFrameSnapshot> peak_frame;
+};
+
+
+struct PassTimingWindow
+{
+	std::deque<PassTimingBucket> buckets;
+	double position = 0;
+};
+
+
+struct PassTimingHistory
+{
+	std::string key;
+	uint64_t last_frame = 0;
+	std::array<PassTimingWindow, 4> windows;
+	PassTimingWindow frames;
+	bool by_frame = true;
+	int frame_range = 3;
+	std::optional<PassTimingWindow> paused;
+	float scale = 0;
+	int range = 2;
+	bool fixed_scale = false;
 };
 
 
 struct PassMapFrameState
 {
-	PassMapGpuTimings gpu_timings{};
 	std::optional<PassMapFrameSnapshot> frozen;
+	std::optional<PassMapFrameSnapshot> baseline;
+	std::deque<PassMapFrameSnapshot> history;
+	PassTimingHistory plot;
 };
 
 
-const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevice& device, bool& open, bool& pinned, PassMapFrameState& frame,
-	PassMapFocus& focus, PassMapNavigation& navigation, ImFont* title_font);
+struct RenderQualityPreferences;
+
+void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences, bool& open, bool& pinned,
+	PassMapFrameState& frame, PassMapNavigation& navigation, const GraphFonts& fonts);
 
 }  // namespace engine

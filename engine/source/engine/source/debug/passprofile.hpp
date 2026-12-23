@@ -21,7 +21,7 @@ void drawTimingTree(const core::Profiler::Timings& timings);
 void updatePassMapGpuTimings(std::span<PassMapGpuTiming> cached_timings, const core::Profiler::Snapshot& timings,
 	const render::RenderSettings& settings, const render::RenderPassFrameStatus& frame);
 void drawPassProfile(const PassControls& pass, const render::IRenderer& renderer, const core::Profiler::Snapshot& timings,
-	bool detailed_timings_enabled);
+	bool detailed_timings_enabled, const PassMapFrameSnapshot* frozen);
 #endif
 
 }  // namespace engine

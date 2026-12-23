@@ -14,11 +14,13 @@
 
 namespace engine {
 
+struct PassMapFrameState;
+
 class CpuMap
 {
 public:
 	bool isFrozen() const { return frozen_frame_ != nullptr; }
-	void draw(bool capture_enabled);
+	void draw(PassMapFrameState& state, bool capture_enabled);
 
 private:
 	enum class EStage { kUpdate, kBuildUi, kSceneUpdate, kRender, kDrawUi, kPresent, kCount };
@@ -79,7 +81,6 @@ private:
 
 private:
 	static constexpr std::array<const char*, kStageCount> kStageNames = { "Update", "Build UI", "Scene update", "Render", "Draw UI", "Present" };
-	static constexpr size_t kHistorySize = 90;
 
 	std::deque<std::shared_ptr<const FrameSample>> history_;
 	std::shared_ptr<const FrameSample> frozen_frame_;

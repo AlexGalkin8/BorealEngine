@@ -1,5 +1,6 @@
 #include "debugmenu.h"
 #include "debug/frametimings.hpp"
+#include "debug/graphinspection.hpp"
 #include "debug/passcontrols.hpp"
 #include "debug/passprofile.hpp"
 #include "debug/passsettings.hpp"
@@ -10,13 +11,40 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <utility>
+#include <filesystem>
+#include <cstdlib>
 
 
 namespace engine {
 
-static constexpr float kDebugMenuFontSize = 13.0f;
-static constexpr float kProfileStatsFontSize = 16.0f;
-static constexpr float kPassMapTitleFontSize = 15.0f;
+static constexpr float kDebugMenuFontSize = 15.0f;
+
+// Use the installed fonts without bundling or redistributing Windows font files.
+static GraphFonts loadDebugFonts(ImFontAtlas& atlas)
+{
+	char directory[1024]{};
+	size_t length = 0;
+	const bool available = getenv_s(&length, directory, sizeof(directory), "SystemRoot") == 0 && length > 1;
+	const auto load = [&](const char* file, float pixels)
+	{
+		ImFontConfig config;
+		config.SizePixels = pixels;
+		config.OversampleH = 1;
+		config.PixelSnapH = true;
+		config.RasterizerMultiply = 1.10f;
+		config.OversampleV = 1;
+		const auto path = std::filesystem::path(directory) / "Fonts" / file;
+		std::error_code error;
+		if (available && std::filesystem::is_regular_file(path, error))
+		{
+			if (auto* font = atlas.AddFontFromFileTTF(path.string().c_str(), pixels, &config)) return font;
+		}
+		return atlas.Fonts.empty() ? atlas.AddFontDefault() : atlas.Fonts.front();
+	};
+	// ProggyClean is pixel-aligned at 13 px. Use an outline font for larger sizes.
+	if (atlas.Fonts.empty()) load("consola.ttf", kDebugMenuFontSize);
+	return { load("seguisb.ttf", 18), load("segoeui.ttf", 18), load("consola.ttf", 16), load("consolab.ttf", 17) };
+}
 
 
 void DebugMenu::WindowState::drawMenuItem(const char* label)
@@ -32,20 +60,8 @@ void DebugMenu::WindowState::drawMenuItem(const char* label)
 void DebugMenu::configureGui(const std::string& settings_file_name, render::IRenderer& renderer)
 {
 	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
-	ImFontConfig config;
-	config.SizePixels = kDebugMenuFontSize;
-	config.OversampleH = 1;
-	config.OversampleV = 1;
-	config.PixelSnapH = true;
-	if (atlas.Fonts.empty())
-	{
-		atlas.AddFontDefault(&config);
-	}
-
-	config.SizePixels = kProfileStatsFontSize;
-	profile_stats_font_ = atlas.AddFontDefault(&config);
-	config.SizePixels = kPassMapTitleFontSize;
-	pass_map_title_font_ = atlas.AddFontDefault(&config);
+	graph_fonts_ = loadDebugFonts(atlas);
+	profile_stats_font_ = graph_fonts_.number;
 	render::ImGuiBackend::reserveFontScale(kPassMapMaximumZoom);
 	configureLayout(settings_file_name);
 	auto settings = renderer.getRenderSettings().passes;
@@ -75,14 +91,16 @@ bool DebugMenu::shouldCollectDetailedTimings() const
 	return detailed_timings_enabled_;
 #else
 	return detailed_timings_enabled_ &&
-		(pass_map_.isVisible(visible_) || (isShowingProfileStats() && timing_trees_visible_) || hasVisiblePassProfile());
+		(pass_map_.isVisible(visible_) || cpu_map_window_.isVisible(visible_) ||
+		(isShowingProfileStats() && timing_trees_visible_) || hasVisiblePassProfile());
 #endif
 }
 
 
 bool DebugMenu::shouldCaptureCpuMap() const
 {
-	return detailed_timings_enabled_ && cpu_map_window_.isVisible(visible_) && !cpu_map_.isFrozen();
+	return detailed_timings_enabled_ && (pass_map_.isVisible(visible_) || cpu_map_window_.isVisible(visible_) ||
+		(isShowingProfileStats() && timing_trees_visible_));
 }
 #endif
 
@@ -90,6 +108,12 @@ bool DebugMenu::shouldCaptureCpuMap() const
 DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 {
 #ifdef BOREAL_PROFILING
+	if (shouldCaptureCpuMap() || pass_map_frame_.frozen) collectInspectionFrame(pass_map_frame_, renderer);
+	else if (detailed_timings_enabled_)
+	{
+		pass_map_frame_.history.clear();
+		pass_map_frame_.plot = {};
+	}
 	timing_trees_visible_ = false;
 #endif
 	MenuRequest request;
@@ -103,24 +127,12 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 	{
 		frame.get();
 	}
-	if (map_visible)
-	{
-		updatePassMapGpuTimings(pass_map_frame_.gpu_timings, frame.snapshot, render_settings, renderer.getPassFrameStatus());
-	}
 #endif
-	const PassControls* selected_pass = nullptr;
 	if (map_visible)
 	{
-		selected_pass = drawPassMap(renderer, render_device_, pass_map_.open, pass_map_.pinned, pass_map_frame_, pass_map_focus_, pass_map_navigation_,
-			pass_map_title_font_);
+		drawPassMap(renderer, scene, quality_preferences_, pass_map_.open, pass_map_.pinned, pass_map_frame_, pass_map_navigation_,
+			graph_fonts_);
 		pass_map_.pinned &= pass_map_.open;
-		if (selected_pass)
-		{
-			WindowState& window = pass_windows_[static_cast<size_t>(selected_pass - kPasses)];
-			window.open = true;
-			window.pinned |= !visible_;
-			ImGui::MarkIniSettingsDirty();
-		}
 	}
 #ifdef BOREAL_PROFILING
 	if (cpu_map_window_.isVisible(visible_))
@@ -129,7 +141,7 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 		ImGui::SetNextWindowBgAlpha(0.98f);
 		if (beginPinnableWindow("CPU Map", cpu_map_window_.open, cpu_map_window_.pinned))
 		{
-			cpu_map_.draw(detailed_timings_enabled_);
+			cpu_map_.draw(pass_map_frame_, detailed_timings_enabled_);
 		}
 		ImGui::End();
 		cpu_map_window_.pinned &= cpu_map_window_.open;
@@ -143,13 +155,9 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 			continue;
 		}
 		const PassControls& pass = kPasses[index];
-		if (&pass == selected_pass)
-		{
-			ImGui::SetNextWindowFocus();
-		}
 #ifdef BOREAL_PROFILING
 		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings,
-			quality_preferences_, frame.snapshot, detailed_timings_enabled_);
+			quality_preferences_, frame.snapshot, detailed_timings_enabled_, pass_map_frame_.frozen ? &*pass_map_frame_.frozen : nullptr);
 #else
 		drawPassWindow(pass, scene, renderer, window.open, window.pinned, window.advanced_settings, quality_preferences_);
 #endif
@@ -253,7 +261,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 				ImGui::EndMenu();
 			}
 
-			pass_map_.drawMenuItem("Pass Map");
+			pass_map_.drawMenuItem(kRenderGraphWindowName);
 			if (ImGui::BeginMenu("Passes"))
 			{
 				for (size_t index = 0; index < pass_windows_.size(); ++index)

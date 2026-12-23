@@ -41,6 +41,7 @@ public:
 
 	void configureGui(const std::string& settings_file_name, render::IRenderer& renderer);
 	bool hasVisibleInterface() const;
+	bool isOpen() const { return visible_; }
 	void toggle() { visible_ = !visible_; }
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
@@ -115,7 +116,7 @@ private:
 	const std::vector<std::string>& scene_names_;
 	const std::string& active_scene_name_;
 	ImFont* profile_stats_font_ = nullptr;
-	ImFont* pass_map_title_font_ = nullptr;
+	GraphFonts graph_fonts_;
 	std::string layout_ini_path_;
 	RenderQualityPreferences quality_preferences_;
 
@@ -133,7 +134,6 @@ private:
 	WindowState directional_light_;
 	WindowState point_lights_;
 	WindowState pass_map_;
-	PassMapFocus pass_map_focus_;
 	PassMapNavigation pass_map_navigation_;
 	PassMapFrameState pass_map_frame_;
 	WindowState profile_stats_;
