@@ -233,6 +233,7 @@
     <ClInclude Include="source\interface\shader.hpp" />
     <ClInclude Include="source\pipelinestatemanager.hpp" />
     <ClInclude Include="source\shadercompiler.hpp" />
+    <ClInclude Include="source\shaderpermutation.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\deferredpasses.cpp" />
@@ -383,6 +384,7 @@
     <ClCompile Include="source\interface\swapchain.cpp" />
     <ClCompile Include="source\interface\texture.cpp" />
     <ClCompile Include="source\pipelinestatemanager.cpp" />
+    <ClCompile Include="source\shaderpermutation.cpp" />
     <ClCompile Include="source\renderer.cpp" />
     <ClCompile Include="source\shadercompiler.cpp" />
   </ItemGroup>

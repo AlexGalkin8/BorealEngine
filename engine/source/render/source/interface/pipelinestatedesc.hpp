@@ -3,6 +3,7 @@
 #include "interface/common.h"
 #include "resourcelayoutstate.hpp"
 #include "shader.hpp"
+#include "shaderpermutation.hpp"
 
 #include <vector>
 #include <string>
@@ -160,13 +161,6 @@ struct VertexAttribute
 
 	uint32_t input_slot = 0;
 	uint32_t aligned_byte_offset = 0;
-};
-
-
-struct ShaderDefine
-{
-	std::wstring name;
-	std::wstring value;
 };
 
 

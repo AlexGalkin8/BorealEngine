@@ -390,6 +390,9 @@
     <ClInclude Include="source\shadercompiler.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\shaderpermutation.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\pipelinestate.hpp">
       <Filter>source\interface</Filter>
     </ClInclude>
@@ -765,6 +768,9 @@
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\pipelinestatemanager.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\shaderpermutation.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestatemanager.cpp">
