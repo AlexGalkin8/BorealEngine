@@ -1,6 +1,7 @@
 #pragma once
 
 #include "interface/common.h"
+#include "shadersourceresolver.hpp"
 #include "interface/pipelinestatedesc.hpp"
 
 #include <filesystem>
@@ -11,16 +12,10 @@
 
 namespace render {
 
-class IShaderReflection
-{
-public:
-	virtual ~IShaderReflection() = default;
-};
-
 struct ShaderCompileOptions
 {
 	bool hot_reload = false;
-	std::vector<std::filesystem::path>* dependencies = nullptr;
+	ShaderDependencies* dependencies = nullptr;
 };
 
 class IShaderCompiler
@@ -33,6 +28,7 @@ public:
 		std::span<const ShaderDefine> defines,
 		ShaderCompileOptions options = {}) const = 0;
 
+	virtual bool canReloadShaders() const { return true; }
 	virtual ~IShaderCompiler();
 
 protected:

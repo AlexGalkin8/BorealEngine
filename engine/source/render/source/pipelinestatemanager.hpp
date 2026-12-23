@@ -4,6 +4,9 @@
 #include "interface/pipelinestatedesc.hpp"
 #include "shadercompiler.hpp"
 
+#include <array>
+#include <atomic>
+#include <mutex>
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -26,7 +29,7 @@ class IPipelineStateManager
 {
 public:
 	template<ERenderAPI render_api>
-	static std::unique_ptr<IPipelineStateManager> create(IRenderDevice& render_device);
+	static std::unique_ptr<IPipelineStateManager> create(IRenderDevice& render_device, const std::filesystem::path& project_shaders);
 
 	IPipelineState* createPipelineState(const GraphicsPipelineDesc& desc);
 	IPipelineState* createPipelineState(const ComputePipelineDesc& desc);
@@ -41,8 +44,8 @@ protected:
 
 	using PipelineStateKey = std::string;
 
-	PipelineStateKey makePipelineStateKey(const GraphicsPipelineDesc& desc);
-	PipelineStateKey makePipelineStateKey(const ComputePipelineDesc& desc);
+	static PipelineStateKey makePipelineStateKey(const GraphicsPipelineDesc& desc);
+	static PipelineStateKey makePipelineStateKey(const ComputePipelineDesc& desc);
 	PipelineStateKey makePipelineStateKey(const MeshPipelineDesc& desc);
 
 	GraphicsCompiledShaders compileShaders(const GraphicsPipelineDesc& desc, ShaderCompileOptions options = {});
@@ -53,11 +56,29 @@ protected:
 	virtual std::unique_ptr<IPipelineState> createPipelineStateInternal(const ComputePipelineDesc& desc) = 0;
 	virtual std::unique_ptr<IPipelineState> createPipelineStateInternal(const MeshPipelineDesc& desc) = 0;
 
+private:
+	struct Cache
+	{
+		struct Bucket
+		{
+			std::mutex mutex;
+			std::unordered_map<PipelineStateKey, std::unique_ptr<IPipelineState>> states;
+		};
+
+		std::array<Bucket, 32> buckets;
+		std::atomic_uint64_t hits{};
+		std::atomic_uint64_t count{};
+	};
+
+	template<typename Desc>
+	IPipelineState* acquire(const Desc& request, Cache& cache);
+
+	Cache graphics_;
+	Cache compute_;
+
 protected:
 	IRenderDevice& render_device_;
 	std::unique_ptr<IShaderCompiler> shader_compiler_;
-	std::unordered_map<PipelineStateKey, std::unique_ptr<IPipelineState>> graphics_pipeline_state_cache_;
-	std::unordered_map<PipelineStateKey, std::unique_ptr<IPipelineState>> compute_pipeline_state_cache_;
 	std::unordered_map<PipelineStateKey, std::unique_ptr<IPipelineState>> mesh_pipeline_state_cache_;
 };
 

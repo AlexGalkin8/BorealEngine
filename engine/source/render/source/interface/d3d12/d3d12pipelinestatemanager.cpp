@@ -1,15 +1,15 @@
 #include "d3d12pipelinestatemanager.hpp"
 #include "d3d12pipelinestate.hpp"
+#include "d3d12pipelinecache.hpp"
 #include "d3d12renderdevice.hpp"
 
 #ifndef BOREAL_DEPLOY
-#include "d3d12shadercompiler.hpp"
-
+#include "pipelinejobs.hpp"
 #include <engine/core/utility/log.h>
 
 #include <algorithm>
 #include <type_traits>
-#include <unordered_set>
+#include <unordered_map>
 #endif
 
 
@@ -23,7 +23,7 @@ std::unique_ptr<IPipelineState> D3D12PipelineStateManager::createPipelineStateIn
 	options.dependencies = &dependencies;
 #endif
 	std::unique_ptr<D3D12GraphicsPipelineState> pipeline =
-		D3D12GraphicsPipelineState::create(getRenderDevice().getD3D12Device(), desc, compileShaders(desc, options));
+		D3D12GraphicsPipelineState::create(getRenderDevice().getD3D12Device(), *native_cache_, desc, compileShaders(desc, options));
 #ifndef BOREAL_DEPLOY
 	if (pipeline)
 	{
@@ -42,7 +42,7 @@ std::unique_ptr<IPipelineState> D3D12PipelineStateManager::createPipelineStateIn
 	options.dependencies = &dependencies;
 #endif
 	std::unique_ptr<D3D12ComputePipelineState> pipeline =
-		D3D12ComputePipelineState::create(getRenderDevice().getD3D12Device(), desc, compileShaders(desc, options));
+		D3D12ComputePipelineState::create(getRenderDevice().getD3D12Device(), *native_cache_, desc, compileShaders(desc, options));
 #ifndef BOREAL_DEPLOY
 	if (pipeline && desc.shader_bytecode.empty())
 	{
@@ -60,109 +60,172 @@ std::unique_ptr<IPipelineState> D3D12PipelineStateManager::createPipelineStateIn
 
 
 #ifndef BOREAL_DEPLOY
-static std::filesystem::file_time_type readShaderTimestamp(const std::filesystem::path& path)
+struct D3D12PipelineStateManager::ReloadBatch
 {
-	std::error_code error;
-	return std::filesystem::last_write_time(path, error);
-}
+	struct Replacement
+	{
+		size_t index;
+		ReloadableState active;
+		std::unique_ptr<IPipelineState> state;
+		ShaderDependencies dependencies;
+	};
+
+	explicit ReloadBatch(core::JobManager* manager) : jobs(manager) {}
+
+	std::vector<Replacement> replacements;
+	std::unordered_map<std::filesystem::path, std::optional<uint64_t>> requested;
+	std::atomic_size_t next{};
+	bool superseded = false;
+	PipelineJobs jobs; // Destroy first to join all workers before releasing their inputs.
+};
 
 
 void D3D12PipelineStateManager::reloadChangedShaders()
 {
-	// Do not consume pending source edits while the running CPU contract is out of date.
-	if (!D3D12ShaderCompiler::canReloadShaders())
+	if (reload_)
+	{
+		reload_->superseded = true;
+		return;
+	}
+	if (!shader_compiler_->canReloadShaders())
 	{
 		return;
 	}
 
-	std::unordered_set<std::filesystem::path> changed_files;
-	for (auto& [path, timestamp] : shader_timestamps_)
+	std::unique_lock lock(registry_mutex_);
+	// The compiled content is the baseline. A failed batch never advances it.
+	std::unordered_map<std::filesystem::path, std::optional<uint64_t>> current;
+	for (ReloadablePipeline& pipeline : reloadable_pipelines_)
 	{
-		const std::filesystem::file_time_type current = readShaderTimestamp(path);
-		if (timestamp != current)
+		for (const ShaderDependency& dependency : pipeline.dependencies)
 		{
-			timestamp = current;
-			changed_files.insert(path);
+			auto [it, inserted] = current.try_emplace(dependency.path);
+			if (inserted)
+			{
+				it->second = ShaderSourceResolver::fingerprint(dependency.path);
+			}
+			pipeline.pending_reload |= it->second != dependency.fingerprint;
 		}
 	}
-	if (changed_files.empty())
+
+	auto batch = std::make_unique<ReloadBatch>(getRenderDevice().getPipelineJobs());
+	for (size_t i = 0; i < reloadable_pipelines_.size(); ++i)
+	{
+		const auto& pipeline = reloadable_pipelines_[i];
+		if (pipeline.pending_reload)
+		{
+			// Lazy PSOs may grow the registry while compilation runs. Only wrappers are stable.
+			batch->replacements.push_back({ i, pipeline.state, {}, {} });
+		}
+	}
+	lock.unlock();
+	batch->requested = std::move(current);
+	if (batch->replacements.empty())
 	{
 		LOG_INFO("ShaderReload", "No shader source changes detected.");
 		return;
 	}
 
-	for (ReloadablePipeline& pipeline : reloadable_pipelines_)
+	LOG_INFO("ShaderReload", "Preparing {} pipeline(s).", batch->replacements.size());
+	const size_t workers = std::min<size_t>(8, batch->replacements.size());
+	for (size_t i = 0; i < workers; ++i)
 	{
-		pipeline.pending_reload |= std::ranges::any_of(pipeline.dependencies, [&changed_files](const std::filesystem::path& path)
+		batch->jobs.schedule("Shader reload", [this, work = batch.get()]
 		{
-			return changed_files.contains(path);
+			for (;;)
+			{
+				const size_t index = work->next.fetch_add(1);
+				if (index >= work->replacements.size())
+				{
+					return;
+				}
+				auto& replacement = work->replacements[index];
+				const ShaderCompileOptions options = { true, &replacement.dependencies };
+				replacement.state = std::visit([&](const auto* active) -> std::unique_ptr<IPipelineState>
+				{
+					using Pipeline = std::remove_cvref_t<decltype(*active)>;
+					const auto& desc = active->getDesc();
+					return Pipeline::create(getRenderDevice().getD3D12Device(), *native_cache_, desc, compileShaders(desc, options), true);
+				}, replacement.active);
+			}
 		});
 	}
+	reload_ = std::move(batch);
+	pollShaderReload();
+}
 
-	struct Replacement
+
+bool D3D12PipelineStateManager::pollShaderReload()
+{
+	if (!reload_ || !reload_->jobs.finished())
 	{
-		ReloadablePipeline& active;
-		std::unique_ptr<IPipelineState> state;
-		ShaderDependencies dependencies;
-	};
-	std::vector<Replacement> replacements;
-	for (ReloadablePipeline& pipeline : reloadable_pipelines_)
+		return reload_ != nullptr;
+	}
+
+	auto batch = std::move(reload_);
+	batch->jobs.wait();
+	if (batch->superseded)
 	{
-		if (!pipeline.pending_reload)
+		reloadChangedShaders();
+		return reload_ != nullptr;
+	}
+	for (const auto& replacement : batch->replacements)
+	{
+		if (!replacement.state)
 		{
-			continue;
-		}
-
-		ShaderDependencies dependencies;
-		const ShaderCompileOptions options = { true, &dependencies };
-		std::unique_ptr<IPipelineState> candidate = std::visit([&](const auto* active) -> std::unique_ptr<IPipelineState>
-		{
-			using Pipeline = std::remove_cvref_t<decltype(*active)>;
-			const auto& desc = active->getDesc();
-			return Pipeline::create(getRenderDevice().getD3D12Device(), desc, compileShaders(desc, options), true);
-		}, pipeline.state);
-
-		// Watch attempted includes so creating a missing include can recover a failed reload.
-		pipeline.dependencies.insert(pipeline.dependencies.end(), dependencies.begin(), dependencies.end());
-		watchDependencies(pipeline.dependencies);
-		if (!candidate)
-		{
-			const std::string& source = std::visit([](const auto* active) -> const std::string&
+			const auto& source = std::visit([](const auto* active) -> const std::string&
 			{
 				return active->getDesc().shader_state.shader_name;
-			}, pipeline.state);
+			}, replacement.active);
 			LOG_ERROR("ShaderReload", "Reload failed for '{}'. Previous pipelines remain active.", source);
-			return;
+			return false;
 		}
-		replacements.push_back({ pipeline, std::move(candidate), std::move(dependencies) });
-	}
-	if (replacements.empty())
-	{
-		return;
 	}
 
-	// Calls occur between frames, after recording and submission have finished on the render owner.
+	// A file can change while waiting for the last frame to finish.
 	getRenderDevice().waitGpuIdle();
-	for (Replacement& replacement : replacements)
+	if (!shader_compiler_->canReloadShaders())
+	{
+		return false;
+	}
+	std::unordered_map<std::filesystem::path, std::optional<uint64_t>> current;
+	for (const auto& replacement : batch->replacements)
+	{
+		for (const auto& dependency : replacement.dependencies)
+		{
+			auto [it, inserted] = current.try_emplace(dependency.path);
+			if (inserted)
+			{
+				it->second = ShaderSourceResolver::fingerprint(dependency.path);
+			}
+			// A previously clean pipeline can share this header with a replacement.
+			const auto requested = batch->requested.find(dependency.path);
+			if (it->second != dependency.fingerprint ||
+				(requested != batch->requested.end() && requested->second != dependency.fingerprint))
+			{
+				LOG_WARNING("ShaderReload", "Sources changed during compilation. Discarding batch, request reload again.");
+				return false;
+			}
+		}
+	}
+
+	std::lock_guard lock(registry_mutex_);
+	for (auto& replacement : batch->replacements)
 	{
 		std::visit([&replacement](auto* active)
 		{
 			using Pipeline = std::remove_pointer_t<decltype(active)>;
 			active->swapNativeState(static_cast<Pipeline&>(*replacement.state));
 			active->setName(active->getName());
-		}, replacement.active.state);
-		replacement.active.dependencies = std::move(replacement.dependencies);
-		watchDependencies(replacement.active.dependencies);
-		replacement.active.pending_reload = false;
+		}, replacement.active);
+		auto& active = reloadable_pipelines_[replacement.index];
+		active.dependencies = std::move(replacement.dependencies);
+		normalizeDependencies(active.dependencies);
+		active.pending_reload = false;
 	}
 
-	std::unordered_set<std::filesystem::path> active_files;
-	for (const ReloadablePipeline& pipeline : reloadable_pipelines_)
-	{
-		active_files.insert(pipeline.dependencies.begin(), pipeline.dependencies.end());
-	}
-	std::erase_if(shader_timestamps_, [&active_files](const auto& entry) { return !active_files.contains(entry.first); });
-	LOG_INFO("ShaderReload", "Reloaded {} shader pipeline(s).", replacements.size());
+	LOG_INFO("ShaderReload", "Reloaded {} shader pipeline(s).", batch->replacements.size());
+	return false;
 }
 #endif
 
@@ -170,9 +233,12 @@ void D3D12PipelineStateManager::reloadChangedShaders()
 D3D12PipelineStateManager::D3D12PipelineStateManager(
 	IRenderDevice& render_device, std::unique_ptr<IShaderCompiler>&& shader_compiler)
 	: IPipelineStateManager(render_device, std::move(shader_compiler))
+	, native_cache_(std::make_unique<D3D12PipelineCache>(*getRenderDevice().getD3D12Device()))
 {
-
 }
+
+
+D3D12PipelineStateManager::~D3D12PipelineStateManager() = default;
 
 
 D3D12RenderDevice& D3D12PipelineStateManager::getRenderDevice()
@@ -184,23 +250,17 @@ D3D12RenderDevice& D3D12PipelineStateManager::getRenderDevice()
 #ifndef BOREAL_DEPLOY
 void D3D12PipelineStateManager::registerPipeline(ReloadableState pipeline, ShaderDependencies dependencies)
 {
-	watchDependencies(dependencies);
+	normalizeDependencies(dependencies);
+	std::lock_guard lock(registry_mutex_);
 	reloadable_pipelines_.push_back({ pipeline, std::move(dependencies) });
 }
 
 
-void D3D12PipelineStateManager::watchDependencies(ShaderDependencies& dependencies)
+void D3D12PipelineStateManager::normalizeDependencies(ShaderDependencies& dependencies)
 {
-	std::ranges::sort(dependencies);
-	dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
-	for (const std::filesystem::path& path : dependencies)
-	{
-		const auto [entry, inserted] = shader_timestamps_.try_emplace(path);
-		if (inserted)
-		{
-			entry->second = readShaderTimestamp(path);
-		}
-	}
+	std::ranges::sort(dependencies, {}, &ShaderDependency::path);
+	const auto duplicates = std::ranges::unique(dependencies, {}, &ShaderDependency::path);
+	dependencies.erase(duplicates.begin(), duplicates.end());
 }
 #endif
 

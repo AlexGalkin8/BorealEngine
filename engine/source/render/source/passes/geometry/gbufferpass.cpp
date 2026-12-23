@@ -10,14 +10,23 @@
 
 #include <engine/core/utility/profiler.h>
 
+#include <optional>
+#include <utility>
+
 
 namespace render {
 
 namespace {
 
 bool createDepthVariants(IPipelineStateManager& pipeline_state_manager, GraphicsPipelineDesc desc,
-	StaticMeshPipelines& equal_depth, StaticMeshPipelines& write_depth)
+	StaticMeshPipelines& equal_depth, StaticMeshPipelines& write_depth, std::optional<EGBufferVariant> geometry = std::nullopt)
 {
+	if (geometry)
+	{
+		auto defines = gBufferDefines(*geometry);
+		ASSERT_MSG_RETURN(defines.has_value(), false, "Invalid G-buffer geometry variant");
+		desc.shader_state.defines = std::move(*defines);
+	}
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kEqual;
 	if (!createStaticMeshPipelines(pipeline_state_manager, desc, equal_depth))
@@ -37,7 +46,7 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	std::unique_ptr<GBufferPass> pass(new GBufferPass());
 	Pipelines& equal = pass->equal_depth_;
 	Pipelines& write = pass->write_depth_;
-	GraphicsPipelineDesc desc = makeStaticMeshPipelineDesc("geometry/gbuffer");
+	GraphicsPipelineDesc desc = makeStaticMeshPipelineDesc(kGBufferShader);
 	configureStaticMeshMaterialPipeline(desc);
 	desc.output_merger_state.addRenderTarget(kGBufferBaseColorFormat);
 	desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
@@ -46,16 +55,15 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	desc.output_merger_state.addRenderTarget(kGBufferGeometricNormalFormat);
 	desc.output_merger_state.addRenderTarget(kGBufferEmissiveFormat);
 	desc.output_merger_state.addRenderTarget(kGBufferSpecularFormat);
-	if (!createDepthVariants(pipeline_state_manager, desc, equal.meshes, write.meshes))
+	if (!createDepthVariants(pipeline_state_manager, desc, equal.meshes, write.meshes, EGBufferVariant::kMesh))
 	{
 		return nullptr;
 	}
 
 	GraphicsPipelineDesc foliage = desc;
-	foliage.shader_state.addDefine(L"BOREAL_FOLIAGE", L"1");
 	foliage.resource_layout_state[1] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, kMeshMaterialTextureCount + 1 } });
-	if (!createDepthVariants(pipeline_state_manager, foliage, equal.foliage, write.foliage))
+	if (!createDepthVariants(pipeline_state_manager, foliage, equal.foliage, write.foliage, EGBufferVariant::kFoliage))
 	{
 		return nullptr;
 	}
@@ -79,14 +87,13 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	configureGpuMeshConstants(desc);
 	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
 	desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
-	pass->gpu_instances_ = createDepthVariants(pipeline_state_manager, desc, equal.gpu_meshes, write.gpu_meshes);
+	pass->gpu_instances_ = createDepthVariants(pipeline_state_manager, desc, equal.gpu_meshes, write.gpu_meshes, EGBufferVariant::kInstances);
 	if (pass->gpu_instances_ && render_device.getInfo().supports_unbounded_srv_tables)
 	{
-		desc.shader_state.addDefine(L"BOREAL_GPU_GBUFFER", L"1");
 		desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 3 } });
 		desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
 		configureIndirectMeshDraw(desc);
-		pass->batching_ = createDepthVariants(pipeline_state_manager, desc, equal.batched, write.batched);
+		pass->batching_ = createDepthVariants(pipeline_state_manager, desc, equal.batched, write.batched, EGBufferVariant::kBatched);
 	}
 	return pass;
 }

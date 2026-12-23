@@ -173,6 +173,12 @@ JobHandle::JobHandle(std::shared_ptr<State> state)
 }
 
 
+bool JobManager::isWorkerThread()
+{
+	return is_job_worker;
+}
+
+
 std::unique_ptr<JobManager> JobManager::create(uint32_t worker_count)
 {
 	ASSERT_MSG_RETURN_NULL(worker_count > 0, "JobManager requires at least one worker");

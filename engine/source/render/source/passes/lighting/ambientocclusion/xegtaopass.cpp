@@ -28,7 +28,7 @@ namespace render {
 
 namespace {
 
-constexpr uint32_t kQualityCount = 4;
+constexpr uint32_t kQualityCount = kShaderGtaoQualities;
 constexpr uint32_t kMinimumDepthSize = 1u << (XE_GTAO_DEPTH_MIP_LEVELS - 1);
 constexpr const char* kDenoisePassNames[] = { "Denoise pass 1", "Denoise pass 2", "Denoise pass 3" };
 static_assert(std::size(kDenoisePassNames) == static_cast<size_t>(EXeGtaoDenoise::kSoft));

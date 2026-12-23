@@ -209,6 +209,7 @@
     <ClInclude Include="source\interface\d3d12\d3d12fence.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12texturereadback.hpp" />
     <ClInclude Include="..\..\include\engine\render\interface\texturereadback.h" />
+    <ClInclude Include="source\interface\d3d12\d3d12pipelinecache.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestate.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestatemanager.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp" />
@@ -232,6 +233,7 @@
     <ClInclude Include="source\interface\pipelinestate.hpp" />
     <ClInclude Include="source\interface\pipelinestatedesc.hpp" />
     <ClInclude Include="source\interface\shader.hpp" />
+    <ClInclude Include="source\pipelinejobs.hpp" />
     <ClInclude Include="source\pipelinestatemanager.hpp" />
     <ClInclude Include="source\shadercompiler.hpp" />
     <ClInclude Include="source\shadersourceresolver.hpp" />
@@ -342,6 +344,7 @@
     <ClCompile Include="source\interface\d3d12\d3d12resourcestatetracker.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12descriptorheap.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12fence.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12pipelinecache.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestatemanager.cpp" />
     <ClCompile Include="..\..\third_party\d3d12ma\src\D3D12MemAlloc.cpp">

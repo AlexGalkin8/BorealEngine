@@ -51,6 +51,7 @@ public:
 	VideoMemoryStatistics getVideoMemoryStatistics() override;
 #ifndef BOREAL_DEPLOY
 	void reloadChangedShaders() override;
+	bool pollShaderReload() override;
 	GpuAllocatorStatistics getGpuAllocatorStatistics() const override;
 	DescriptorStatistics getDescriptorStatistics() const override;
 	uint64_t getAdapterIdentifier() const override;

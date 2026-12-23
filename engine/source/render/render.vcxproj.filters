@@ -399,6 +399,9 @@
     <ClInclude Include="source\interface\pipelinestate.hpp">
       <Filter>source\interface</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12pipelinecache.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestate.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
@@ -407,6 +410,9 @@
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12shadercompiler.hpp">
       <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\pipelinejobs.hpp">
+      <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\pipelinestatemanager.hpp">
       <Filter>source</Filter>
@@ -766,6 +772,9 @@
     </ClCompile>
     <ClCompile Include="source\interface\pipelinestate.cpp">
       <Filter>source\interface</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12pipelinecache.cpp">
+      <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12pipelinestate.cpp">
       <Filter>source\interface\d3d12</Filter>

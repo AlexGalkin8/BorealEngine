@@ -126,10 +126,19 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	engine->settings_->engine_settings.data_root_path = utility::translateWStringToString(data_path.wstring());
 #endif
 
+	const uint32_t worker_count = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1u;
+	engine->job_manager_ = core::JobManager::create(worker_count);
+	ASSERT_MSG_RETURN_NULL(engine->job_manager_, "Failed to create job manager");
+
 	render::IRenderDevice::CreationDesc render_device_desc = {};
+	render_device_desc.pipeline_jobs = engine->job_manager_.get();
 	render_device_desc.enable_debug_validation_layer = false;
 #ifndef BOREAL_DEPLOY
 	render_device_desc.frame_capture = frame_capture;
+	const auto settings_path = std::filesystem::absolute(utility::translateStringToWString(settings_file_name));
+	render_device_desc.project_shader_directory = settings_path.parent_path() / L"shaders";
+#else
+	render_device_desc.project_shader_directory = executable_dir / L"project-shaders";
 #endif
 #ifdef BOREAL_PROFILING
 	render_device_desc.profiler = core::IProfiler::get();
@@ -193,10 +202,6 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 #endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
-
-	const uint32_t worker_count = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1u;
-	engine->job_manager_ = core::JobManager::create(worker_count);
-	ASSERT_MSG_RETURN_NULL(engine->job_manager_, "Failed to create job manager");
 	return engine;
 }
 
@@ -732,6 +737,10 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		shader_reload_requested_ = false;
 		render_device_->reloadChangedShaders();
+	}
+	else
+	{
+		render_device_->pollShaderReload();
 	}
 	if (debug_menu_)
 	{

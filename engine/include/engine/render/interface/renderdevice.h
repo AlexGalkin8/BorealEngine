@@ -11,11 +11,13 @@
 #endif
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 
 
 namespace core {
 class IProfiler;
+class JobManager;
 }  // namespace core
 
 namespace platform {
@@ -110,6 +112,9 @@ public:
 		// Borrows the profiler until the device and all resources it creates are destroyed.
 		core::IProfiler* profiler = nullptr;
 #endif
+		std::filesystem::path project_shader_directory;
+		// Optional. Borrowed during renderer startup and explicit shader reload only.
+		core::JobManager* pipeline_jobs = nullptr;
 	};
 
 public:
@@ -118,6 +123,7 @@ public:
 
 	const Info& getInfo() const { return render_info_; }
 	IPipelineStateManager& getPipelineStateManager();
+	core::JobManager* getPipelineJobs() const { return pipeline_jobs_; }
 	GpuResourceManager& getResourceManager();
 
 	// Resource creation
@@ -128,6 +134,7 @@ public:
 	// Separate command lists may be recorded concurrently. Each list has one recording thread at a time.
 	virtual ICommandList& acquireCommandList(ECommandListType type, const std::string& name) = 0;
 	virtual void submitCommandList(ICommandList& command_list) = 0;
+
 	virtual FenceValue executeCommandLists(ECommandListType type) = 0;
 	// The caller transitions the source to CopySrc and waits for the submission fence before mapping.
 	virtual void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) = 0;
@@ -145,6 +152,8 @@ public:
 #ifndef BOREAL_DEPLOY
 	// Call on the render owner between frames, with no command lists being recorded or awaiting submission.
 	virtual void reloadChangedShaders() = 0;
+	// Publish completed replacements between submissions. Returns true while compiling.
+	virtual bool pollShaderReload() = 0;
 	// Detailed heap walk. Sample only while the memory inspector is open.
 	virtual GpuAllocatorStatistics getGpuAllocatorStatistics() const = 0;
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
@@ -171,6 +180,7 @@ protected:
 protected:
 	Info render_info_;
 	std::unique_ptr<GpuResourceManager> resource_manager_;
+	core::JobManager* pipeline_jobs_ = nullptr;
 	std::unique_ptr<IPipelineStateManager> pipeline_state_manager_;
 
 #ifndef BOREAL_DEPLOY

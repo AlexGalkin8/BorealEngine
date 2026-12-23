@@ -11,6 +11,8 @@ struct ID3D12CommandSignature;
 
 namespace render {
 
+class D3D12PipelineCache;
+
 namespace internal {
 
 class D3D12PipelineState
@@ -42,7 +44,7 @@ class D3D12GraphicsPipelineState final : public internal::D3D12PipelineState, pu
 {
 public:
 	static std::unique_ptr<D3D12GraphicsPipelineState> create(
-		ID3D12Device9* device, const GraphicsPipelineDesc& desc, const GraphicsCompiledShaders& shaders, bool hot_reload = false);
+		ID3D12Device9* device, D3D12PipelineCache& cache, const GraphicsPipelineDesc& desc, const GraphicsCompiledShaders& shaders, bool hot_reload = false);
 
 #ifndef BOREAL_DEPLOY
 	const GraphicsPipelineDesc& getDesc() const { return desc_; }
@@ -61,7 +63,7 @@ class D3D12ComputePipelineState final : public internal::D3D12PipelineState, pub
 {
 public:
 	static std::unique_ptr<D3D12ComputePipelineState> create(
-		ID3D12Device9* device, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders, bool hot_reload = false);
+		ID3D12Device9* device, D3D12PipelineCache& cache, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders, bool hot_reload = false);
 
 #ifndef BOREAL_DEPLOY
 	const ComputePipelineDesc& getDesc() const { return desc_; }

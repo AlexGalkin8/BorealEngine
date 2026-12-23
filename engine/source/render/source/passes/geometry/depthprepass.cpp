@@ -22,6 +22,7 @@ std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device,
 
 	if (render_device.getInfo().supports_wave_operations)
 	{
+		depth.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
 		configureGpuMeshConstants(depth);
 		depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
 		GraphicsPipelineDesc indirect = depth;

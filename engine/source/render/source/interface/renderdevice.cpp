@@ -32,7 +32,9 @@ std::unique_ptr<IRenderDevice> IRenderDevice::create<ERenderAPI::kD3D12>(const C
     std::unique_ptr<IRenderDevice> render_device = D3D12RenderDevice::create(creation_desc);
     if (!render_device) return nullptr;
     render_device->resource_manager_.reset(new GpuResourceManager(*render_device));
-    render_device->pipeline_state_manager_ = IPipelineStateManager::create<ERenderAPI::kD3D12>(*render_device);
+    render_device->pipeline_jobs_ = creation_desc.pipeline_jobs;
+    render_device->pipeline_state_manager_ = IPipelineStateManager::create<ERenderAPI::kD3D12>(
+        *render_device, creation_desc.project_shader_directory);
     ASSERT_MSG_RETURN_NULL(render_device->pipeline_state_manager_, "Failed to initialize the pipeline state manager");
 #ifndef BOREAL_DEPLOY
     render_device->frame_capturer_ = std::move(frame_capturer);

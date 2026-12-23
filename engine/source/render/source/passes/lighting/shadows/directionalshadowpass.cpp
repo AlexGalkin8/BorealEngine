@@ -31,15 +31,15 @@
 
 namespace render {
 
-static constexpr uint32_t kShadowMapSize = 2048;
+static constexpr uint32_t kShadowMapSize = kShaderCascadeSize * 2;
 static constexpr uint32_t kCascadeSize = kShadowMapSize / 2;
 static constexpr float kCascadeBlend = 0.10f;
 static constexpr float kCascadeSplitWeight = 0.65f;
 static constexpr float kCasterPadding = 30.0f;
 static constexpr float kUnfilteredShadowRadius = -1.0f;
-static constexpr uint32_t kCullGroupSize = 64;
+static constexpr uint32_t kCullGroupSize = kShaderCullGroup;
 static constexpr uint32_t kMaxDispatchGroups = 65535;
-static constexpr uint32_t kReceiverGroupSize = 16;
+static constexpr uint32_t kReceiverGroupSize = kShaderReceiverGroup;
 // One uint stores a complete row of the light-space grid.
 static constexpr size_t kReceiverMaskBytes = kDirectionalShadowCascadeCount * kReceiverTiles * sizeof(uint32_t);
 

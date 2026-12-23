@@ -8,6 +8,7 @@
 
 #include <engine/core/utility/log.h>
 
+#include <optional>
 #include <sstream>
 
 
@@ -60,53 +61,86 @@ static const wchar_t* translateShaderStageToShaderEntryPoint(EGraphicsShaderStag
 
 
 template<ERenderAPI>
-std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create(IRenderDevice& render_device) = delete;
+std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create(IRenderDevice&, const std::filesystem::path&) = delete;
 
 
 template<>
-std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create<ERenderAPI::kD3D12>(IRenderDevice& render_device)
+std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create<ERenderAPI::kD3D12>(
+	IRenderDevice& render_device, const std::filesystem::path& project_shaders)
 {
 #ifdef BOREAL_DEPLOY
-	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(false);
+	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(false, project_shaders);
 #else
-	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(true);
+	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(true, project_shaders);
 #endif
 	ASSERT_MSG_RETURN_NULL(shader_compiler, "Failed to initialize the D3D12 shader compiler");
 	return std::unique_ptr<D3D12PipelineStateManager>(new D3D12PipelineStateManager(render_device, std::move(shader_compiler)));
 }
 
 
-IPipelineState* IPipelineStateManager::createPipelineState(const GraphicsPipelineDesc& desc)
+template<typename Desc>
+static bool normalizePipeline(const Desc& request, std::optional<Desc>& canonical)
 {
-	const PipelineStateKey key = makePipelineStateKey(desc);
-	const auto cached = graphics_pipeline_state_cache_.find(key);
-	if (cached != graphics_pipeline_state_cache_.end())
+	// Canonicalize before looking up a PSO, including requests that bypass ShaderState::addDefine.
+	const auto& defines = request.shader_state.defines;
+	if (!defines.empty())
 	{
-		return cached->second.get();
+		auto normalized = defines;
+		std::wstring error;
+		if (!normalizeDefines(normalized, error))
+		{
+			LOG_ERROR("Render", "{}: {}", request.shader_state.shader_name, utility::translateWStringToString(error));
+			return false;
+		}
+		if (normalized != defines)
+		{
+			canonical.emplace(request);
+			canonical->shader_state.defines = std::move(normalized);
+		}
 	}
-
-	std::unique_ptr<IPipelineState> pipeline_state = createPipelineStateInternal(desc);
-	if (!pipeline_state)
-	{
-		LOG_ERROR("Render", "Failed to create graphics pipeline state for shader '{}'.", desc.shader_state.shader_name);
-		return nullptr;
-	}
-	return graphics_pipeline_state_cache_.emplace(key, std::move(pipeline_state)).first->second.get();
+	return true;
 }
 
 
-IPipelineState* IPipelineStateManager::createPipelineState(const ComputePipelineDesc& desc)
+template<typename Desc>
+IPipelineState* IPipelineStateManager::acquire(const Desc& request, Cache& cache)
 {
-	const PipelineStateKey key = makePipelineStateKey(desc);
-	const auto cached = compute_pipeline_state_cache_.find(key);
-	if (cached != compute_pipeline_state_cache_.end())
+	std::optional<Desc> canonical;
+	if (!normalizePipeline(request, canonical))
 	{
-		return cached->second.get();
+		return nullptr;
+	}
+	const auto& desc = canonical ? *canonical : request;
+	auto key = makePipelineStateKey(desc);
+	// Hold only the key's bucket across compilation so duplicate requests share a single PSO.
+	auto& bucket = cache.buckets[std::hash<PipelineStateKey>{}(key) % cache.buckets.size()];
+	std::lock_guard lock(bucket.mutex);
+	if (const auto it = bucket.states.find(key); it != bucket.states.end())
+	{
+		++cache.hits;
+		return it->second.get();
 	}
 
-	std::unique_ptr<IPipelineState> pipeline_state = createPipelineStateInternal(desc);
-	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create compute pipeline state for shader '%s'", desc.shader_state.shader_name.c_str());
-	return compute_pipeline_state_cache_.emplace(key, std::move(pipeline_state)).first->second.get();
+	auto state = createPipelineStateInternal(desc);
+	if (!state)
+	{
+		LOG_ERROR("Render", "Failed to create pipeline state for shader '{}'.", desc.shader_state.shader_name);
+		return nullptr;
+	}
+	++cache.count;
+	return bucket.states.emplace(std::move(key), std::move(state)).first->second.get();
+}
+
+
+IPipelineState* IPipelineStateManager::createPipelineState(const GraphicsPipelineDesc& request)
+{
+	return acquire(request, graphics_);
+}
+
+
+IPipelineState* IPipelineStateManager::createPipelineState(const ComputePipelineDesc& request)
+{
+	return acquire(request, compute_);
 }
 
 
@@ -119,7 +153,8 @@ IPipelineState& IPipelineStateManager::createPipelineState(const MeshPipelineDes
 
 IPipelineStateManager::~IPipelineStateManager()
 {
-
+	LOG_INFO("PSO", "In-process graphics={} hits={} compute={} hits={}", graphics_.count.load(),
+		graphics_.hits.load(), compute_.count.load(), compute_.hits.load());
 }
 
 
@@ -131,17 +166,23 @@ IPipelineStateManager::IPipelineStateManager(IRenderDevice& render_device, std::
 }
 
 
+static void appendShaderKey(std::ostringstream& key, const ShaderState& shader)
+{
+	key << shader.shader_name.size() << ':' << shader.shader_name << shader.defines.size() << ':';
+	for (const auto& define : shader.defines)
+	{
+		const auto name = utility::translateWStringToString(define.name);
+		const auto value = utility::translateWStringToString(define.value);
+		key << name.size() << ':' << name << value.size() << ':' << value;
+	}
+}
+
+
 IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineStateKey(const GraphicsPipelineDesc& desc)
 {
 	std::ostringstream oss;
 
-	// Shader state
-	oss << desc.shader_state.shader_name << '|';
-	for (const ShaderDefine& define : desc.shader_state.defines)
-	{
-		oss << utility::translateWStringToString(define.name) << '|';
-		oss << utility::translateWStringToString(define.value) << '|';
-	}
+	appendShaderKey(oss, desc.shader_state);
 	oss << static_cast<uint32_t>(desc.shader_state.shader_stages) << '|';
 	oss << desc.indirect_draw_index_root_parameter << '|' << desc.indirect_draw_index_root_offset << '|';
 
@@ -160,7 +201,7 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 		<< ':' << (desc.rasterizer_state.front_counter_clockwise ? '1' : '0') << '|';
 
 	// Output merger / render targets
-	oss << desc.output_merger_state.render_target_count << '|';
+	oss << desc.output_merger_state.independent_blend_enable << '|' << desc.output_merger_state.render_target_count << '|';
 	for (uint32_t i = 0; i < desc.output_merger_state.render_target_count; ++i)
 	{
 		const auto& rt = desc.output_merger_state.render_targets[i];
@@ -175,7 +216,7 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 		<< static_cast<uint32_t>(desc.output_merger_state.depth_stencil.depth_func) << ':'
 		<< (desc.output_merger_state.depth_stencil.stencil_enable ? '1' : '0');
 
-	oss << desc.resource_layout_state.makeHash();
+	oss << '|' << desc.resource_layout_state.makeKey();
 
 	return oss.str();
 }
@@ -184,19 +225,13 @@ IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineState
 IPipelineStateManager::PipelineStateKey IPipelineStateManager::makePipelineStateKey(const ComputePipelineDesc& desc)
 {
 	std::ostringstream key;
-	key << desc.shader_state.shader_name.size() << ':' << desc.shader_state.shader_name;
-	for (const ShaderDefine& define : desc.shader_state.defines)
-	{
-		const std::string name = utility::translateWStringToString(define.name);
-		const std::string value = utility::translateWStringToString(define.value);
-		key << name.size() << ':' << name << value.size() << ':' << value;
-	}
-	key << '|' << desc.resource_layout_state.makeHash();
+	appendShaderKey(key, desc.shader_state);
+	key << desc.shader_bytecode.size() << ':';
 	if (!desc.shader_bytecode.empty())
 	{
-		const std::string_view bytecode(reinterpret_cast<const char*>(desc.shader_bytecode.data()), desc.shader_bytecode.size());
-		key << '|' << bytecode.size() << ':' << std::hash<std::string_view>{}(bytecode);
+		key.write(reinterpret_cast<const char*>(desc.shader_bytecode.data()), desc.shader_bytecode.size());
 	}
+	key << desc.resource_layout_state.makeKey();
 	return key.str();
 }
 
@@ -260,7 +295,7 @@ ComputeCompiledShaders IPipelineStateManager::compileShaders(const ComputePipeli
 	ComputeCompiledShaders compiled_shaders = {};
 	if (!desc.shader_bytecode.empty())
 	{
-		compiled_shaders.compute_shader = std::make_unique<IShader>(std::vector<uint8_t>(desc.shader_bytecode), nullptr);
+		compiled_shaders.compute_shader = std::make_unique<IShader>(std::vector<uint8_t>(desc.shader_bytecode));
 		return compiled_shaders;
 	}
 	compiled_shaders.compute_shader = shader_compiler_->compile(

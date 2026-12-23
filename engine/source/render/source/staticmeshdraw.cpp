@@ -285,7 +285,6 @@ GraphicsPipelineDesc makeStaticMeshPipelineDesc(const char* shader_name)
 
 void configureGpuMeshConstants(GraphicsPipelineDesc& desc)
 {
-	desc.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
 	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(MeshDrawConstants) / sizeof(uint32_t));
 }
 

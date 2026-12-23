@@ -519,6 +519,12 @@ void D3D12RenderDevice::reloadChangedShaders()
 }
 
 
+bool D3D12RenderDevice::pollShaderReload()
+{
+	return static_cast<D3D12PipelineStateManager&>(*pipeline_state_manager_).pollShaderReload();
+}
+
+
 GpuAllocatorStatistics D3D12RenderDevice::getGpuAllocatorStatistics() const
 {
 	D3D12MA::TotalStatistics stats{};

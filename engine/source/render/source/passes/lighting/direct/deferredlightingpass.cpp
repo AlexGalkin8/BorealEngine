@@ -1,5 +1,6 @@
 #include "rendergraph/framegraph.hpp"
 #include "deferredlightingpass.hpp"
+#include "pipelinejobs.hpp"
 
 #include "deferredrenderformats.hpp"
 #include "frametargetresize.hpp"
@@ -31,6 +32,9 @@ constexpr uint32_t kLightingTextureCount = 12;
 constexpr uint32_t kLightingBufferCount = 3;
 constexpr uint32_t kSkyIrradianceRegister = kLightingTextureCount + kLightingBufferCount + scene::kMaxPointShadowMaps;
 
+static_assert(scene::kMaxPointShadowMaps == kShaderPointShadowCount);
+static_assert(kPointShadowSlotWords / 4 == kShaderPointShadowVectors);
+static_assert(kSkyIrradianceRegister == kShaderSkyRegister);
 static_assert(kMaxPointShadowStrengthPercent <= 0xff);
 
 constexpr size_t kConstantBufferAlignment = 256;
@@ -52,28 +56,35 @@ std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice
 	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	lighting_desc.output_merger_state.depth_stencil.depth_enable = false;
 	lighting_desc.output_merger_state.depth_stencil.depth_write = false;
-	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
-	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the deferred lighting pipeline");
-
-	GraphicsPipelineDesc ssgi_desc = lighting_desc;
-	ssgi_desc.shader_state.addDefine(L"SSGI_SOURCE", L"1");
-	ssgi_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState* ssgi_pipeline_state = pipeline_state_manager.createPipelineState(ssgi_desc);
-	ASSERT_MSG_RETURN_NULL(ssgi_pipeline_state, "Failed to create the deferred lighting SSGI pipeline");
-
-	lighting_desc.shader_state.addDefine(L"SSR_COMPOSITION", L"1");
-	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState* reflection_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
-	ASSERT_MSG_RETURN_NULL(reflection_pipeline_state, "Failed to create the deferred lighting reflection pipeline");
-
-	lighting_desc.shader_state.addDefine(L"SSGI_SOURCE", L"1");
-	lighting_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
-	IPipelineState* reflection_ssgi_pipeline_state = pipeline_state_manager.createPipelineState(lighting_desc);
-	ASSERT_MSG_RETURN_NULL(reflection_ssgi_pipeline_state, "Failed to create the deferred lighting reflection and SSGI pipeline");
+	std::array<IPipelineState*, 4> variants{};
+	PipelineJobs jobs(render_device.getPipelineJobs());
+	for (size_t index = 0; index < variants.size(); ++index)
+	{
+		jobs.schedule("Deferred lighting pipeline", [&, index]
+		{
+			auto desc = lighting_desc;
+			if (index & 2)
+			{
+				desc.shader_state.addDefine(L"SSR_COMPOSITION", L"1");
+				desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+				desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+			}
+			if (index & 1)
+			{
+				desc.shader_state.addDefine(L"SSGI_SOURCE", L"1");
+				desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
+			}
+			variants[index] = pipeline_state_manager.createPipelineState(desc);
+		});
+	}
+	jobs.wait();
+	for (const auto* variant : variants)
+	{
+		ASSERT_MSG_RETURN_NULL(variant, "Failed to create deferred lighting pipeline");
+	}
 
 	std::unique_ptr<DeferredLightingPass> pass(new DeferredLightingPass(render_device,
-		{ *pipeline_state, *ssgi_pipeline_state, *reflection_pipeline_state, *reflection_ssgi_pipeline_state }));
+		{ *variants[0], *variants[1], *variants[2], *variants[3] }));
 	IBuffer::Desc buffer_desc = {};
 	buffer_desc.size = kLightingBufferSize;
 	buffer_desc.usage = EBufferUsage::kConstant;

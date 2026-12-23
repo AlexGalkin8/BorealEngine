@@ -1,12 +1,11 @@
 #include "shader.hpp"
-#include "shadercompiler.hpp"
+#include <utility>
 
 
 namespace render {
 
-IShader::IShader(std::vector<uint8_t>&& bytecode, std::unique_ptr<IShaderReflection>&& reflection)
+IShader::IShader(std::vector<uint8_t>&& bytecode)
 	: shader_bytecode(std::move(bytecode))
-	, shader_reflection(std::move(reflection))
 {
 }
 

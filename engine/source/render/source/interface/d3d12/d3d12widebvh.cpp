@@ -21,7 +21,7 @@ constexpr uint32_t kCompressedNodeStride = 64;
 constexpr uint32_t kPackedTriangleStride = 40;
 constexpr uint32_t kBuildGroupSize = 128;
 constexpr uint32_t kCompressedTraceGroupSize = 128;
-constexpr uint32_t kCompressedClosestRaysPerLane = 4;
+constexpr uint32_t kCompressedClosestRaysPerLane = kShaderClosestRaysPerLane;
 constexpr uint32_t kMaxChildAddress = 0x7fffffffu >> 3;
 
 D3D12_GPU_VIRTUAL_ADDRESS getAddress(IBuffer& buffer)

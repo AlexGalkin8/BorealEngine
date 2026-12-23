@@ -8,27 +8,12 @@
 #include <vector>
 
 
-struct IDxcUtils;
-struct IDxcResult;
-
-
 namespace render {
-
-class IShader;
-
-
-class D3D12ShaderReflection final : public IShaderReflection
-{
-public:
-	static std::unique_ptr<D3D12ShaderReflection> create(IDxcUtils* utils, IDxcResult* compile_result);
-
-	~D3D12ShaderReflection() override = default;
-};
 
 class D3D12ShaderCompiler final : public IShaderCompiler
 {
 public:
-	static std::unique_ptr<D3D12ShaderCompiler> create(bool generate_debug_info);
+	static std::unique_ptr<D3D12ShaderCompiler> create(bool generate_debug_info, const std::filesystem::path& project_shaders = {});
 
 	std::unique_ptr<IShader> compile(
 		EShaderType type,
@@ -37,9 +22,8 @@ public:
 		std::span<const ShaderDefine> defines,
 		ShaderCompileOptions options = {}) const override;
 
-	static const std::filesystem::path& getShaderDirectory();
 #ifndef BOREAL_DEPLOY
-	static bool canReloadShaders();
+	bool canReloadShaders() const override;
 #endif
 
 	~D3D12ShaderCompiler() override;

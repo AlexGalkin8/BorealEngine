@@ -2,6 +2,7 @@
 
 #include "interface/common.h"
 
+#include <string>
 #include <variant>
 #include <array>
 #include <vector>
@@ -208,13 +209,13 @@ public:
 	void addStaticClampSampler(StaticSampler sampler) { static_samplers_.push_back(sampler); }
 	const std::vector<StaticSampler>& getStaticClampSamplers() const { return static_samplers_; }
 
-	// Make a hash of the resource layout state for use in pipeline state caching
-	uint64_t makeHash() const
+	// Encode the active fields only. An unordered_map hash collision must not alias two layouts.
+	std::string makeKey() const
 	{
-		uint64_t hash = 0xcbf29ce484222325ULL; // FNV-1a offset basis
-		auto combine = [&hash](uint64_t value) {
-			hash ^= value;
-			hash *= 0x100000001b3ULL; // FNV-1a prime
+		std::string key;
+		auto combine = [&key](uint32_t value)
+		{
+			key.append(reinterpret_cast<const char*>(&value), sizeof(value));
 		};
 
 		combine(num_root_parameters_);
@@ -229,7 +230,7 @@ public:
 				combine(table->num_ranges);
 				for (uint32_t r = 0; r < table->num_ranges; ++r)
 				{
-					combine(static_cast<uint64_t>(table->ranges[r].descriptors_type));
+					combine(static_cast<uint32_t>(table->ranges[r].descriptors_type));
 					combine(table->ranges[r].base_shader_register);
 					combine(table->ranges[r].num_descriptors);
 					combine(table->ranges[r].register_space);
@@ -245,20 +246,20 @@ public:
 			else if (auto* descriptor = std::get_if<RootParameter::Descriptor>(&param.getVariant()))
 			{
 				combine(2);
-				combine(static_cast<uint64_t>(descriptor->type));
+				combine(static_cast<uint32_t>(descriptor->type));
 				combine(descriptor->shader_register);
 				combine(descriptor->register_space);
 			}
 		}
 
-		combine(static_samplers_.size());
+		combine(static_cast<uint32_t>(static_samplers_.size()));
 		for (const StaticSampler& sampler : static_samplers_)
 		{
 			combine(sampler.shader_register);
 			combine(sampler.register_space);
 			combine(sampler.linear);
 		}
-		return hash;
+		return key;
 	}
 
 private:

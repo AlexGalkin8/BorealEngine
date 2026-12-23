@@ -37,6 +37,7 @@ private:
 class JobManager
 {
 public:
+	static bool isWorkerThread();
 	static std::unique_ptr<JobManager> create(uint32_t worker_count);
 
 	~JobManager();

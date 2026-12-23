@@ -20,31 +20,22 @@ static_assert(sizeof(AdaptiveRayConstants) == 7 * sizeof(uint32_t));
 
 std::unique_ptr<AdaptiveRaySampling> AdaptiveRaySampling::create(IRenderDevice& device, bool specular)
 {
-	const auto make_pipeline = [&](const wchar_t* define, uint32_t srv_count, bool specular_classification = false, bool large_blocks = false)
+	const auto make_pipeline = [&](EAdaptiveKernel kernel, uint32_t srv_count, bool specular_classification = false, bool large_blocks = false) -> IPipelineState*
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "lighting/indirect/adaptive_ray_sampling";
-		if (define)
-		{
-			desc.shader_state.addDefine(define, L"1");
-		}
-		if (specular_classification)
-		{
-			desc.shader_state.addDefine(L"ADAPTIVE_SPECULAR", L"1");
-		}
-		if (large_blocks)
-		{
-			desc.shader_state.addDefine(L"ADAPTIVE_LARGE_BLOCKS", L"1");
-		}
+		desc.shader_state.shader_name = kAdaptiveShader;
+		auto defines = adaptiveDefines(kernel, specular_classification, large_blocks);
+		ASSERT_MSG_RETURN_NULL(defines.has_value(), "Invalid adaptive ray kernel permutation");
+		desc.shader_state.defines = std::move(*defines);
 		desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 			DescriptorRange{ DescriptorType::kSRV, 0, srv_count }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 		desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(AdaptiveRayConstants) / sizeof(uint32_t));
 		return device.getPipelineStateManager().createPipelineState(desc);
 	};
-	IPipelineState* classify = make_pipeline(L"ADAPTIVE_CLASSIFY", specular ? 8u : 3u, specular);
-	IPipelineState* classify_large = make_pipeline(L"ADAPTIVE_CLASSIFY", specular ? 8u : 3u, specular, true);
-	IPipelineState* mask = make_pipeline(L"ADAPTIVE_MASK_RAYS", 1);
-	IPipelineState* reconstruct = make_pipeline(nullptr, 1);
+	IPipelineState* classify = make_pipeline(EAdaptiveKernel::kClassify, specular ? 8u : 3u, specular);
+	IPipelineState* classify_large = make_pipeline(EAdaptiveKernel::kClassify, specular ? 8u : 3u, specular, true);
+	IPipelineState* mask = make_pipeline(EAdaptiveKernel::kMask, 1);
+	IPipelineState* reconstruct = make_pipeline(EAdaptiveKernel::kReconstruct, 1);
 	return classify && classify_large && mask && reconstruct
 		? std::unique_ptr<AdaptiveRaySampling>(new AdaptiveRaySampling(*classify, *classify_large, *mask, *reconstruct)) : nullptr;
 }
