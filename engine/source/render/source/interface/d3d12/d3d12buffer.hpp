@@ -40,6 +40,7 @@ public:
 
 private:
 	friend class D3D12CommandList;
+	friend class D3D12ResourceStateTracker;
 	D3D12Buffer(
 		const Desc& desc,
 		D3D12Resource&& resource,
@@ -50,6 +51,7 @@ private:
 	void setGpuDebugName() override;
 
 private:
+	std::shared_ptr<D3D12ResourceTimeline> timeline_ = std::make_shared<D3D12ResourceTimeline>();
 	D3D12Resource resource_;
 	D3D12OwnedDescriptor srv_descriptor_;
 	D3D12OwnedDescriptor cbv_descriptor_;

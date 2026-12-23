@@ -97,6 +97,19 @@ enum class ECommandListType
 
 
 using FenceValue = uint64_t;
+inline constexpr FenceValue kInvalidFenceValue = std::numeric_limits<FenceValue>::max();
+
+
+// A point on one device queue's timeline. Values from different queues
+// are unrelated. Zero denotes no work, UINT64_MAX denotes failure.
+struct QueueFence
+{
+	ECommandListType queue = ECommandListType::kDirect;
+	FenceValue value = 0;
+
+	bool empty() const { return value == 0; }
+	bool valid() const { return value != 0 && value != kInvalidFenceValue; }
+};
 
 inline constexpr uint32_t kMaxRenderTargets = 8;
 

@@ -22,6 +22,8 @@ struct D3D12_HEAP_PROPERTIES;
 
 namespace render {
 
+class D3D12SubmissionThread;
+
 class D3D12RenderDevice final : public IRenderDevice
 {
 	friend class IRenderDevice;
@@ -37,12 +39,14 @@ public:
 	// Command list management
 	ICommandList& acquireCommandList(ECommandListType type, const std::string& name) override;
 	void submitCommandList(ICommandList& command_list) override;
-	FenceValue executeCommandLists(ECommandListType type) override;
+	QueueFence executeCommandLists(ECommandListType type) override;
 	void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) override;
 
 	// GPU synchronization
-	bool isDirectQueueComplete(FenceValue value) const override;
-	void waitForDirectQueue(FenceValue value) override;
+	QueueFence signalQueue(ECommandListType queue) override;
+	QueueFence waitQueue(ECommandListType consumer, QueueFence producer) override;
+	bool isFenceComplete(QueueFence fence) const override;
+	bool waitForFence(QueueFence fence) override;
 	void waitGpuIdle() override;
 #ifdef BOREAL_PROFILING
 	void collectGpuTimings() override;
@@ -61,12 +65,21 @@ public:
 	float readFloatTexturePixel(ITexture& texture, uint32_t x, uint32_t y) override;
 #endif
 
+	D3D12SubmissionThread* submissionThread() const { return submission_thread_.get(); }
+	bool flushSubmissions();
+
 	// D3D12-specific getters
 	ID3D12Device9* const getD3D12Device() const { return device_; }
 	IDXGIFactory6* const getD3D12DxgiFactory() const { return dxgi_factory_; }
 	ID3D12CommandSignature* getDrawIndexedCommandSignature() const { return draw_indexed_signature_; }
 
-	D3D12_RESOURCE_STATES pendingBufferState(ID3D12Resource* resource) { return direct_queue_->pendingBufferState(resource); }
+	D3D12_RESOURCE_STATES pendingState(ECommandListType type, ID3D12Resource* resource, D3D12_RESOURCE_STATES fallback)
+	{
+		return withQueue(type, fallback, [&](auto& queue) { return queue.pendingState(resource, fallback); });
+	}
+	bool waitDependencies(ECommandListType type, const D3D12ResourceStateTracker::Dependencies& waits);
+	FenceValue prepareResources(const D3D12ResourceStateTracker::Submission& submission,
+		const D3D12ResourceStateTracker::Dependencies& waits);
 	ID3D12CommandQueue* const getDirectCommandQueue() const { return direct_queue_->getD3D12CommandQueue(); }
 	ID3D12CommandQueue* const getComputeCommandQueue() const { return compute_queue_->getD3D12CommandQueue(); }
 	ID3D12CommandQueue* const getCopyCommandQueue() const { return copy_queue_->getD3D12CommandQueue(); }
@@ -101,8 +114,21 @@ private:
 	static std::unique_ptr<D3D12RenderDevice> create(const CreationDesc& creation_desc);
 
 private:
+	template<class Result, class Action>
+	Result withQueue(ECommandListType type, Result failure, Action action) const
+	{
+		switch (type)
+		{
+		case ECommandListType::kDirect: return action(*direct_queue_);
+		case ECommandListType::kCompute: return action(*compute_queue_);
+		case ECommandListType::kCopy: return action(*copy_queue_);
+		}
+		return failure;
+	}
+	QueueFence recordSignal(ECommandListType type, FenceValue value);
 	void reclaimShaderDescriptors();
 
+	std::mutex execution_mutex_;
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;
@@ -127,6 +153,7 @@ private:
 	std::unique_ptr<D3D12DescriptorHeap> cbv_srv_uav_cpu_descriptor_heap_;
 	std::unique_ptr<D3D12ShaderVisibleDescriptorHeap> cbv_srv_uav_descriptor_heap_;
 
+	std::unique_ptr<D3D12SubmissionThread> submission_thread_;
 	std::unique_ptr<D3D12CommandQueue<ECommandListType::kDirect>>  direct_queue_;
 	std::unique_ptr<D3D12CommandQueue<ECommandListType::kCompute>> compute_queue_;
 	std::unique_ptr<D3D12CommandQueue<ECommandListType::kCopy>>    copy_queue_;

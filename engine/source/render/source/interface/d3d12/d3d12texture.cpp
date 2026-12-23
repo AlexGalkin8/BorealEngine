@@ -257,7 +257,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 		std::move(rtv_descriptors),
 		std::move(dsv_descriptors),
 		std::move(uav_descriptors)));
-	texture->direct_state_ = initial_state;
+	texture->timeline_->state = initial_state;
 	texture->needs_initialization_ = desc.render_target || is_depth_texture;
 	texture->render_device_ = &render_device;
 	return texture;
@@ -418,7 +418,7 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 	if (!upload_commands)
 	{
 		render_device_->submitCommandList(command_list);
-		const FenceValue fence = render_device_->executeCommandLists(ECommandListType::kDirect);
+		const FenceValue fence = render_device_->executeDirectCommandLists();
 		submit_timer.finish();
 		const ModelUploadTimer wait_timer(&ModelUploadTimings::texture_wait_ms);
 		render_device_->waitForDirectQueue(fence);

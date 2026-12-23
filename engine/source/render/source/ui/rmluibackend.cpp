@@ -426,7 +426,7 @@ void RmlUiBackend::draw(ITexture& target, EResourceState target_state)
 	impl.commands = nullptr;
 	commands.requireTextureState(target, target_state);
 	impl.device.submitCommandList(commands);
-	impl.last_fence = impl.device.executeCommandLists(ECommandListType::kDirect);
+	impl.last_fence = impl.device.executeDirectCommandLists();
 }
 
 

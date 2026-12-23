@@ -1,6 +1,6 @@
 #pragma once
 
-#include "d3d12common.hpp"
+#include "d3d12resource.hpp"
 #include "interface/buffer.h"
 #include "interface/commandlist.h"
 
@@ -31,10 +31,22 @@ struct BarrierStats
 #endif
 
 
-// One tracker per native command list. Recording is local until the direct queue publishes it.
+// One tracker per native command list. Recording is local until its queue assembles a batch.
 class D3D12ResourceStateTracker
 {
 public:
+	struct BatchState
+	{
+		std::shared_ptr<D3D12ResourceTimeline> timeline;
+		const D3D12Texture* target;
+		D3D12_RESOURCE_STATES initial;
+		D3D12_RESOURCE_STATES current;
+		bool texture;
+		bool automatic_entry;
+	};
+	using BatchStates = std::unordered_map<ID3D12Resource*, BatchState>;
+	using Dependencies = std::array<FenceValue, 3>;
+
 	struct Submission
 	{
 		std::vector<D3D12_RESOURCE_BARRIER> corrections;
@@ -59,7 +71,8 @@ public:
 	void trackDescriptorTexture(const D3D12Texture& texture);
 	void finishBufferUpload(ID3D12Resource& resource, EBufferUsage usage);
 
-	Submission publish(std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES>& pending_buffers);
+	Submission publish(BatchStates& states);
+	static Submission prepare(const BatchStates& states, Dependencies& waits, ECommandListType type);
 	void recordPrologue(const Submission& submission);
 
 #ifndef BOREAL_DEPLOY
@@ -77,12 +90,15 @@ private:
 
 	struct BufferState
 	{
+		std::shared_ptr<D3D12ResourceTimeline> timeline;
 		D3D12_RESOURCE_STATES initial;
 		D3D12_RESOURCE_STATES current;
 		bool automatic_entry;
 	};
 
 	TextureState& textureState(const D3D12Texture& texture, bool automatic_entry);
+	D3D12_RESOURCE_STATES translate(EResourceState state) const;
+	bool supports(EResourceState state) const;
 	void queueBarrier(const D3D12_RESOURCE_BARRIER& barrier);
 	void queueBufferTransition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 	void queueTextureTransition(const ITexture& texture, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);

@@ -2,6 +2,7 @@
 #include "debug/modeluploadtimings.hpp"
 
 #include "interface/commandlist.h"
+#include "interface/fence.hpp"
 #include "interface/gpuresourcemanager.h"
 #include "interface/renderdevice.h"
 
@@ -73,6 +74,7 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 		return cache_.pinModel(owner, path);
 	});
 	ICommandList* commands = nullptr;
+	ICommandList* geometry = nullptr;
 	for (auto& [path, upload] : uploads)
 	{
 		if (upload.model->primitives.empty() && upload.model->materials.empty())
@@ -91,7 +93,11 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 		{
 			if (!primitive.mesh_data.vertices.empty() && !primitive.mesh_data.indices.empty())
 			{
-				uploadMesh(makeMeshCacheKey(primitive.mesh_index, primitive.primitive_index), file, primitive, *commands);
+				if (!geometry)
+				{
+					geometry = &render_device_.acquireCommandList(ECommandListType::kCopy, "Static geometry upload");
+				}
+				uploadMesh(makeMeshCacheKey(primitive.mesh_index, primitive.primitive_index), file, primitive, *geometry);
 			}
 		}
 	}
@@ -102,8 +108,21 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 	{
 		PROFILE_CPU("Submit model upload batch");
 		const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
+		QueueFence copy_fence{ ECommandListType::kCopy, 0 };
+		if (geometry)
+		{
+			render_device_.submitCommandList(*geometry);
+			copy_fence = render_device_.executeCommandLists(ECommandListType::kCopy);
+		}
 		render_device_.submitCommandList(*commands);
-		return render_device_.executeCommandLists(ECommandListType::kDirect);
+		const FenceValue direct_fence = render_device_.executeDirectCommandLists();
+		// Independent texture and mesh copies meet before the first draw. Never compare fence values across queues.
+		if (!geometry || direct_fence == kInvalidFenceValue)
+		{
+			return direct_fence;
+		}
+		if (!copy_fence.valid()) return kInvalidFenceValue;
+		return render_device_.waitQueue(ECommandListType::kDirect, copy_fence).value;
 	}
 }
 

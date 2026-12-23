@@ -258,7 +258,7 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 
 	commands.requireTextureState(target, EResourceState::kPresent);
 	render_device_.submitCommandList(commands);
-	frame.fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	frame.fence = render_device_.executeDirectCommandLists();
 	frame_index_ = (frame_index_ + 1) % frames_.size();
 }
 

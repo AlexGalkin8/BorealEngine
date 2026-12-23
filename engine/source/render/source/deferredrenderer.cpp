@@ -219,7 +219,7 @@ void DeferredRenderer::recordPassMap(const FrameContext& frame, const GeometryFr
 
 void DeferredRenderer::endFrame(const FrameContext& frame)
 {
-	const FenceValue frame_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue frame_fence = render_device_.executeDirectCommandLists();
 	if (frame_fence)
 	{
 		last_frame_fence_ = frame_fence;

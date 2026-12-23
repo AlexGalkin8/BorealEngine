@@ -17,6 +17,7 @@ public:
 
 	UploadAllocation allocate(size_t size, size_t alignment, EAllocationType type = EAllocationType::kBuffer);
 	void reset();
+	void releasePages() { pages_.clear(); }
 
 private:
 	struct Page

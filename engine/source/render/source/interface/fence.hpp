@@ -13,9 +13,6 @@ class IRenderDevice;
 
 namespace render {
 
-static constexpr FenceValue kInvalidFenceValue = std::numeric_limits<FenceValue>::max();
-
-
 class IFence : public internal::RenderObject
 {
 public:
@@ -28,7 +25,7 @@ public:
 
 	virtual FenceValue signalOnCpu() = 0;
 
-	virtual void waitValueOnCpu(FenceValue value) = 0;
+	virtual bool waitValueOnCpu(FenceValue value) = 0;
 
 	virtual ~IFence();
 

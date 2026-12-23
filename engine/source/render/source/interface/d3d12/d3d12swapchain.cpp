@@ -85,6 +85,7 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 
 void D3D12SwapChain::present()
 {
+	if (!static_cast<D3D12RenderDevice&>(render_device_).flushSubmissions()) return;
 	D3D12_ASSERT_RETURN_VOID(swap_chain_->Present(1, 0));
 	updateCurrentBackBufferIndex();
 }

@@ -1,4 +1,8 @@
 #include "d3d12renderdevice.hpp"
+#include "d3d12submissionthread.hpp"
+
+#include <cstdlib>
+#include <string_view>
 #include "d3d12common.hpp"
 #include "d3d12swapchain.hpp"
 #include "d3d12fence.hpp"
@@ -96,7 +100,7 @@ const char* getResourceMemoryPool(const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TY
 static core::DebugStat& getShaderVisibleAllocationFailureCount()
 {
 	static core::DebugStat& failures = core::DebugStats::registerStat(
-		"RHI", "Shader-visible allocation failures", core::EDebugStatType::kPersistent, "RHI/Shader-visible allocation failures");
+		"Render Device", "Shader-visible allocation failures", core::EDebugStatType::kPersistent, "Render Device/Shader-visible allocation failures");
 	return failures;
 }
 #endif
@@ -287,6 +291,13 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
 		kD3D12ShaderVisibleDescriptorCount);
 
+	char mode[8]{};
+	size_t length = 0;
+	if (getenv_s(&length, mode, sizeof(mode), "BOREAL_GPU_SUBMISSION_THREAD") == 0 && std::string_view(mode) == "1")
+	{
+		render_device->submission_thread_ = std::make_unique<D3D12SubmissionThread>();
+		LOG_INFO("D3D12", "GPU Submission Thread enabled");
+	}
 	render_device->direct_queue_  = D3D12CommandQueue<ECommandListType::kDirect>::create(*render_device);
 	ASSERT_MSG_RETURN_NULL(render_device->direct_queue_ != nullptr, "D3D12RenderDevice: failed to create direct queue wrapper");
 
@@ -408,25 +419,68 @@ void D3D12RenderDevice::submitCommandList(ICommandList& command_list)
 	}
 }
 
-FenceValue D3D12RenderDevice::executeCommandLists(ECommandListType type)
+QueueFence D3D12RenderDevice::recordSignal(ECommandListType type, FenceValue value)
 {
-	switch (type)
+	// Deferred releases are ordered by Direct only. A successful cross-queue
+	// wait on Direct gives work from another timeline a Direct retirement point.
+	if (type == ECommandListType::kDirect && resource_manager_ && value)
+		resource_manager_->deferredReleases().recordSubmission(value);
+	return { type, value };
+}
+
+
+bool D3D12RenderDevice::waitDependencies(ECommandListType type, const D3D12ResourceStateTracker::Dependencies& waits)
+{
+	auto* consumer = withQueue<ID3D12CommandQueue*>(type, nullptr, [](const auto& queue) { return queue.getD3D12CommandQueue(); });
+	for (size_t index = 0; index < waits.size(); ++index)
 	{
-	case ECommandListType::kDirect:
+		const auto producer = static_cast<ECommandListType>(index);
+		if (waits[index] == kInvalidFenceValue) return false;
+		if (!waits[index] || producer == type) continue;
+		const auto& fence = *withQueue<const D3D12Fence*>(producer, nullptr, [](const auto& queue) { return &queue.fence(); });
+		const auto completed = fence.getCompletedValue();
+		if (completed == kInvalidFenceValue || (completed < waits[index] && !fence.waitValueOnGpu(waits[index], consumer))) return false;
+	}
+	return true;
+}
+
+
+FenceValue D3D12RenderDevice::prepareResources(
+	const D3D12ResourceStateTracker::Submission& submission, const D3D12ResourceStateTracker::Dependencies& waits)
+{
+	return direct_queue_->executePrologue(*this, submission, waits);
+}
+
+
+QueueFence D3D12RenderDevice::executeCommandLists(ECommandListType type)
+{
+	// Resolve dependencies, issue GPU waits and publish the fence as one transaction.
+	// Recording and appending lists to unrelated queues remain independent.
+	const std::lock_guard lock(execution_mutex_);
+	// Reclaim staging even without profiling or another scene load.
+	if (type == ECommandListType::kDirect) copy_queue_->collectCompleted();
+	return recordSignal(type, withQueue(type, kInvalidFenceValue, [this](auto& queue) { return queue.executePendingCommandLists(*this); }));
+}
+
+
+QueueFence D3D12RenderDevice::signalQueue(ECommandListType type)
+{
+	return recordSignal(type, withQueue(type, kInvalidFenceValue, [](auto& queue) { return queue.signal(); }));
+}
+
+
+QueueFence D3D12RenderDevice::waitQueue(ECommandListType consumer, QueueFence producer)
+{
+	const QueueFence failure{ consumer, kInvalidFenceValue };
+	const auto* source = withQueue<const D3D12Fence*>(producer.queue, nullptr, [](const auto& queue) { return &queue.fence(); });
+	if (!source || producer.value >= source->getNextSignalValue()) return failure;
+	// Only the consumer locks submission. Keep the wait and its signal adjacent
+	// without taking both queue locks, even for opposite-direction joins.
+	return withQueue(consumer, failure, [&](auto& queue) -> QueueFence
 	{
-		const FenceValue fence = direct_queue_->executePendingCommandLists();
-		if (resource_manager_ && fence)
-		{
-			resource_manager_->deferredReleases().recordSubmission(fence);
-		}
-		return fence;
-	}
-	case ECommandListType::kCompute:
-		return compute_queue_->executePendingCommandLists();
-	case ECommandListType::kCopy:
-		return copy_queue_->executePendingCommandLists();
-	}
-	return 0;
+		if (producer.empty() || consumer == producer.queue) return { consumer, producer.value };
+		return recordSignal(consumer, queue.join(*source, producer.value));
+	});
 }
 
 
@@ -436,16 +490,26 @@ void D3D12RenderDevice::copyTextureToReadback(ICommandList& commands, const ITex
 }
 
 
-bool D3D12RenderDevice::isDirectQueueComplete(FenceValue value) const
+bool D3D12RenderDevice::isFenceComplete(QueueFence fence) const
 {
-	const FenceValue completed = direct_queue_->completedFence();
-	return completed != kInvalidFenceValue && completed >= value;
+	return withQueue(fence.queue, false, [&](const auto& queue)
+	{
+		if (fence.empty()) return true;
+		const auto completed = queue.completedFence();
+		return completed != kInvalidFenceValue && completed >= fence.value;
+	});
 }
 
 
-void D3D12RenderDevice::waitForDirectQueue(FenceValue value)
+bool D3D12RenderDevice::waitForFence(QueueFence fence)
 {
-	direct_queue_->waitValue(value);
+	return withQueue(fence.queue, false, [&](auto& queue) { return queue.waitValue(fence.value); });
+}
+
+
+bool D3D12RenderDevice::flushSubmissions()
+{
+	return !submission_thread_ || submission_thread_->flush();
 }
 
 
@@ -460,9 +524,9 @@ void D3D12RenderDevice::waitGpuIdle()
 #ifdef BOREAL_PROFILING
 void D3D12RenderDevice::collectGpuTimings()
 {
-	direct_queue_->collectGpuTimings();
-	compute_queue_->collectGpuTimings();
-	copy_queue_->collectGpuTimings();
+	direct_queue_->collectCompleted();
+	compute_queue_->collectCompleted();
+	copy_queue_->collectCompleted();
 }
 
 
@@ -666,6 +730,7 @@ D3D12RenderDevice::~D3D12RenderDevice()
 	direct_queue_.reset();
 	compute_queue_.reset();
 	copy_queue_.reset();
+	submission_thread_.reset();
 	resource_manager_.reset();
 	cbv_srv_uav_descriptor_heap_.reset();
 	cbv_srv_uav_cpu_descriptor_heap_.reset();
@@ -721,7 +786,7 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	d3d12_commands.getD3D12CommandList()->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
 	commands.transitionTexture(texture, EResourceState::kCopySrc, EResourceState::kShaderResource);
 	submitCommandList(commands);
-	waitForDirectQueue(executeCommandLists(ECommandListType::kDirect));
+	waitForDirectQueue(executeDirectCommandLists());
 
 	const D3D12_RANGE read_range = { 0, sizeof(float) };
 	void* mapped = nullptr;

@@ -1,11 +1,12 @@
 #include "d3d12fence.hpp"
+#include "d3d12submissionthread.hpp"
 #include "d3d12common.hpp"
 #include "d3d12renderdevice.hpp"
 #include "debug/modeluploadtimings.hpp"
 
 namespace render {
 
-std::unique_ptr<D3D12Fence> D3D12Fence::create(IRenderDevice& render_device)
+std::unique_ptr<D3D12Fence> D3D12Fence::create(IRenderDevice& render_device, D3D12SubmissionThread* submissions)
 {
 	D3D12RenderDevice& d3d12_render_interface = static_cast<D3D12RenderDevice&>(render_device);
 
@@ -19,7 +20,7 @@ std::unique_ptr<D3D12Fence> D3D12Fence::create(IRenderDevice& render_device)
 		D3D12_ASSERT_RETURN_NULL(HRESULT_FROM_WIN32(GetLastError()), "CreateEventW");
 	}
 
-	return std::unique_ptr<D3D12Fence>(new D3D12Fence(fence.Detach(), event_handle));
+	return std::unique_ptr<D3D12Fence>(new D3D12Fence(fence.Detach(), event_handle, submissions));
 }
 
 
@@ -37,31 +38,45 @@ FenceValue D3D12Fence::signalOnCpu()
 }
 
 
-FenceValue D3D12Fence::signalOnGpu(ID3D12CommandQueue* command_queue)
+FenceValue D3D12Fence::signalOnGpu(ID3D12CommandQueue* command_queue, std::span<ID3D12CommandList* const> lists)
 {
-	const std::lock_guard<std::mutex> lock(signal_mutex_);
-	D3D12_ASSERT_RETURN(command_queue->Signal(fence_, getNextSignalValue()), kInvalidFenceValue);
+	const std::lock_guard lock(signal_mutex_);
+	// Publish the value only once the execute and its signal are ordered in the FIFO.
+	if (submissions_)
+	{
+		if (!submissions_->submit(command_queue, fence_, getNextSignalValue(), lists)) return kInvalidFenceValue;
+	}
+	else
+	{
+		if (!lists.empty()) command_queue->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
+		D3D12_ASSERT_RETURN(command_queue->Signal(fence_, getNextSignalValue()), kInvalidFenceValue);
+	}
 	return next_signal_value_++;
 }
 
 
-void D3D12Fence::waitValueOnCpu(FenceValue value)
+bool D3D12Fence::waitValueOnCpu(FenceValue value)
 {
-	ASSERT_MSG_RETURN_VOID(value < getNextSignalValue(), "Fence value has not been signaled");
+	if (value >= getNextSignalValue()) return false;
 	const std::lock_guard<std::mutex> lock(wait_mutex_);
-	if (fence_->GetCompletedValue() < value)
+	if (getCompletedValue() < value)
 	{
-		D3D12_ASSERT_RETURN_VOID(fence_->SetEventOnCompletion(value, event_handle_));
+		if (submissions_ && !submissions_->flush()) return false;
+		D3D12_ASSERT_RETURN(fence_->SetEventOnCompletion(value, event_handle_), false);
 		const ModelUploadTimer wait_timer(&ModelUploadTimings::fence_wait_ms);
-		WaitForSingleObject(event_handle_, INFINITE);
+		if (WaitForSingleObject(event_handle_, INFINITE) != WAIT_OBJECT_0) return false;
 	}
+	const auto completed = getCompletedValue();
+	return completed != kInvalidFenceValue && completed >= value;
 }
 
 
-void D3D12Fence::waitValueOnGpu(uint64_t value, ID3D12CommandQueue* commandQueue) const
+bool D3D12Fence::waitValueOnGpu(FenceValue value, ID3D12CommandQueue* command_queue) const
 {
-	ASSERT_MSG_RETURN_VOID(value < getNextSignalValue(), "Fence value has not been signaled");
-	D3D12_ASSERT_RETURN_VOID(commandQueue->Wait(fence_, value));
+	if (!value || value >= getNextSignalValue()) return false;
+	if (submissions_) return submissions_->wait(command_queue, fence_, value);
+	D3D12_ASSERT_RETURN(command_queue->Wait(fence_, value), false);
+	return true;
 }
 
 
@@ -77,9 +92,10 @@ D3D12Fence::~D3D12Fence()
 }
 
 
-D3D12Fence::D3D12Fence(ID3D12Fence* fence, HANDLE event_handle)
+D3D12Fence::D3D12Fence(ID3D12Fence* fence, HANDLE event_handle, D3D12SubmissionThread* submissions)
 	: fence_(fence)
 	, event_handle_(event_handle)
+	, submissions_(submissions)
 {
 }
 

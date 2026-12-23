@@ -154,7 +154,7 @@ bool RadeonRaysTraversal::execute(const Dispatch& trace) const
 			success = sdk_.trace(trace.bindings, handle, trace.count, trace.closest_hit);
 		}
 	}
-	// The SDK binds a native compute root signature, bypassing the RHI cache.
+	// The SDK binds a native compute root signature, bypassing the command list cache.
 	if (trace.scene)
 	{
 		commands.restoreDescriptorHeap();

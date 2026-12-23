@@ -6,8 +6,22 @@
 
 namespace render {
 
-static constexpr D3D12_RESOURCE_STATES translateResourceState(EResourceState state)
+bool D3D12ResourceStateTracker::supports(EResourceState state) const
 {
+	if (type_ == ECommandListType::kDirect) return true;
+	if (state == EResourceState::kCommon || state == EResourceState::kCopySrc || state == EResourceState::kCopyDest) return true;
+	return type_ == ECommandListType::kCompute && (state == EResourceState::kShaderResource || state == EResourceState::kGenericRead ||
+		state == EResourceState::kUnorderedAccess || state == EResourceState::kIndirectArgument ||
+		state == EResourceState::kShaderResourceIndirectArgument);
+}
+
+
+D3D12_RESOURCE_STATES D3D12ResourceStateTracker::translate(EResourceState state) const
+{
+	// Copy operates on COMMON layouts. Its copy accesses promote implicitly and decay at the batch boundary.
+	if (type_ == ECommandListType::kCopy) return D3D12_RESOURCE_STATE_COMMON;
+	const auto srv = type_ == ECommandListType::kCompute
+		? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	switch (state)
 	{
 	case EResourceState::kCommon:          return D3D12_RESOURCE_STATE_COMMON;
@@ -15,13 +29,15 @@ static constexpr D3D12_RESOURCE_STATES translateResourceState(EResourceState sta
 	case EResourceState::kPresent:         return D3D12_RESOURCE_STATE_PRESENT;
 	case EResourceState::kCopyDest:        return D3D12_RESOURCE_STATE_COPY_DEST;
 	case EResourceState::kCopySrc:         return D3D12_RESOURCE_STATE_COPY_SOURCE;
-	case EResourceState::kGenericRead:     return D3D12_RESOURCE_STATE_GENERIC_READ;
+	case EResourceState::kGenericRead:     return type_ == ECommandListType::kCompute
+		? srv | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+		: D3D12_RESOURCE_STATE_GENERIC_READ;
 	case EResourceState::kDepthWrite:      return D3D12_RESOURCE_STATE_DEPTH_WRITE;
 	case EResourceState::kDepthRead:       return D3D12_RESOURCE_STATE_DEPTH_READ;
-	case EResourceState::kShaderResource:  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+	case EResourceState::kShaderResource:  return srv;
 	case EResourceState::kUnorderedAccess: return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	case EResourceState::kIndirectArgument: return D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
-	case EResourceState::kShaderResourceIndirectArgument: return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+	case EResourceState::kShaderResourceIndirectArgument: return srv | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 	default:                               return D3D12_RESOURCE_STATE_COMMON;
 	}
 }
@@ -62,7 +78,13 @@ D3D12ResourceStateTracker::TextureState& D3D12ResourceStateTracker::textureState
 			return entry;
 		}
 	}
-	const auto initial = texture.direct_state_.load(std::memory_order_relaxed);
+	auto fallback = texture.timeline_->state.load(std::memory_order_relaxed);
+	// Never encode a graphics-only StateBefore on Compute. Copy acquires textures in COMMON.
+	constexpr auto graphics = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_RENDER_TARGET |
+		D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_INDEX_BUFFER;
+	if (type_ == ECommandListType::kCopy || (type_ == ECommandListType::kCompute && (fallback & graphics)))
+		fallback = D3D12_RESOURCE_STATE_COMMON;
+	const auto initial = device_.pendingState(type_, texture.getResource(), fallback);
 	return texture_states_.emplace_back(&texture, initial, initial, automatic_entry);
 }
 
@@ -74,6 +96,7 @@ void D3D12ResourceStateTracker::initializeTargets(const std::vector<const D3D12T
 	constexpr float black[4]{};
 	for (const auto* texture : targets)
 	{
+		texture->needs_initialization_.store(false, std::memory_order_relaxed);
 		if (texture->getDesc().mipCount != 1)
 		{
 			commands_.DiscardResource(texture->getResource(), nullptr);
@@ -97,46 +120,68 @@ void D3D12ResourceStateTracker::initializeTargets(const std::vector<const D3D12T
 }
 
 
-D3D12ResourceStateTracker::Submission D3D12ResourceStateTracker::publish(
-	std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES>& pending_buffers)
+D3D12ResourceStateTracker::Submission D3D12ResourceStateTracker::publish(BatchStates& states)
 {
 	Submission submission;
-	// Serialized by the direct queue. A list recorded concurrently may have assumed an older entry state.
+	// Only reconcile lists within this batch. Other queues may still execute before it.
+	const auto merge = [&](ID3D12Resource* resource, const BatchState& state)
+	{
+		auto [it, first] = states.try_emplace(resource, state);
+		if (first) return;
+		auto& previous = it->second;
+		if (state.automatic_entry && previous.current != state.initial)
+		{
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, previous.current, state.initial };
+			submission.corrections.push_back(barrier);
+		}
+		previous.current = state.current;
+	};
 	for (const auto& entry : texture_states_)
 	{
-		if (entry.texture->needs_initialization_.load(std::memory_order_relaxed))
-		{
-			submission.targets.push_back(entry.texture);
-			entry.texture->needs_initialization_.store(false, std::memory_order_relaxed);
-		}
-		const auto submitted = entry.texture->direct_state_.load(std::memory_order_relaxed);
-		if (entry.automatic_entry && submitted != entry.initial)
-		{
-			submission.corrections.push_back(textureTransition(*entry.texture, submitted, entry.initial));
-		}
-		if (submitted != entry.current)
-		{
-			entry.texture->direct_state_.store(entry.current, std::memory_order_relaxed);
-		}
+		const auto& texture = *entry.texture;
+		const auto* target = texture.needs_initialization_.load(std::memory_order_relaxed) ? &texture : nullptr;
+		merge(texture.getResource(), { texture.timeline_, target, entry.initial, entry.current, true, true });
 	}
 	texture_states_.clear();
-
 #ifndef BOREAL_DEPLOY
 	submission.texture_corrections = static_cast<int64_t>(submission.corrections.size());
 #endif
 	for (const auto& [resource, entry] : buffer_states_)
+		merge(resource, { entry.timeline, nullptr, entry.initial, entry.current, false, entry.automatic_entry });
+	buffer_states_.clear();
+	return submission;
+}
+
+
+D3D12ResourceStateTracker::Submission D3D12ResourceStateTracker::prepare(
+	const BatchStates& states, Dependencies& waits, ECommandListType type)
+{
+	Submission submission;
+	for (const auto& [resource, entry] : states)
 	{
-		auto& submitted = pending_buffers[resource];
-		if (entry.automatic_entry && submitted != entry.initial)
+		const auto producer = entry.timeline->last_use;
+		if (!producer.empty())
+		{
+			auto& wait = waits[static_cast<size_t>(producer.queue)];
+			if (producer.value > wait) wait = producer.value;
+		}
+		if (entry.target && entry.target->needs_initialization_.load(std::memory_order_relaxed))
+			submission.targets.push_back(entry.target);
+
+		// Buffers decay after every execution. Copy also decays textures.
+		const auto before = entry.timeline->state.load(std::memory_order_relaxed);
+		const auto after = type == ECommandListType::kCopy ? D3D12_RESOURCE_STATE_COMMON : entry.initial;
+		if (entry.texture && before != after)
 		{
 			D3D12_RESOURCE_BARRIER barrier{};
-			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, submitted, entry.initial };
+			barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after };
 			submission.corrections.push_back(barrier);
 		}
-		submitted = entry.current;
 	}
-	buffer_states_.clear();
+#ifndef BOREAL_DEPLOY
+	submission.texture_corrections = static_cast<int64_t>(submission.corrections.size());
+#endif
 	return submission;
 }
 
@@ -205,7 +250,8 @@ void D3D12ResourceStateTracker::queueTextureTransition(const ITexture& texture, 
 
 void D3D12ResourceStateTracker::requireTextureStates(std::span<ITexture* const> textures, EResourceState state)
 {
-	const auto after = translateResourceState(state);
+	ASSERT_MSG_RETURN_VOID(supports(state), "Unsupported state for this command queue");
+	const auto after = translate(state);
 	for (ITexture* texture : textures)
 	{
 		ASSERT_MSG_RETURN_VOID(texture, "Tracked texture is null");
@@ -225,16 +271,20 @@ void D3D12ResourceStateTracker::requireTextureStates(std::span<ITexture* const> 
 
 void D3D12ResourceStateTracker::transitionTextures(std::span<ITexture* const> textures, EResourceState from, EResourceState to)
 {
-	const auto before = translateResourceState(from);
-	const auto after = translateResourceState(to);
+	ASSERT_MSG_RETURN_VOID(supports(from) && supports(to), "Unsupported texture transition for this queue");
+	const auto before = translate(from);
+	const auto after = translate(to);
 	for (ITexture* texture : textures)
 	{
 		ASSERT_MSG_RETURN_VOID(texture, "Transition texture is null");
-		if (type_ == ECommandListType::kDirect)
+		auto& entry = textureState(static_cast<D3D12Texture&>(*texture), false);
+		if (!entry.automatic_entry)
 		{
-			textureState(static_cast<D3D12Texture&>(*texture), false).current = after;
+			entry.initial = before;
+			entry.automatic_entry = true;
 		}
-		queueTextureTransition(*texture, before, after);
+		entry.current = after;
+		if (before != after) queueTextureTransition(*texture, before, after);
 	}
 }
 
@@ -253,6 +303,7 @@ void D3D12ResourceStateTracker::queueBufferTransition(ID3D12Resource* resource, 
 
 void D3D12ResourceStateTracker::requireBufferState(IBuffer& buffer, EResourceState state)
 {
+	ASSERT_MSG_RETURN_VOID(supports(state), "Unsupported buffer state for this command queue");
 	constexpr auto fixed = EBufferUsage::kCpuWrite | EBufferUsage::kCpuRead | EBufferUsage::kConstant | EBufferUsage::kCopyUpload;
 	ASSERT_MSG_RETURN_VOID((buffer.getDesc().usage & fixed) == EBufferUsage(0), "Upload and readback buffers have fixed states");
 	auto* resource = static_cast<D3D12Buffer&>(buffer).getResource();
@@ -260,10 +311,10 @@ void D3D12ResourceStateTracker::requireBufferState(IBuffer& buffer, EResourceSta
 	auto& entry = it->second;
 	if (inserted)
 	{
-		const auto initial = device_.pendingBufferState(resource);
-		entry = { initial, initial, true };
+		const auto initial = device_.pendingState(type_, resource, D3D12_RESOURCE_STATE_COMMON);
+		entry = { static_cast<D3D12Buffer&>(buffer).timeline_, initial, initial, true };
 	}
-	const auto after = translateResourceState(state);
+	const auto after = translate(state);
 	if (entry.current == after)
 	{
 #ifndef BOREAL_DEPLOY
@@ -279,12 +330,13 @@ void D3D12ResourceStateTracker::requireBufferState(IBuffer& buffer, EResourceSta
 void D3D12ResourceStateTracker::transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to)
 {
 	auto* resource = static_cast<D3D12Buffer&>(buffer).getResource();
-	const auto after = translateResourceState(to);
-	if (type_ == ECommandListType::kDirect)
-	{
-		buffer_states_[resource].current = after;
-	}
-	queueBufferTransition(resource, translateResourceState(from), after);
+	ASSERT_MSG_RETURN_VOID(supports(from) && supports(to), "Unsupported buffer transition for this queue");
+	const auto after = translate(to);
+	auto& entry = buffer_states_[resource];
+	entry.timeline = static_cast<D3D12Buffer&>(buffer).timeline_;
+	entry.current = after;
+	const auto before = translate(from);
+	if (before != after) queueBufferTransition(resource, before, after);
 }
 
 
@@ -318,7 +370,7 @@ void D3D12ResourceStateTracker::textureUavBarrier(const ITexture& texture)
 
 void D3D12ResourceStateTracker::trackDescriptorTexture(const D3D12Texture& texture)
 {
-	if (type_ == ECommandListType::kDirect && texture.needs_initialization_.load(std::memory_order_relaxed))
+	if (texture.needs_initialization_.load(std::memory_order_relaxed))
 	{
 		textureState(texture, true);
 	}

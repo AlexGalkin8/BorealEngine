@@ -130,9 +130,10 @@ bool RadeonRaysStats::prepareTrace(D3D12CommandList& commands)
 			active_ = nullptr;
 			return false;
 		}
-		commands.transitionBuffer(*counters_, EResourceState::kShaderResource, EResourceState::kUnorderedAccess);
 		written_ = true;
 	}
+	// Counters can decay to COMMON between primary and secondary trace batches.
+	commands.requireBufferState(*counters_, EResourceState::kUnorderedAccess);
 	return sample_traversal_;
 }
 
@@ -203,7 +204,7 @@ void RadeonRaysStats::finishFrame()
 
 	using State = EResourceState;
 	auto& commands = device_.acquireCommandList(ECommandListType::kDirect, "Read back ray trace counters");
-	commands.transitionBuffer(*counters_, State::kUnorderedAccess, State::kCopySrc);
+	commands.requireBufferState(*counters_, State::kCopySrc);
 	commands.copyBufferToReadback(*counters_, *active_->buffer, sizeof(TraceGpuCounts));
 	commands.transitionBuffer(*counters_, State::kCopySrc, State::kCommon);
 	device_.submitCommandList(commands);

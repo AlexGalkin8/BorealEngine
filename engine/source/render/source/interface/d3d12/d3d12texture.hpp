@@ -54,9 +54,8 @@ private:
 	void setGpuDebugName() override;
 
 private:
-	// State at the tail of the submitted direct queue, including pending lists.
 	mutable std::atomic_bool needs_initialization_ = false;
-	mutable std::atomic<D3D12_RESOURCE_STATES> direct_state_{ D3D12_RESOURCE_STATE_PRESENT };
+	std::shared_ptr<D3D12ResourceTimeline> timeline_ = std::make_shared<D3D12ResourceTimeline>();
 	D3D12Resource resource_;
 	D3D12RenderDevice* render_device_ = nullptr;
 	bool uploaded_ = false;

@@ -200,7 +200,7 @@ void D3D12CommandList::endDebugGroup()
 
 void D3D12CommandList::requireTextureStates(std::span<ITexture* const> textures, EResourceState state)
 {
-	ASSERT_MSG_RETURN_VOID(is_recording_ && type_ == ECommandListType::kDirect, "Texture state tracking requires a recording direct list");
+	ASSERT_MSG_RETURN_VOID(is_recording_, "Texture state tracking requires a recording list");
 	state_tracker_.requireTextureStates(textures, state);
 }
 
@@ -221,7 +221,7 @@ void D3D12CommandList::transitionTextures(std::span<ITexture* const> textures, E
 
 void D3D12CommandList::requireBufferState(IBuffer& buffer, EResourceState state)
 {
-	ASSERT_MSG_RETURN_VOID(is_recording_ && type_ == ECommandListType::kDirect, "Buffer tracking requires a recording direct list");
+	ASSERT_MSG_RETURN_VOID(is_recording_, "Buffer tracking requires a recording list");
 	state_tracker_.requireBufferState(buffer, state);
 }
 
@@ -265,8 +265,8 @@ UploadAllocation D3D12CommandList::allocateTextureUpload(size_t size, bool batch
 
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
-	ASSERT_MSG_RETURN(is_recording_ && getType() == ECommandListType::kDirect && data && size != 0 && size <= buffer.getDesc().size,
-		false, "Buffer upload requires a direct command list and valid data within the destination capacity");
+	ASSERT_MSG_RETURN(is_recording_ && data && size != 0 && size <= buffer.getDesc().size, false,
+		"Buffer upload requires a recording list and valid data");
 	D3D12Buffer& destination = static_cast<D3D12Buffer&>(buffer);
 	ID3D12Resource& resource = *destination.getResource();
 	D3D12_HEAP_PROPERTIES destination_heap = {};
@@ -281,12 +281,21 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 	std::memcpy(staging.data, data, size);
 
 	retainUploadResource(destination.resource_);
-	// The buffer promotes from COMMON to COPY_DEST on its first copy.
+	state_tracker_.requireBufferState(buffer, EResourceState::kCopyDest);
 	const auto& upload_buffer = static_cast<const D3D12Buffer&>(*staging.buffer);
 	flushBarriers();
 	command_list_->CopyBufferRegion(&resource, 0, upload_buffer.getResource(), staging.offset, size);
 
-	state_tracker_.finishBufferUpload(resource, buffer.getDesc().usage);
+	// Compute uploads feed traversal constants, compacted roots and counters.
+	if (getType() == ECommandListType::kCompute)
+	{
+		state_tracker_.requireBufferState(buffer, EResourceState::kShaderResource);
+	}
+	// Copy queue buffers decay to COMMON at the end of the batch.
+	if (getType() == ECommandListType::kDirect)
+	{
+		state_tracker_.finishBufferUpload(resource, buffer.getDesc().usage);
+	}
 	return true;
 }
 

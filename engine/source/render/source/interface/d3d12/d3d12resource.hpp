@@ -2,6 +2,9 @@
 
 #include "d3d12common.hpp"
 
+#include <atomic>
+#include <memory>
+
 
 namespace D3D12MA {
 class Allocation;
@@ -10,6 +13,15 @@ class Allocator;
 
 
 namespace render {
+
+// Shared with pending batches, including uploads that outlive their render device wrappers.
+// Recorders only read state. The device serializes last_use and state publication.
+struct D3D12ResourceTimeline
+{
+	std::atomic<D3D12_RESOURCE_STATES> state{ D3D12_RESOURCE_STATE_COMMON };
+	QueueFence last_use{};
+};
+
 
 // Retain both the native object and its heap range until the last GPU user retires.
 class D3D12Resource

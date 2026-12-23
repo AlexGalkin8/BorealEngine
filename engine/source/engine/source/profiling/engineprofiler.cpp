@@ -75,7 +75,8 @@ private:
 	std::array<Readback, 2> readbacks_;
 	std::vector<std::byte> packed_pixels_;
 	size_t next_readback_ = 0;
-	uint64_t frame_number_ = 0;
+	// Tracy image offsets count emitted FrameMarks only. Skipped engine iterations have no mark.
+	uint64_t frame_mark_count_ = 0;
 	uint64_t capture_id_ = 0;
 	std::chrono::steady_clock::time_point next_image_time_;
 };
@@ -137,7 +138,7 @@ void EngineProfiler::FramePreview::update(core::IProfiler& profiler, render::ITe
 		}
 	}
 	collectImages(profiler);
-	++frame_number_;
+	++frame_mark_count_;
 	Readback& readback = readbacks_[next_readback_];
 	if (capture_id == 0 || now < next_image_time_ || readback.fence != 0)
 	{
@@ -172,7 +173,7 @@ void EngineProfiler::FramePreview::collectImages(core::IProfiler& profiler)
 			break;
 		}
 		readback.fence = 0;
-		const uint64_t offset = frame_number_ - readback.frame_number;
+		const uint64_t offset = frame_mark_count_ - readback.frame_number;
 		if (readback.capture_id == 0 || offset > UINT8_MAX)
 		{
 			continue;
@@ -228,9 +229,9 @@ void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Re
 	render_device_.copyTextureToReadback(commands, *preview_, *readback.buffer);
 	commands.requireTextureState(*preview_, EResourceState::kShaderResource);
 	render_device_.submitCommandList(commands);
-	readback.fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+	readback.fence = render_device_.executeDirectCommandLists();
 	readback.capture_id = capture_id;
-	readback.frame_number = frame_number_;
+	readback.frame_number = frame_mark_count_;
 }
 
 std::unique_ptr<EngineProfiler> EngineProfiler::create(render::IRenderDevice& render_device)

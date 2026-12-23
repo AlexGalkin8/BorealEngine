@@ -52,7 +52,7 @@ public:
 	void retainUploadResource(const D3D12Resource& resource);
 
 	ECommandListType getType() const { return type_; }
-	// Reacquire before native work if a cached pointer spans RHI transitions.
+	// Reacquire before native work if a cached pointer spans resource transitions.
 	ID3D12GraphicsCommandList* getD3D12CommandList()
 	{
 		flushBarriers();

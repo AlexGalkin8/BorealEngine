@@ -69,7 +69,7 @@ struct TestContext
 	void flush(ICommandList& commands)
 	{
 		device.submitCommandList(commands);
-		const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+		const FenceValue fence = device.executeDirectCommandLists();
 		tracer.recordSubmission(fence);
 		device.waitForDirectQueue(fence);
 	}
@@ -703,7 +703,7 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 		sample.transitionBuffer(wide_shared, State::kUnorderedAccess, State::kCommon);
 		test.device.submitCommandList(sample);
 		test.tracer.finishStats();
-		const auto sample_fence = test.device.executeCommandLists(ECommandListType::kDirect);
+		const auto sample_fence = test.device.executeDirectCommandLists();
 		test.tracer.recordSubmission(sample_fence);
 		test.device.waitForDirectQueue(sample_fence);
 		test.tracer.beginStats(true, 2, true);
@@ -868,7 +868,7 @@ void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 		{
 			throw std::runtime_error("Unexpected wide BVH reuse or geometry revision");
 		}
-		const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+		const FenceValue fence = device.executeDirectCommandLists();
 		scene->recordSubmission(fence);
 		device.waitForDirectQueue(fence);
 	};
@@ -1036,7 +1036,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 		{
 			throw std::runtime_error("Wide BVH surface preparation failed");
 		}
-		const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+		const FenceValue fence = device.executeDirectCommandLists();
 		scene->recordSubmission(fence);
 		device.waitForDirectQueue(fence);
 	};
@@ -1161,7 +1161,7 @@ void checkEmptyScene(IRenderDevice& device)
 		{
 			throw std::runtime_error("A new geometry revision failed to replace the empty scene");
 		}
-		const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+		const FenceValue fence = device.executeDirectCommandLists();
 		scene->recordSubmission(fence);
 		device.waitForDirectQueue(fence);
 	};

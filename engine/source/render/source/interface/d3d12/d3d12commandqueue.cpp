@@ -9,6 +9,7 @@
 
 #ifdef BOREAL_PROFILING
 #include <engine/core/utility/profilerinterface.h>
+#include <engine/core/utility/profiler.h>
 
 #include <atomic>
 #endif
@@ -51,7 +52,7 @@ std::unique_ptr<D3D12CommandQueue<kType>> D3D12CommandQueue<kType>::create(IRend
 	Microsoft::WRL::ComPtr<ID3D12CommandQueue> command_queue;
 	D3D12_ASSERT_RETURN_NULL(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&command_queue)));
 
-	std::unique_ptr<D3D12Fence> fence = D3D12Fence::create(render_device);
+	std::unique_ptr<D3D12Fence> fence = D3D12Fence::create(render_device, static_cast<D3D12RenderDevice&>(render_device).submissionThread());
 	ASSERT_MSG_RETURN_NULL(fence, "Failed to create fence for D3D12CommandQueue");
 
 	std::unique_ptr<D3D12CommandListPool<kType>> command_list_pool = D3D12CommandListPool<kType>::create(render_device);
@@ -83,26 +84,83 @@ D3D12CommandList& D3D12CommandQueue<kType>::acquireLocked(const std::string& nam
 
 
 template<ECommandListType kType>
-FenceValue D3D12CommandQueue<kType>::executePendingCommandLists()
+D3D12CommandList& D3D12CommandQueue<kType>::recordPrologue(const D3D12ResourceStateTracker::Submission& submission)
 {
-	const std::lock_guard<std::mutex> lock(submission_mutex_);
-	if (pending_.empty()) return 0;
+	auto& prologue = acquireLocked("Resource initialization and transitions");
+	prologue.beginRecording();
+	prologue.state_tracker_.recordPrologue(submission);
+	prologue.endRecording();
+	return prologue;
+}
 
-	pending_.execute(*command_queue_.Get());
-	const FenceValue signal_value = fence_->signalOnGpu(command_queue_.Get());
-	// A failed signal must never make already submitted work eligible for reuse.
-	pending_.recordSubmission(signal_value);
-	command_list_pool_->retire(pending_.lists(), signal_value);
-	pending_.reset();
+
+template<ECommandListType kType>
+FenceValue D3D12CommandQueue<kType>::executeLocked(D3D12CommandBatch& batch)
+{
+	const FenceValue signal_value = fence_->signalOnGpu(command_queue_.Get(), batch.nativeLists());
+	batch.commit({ kType, signal_value });
+	batch.recordSubmission(signal_value);
+	command_list_pool_->retire(batch.lists(), signal_value);
+	batch.reset();
 	return signal_value;
 }
 
 
 template<ECommandListType kType>
-D3D12_RESOURCE_STATES D3D12CommandQueue<kType>::pendingBufferState(ID3D12Resource* resource)
+FenceValue D3D12CommandQueue<kType>::executePrologue(D3D12RenderDevice& device,
+	const D3D12ResourceStateTracker::Submission& submission, const D3D12ResourceStateTracker::Dependencies& waits)
+{
+	const std::lock_guard lock(submission_mutex_);
+	if (!device.waitDependencies(kType, waits)) return kInvalidFenceValue;
+	// Do not flush unrelated pending graphics lists to prepare a Compute or Copy resource.
+	D3D12CommandBatch bridge;
+	bridge.append(recordPrologue(submission));
+	return executeLocked(bridge);
+}
+
+
+template<ECommandListType kType>
+FenceValue D3D12CommandQueue<kType>::executePendingCommandLists(D3D12RenderDevice& device)
+{
+	const std::lock_guard lock(submission_mutex_);
+	if (pending_.empty()) return 0;
+
+	D3D12ResourceStateTracker::Dependencies waits{};
+	const auto submission = pending_.prepare(waits, kType);
+	if (!submission.empty())
+	{
+		if constexpr (kType == ECommandListType::kDirect)
+		{
+			pending_.prepend(recordPrologue(submission));
+		}
+		else
+		{
+			// Direct can initialize placed targets and transition graphics-only states.
+			const auto ready = device.prepareResources(submission, waits);
+			if (ready == kInvalidFenceValue) return ready;
+			waits = {};
+			waits[static_cast<size_t>(ECommandListType::kDirect)] = ready;
+		}
+	}
+	if (!device.waitDependencies(kType, waits)) return kInvalidFenceValue;
+	return executeLocked(pending_);
+}
+
+
+template<ECommandListType kType>
+FenceValue D3D12CommandQueue<kType>::join(const D3D12Fence& producer, FenceValue value)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
-	return pending_.pendingBufferState(resource);
+	if (!producer.waitValueOnGpu(value, command_queue_.Get())) return kInvalidFenceValue;
+	return fence_->signalOnGpu(command_queue_.Get());
+}
+
+
+template<ECommandListType kType>
+D3D12_RESOURCE_STATES D3D12CommandQueue<kType>::pendingState(ID3D12Resource* resource, D3D12_RESOURCE_STATES fallback)
+{
+	const std::lock_guard<std::mutex> lock(submission_mutex_);
+	return pending_.pendingState(resource, fallback);
 }
 
 
@@ -111,44 +169,38 @@ void D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	D3D12CommandList& d3d12_command_list = static_cast<D3D12CommandList&>(command_list);
-	if constexpr (kType == ECommandListType::kDirect)
-	{
-		const auto submission = pending_.publish(d3d12_command_list);
-		if (!submission.empty())
-		{
-			// Keep the prologue adjacent to its list and retire both on the same fence.
-			auto& prologue = acquireLocked("Resource initialization and transitions");
-			prologue.beginRecording();
-			prologue.state_tracker_.recordPrologue(submission);
-			prologue.endRecording();
-			pending_.append(prologue);
-		}
-	}
+	const auto submission = pending_.publish(d3d12_command_list);
+	if (!submission.empty()) pending_.append(recordPrologue(submission));
 	pending_.append(d3d12_command_list);
 }
 
 
 template<ECommandListType kType>
-void D3D12CommandQueue<kType>::waitValue(FenceValue value)
+bool D3D12CommandQueue<kType>::waitValue(FenceValue value)
 {
-	if (value == 0 || value == kInvalidFenceValue) return;
+	if (value == 0) return true;
+	if (value >= fence_->getNextSignalValue()) return false;
 
 	// Other threads can continue submitting while the CPU waits.
-	fence_->waitValueOnCpu(value);
+	if (!fence_->waitValueOnCpu(value)) return false;
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	collectCompletedLocked();
+	return true;
+}
+
+
+template<ECommandListType kType>
+FenceValue D3D12CommandQueue<kType>::signal()
+{
+	const std::lock_guard<std::mutex> lock(submission_mutex_);
+	return fence_->signalOnGpu(command_queue_.Get());
 }
 
 
 template<ECommandListType kType>
 void D3D12CommandQueue<kType>::waitGpuIdle()
 {
-	FenceValue signal_value;
-	{
-		const std::lock_guard<std::mutex> lock(submission_mutex_);
-		signal_value = fence_->signalOnGpu(command_queue_.Get());
-	}
-	waitValue(signal_value);
+	waitValue(signal());
 }
 
 
@@ -205,15 +257,15 @@ void D3D12CommandQueue<kType>::setProfiler(core::IProfiler* profiler)
 	gpu_queue_timing_.cpu_frequency = static_cast<uint64_t>(cpu_frequency.QuadPart);
 	profiler_ = profiler;
 }
+#endif
 
 
 template<ECommandListType kType>
-void D3D12CommandQueue<kType>::collectGpuTimings()
+void D3D12CommandQueue<kType>::collectCompleted()
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	collectCompletedLocked();
 }
-#endif
 
 
 template<ECommandListType kType>
@@ -244,15 +296,13 @@ D3D12CommandQueue<kType>::D3D12CommandQueue(
 template<ECommandListType kType>
 void D3D12CommandQueue<kType>::updateGpuCalibration()
 {
-	if (!profiler_)
+	const uint64_t capture_id = profiler_ ? profiler_->getCaptureId() : 0;
+	if (!capture_id && !core::GpuTimingFrameScope::getCurrent() && !core::Profiler::isLocalTimingEnabled()) return;
+	if (!gpu_queue_timing_.cpu_frequency)
 	{
-		return;
-	}
-	const uint64_t capture_id = profiler_->getCaptureId();
-	if (capture_id == 0)
-	{
-		gpu_queue_timing_.calibration = {};
-		return;
+		LARGE_INTEGER frequency{};
+		if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) return;
+		gpu_queue_timing_.cpu_frequency = static_cast<uint64_t>(frequency.QuadPart);
 	}
 	const uint64_t now_ms = GetTickCount64();
 	if (capture_id != gpu_queue_timing_.calibration.capture_id)
@@ -267,7 +317,7 @@ void D3D12CommandQueue<kType>::updateGpuCalibration()
 	uint64_t cpu_ticks = 0;
 	if (SUCCEEDED(command_queue_->GetClockCalibration(&gpu_ticks, &cpu_ticks)))
 	{
-		gpu_queue_timing_.calibration = { capture_id, gpu_ticks, cpu_ticks, profiler_->getCpuTimestamp() };
+		gpu_queue_timing_.calibration = { capture_id, gpu_ticks, cpu_ticks, capture_id ? profiler_->getCpuTimestamp() : 0 };
 	}
 	next_gpu_calibration_ms_ = now_ms + kGpuCalibrationIntervalMs;
 }

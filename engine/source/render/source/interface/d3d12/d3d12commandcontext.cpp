@@ -36,6 +36,9 @@ void D3D12CommandContext::setPipelineState(ID3D12GraphicsCommandList& list, ECom
 			list.SetGraphicsRootSignature(root_signature);
 		}
 		list.SetPipelineState(d3d12_pso.getPipelineState());
+#ifdef BOREAL_PROFILING
+		CommandRecordingScope::bind(d3d12_pso.profiles);
+#endif
 		indirect_signature_ = d3d12_pso.getIndirectDrawSignature();
 		compute_bound_ = false;
 		break;
@@ -52,6 +55,9 @@ void D3D12CommandContext::setPipelineState(ID3D12GraphicsCommandList& list, ECom
 			list.SetComputeRootSignature(root_signature);
 		}
 		list.SetPipelineState(d3d12_pso.getPipelineState());
+#ifdef BOREAL_PROFILING
+		CommandRecordingScope::bind(d3d12_pso.profiles);
+#endif
 		compute_bound_ = true;
 		break;
 	}

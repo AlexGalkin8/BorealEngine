@@ -130,19 +130,30 @@ public:
 	virtual std::unique_ptr<ISwapChain> createSwapChain(const platform::IWindow& window) = 0;
 	virtual std::unique_ptr<ITextureReadback> createTextureReadback(const ITexture& texture) = 0;
 
-	// Commamd list management
+	// Command list management
 	// Separate command lists may be recorded concurrently. Each list has one recording thread at a time.
 	virtual ICommandList& acquireCommandList(ECommandListType type, const std::string& name) = 0;
 	virtual void submitCommandList(ICommandList& command_list) = 0;
 
-	virtual FenceValue executeCommandLists(ECommandListType type) = 0;
+	virtual QueueFence executeCommandLists(ECommandListType type) = 0;
+	// Frame retirement uses only the Direct timeline.
+	FenceValue executeDirectCommandLists() { return executeCommandLists(ECommandListType::kDirect).value; }
 	// The caller transitions the source to CopySrc and waits for the submission fence before mapping.
 	virtual void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) = 0;
 
 	// GPU synchronization
 	virtual VideoMemoryStatistics getVideoMemoryStatistics() = 0;
-	virtual bool isDirectQueueComplete(FenceValue value) const = 0;
-	virtual void waitForDirectQueue(FenceValue value) = 0;
+	// GPU ordering applies to submitted work. Neither operation flushes pending lists.
+	[[nodiscard]] virtual QueueFence signalQueue(ECommandListType queue) = 0;
+	// Insert a GPU wait before future submissions and signal the consumer.
+	// The producer must already be signaled on this device.
+	[[nodiscard]] virtual QueueFence waitQueue(ECommandListType consumer, QueueFence producer) = 0;
+	virtual bool isFenceComplete(QueueFence fence) const = 0;
+	// Explicit CPU wait. An empty fence succeeds immediately.
+	virtual bool waitForFence(QueueFence fence) = 0;
+
+	bool isDirectQueueComplete(FenceValue value) const { return isFenceComplete({ ECommandListType::kDirect, value }); }
+	void waitForDirectQueue(FenceValue value) { waitForFence({ ECommandListType::kDirect, value }); }
 	virtual void waitGpuIdle() = 0;
 
 #ifdef BOREAL_PROFILING

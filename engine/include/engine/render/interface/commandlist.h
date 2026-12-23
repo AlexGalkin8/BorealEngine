@@ -180,7 +180,7 @@ public:
 	virtual void endDebugGroup() = 0;
 #endif
 
-	// Direct queue, whole textures. Declare the first use before accessing the texture.
+	// All queues, whole textures. Execute producer batches before consumers. Declare the first use before accessing the texture.
 	// Repeated state requests are redundant. UAV ordering still needs an explicit UAV barrier.
 	virtual void requireTextureStates(std::span<ITexture* const> textures, EResourceState state) = 0;
 	void requireTextureState(ITexture& texture, EResourceState state)
@@ -189,7 +189,7 @@ public:
 		requireTextureStates({ &target, 1 }, state);
 	}
 
-	// Direct queue, DEFAULT buffers. Declare the first access before use.
+	// All queues, DEFAULT buffers. Cross-queue dependencies follow execution order. Declare the first access before use.
 	// Transitions are batched until a consuming command or list close.
 	virtual void requireBufferState(IBuffer& buffer, EResourceState state) = 0;
 
@@ -203,7 +203,7 @@ public:
 	// The byte offset is aligned to a power of two. Write the returned range before submitting this list.
 	// The buffer stays alive for this recording and its GPU execution. Bind its raw SRV with the returned byte offset.
 	virtual UploadAllocation allocateUpload(size_t size, size_t alignment = 4) = 0;
-	// Uploads a prefix of a GPU buffer in Common on a direct command list and makes it ready for its read bindings.
+	// Upload a new GPU buffer in Common. Copy lists require a queue join before the first direct use.
 	virtual bool uploadBuffer(IBuffer& buffer, const void* data, size_t size) = 0;
 	// The source must be in CopySrc. The destination is a CPU readback buffer.
 	virtual void copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset = 0) = 0;

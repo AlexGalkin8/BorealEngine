@@ -15,27 +15,27 @@ namespace render {
 static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_count, int64_t compute_dispatch_count,
 	const BarrierStats& barriers)
 {
-	static core::DebugStat& draw_calls = core::DebugStats::registerStat("RHI", "Draw calls", core::EDebugStatType::kFrameCounter, "RHI/Draw calls");
+	static core::DebugStat& draw_calls = core::DebugStats::registerStat("Render Device", "Draw calls", core::EDebugStatType::kFrameCounter, "Render Device/Draw calls");
 	static core::DebugStat& triangles =
-		core::DebugStats::registerStat("RHI", "Triangles submitted", core::EDebugStatType::kFrameCounter, "RHI/Triangles submitted");
+		core::DebugStats::registerStat("Render Device", "Triangles submitted", core::EDebugStatType::kFrameCounter, "Render Device/Triangles submitted");
 	static core::DebugStat& compute_dispatches =
-		core::DebugStats::registerStat("RHI", "Compute dispatches", core::EDebugStatType::kFrameCounter, "RHI/Compute dispatches");
+		core::DebugStats::registerStat("Render Device", "Compute dispatches", core::EDebugStatType::kFrameCounter, "Render Device/Compute dispatches");
 	static core::DebugStat& transitions =
-		core::DebugStats::registerStat("RHI", "Texture transitions", core::EDebugStatType::kFrameCounter, "RHI/Texture transitions");
+		core::DebugStats::registerStat("Render Device", "Texture transitions", core::EDebugStatType::kFrameCounter, "Render Device/Texture transitions");
 	static core::DebugStat& skipped =
-		core::DebugStats::registerStat("RHI", "Texture transitions skipped", core::EDebugStatType::kFrameCounter, "RHI/Texture transitions skipped");
+		core::DebugStats::registerStat("Render Device", "Texture transitions skipped", core::EDebugStatType::kFrameCounter, "Render Device/Texture transitions skipped");
 	static core::DebugStat& batches =
-		core::DebugStats::registerStat("RHI", "Resource barrier batches", core::EDebugStatType::kFrameCounter, "RHI/Resource barrier batches");
+		core::DebugStats::registerStat("Render Device", "Resource barrier batches", core::EDebugStatType::kFrameCounter, "Render Device/Resource barrier batches");
 	static core::DebugStat& corrections =
-		core::DebugStats::registerStat("RHI", "Texture state corrections", core::EDebugStatType::kFrameCounter, "RHI/Texture state corrections");
+		core::DebugStats::registerStat("Render Device", "Texture state corrections", core::EDebugStatType::kFrameCounter, "Render Device/Texture state corrections");
 	static core::DebugStat& buffer_transitions =
-		core::DebugStats::registerStat("RHI", "Buffer transitions", core::EDebugStatType::kFrameCounter, "RHI/Buffer transitions");
+		core::DebugStats::registerStat("Render Device", "Buffer transitions", core::EDebugStatType::kFrameCounter, "Render Device/Buffer transitions");
 	static core::DebugStat& buffer_skipped =
-		core::DebugStats::registerStat("RHI", "Buffer transitions skipped", core::EDebugStatType::kFrameCounter, "RHI/Buffer transitions skipped");
+		core::DebugStats::registerStat("Render Device", "Buffer transitions skipped", core::EDebugStatType::kFrameCounter, "Render Device/Buffer transitions skipped");
 	static core::DebugStat& buffer_corrections =
-		core::DebugStats::registerStat("RHI", "Buffer state corrections", core::EDebugStatType::kFrameCounter, "RHI/Buffer state corrections");
+		core::DebugStats::registerStat("Render Device", "Buffer state corrections", core::EDebugStatType::kFrameCounter, "Render Device/Buffer state corrections");
 	static core::DebugStat& uav =
-		core::DebugStats::registerStat("RHI", "UAV barriers", core::EDebugStatType::kFrameCounter, "RHI/UAV barriers");
+		core::DebugStats::registerStat("Render Device", "UAV barriers", core::EDebugStatType::kFrameCounter, "Render Device/UAV barriers");
 	draw_calls.add(draw_call_count);
 	triangles.add(triangle_count);
 	transitions.add(barriers.transitions);
@@ -51,16 +51,44 @@ static void recordSubmissionStats(int64_t draw_call_count, int64_t triangle_coun
 #endif
 
 
-D3D12_RESOURCE_STATES D3D12CommandBatch::pendingBufferState(ID3D12Resource* resource) const
+D3D12_RESOURCE_STATES D3D12CommandBatch::pendingState(ID3D12Resource* resource, D3D12_RESOURCE_STATES fallback) const
 {
-	const auto it = buffer_states_.find(resource);
-	return it == buffer_states_.end() ? D3D12_RESOURCE_STATE_COMMON : it->second;
+	const auto it = states_.find(resource);
+	return it == states_.end() ? fallback : it->second.current;
 }
 
 
 D3D12ResourceStateTracker::Submission D3D12CommandBatch::publish(D3D12CommandList& list)
 {
-	return list.state_tracker_.publish(buffer_states_);
+	return list.state_tracker_.publish(states_);
+}
+
+
+D3D12ResourceStateTracker::Submission D3D12CommandBatch::prepare(
+	D3D12ResourceStateTracker::Dependencies& waits, ECommandListType type) const
+{
+	return D3D12ResourceStateTracker::prepare(states_, waits, type);
+}
+
+
+void D3D12CommandBatch::commit(QueueFence fence)
+{
+	for (const auto& [resource, entry] : states_)
+	{
+		entry.timeline->last_use = fence;
+		if (entry.texture)
+		{
+			const auto end = fence.queue == ECommandListType::kCopy ? D3D12_RESOURCE_STATE_COMMON : entry.current;
+			entry.timeline->state.store(end, std::memory_order_relaxed);
+		}
+	}
+}
+
+
+void D3D12CommandBatch::prepend(D3D12CommandList& list)
+{
+	lists_.insert(lists_.begin(), list);
+	native_lists_.insert(native_lists_.begin(), list.getD3D12CommandList());
 }
 
 
@@ -68,12 +96,6 @@ void D3D12CommandBatch::append(D3D12CommandList& list)
 {
 	lists_.push_back(list);
 	native_lists_.push_back(list.getD3D12CommandList());
-}
-
-
-void D3D12CommandBatch::execute(ID3D12CommandQueue& queue) const
-{
-	queue.ExecuteCommandLists(static_cast<UINT>(native_lists_.size()), native_lists_.data());
 }
 
 
@@ -118,7 +140,7 @@ void D3D12CommandBatch::recordSubmission(FenceValue fence)
 void D3D12CommandBatch::reset()
 {
 	// DEFAULT buffers decay to COMMON between executions.
-	buffer_states_.clear();
+	states_.clear();
 	lists_.clear();
 	native_lists_.clear();
 }

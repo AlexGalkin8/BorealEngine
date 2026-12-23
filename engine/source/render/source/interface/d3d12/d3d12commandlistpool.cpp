@@ -56,6 +56,10 @@ void D3D12CommandListPool<kType>::collectCompleted(FenceValue completed, [[maybe
 #ifdef BOREAL_PROFILING
 		list.collectTimestamps(timing);
 #endif
+		if constexpr (kType == ECommandListType::kCopy)
+		{
+			list.upload_allocator_.releasePages();
+		}
 		list.upload_resources_.clear();
 		++ready_count_;
 	}
