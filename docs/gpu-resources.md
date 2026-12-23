@@ -343,34 +343,34 @@ Before the fix, resize released the previous generation but pass destruction
 left the last generation in the manager. This test provides no evidence of a
 per-frame leak.
 
-### Scoped ownership results
+### Ownership after the Render Graph migration
 
-FrameResources owns nine size-dependent targets and three persistent
-default textures through `UniqueTexture`. A successful resize retires the old
-targets at the last submission fence and preserves the defaults. Reacquire
-borrowed G-buffer views after resize.
+| Lifetime | Owner | Examples |
+| --- | --- | --- |
+| Renderer | FrameResources | White, black and black cube defaults |
+| Direct queue | TransientResourcePool | Depth, G-buffer, HDR, depth pyramids, AO, shadow maps, light masks, ray batches, SSR, histogram, FXAA input and picking IDs |
+| Across frames | Passes and scene caches | TAA, SSGI, software GI histories, exposure pair, mesh data and lighting caches |
+| External | Caller | Swap-chain or viewport target |
 
-Direct Lighting, GPU Mesh Culling and Shadow Draw Batch own their buffers
-through `UniqueBuffer`. Frame-local buffers can grow once their slot fence
-has completed. The shared mesh instance buffer can grow while earlier
-frames are still running. Its previous allocation moves to the deferred
-release queue with the last fence that used it.
+[FrameGraph](../engine/source/render/source/rendergraph/framegraph.cpp) declares
+the attachments. FrameResources borrows their bindings for the current graph.
+Reacquire views each recording. Never retain a transient pointer in a history.
+An exported handle prevents reuse before a late consumer such as picking.
 
-Point Light Culling owns per-slot tile masks and optional statistics
-readbacks. The lighting pass waits for the slot fence before reuse. Mask
-growth preserves the previous buffer if allocation fails.
+The frame binds one compiled plan directly into the owning pool. Allocation
+failure cancels the entire unsubmitted reservation before another attempt
+without FXAA. A submitted batch passes its fence to the pool. GPU-only
+resources may be reused in queue order. CPU-visible storage requires
+completion. On resize the pool retires old entries using their last-use
+fences. A recording that ran only CPU groups or skipped every GPU pass
+can finish with a zero fence. After an actual command list submission,
+a missing fence keeps the resources reserved. The release queue and
+resource manager outlive these owners.
 
-Forward Translucency owns per-slot lighting constants, draw templates,
-materials and indirect arguments. It waits for the latest slot fence before
-destroying these buffers.
-
-Depth Pyramids owns separate textures for occlusion and screen-space
-tracing. Each chain retires its texture at its own last submission fence.
-Editor picking reuses the object ID target until the viewport size changes.
-
-Point Shadows lazily creates depth cubemaps and keeps them for reuse until
-the pass is destroyed. The pass waits for its last submission before its
-texture owners release the maps. Frame outputs only borrow the maps.
+Mesh culling, direct lighting, point light statistics, shadow drawing and
+forward translucency keep persistent or per-slot uploads, templates and
+readbacks. Slot owners check their fences before CPU reuse. Replacing shared
+mesh instance data retires the old buffer against its last submission.
 
 NRD owns its inputs, filtered output and both texture pools through
 `UniqueTexture`. Resize builds a replacement set and retires the previous
@@ -380,7 +380,7 @@ independently. After 30 unused submissions, release its textures and
 invalidate history. Retain the NRD instance and pipeline states.
 NRD dispatch descriptors and consumers borrow the textures.
 
-`RayBufferStorage` and `RayTracingResources` own buffers through `UniqueBuffer`.
+The ray-tracing scene keeps persistent geometry in move-only buffer owners.
 Ray batches and scene bindings borrow the underlying objects. Compressing
 a flat BVH moves its binary input into the temporary build set. The set
 remains live through the build submission fence. A registered hierarchy is
@@ -393,27 +393,16 @@ in a local `SubmissionRetirement` queue until the next submission assigns a fenc
 and the direct queue completes it. The wide BVH releases its build readback
 after reading the counts successfully.
 
-Adaptive Ray Sampling and Diffuse Screen Trace allocate replacement
-buffers before retiring the previous owners at the supplied fence. Hit
-Lighting Cache and Sky Bounce Cache own their fixed-size buffers directly
-through `UniqueBuffer`. The enclosing pass waits for its last GPU use
-before destroying the caches.
+The graph assigns adaptive sampling, screen trace and bounce scratch to
+transient slots. The lighting caches retain their own buffers. Ray-traced GI
+keeps its light and surface histories across frames. Denoiser outputs are
+borrowed. Deferred release still requires a submission fence.
 
-Each Software GI trace path owns its output texture. Diffuse Sky owns the
-irradiance and optional filter target. Each Ray Traced GI buffer set owns
-two light and two surface history textures. A failed allocation destroys
-the incomplete set without replacing the active history. Denoiser outputs
-remain borrowed.
+### Historical scoped ownership measurements
 
-TAA owns two color and depth history pairs. FXAA owns its input texture.
-Exposure owns the histogram and both adaptation textures. Its current
-exposure pointer only selects which history texture to read.
-
-Raster SSAO, compute SSAO, XeGTAO, SSGI, SSR, deferred lighting and
-directional shadows use `UniqueTexture`
-and `UniqueBuffer` for their managed allocations. The renderer waits for its
-last submitted frame at teardown. Replacement targets go through the
-deferred release queue. The handles alone do not track GPU completion.
+The following measurements predate the frame graph migration. See the
+[frame graph checks](rendering.md#frame-graph-validation) for the newer
+allocation plan.
 
 Repeating the recreate test returned to 17.25 MiB after each of the three
 destructions with zero live descriptors. The 1080p and 540p allocations

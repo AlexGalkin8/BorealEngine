@@ -40,7 +40,7 @@ Use **Debug | x64** for [gpuresourcemanager_smoke.cpp](gpuresourcemanager_smoke.
 
 ```powershell
 New-Item -ItemType Directory -Path engine/build/checks -Force | Out-Null
-cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include /Iengine/include/engine/render `
+cl /nologo /std:c++20 /EHsc /MDd /DBOREAL_DEBUG /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNOMINMAX /Iengine/include /Iengine/include/engine/render /Iengine/source/render/source `
   engine/tests/render/gpuresourcemanager_smoke.cpp `
   /Fe:engine/build/checks/gpumanagercheck.exe /Fo:engine/build/checks/gpumanagercheck.obj /link `
   /LIBPATH:engine/build/lib/engine/x64/Debug `
@@ -62,6 +62,10 @@ The optional HDR path enables an environment cache check. It verifies that
 a cache hit reuses all four textures and cache destruction restores the
 original GPU allocation count and byte total. Omit the argument when running
 without Showcase assets.
+
+Graph cases cover conditional overwrites, rejection of CPU-only transitions,
+rollback after partial allocation, texture and buffer reuse, barrier ordering
+and RGB readback. Profiling builds also test repeated GPU zones in one frame.
 
 The check repeats device creation and destruction three times. It verifies managed
 pointer stability after resource storage grows, aligned upload suballocations

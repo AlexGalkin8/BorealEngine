@@ -14,7 +14,7 @@ uncommitted changes in the working tree.
    with a texture target.
    [EditorRendering](../engine/source/render/source/passes/geometry/editorrendering.cpp)
    scopes selection, isolation and placement previews to that viewport call.
-   Picking reads one pixel from a lazily allocated ID target after the G-buffer.
+   Picking exports an ID target after the G-buffer and reads one pixel after submission.
    The world grid uses scene depth after lighting and before translucency.
    Deploy excludes the editor rendering implementation.
    [RenderView](../engine/source/render/source/renderview.cpp) copies the camera
@@ -30,7 +30,7 @@ uncommitted changes in the working tree.
    [FrameContext](../engine/source/render/source/framecontext.hpp) borrows
    the prepared scene, view, settings and shared resources for one frame.
    Geometry and lighting read the same context. Their results stay separate
-   and remain available through Pass Map recording and submission.
+   and remain available through Pass Map recording.
    [Geometry](../engine/source/render/source/passes/geometry/geometry.cpp)
    selects LODs, prepares sorted indirect draws, and runs the depth prepass
    and G-buffer. When both passes run, optional Hi-Z culling filters the
@@ -56,7 +56,7 @@ and [DeferredRenderer::render](../engine/source/render/source/deferredrenderer.c
 After scene preparation, `DeferredRenderer::recordFrame` builds a single
 [FrameGraph](../engine/source/render/source/rendergraph/framegraph.hpp)
 for the viewport or back buffer. Pass Map records diagnostics at the end of
-the graph in development builds. Uploads, UI and presentation stay outside it.
+the graph in development builds. Scene loading, UI and presentation stay outside it.
 
 ## Frame graph
 
@@ -68,13 +68,13 @@ such as picking keep the work that produces them alive.
 
 - `addPass` supplies a direct command list and applies declared entry states.
 - `addGroup` schedules CPU work. It cannot append passes while recording,
-  request transitions or write unbound transient slots.
+  request entry or exit transitions or write unbound transient slots.
 - `createValue` carries CPU results such as a draw list or a selected output.
-- `RenderGraph::Recording` scopes a direct-queue frame. Before any frame
+- `FrameRecording` is passed explicitly to the graph and picking pass. Before any frame
   attachment allocation or command recording, `executeFrame` walks the root
   declarations backwards from imported writes, explicit outputs and side
-  effects. Reads preserve the preceding writer. A complete overwrite kills
-  the previous version. Ordering constraints alone do not keep producers alive.
+  effects. Reads preserve the preceding writer. Only an unconditional complete overwrite kills
+  the previous version. A skipped conditional write preserves its prior producer. Ordering constraints alone do not keep producers alive.
 - Only surviving passes contribute lifetimes and physical slots. Only live
   groups run their CPU callbacks. Declare dependencies between groups on the
   parent graph, including values selected dynamically by a producer. Observed
@@ -170,13 +170,20 @@ histories and pass options. The resource manager smoke test also exercises
 dead producers, guard skips, UAV ordering, invalid bindings and RGB readback
 when three logical textures reuse two physical allocations.
 
+For preview regression checks, use Intel Sponza and Many Lights. Select
+point shadow depth, specular IBL, specular response, temporal color,
+automatic exposure, tone-mapped color, raw SSGI and SSGI source. Enable the
+corresponding producer for each check. Use TAA for temporal color and FXAA
+for the intermediate tone-mapped color. Inspect the Render Graph tab for
+access issues, including on the first frame after switching. A preview
+without an available producer leaves the output unchanged.
+
 ## Pass lifecycle
 
 [DeferredPasses](../engine/source/render/source/deferredpasses.cpp) groups the
 passes used by the deferred renderer. Add each new top-level pass to
-`DeferredPasses::forEach` once. Use the optional branch for passes that may
-be unavailable or created on demand. The visitor looks up the current
-instance on every notification, including after an AO implementation switch.
+`DeferredPasses::forEach` once. Top-level passes forward notifications to
+their active children, including the current AO implementation.
 
 Implement only the hooks a pass needs. The compiler checks for each call
 when instantiating the visitor.
@@ -189,20 +196,20 @@ when instantiating the visitor.
   TAA separately so exposure survives a motion reset.
 - `recordSubmission(fence)` receives the direct queue fence even for passes
   skipped this frame. Track actual buffer use before advancing a ring slot.
-  Deferred lighting also forwards this notification to diffuse sky tracing
-  when the main lighting draw is skipped.
+  Lighting forwards this notification to indirect diffuse even when
+  the main lighting draw is skipped.
 
 The renderer schedules draws explicitly. Visiting a pass never runs its
 draw or dispatch commands.
 
 ## Depth pyramids
 
-[DepthPyramids](../engine/source/render/source/passes/depthpyramids.cpp) owns two
-lazy R32_FLOAT mip chains. Both use the same copy pipeline. Occlusion culling
-reduces prepass depth with max before the G-buffer. Hierarchical SSR and SSGI
-share one min reduction after the G-buffer. Linear traces skip that reduction
-when neither effect needs it. Each chain tracks its last submission separately
-so resizing one waits only for its own previous use.
+[DepthPyramids](../engine/source/render/source/passes/depthpyramids.cpp) keeps
+pipeline state and declares two optional R32_FLOAT mip chains. The transient
+pool owns their physical textures. Occlusion culling reduces prepass depth
+with max before the G-buffer. Hierarchical SSR and SSGI share one min
+reduction after the G-buffer. Linear traces skip that reduction when neither
+effect needs it.
 
 ## G-buffer contract
 
@@ -366,14 +373,19 @@ and [output shader](../engine/shaders/postprocess.hlsl).
 [Pass Map diagnostics](../engine/source/render/source/debug/passmapdiagnostics.cpp)
 uses the current frame outputs to report postprocessing stages and their dependencies.
 The [resource preview](../engine/source/render/source/debug/passresourcepreview.cpp)
-draws the selected texture after postprocessing. Both are excluded from Deploy.
+draws the selected texture after postprocessing. Pass Map declares the
+selected input before compilation to preserve it through preview. Both are
+excluded from Deploy. The Render Graph tab persists alongside Frame and
+Postprocess. Its table uses the recorded schedule. The canvas tabs summarize
+logical stages. Repeated GPU zones with the same path contribute to one
+frame total before smoothing. Freeze shows the latest measured frame.
 
-## Uncommitted ray-tracing changes
+## Ray-tracing hierarchies
 
-The working tree changes the default Radeon Rays hierarchy from flat to
-`spatial_shared_wide`. The shared hierarchy can fall back to a flat build
-when instancing is unavailable. The new **BVH** tab in the Indirect Diffuse
-and Indirect Specular windows exposes hierarchy and memory statistics.
+The default Radeon Rays hierarchy is `spatial_shared_wide`. The shared
+hierarchy can fall back to a flat build when instancing is unavailable.
+The **BVH** tab in the Indirect Diffuse and Indirect Specular windows
+exposes hierarchy and memory statistics.
 
 Changing **Ray Tracing BVH** rebuilds the hierarchy and resets denoiser
 history. Record the mode and [budget settings](../engine/include/engine/render/raytracing.h)
