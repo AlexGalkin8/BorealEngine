@@ -76,10 +76,17 @@
       <BorealDeployLevelsArgument Condition="'$(BorealDeployLevels)' != ''">-SceneList &quot;$(BorealDeployLevels)&quot;</BorealDeployLevelsArgument>
     </PropertyGroup>
     <ItemGroup>
-      <DeployShader Include="$(BorealShaderRoot)**\*.hlsl;$(BorealShaderRoot)**\*.hlsli"
+      <DeployProjectShader Include="$(ProjectDir)data\shaders\**\*.hlsl;$(ProjectDir)data\shaders\**\*.hlsli" Condition="'$(ProjectDir)' != ''" />
+      <DeployShader Condition="'$(BorealUseShaderMake)' != 'false' And '@(DeployProjectShader)' != ''" Include="$(BorealShaderRoot)**\*.hlsli" />
+      <_ExistingEngineShader Condition="'$(BorealUseShaderMake)' != 'false'" Include="$(OutDir)shaders\**\*.hlsl" />
+      <DeployShader Condition="'$(BorealUseShaderMake)' == 'false'" Include="$(BorealShaderRoot)**\*.hlsl;$(BorealShaderRoot)**\*.hlsli"
                     Exclude="$(BorealShaderRoot)editor\editor_grid.hlsl;$(BorealShaderRoot)debug\frame_preview.hlsl;$(BorealShaderRoot)debug\pass_resource_preview.hlsl" />
     </ItemGroup>
     <Error Condition="!Exists('$(BorealShaderRoot)lighting\direct\deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
+    <Warning Condition="'@(_ExistingEngineShader)' != ''" Text="Previous HLSL sources remain in $(OutDir)shaders. Use a fresh output directory for distribution." />
+    <Copy SourceFiles="@(DeployProjectShader)"
+          DestinationFiles="@(DeployProjectShader->'$(OutDir)project-shaders\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(DeployShader)" DestinationFiles="@(DeployShader->'$(OutDir)shaders\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
     <Exec Condition="'$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '' Or '$(BorealStageDefaultScene)' != 'false'"

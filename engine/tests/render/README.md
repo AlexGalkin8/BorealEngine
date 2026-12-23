@@ -209,3 +209,108 @@ Check the console for the GPU-based validation status.
   handoff and changes to scene geometry. Pass a fresh scratch `.gltf` path as
   the only argument. The fixture writer truncates that file and leaves it on disk.
 - [Terrain](../scene/terraincheck.cpp) checks terrain edits, sampling and walking.
+
+## Shader source resolver
+
+This standalone CPU check needs only the C++ tools. It tests staged and checkout paths,
+project isolation, DXC candidate names, missing files, invalid paths, content changes
+with an unchanged timestamp and the development shared-header snapshot.
+
+```powershell
+New-Item -ItemType Directory -Force engine/build/checks/resolver | Out-Null
+Push-Location engine/build/checks/resolver
+cl /nologo /std:c++20 /EHsc /DBOREAL_RELEASE /I../../../source/render/source ../../../tests/render/shadersourceresolvercheck.cpp ../../../source/render/source/shadersourceresolver.cpp /Fe:resolver.exe
+.\resolver.exe
+Pop-Location
+```
+
+Repeat with `BOREAL_DEBUG` or `BOREAL_DEPLOY` in place of `BOREAL_RELEASE`.
+
+## Shader permutations
+
+Run this CPU check to verify 62 sources and 227 unique stage IDs, order-independent
+define sets, conflicting defines, invalid families and project isolation.
+
+```powershell
+New-Item -ItemType Directory -Force engine/build/checks/permutations | Out-Null
+Push-Location engine/build/checks/permutations
+cl /nologo /std:c++20 /EHsc /DBOREAL_RELEASE /I../../../source/render/source ../../../tests/render/shaderpermutationcheck.cpp ../../../source/render/source/shaderpermutation.cpp /Fe:permutations.exe
+.\permutations.exe
+Pop-Location
+```
+
+See [ShaderMake builds](../../../docs/rendering.md#shadermake-build)
+for Deploy. Check that all 227 stages compile and that 190 are embedded.
+For a source-free smoke test build Showcase Deploy with
+`/p:BorealDeployScene=many_lights` in a clean output directory. Verify that
+no engine `shaders/` folder is needed. Keep the separate Radeon Rays runtime
+and kernels. Compare with Release using the same camera and D3D12 validation.
+
+## DXIL cache
+
+This CPU test supplies a small synthetic payload and temporary source trees.
+It verifies simultaneous requests, memory and disk reuse, input changes,
+checkout relocation, missing and overridden includes, corruption recovery,
+compiler and validator changes, bypass and scoped clearing.
+
+```powershell
+New-Item -ItemType Directory -Force engine/build/checks/dxil | Out-Null
+Push-Location engine/build/checks/dxil
+cl /nologo /std:c++20 /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /DBOREAL_RELEASE `
+  /I../../../include /I../../../include/engine/core /I../../../source/render/source `
+  ../../../tests/render/shadercachecheck.cpp ../../../source/render/source/interface/d3d12/d3d12shadercache.cpp `
+  ../../../source/render/source/shadersourceresolver.cpp ../../../source/core/source/utility.cpp `
+  ../../../source/core/source/log.cpp user32.lib /Fe:cachecheck.exe
+.\cachecheck.exe
+Pop-Location
+```
+
+For an end-to-end check use a dedicated `BOREAL_SHADER_CACHE_DIR` and run the
+same scene twice. Compare the [cache logs](../../../docs/rendering.md#runtime-dxil-cache).
+Change an ordinary included file and use manual reload. Only pipelines with that
+dependency should reload. Repeat without editing and expect no changes.
+
+## Pipeline keys
+
+Build Showcase Release first. This check exercises the same logical keys as
+the in-process cache without creating a GPU device. It covers independent blending,
+render target formats, depth and raster state, input and indirect layouts,
+static samplers, shader defines and SDK compute bytecode.
+
+```powershell
+New-Item -ItemType Directory -Force engine/build/checks/pso | Out-Null
+Push-Location engine/build/checks/pso
+cl /nologo /std:c++20 /MD /EHsc /DNOMINMAX /DBOREAL_RELEASE /DBOREAL_PROFILING /DUSE_DEBUG_NAMES `
+  /I../../../include /I../../../include/engine/render /I../../../source/render/source `
+  ../../../tests/render/pipelinekeycheck.cpp /Fe:keys.exe /link /LTCG /OPT:REF `
+  ../../lib/engine/x64/Release/engine.lib user32.lib shell32.lib d3d12.lib dxgi.lib `
+  ../../../packages/WinPixEventRuntime.1.0.240308001/bin/x64/WinPixEventRuntime.lib
+.\keys.exe
+Pop-Location
+```
+
+## Pipeline jobs and reload
+
+Build [pipelinejobscheck.cpp](pipelinejobscheck.cpp) with the Release renderer
+and the same include paths and libraries as the pipeline key test above. Run
+from a build directory under the checkout with the D3D12 runtime and DXC
+available. The test sends eight identical compute PSO requests, checks that a
+deliberate DXC error preserves the native PSO, verifies recovery on the same
+logical handle and closes the device with a final reload pending. Keep pipeline
+jobs enabled. The check also exercises a nested single-worker group and holds
+all workers between a reload request and a second source edit to ensure a
+late compilation cannot replace the active PSO.
+
+1. Run Release Showcase with an isolated BOREAL_SHADER_CACHE_DIR, PSO library
+   disabled and BOREAL_PIPELINE_JOBS=off. Run once with BOREAL_SHADER_CACHE=clear
+   and repeat with BOREAL_SHADER_CACHE=on. Repeat both with pipeline jobs enabled.
+   Compare deferred initialization wall time and check equal unique shader and
+   PSO counts. The warm run should issue no DXC requests for cached permutations.
+2. With D3D12 validation enabled, compare the same deterministic frames and
+   exercise a resize. Repeat with the native pipeline library enabled.
+3. In a private shader tree change a shared graphics source, request reload and
+   continue drawing while pollShaderReload returns true. Repeat for compute.
+   Verify an invalid edit preserves the old pipelines, then restore and retry.
+4. Change an input after compilation but before polling. Expect the pending
+   batch to be discarded. Request reload twice during a build and verify that
+   only the last request publishes. Exit with work pending to exercise teardown.

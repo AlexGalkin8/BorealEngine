@@ -401,6 +401,7 @@
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="..\..\third_party\rmlui\rmlui.targets" />
+  <Import Project="..\..\tools\shadermake\shadermake.targets" Condition="'$(Configuration)' == 'Deploy' And '$(BorealUseShaderMake)' != 'false'" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="PrepareNrd" BeforeTargets="PrepareForBuild" DependsOnTargets="EnsureNrdRuntime" />
   <Target Name="EnsureWinPixEventRuntimePackage" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' != 'Deploy'">

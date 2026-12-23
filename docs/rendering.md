@@ -6,10 +6,25 @@ passes ran, why others were skipped, and which textures they produced.
 
 ## Shader sources
 
-Use paths relative to [engine/shaders](../engine/shaders/) with forward
-slashes. A pipeline requests `lighting/direct/deferred_lighting` and DXC
-loads `lighting/direct/deferred_lighting.hlsl`. Includes use the same root
-and retain their extension, even inside another include.
+Use forward slashes in shader names. The [source resolver](../engine/source/render/source/shadersourceresolver.cpp)
+maps each logical root once per compiler. A request for `lighting/direct/deferred_lighting`
+is equivalent to `engine:/lighting/direct/deferred_lighting.hlsl`.
+
+| Root | Debug and Release | Deploy |
+| --- | --- | --- |
+| `engine:/` | `shaders` beside the executable, otherwise [engine/shaders](../engine/shaders/) found by walking its ancestors | Embedded DXIL by default, staged sources for project includes or the runtime opt-out |
+| `project:/` | `shaders` beside the project's settings file, usually `data/shaders` | `project-shaders` beside the executable |
+| `vendor:/` | `shader-includes` beside the executable | Same, when staged by the SDK |
+
+For example, request `project:/effects/glow` to compile `data/shaders/effects/glow.hlsl`.
+Include extensions are required. DXC searches quoted includes relative to the including
+file and its include chain, then the project root for project entries, then engine and vendor.
+Use `#include "engine:/shared/types.hlsli"` to select the engine copy explicitly when
+names collide. Absolute disk paths and paths escaping the selected root are invalid.
+
+Manual reload compares content fingerprints, including missing candidates ahead of a
+successful match. Creating a nearer header can therefore change the selected source.
+Failed batches keep the active pipelines and retry on the next reload request.
 
 | Directory | Contents |
 | --- | --- |
@@ -22,13 +37,194 @@ and retain their extension, even inside another include.
 | `ui/`, `editor/`, `debug/` | UI, viewport grid and previews |
 | `xegtao/` | Vendored headers and license |
 
-When moving a shader, update its pipeline requests, includes and both
-the engine and Showcase solution folders. Deploy preserves subdirectories
-and excludes the editor grid and debug previews in
-[applicationdeploy.targets](../engine/applicationdeploy.targets).
+When moving a shader, update its registry entries, pipeline requests, includes and
+both the engine and Showcase solution folders. The [staging target](../engine/applicationdeploy.targets)
+keeps relative subdirectories when source files are needed.
 ImGui and RmlUi share the [textured UI shader](../engine/shaders/ui/textured.hlsl).
 For hot reload, edit the active source tree. A staged shaders directory
 next to the executable takes precedence over the development checkout.
+
+### Shader permutations
+
+The [permutation registry](../engine/source/render/source/shaderpermutation.cpp)
+describes the supported combinations shared by the passes and the offline tool.
+The registry covers all 62 engine HLSL files. The complete set has 227 stage
+variants (43 vertex, 39 pixel and 145 compute). Register each new source with
+the combinations its pass actually requests. The generator checks source
+coverage, and the CPU test verifies IDs and define normalization.
+
+Batched draws always use GPU instances. Mask and reconstruction share a single
+variant each across diffuse and specular. Depth mode, winding and culling stay
+in the PSO. Terrain uses a separate shader.
+
+The pipeline manager sorts defines by name and collapses identical duplicates
+before PSO lookup. Conflicts fail the request. The renderer rejects unknown engine sources,
+entry points, profiles and define combinations before compilation or lookup.
+Project and vendor roots remain open to independent shader definitions. NRD bypasses compilation with its own compute bytecode.
+The stage ID hashes the logical source, entry, profile and normalized defines.
+It identifies a variant only. The [runtime cache](#runtime-dxil-cache) also checks source
+dependencies, compiler identity and flags.
+
+#### ShaderMake build
+
+In a Visual Studio developer shell, run
+
+```powershell
+msbuild samples/borealshowcase/BorealShowcase.slnx /m /p:Configuration=Deploy /p:Platform=x64
+```
+
+The [build target](../engine/tools/shadermake/shadermake.targets) requires
+CMake 3.30 or newer with support for the installed Visual Studio generator,
+Git and Windows SDK DXC. CMake fetches a pinned [ShaderMake](https://github.com/NVIDIA-RTX/ShaderMake/tree/d7550f0fc69e724461eafbb0462467f2bec1b708)
+revision on first use. For an offline build set `BorealShaderMakeSource` to an
+absolute path to that checkout before configuring the tool. Set `BorealShaderDxc`
+to override the SDK executable.
+
+Inspect `engine/build/obj/render/x64/Deploy/shadermake/permutations.cfg` for all
+registered jobs and IDs. Each Deploy build compiles the full list to detect
+changes in include precedence. The packer embeds 190 stages in the render
+library. The remaining 37 cover the editor, previews, debug output and GPU
+instrumentation. They are checked during the build and omitted from Deploy.
+ShaderMake adds native 16-bit type support at SM 6.6. Check shader layouts and
+instructions before adding a shader that uses minimum-precision types.
+
+Deploy looks up engine stages by virtual name and permutation ID without
+reading HLSL. A missing embedded stage is an error. Debug and Release use
+the same registry with runtime DXC and manual reload. For a Deploy comparison
+set `/p:BorealUseShaderMake=false` consistently for the solution to stage
+engine sources and use runtime DXC.
+
+The offline list covers engine-relative includes. Projects with their own
+HLSL retain the runtime compiler and staged engine .hlsli includes. Radeon Rays
+uses its own kernels and DXC runtime. Keep the vendor files in the package.
+Use a fresh output directory to check packaging, since existing staged
+source trees from older builds are preserved. The staging step warns if
+engine HLSL entry points remain. Visual Studio delegates cooked Deploy
+up-to-date checks to MSBuild so an include-only edit reaches ShaderMake.
+Omitting BorealShaderMakeSource clears any previous local checkout override.
+
+### Runtime DXIL cache
+
+The [D3D12 shader cache](../engine/source/render/source/interface/d3d12/d3d12shadercache.cpp)
+is enabled by default for source compilations. A cache hit skips DXC. The driver
+still creates the PSO. Embedded ShaderMake variants and SDK bytecode bypass the cache.
+
+Each slot is indexed by the compiler and validator file fingerprints and the
+ordered DXC arguments, including logical name, entry, profile, debug and optimization
+flags and normalized defines. The versioned record contains the full lookup key,
+the entry fingerprint, transitive include manifest and the complete DXIL container
+with a separate bytecode digest. Editing content replaces the slot instead of
+accumulating a file for every edit. Dependencies use logical paths and content
+fingerprints. The first level is per compiler. Identical concurrent
+requests share a lock and the first successful compile.
+
+Both levels recheck dependencies, including missing candidates that preceded
+a successful include. A hit restores the current checkout's paths for manual reload.
+A stale manifest, invalid size, bad checksum or missing file falls back to DXC.
+Only successful compilations are stored. Writes replace a file atomically in the same
+directory. The checksums detect accidental corruption. Keep this directory local
+and trusted. There is no automatic eviction across compiler versions.
+
+| Environment variable | Effect on the next compiler instance |
+| --- | --- |
+| `BOREAL_SHADER_CACHE_DIR` | Override the base directory, normally `%LOCALAPPDATA%/BorealEngine/cache/shaders`. Schema files live under `dxil-v1/`. |
+| `BOREAL_SHADER_CACHE=off` | Bypass memory and disk for a control run. |
+| `BOREAL_SHADER_CACHE=clear` | Remove only shader records of the current schema, then cache normally. Unset after the test to prevent clearing at every initialization. |
+
+Debug and Release log a `ShaderCache` summary when the compiler shuts down.
+`unique` counts distinct argument sets, `memory` and `disk` count hits, and
+`compiled` counts DXC attempts. Times are accumulated CPU durations for lookup
+(including dependency checks), compilation and storage. They exclude initial DLL
+fingerprinting, entry loading, driver PSO creation and scene loading.
+
+### Pipeline scheduling
+
+Engine startup lends its JobManager to the render device. Geometry, translucency,
+shadow and sky pipeline factories can run alongside owner-thread work. Deferred
+lighting builds four independent output permutations before allocating constants.
+Each scope joins before its results are consumed, including on failure. Keep
+resource allocation, command recording and queue submission on the owner.
+Tools that omit the job manager run the same factories inline.
+
+Set `BOREAL_PIPELINE_JOBS=off` for a serial comparison. Compare the wall time
+reported by `Deferred passes ready` across matching cold and warm runs.
+ShaderCache and PSO counters sum individual requests that can overlap and
+include time spent waiting for bucket locks. Do not add them to estimate startup.
+
+Manual Hot Reload checks dependencies on request. Up to eight jobs build candidate
+PSOs while the active pipelines continue rendering. The engine polls completion
+between submissions. A repeated request supersedes the current batch. If a build
+fails or input fingerprints change during compilation, the active set survives.
+The owner compares replacement dependencies with the request snapshot and
+checks the files again after the GPU wait. Changed, removed or added shared
+C++/HLSL headers require a restart. Each compile must observe one consistent
+version of a given include before its DXIL can enter either cache.
+Request another reload after correcting a source. Successful batches still wait
+for GPU idle once before swapping native objects. The device drains outstanding
+work before destroying its compiler and pipeline cache.
+
+Release measurement on an RTX 3070 Ti Laptop GPU, Intel Sponza, native PSO
+library disabled. Each cell is the median of three launches of the same harness.
+Startup includes Engine creation, scene import and loading screen setup through
+the point before drawing the first frame. Cold and warm refer to the Boreal
+DXIL cache only.
+
+| Scope | Serial | Pipeline jobs |
+| --- | ---: | ---: |
+| Deferred pass initialization, cold | 3670 ms | 1542 ms |
+| Deferred pass initialization, warm | 760 ms | 494 ms |
+| Startup, cold | 7386 ms | 5162 ms |
+| Startup, warm | 4548 ms | 3729 ms |
+
+Both paths created 133 PSOs and compiled 93 unique shaders cold, zero warm.
+Use pass initialization to isolate the scheduling effect. Other startup costs
+varied between runs, particularly on the warm path.
+
+### Pipeline state caching
+
+The in-process manager owns stable pipeline handles. Its logical key identifies
+the shader request, resource layout and pipeline state, including independent
+blending and indirect draw arguments. SDK compute requests include their actual
+bytecode. Root signatures are shared per device by their serialized bytes. An
+indirect command signature is still created against the selected root signature.
+
+The optional [D3D12 pipeline library](../engine/source/render/source/interface/d3d12/d3d12pipelinecache.cpp)
+uses a separate native key. It covers the compiled shaders, serialized root,
+input elements, render targets, depth/stencil, blend and raster state, topology,
+sampling and flags. Pointers and padding never enter the key. Hot Reload builds
+replacement PSOs from the new DXIL before swapping native objects on the existing
+handles. A library miss or rejection falls back to normal driver creation.
+
+| Environment variable | Effect |
+| --- | --- |
+| `BOREAL_PSO_CACHE=off` or unset | Use normal D3D12 creation and retain in-process reuse. |
+| `BOREAL_PSO_CACHE=on` | Load compatible records and save additions at orderly device shutdown. |
+| `BOREAL_PSO_CACHE=refresh` | Start an empty library for this run. Switch to `on` for the next run. |
+| `BOREAL_PSO_CACHE_DIR` | Override `%LOCALAPPDATA%/BorealEngine/cache/pso` independently of the DXIL cache. |
+
+Library support is queried on the active device. Files are partitioned by
+schema, adapter LUID, driver version and runtime timestamp. D3D12 performs
+its own compatibility check. The local checksum detects accidental damage.
+Only use a trusted directory. A failed write leaves the previous file intact.
+One file holds at most 65,536 named records and 256 MiB. Concurrent applications
+can replace each other's additions. Library data stays resident while in use.
+
+Use the `PSO` shutdown log to compare library initialization, lookup (including key
+generation), native creation, storage and serialization separately. The root timer
+covers reuse and creation after serialization. Check the `ShaderCache` log for zero
+DXC compilations in both runs. The library is on demand and does not precreate
+unrequested passes. Neither control clears the driver's own caches.
+
+**Initial evaluation.** On an RTX 3070 Ti Laptop GPU, a Release harness
+initialized the Showcase engine and loading screen for Intel Sponza. After one
+library population run, four launches per policy used the same executable and
+warm DXIL (zero compiles). The driver cache was left intact. Median native PSO
+time for 133 pipelines was 44.58 ms with normal creation and 36.88 ms with
+library initialization and lookup. The file was 567,982 bytes. Both paths
+shared 45 root signatures across 133 requests. These figures cover CPU startup
+work. Overall startup varied by hundreds of milliseconds. Keep the library
+opt-in pending broader first-use measurements and a comparison with loading-time
+replay. No frame-rate benefit is implied.
 
 ### Shared shader code
 

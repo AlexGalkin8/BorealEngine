@@ -1,0 +1,20 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <BorealShaderBuild>$(IntDir)shadermake</BorealShaderBuild>
+    <BorealShaderDxc Condition="'$(BorealShaderDxc)' == ''">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxc.exe</BorealShaderDxc>
+    <!-- VS must enter MSBuild even when only HLSL or a transitive include changed. -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+    <BorealShaderSourceOption>"-DFETCHCONTENT_SOURCE_DIR_SHADERMAKE:PATH=$(BorealShaderMakeSource)"</BorealShaderSourceOption>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>BOREAL_COOKED_PERMUTATIONS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(BorealShaderBuild);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <Target Name="CookBorealShaders" BeforeTargets="ClCompile">
+    <Error Condition="!Exists('$(BorealShaderDxc)')" Text="ShaderMake requires the Windows SDK compiler at $(BorealShaderDxc)." />
+    <Exec Command='cmake -S "$(MSBuildThisFileDirectory)." -B "$(BorealShaderBuild)" -A x64 "-DBOREAL_DXC=$(BorealShaderDxc)" $(BorealShaderSourceOption)' />
+    <Exec Command='cmake --build "$(BorealShaderBuild)" --config Release --target CookShaders' />
+  </Target>
+</Project>
