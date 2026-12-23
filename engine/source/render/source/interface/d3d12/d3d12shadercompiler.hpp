@@ -38,6 +38,9 @@ public:
 		ShaderCompileOptions options = {}) const override;
 
 	static const std::filesystem::path& getShaderDirectory();
+#ifndef BOREAL_DEPLOY
+	static bool canReloadShaders();
+#endif
 
 	~D3D12ShaderCompiler() override;
 

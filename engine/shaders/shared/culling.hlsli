@@ -97,6 +97,13 @@ struct BatchLod
     ShaderUint first_visible_instance;
 };
 
+struct ScatterTransform
+{
+    ShaderUint instance;
+    ShaderMatrix world;
+    GpuCullingAABB local_bounds;
+};
+
 #ifdef __cplusplus
 } // namespace render
 #endif

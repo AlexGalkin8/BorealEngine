@@ -34,7 +34,7 @@ namespace {
 constexpr uint32_t kSkyGroupSize = 8;
 using State = EResourceState;
 static_assert(sizeof(SkyBatch) == 3 * sizeof(uint32_t));
-static_assert(sizeof(SkyRayConstants) == 22 * sizeof(uint32_t));
+static_assert(sizeof(DiffuseSkyRayConstants) == 22 * sizeof(uint32_t));
 static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));
 }  // namespace
 
@@ -48,7 +48,7 @@ std::unique_ptr<DiffuseSkyPass> DiffuseSkyPass::create(IRenderDevice& device, IR
 	generate_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});
-	generate_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SkyRayConstants) / sizeof(uint32_t));
+	generate_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(DiffuseSkyRayConstants) / sizeof(uint32_t));
 	IPipelineStateManager& pipelines = device.getPipelineStateManager();
 	IPipelineState* generate = pipelines.createPipelineState(generate_desc);
 
@@ -195,7 +195,7 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 			resolved = !commands.hasDescriptorBindingFailure();
 			if (resolved)
 			{
-				const SkyRayConstants constants{
+				const DiffuseSkyRayConstants constants{
 					camera.buildInverseViewProjection(camera.getPosition()), batch, trace_distance, jitter_rays, sample_index
 				};
 				commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);

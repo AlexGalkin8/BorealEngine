@@ -14,7 +14,7 @@ void shadePrimary(uint pixel_index)
     {
         uint width, height;
         gSsrHits.GetDimensions(width, height);
-        const uint2 trace_pixel = uint2(pixel_index % uint2(gHit.trace_width, gHit.trace_height).x, pixel_index / uint2(gHit.trace_width, gHit.trace_height).x);
+        const uint2 trace_pixel = uint2(pixel_index % gHit.trace_width, pixel_index / gHit.trace_width);
         const int3 receiver = int3(getTraceReceiverPixel(trace_pixel, uint2(gHit.trace_width, gHit.trace_height), uint2(width, height)), 0);
         const float4 ssr_hit = gSsrHits.Load(receiver);
         ssr_confidence = saturate(ssr_hit.a);
@@ -36,7 +36,7 @@ void shadePrimary(uint pixel_index)
     const float view_z = abs(dot(gRays[pixel_index].origin, gHit.view_depth_direction) + gHit.view_depth_offset);
     // Diffuse REBLUR packs hit distance here. Specular REBLUR needs the receiver roughness, so it packs distance at its input.
     const float inverse_hit_distance_range = rcp(reblurDistanceRange(view_z));
-    const float pixel_cone_spread = rcp(max(float(uint2(gHit.trace_width, gHit.trace_height).y), 1.0));
+    const float pixel_cone_spread = rcp(max(float(gHit.trace_height), 1.0));
     float4 signal = 0.0;
     for (uint index = pixel_index; index < gHit.lighting.ray_count; index += gHit.pixel_count)
     {

@@ -62,7 +62,10 @@ void clipMaterialAlpha(float texture_alpha, float vertex_alpha, float color_fact
     !defined(BOREAL_MESH_MATERIAL_NO_BINDINGS)
 bool isUnlitMaterial() { return isUnlitMaterial(gMeshMaterial.flags); }
 float4 sampleBaseColor(float2 uv) { return sampleBaseColor(gBaseColorTexture, uv, gMeshMaterial.flags); }
-float sampleMaterialOcclusion(Texture2D<float4> texture_source, float2 uv) { return sampleMaterialOcclusion(texture_source, uv, gMeshMaterial.occlusion_strength); }
+float sampleMaterialOcclusion(Texture2D<float4> texture_source, float2 uv)
+{
+    return sampleMaterialOcclusion(texture_source, uv, gMeshMaterial.occlusion_strength);
+}
 
 void clipMaterialAlpha(float texture_alpha, float vertex_alpha)
 {

@@ -39,8 +39,10 @@ bool getLightTileBounds(PointLightConstants light, out uint4 bounds)
 
     const float2 top_left = float2(0.5 + 0.5 * x.x, 0.5 - 0.5 * y.y);
     const float2 bottom_right = float2(0.5 + 0.5 * x.y, 0.5 - 0.5 * y.x);
-    bounds.xy = min(uint2(clamp(top_left * gPoints.dimensions - 1.0, 0.0, float2(gPoints.dimensions))) / kPointLightTileSize, gPoints.tile_dimensions - 1);
-    bounds.zw = min(uint2(clamp(bottom_right * gPoints.dimensions + 1.0, 0.0, float2(gPoints.dimensions))) / kPointLightTileSize, gPoints.tile_dimensions - 1);
+    bounds.xy = min(uint2(clamp(top_left * gPoints.dimensions - 1.0, 0.0, float2(gPoints.dimensions))) / kPointLightTileSize,
+        gPoints.tile_dimensions - 1);
+    bounds.zw = min(uint2(clamp(bottom_right * gPoints.dimensions + 1.0, 0.0, float2(gPoints.dimensions))) / kPointLightTileSize,
+        gPoints.tile_dimensions - 1);
     return true;
 }
 

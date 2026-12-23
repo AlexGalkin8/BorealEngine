@@ -41,7 +41,8 @@ void shadeBounce(uint index)
             const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), kDiffuseMaterialConeSpread);
             path.throughput *= getHitDiffuseReflectance(gTriangles, hit, ab, ac, log_footprint);
             float3 incoming = 0.0;
-            if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 && (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
+            if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 &&
+                (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
             {
                 const float cosine = saturate(dot(normal, gHit.lighting.lights.sun_direction));
                 incoming = gHit.lighting.lights.sun_gain * (cosine / kPi);

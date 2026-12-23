@@ -79,7 +79,7 @@ struct ResolveConstants
     ShaderUint reblur;
 };
 
-struct SkyRayConstants
+struct SkyBounceRayConstants
 {
     ShaderUint pixel_count;
     ShaderUint first_hit;

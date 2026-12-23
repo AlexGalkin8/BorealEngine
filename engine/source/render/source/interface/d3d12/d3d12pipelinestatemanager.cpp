@@ -3,6 +3,8 @@
 #include "d3d12renderdevice.hpp"
 
 #ifndef BOREAL_DEPLOY
+#include "d3d12shadercompiler.hpp"
+
 #include <engine/core/utility/log.h>
 
 #include <algorithm>
@@ -67,6 +69,12 @@ static std::filesystem::file_time_type readShaderTimestamp(const std::filesystem
 
 void D3D12PipelineStateManager::reloadChangedShaders()
 {
+	// Do not consume pending source edits while the running CPU contract is out of date.
+	if (!D3D12ShaderCompiler::canReloadShaders())
+	{
+		return;
+	}
+
 	std::unordered_set<std::filesystem::path> changed_files;
 	for (auto& [path, timestamp] : shader_timestamps_)
 	{

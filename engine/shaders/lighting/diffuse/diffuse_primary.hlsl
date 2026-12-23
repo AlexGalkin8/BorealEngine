@@ -87,7 +87,8 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
 
             const float3 sample_normal = decodeOctahedralNormal(gGeometricNormal.Load(sample_texel));
             const float normal_weight = saturate((dot(normal, sample_normal) - 0.75) * 4.0);
-            const float relative_depth = abs(linearizeDepth(sample_depth, gFilter.near_plane, gFilter.far_plane) - view_z) / max(0.025, view_z * 0.015);
+            const float sample_z = linearizeDepth(sample_depth, gFilter.near_plane, gFilter.far_plane);
+            const float relative_depth = abs(sample_z - view_z) / max(0.025, view_z * 0.015);
             const float2 delta = (float2(sample_receiver) - float2(pixel)) / max(scale, 1.0);
             // Reject samples across depth or normal discontinuities.
             const float weight = normal_weight * saturate(3.0 - relative_depth) * exp2(-dot(delta, delta) - relative_depth * relative_depth);
@@ -117,7 +118,7 @@ RWTexture2D<float4> gSkyIrradiance : register(u0);
 #endif
 
 #ifdef SKY_GENERATE_RAYS
-ConstantBuffer<SkyRayConstants> gSkyRays : register(b0);
+ConstantBuffer<DiffuseSkyRayConstants> gSkyRays : register(b0);
 static const SkyBatch gBatch = gSkyRays.batch;
 #else
 ConstantBuffer<SkyBatch> gBatch : register(b0);

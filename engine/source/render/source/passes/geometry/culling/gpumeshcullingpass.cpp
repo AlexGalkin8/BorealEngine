@@ -26,14 +26,6 @@ namespace {
 constexpr uint32_t kGroupSize = kMeshCullingGroupSize;
 constexpr uint32_t kMaxWorkGroups = 65535;
 
-
-struct ScatterTransform
-{
-	uint32_t instance;
-	math::Matrix4x4 world;
-	GpuCullingAABB local_bounds;
-};
-
 static_assert(sizeof(ScatterTransform) == 23 * sizeof(uint32_t));
 static_assert(sizeof(CullingConstants) == 53 * sizeof(uint32_t));
 

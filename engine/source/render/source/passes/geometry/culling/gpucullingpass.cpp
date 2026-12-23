@@ -16,7 +16,7 @@ namespace render {
 
 namespace {
 
-constexpr uint32_t kGroupSize = 64; // Match numthreads in gpu_culling.hlsl.
+constexpr uint32_t kGroupSize = kMeshCullingGroupSize;
 constexpr uint32_t kMaxGroups = 65535;
 static_assert(sizeof(GpuCullingAABB) == 6 * sizeof(float));
 static_assert(offsetof(GpuCullingAABB, half_extents) == 3 * sizeof(float));

@@ -5,7 +5,7 @@ RWStructuredBuffer<MeshInstance> gMeshInstances : register(u0);
 
 ConstantBuffer<ScatterConstants> gCull : register(b0);
 
-[numthreads(64, 1, 1)]
+[numthreads(kMeshCullingGroupSize, 1, 1)]
 void computeShader(uint3 thread_id : SV_DispatchThreadID)
 {
     if (thread_id.x >= gCull.count)
@@ -13,16 +13,12 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // CPU matrices are packed as four columns after the instance index.
-    const uint record = gCull.byte_offset + thread_id.x * 92;
-    const uint instance_index = gTransformUpdates.Load(record);
-    const float4x4 world = transpose(float4x4(
-        asfloat(gTransformUpdates.Load4(record + 4)),
-        asfloat(gTransformUpdates.Load4(record + 20)),
-        asfloat(gTransformUpdates.Load4(record + 36)),
-        asfloat(gTransformUpdates.Load4(record + 52))));
-    const float3 center = asfloat(gTransformUpdates.Load3(record + 68));
-    const float3 extent = asfloat(gTransformUpdates.Load3(record + 80));
+    const uint record = gCull.byte_offset + thread_id.x * sizeof(ScatterTransform);
+    const ScatterTransform update = gTransformUpdates.Load<ScatterTransform>(record);
+    const uint instance_index = update.instance;
+    const float4x4 world = update.world;
+    const float3 center = update.local_bounds.center;
+    const float3 extent = update.local_bounds.half_extents;
 
     MeshInstance instance = gMeshInstances[instance_index];
     instance.previous_world = instance.world;

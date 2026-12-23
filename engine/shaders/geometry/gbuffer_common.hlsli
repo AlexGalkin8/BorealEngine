@@ -18,10 +18,6 @@ Texture2D<float4> gOcclusionTexture : register(t4);
 #include "geometry/gbuffer.hlsli"
 #include "common/shader_constants.hlsli"
 
-// Match render::EMaterialTextureType.
-static const uint kMetallicRoughnessTexture = 1;
-static const uint kSpecularGlossinessTexture = 2;
-
 struct VS_INPUT
 {
     float3 position : POSITION;

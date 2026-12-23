@@ -7,7 +7,7 @@ RWBuffer<uint> gVisibleCount : register(u1);
 
 ConstantBuffer<GpuCullingConstants> gCull : register(b0);
 
-[numthreads(64, 1, 1)]
+[numthreads(kMeshCullingGroupSize, 1, 1)]
 void computeShader(uint3 thread_id : SV_DispatchThreadID)
 {
     const uint candidate_index = thread_id.x;

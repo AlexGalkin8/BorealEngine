@@ -36,8 +36,12 @@ The [shared headers](../engine/shaders/shared/) define data read by both C++ and
 Keep fields and bit packing in one declaration. Use the C++ branch for type aliases
 and layout assertions. For constant buffers, map contiguous CPU arrays to HLSL
 vectors with a 16-byte stride. Check offsets with DXC reflection when editing a layout.
-Rebuild the renderer after changes to the shared ABI. Shader reload alone only
-updates the GPU side.
+Debug and Release capture the shared headers when the shader compiler starts.
+Lazy pipelines use those same definitions. A modified shared header blocks the
+whole reload before compilation and keeps pending shader edits available. Restore the file
+and retry, or rebuild the C++ targets and restart to apply a contract change.
+Run the [shared header check](../engine/tests/render/README.md#shared-shader-headers)
+after changing these layouts.
 
 | Shared layout | Consumers |
 | --- | --- |

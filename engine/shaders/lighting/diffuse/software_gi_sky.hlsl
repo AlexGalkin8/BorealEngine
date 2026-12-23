@@ -45,7 +45,7 @@ RWStructuredBuffer<float4> gCacheLighting : register(u1);
 #endif
 #endif
 
-ConstantBuffer<SkyRayConstants> gSky : register(b0);
+ConstantBuffer<SkyBounceRayConstants> gSky : register(b0);
 
 #if defined(SOFTWARE_GI_GENERATE_SKY_RAYS) || defined(SOFTWARE_GI_CLAIM_SKY_CACHE) || defined(SOFTWARE_GI_SKY_CACHE)
 bool getSkyBounceSurface(uint hit_index, out RayTracingHit hit, out float3 position, out float3 normal)

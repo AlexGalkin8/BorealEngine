@@ -5,10 +5,7 @@
 #include "lighting/diffuse_lighting.hlsli"
 #include "lighting/pbr_lighting.hlsli"
 
-// Match render::ELightingModel.
-static const uint kLightingDiffuse = 0;
-static const uint kLightingBlinnPhong = 1;
-static const uint kLightingPBR = 2;
+#include "shared/lighting.hlsli"
 
 float3 evaluateLightResponse(uint lighting_model, float3 normal, float3 view_dir, float3 light_dir,
     float3 albedo, float3 diffuse_color, float roughness, float3 f0, float3 incident_radiance, out float3 diffuse)

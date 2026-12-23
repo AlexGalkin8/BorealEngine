@@ -24,7 +24,7 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 		const uint32_t hit_count = std::min(hits_per_batch, ray_count - first_hit);
 		// The terminal path begins its single batch before entering this function.
 		const bool cached = terminal || (use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, false));
-		const SkyRayConstants constants{
+		const SkyBounceRayConstants constants{
 			config.pixel_count, first_hit, hit_count, sample_offset, sky_samples, geometry.distance, bounce_index,
 			cached ? sky_cache->batch() : 0u, cached ? sky_cache->mask() : 0u, terminal ? 1u : 0u, owner.specular_ ? 1u : 0u, sky_intensity
 		};

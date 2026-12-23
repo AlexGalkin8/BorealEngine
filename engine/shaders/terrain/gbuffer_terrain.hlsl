@@ -12,20 +12,7 @@ Texture2D<float4> gCoverMaterial : register(t7);
 Texture2D<float4> gCoverEmissive : register(t8);
 Texture2D<float4> gCoverOcclusion : register(t9);
 
-// The first 14 DWORDs match MaterialConstants, followed by the cover-to-ground UV scale.
-cbuffer TerrainCoverCB : register(b3)
-{
-    float4 gCoverBaseColorFactor;
-    float3 gCoverEmissiveFactor;
-    float gCoverNormalScale;
-    float gCoverRoughnessFactor;
-    float gCoverMetallicFactor;
-    uint gCoverMaterialTextureType;
-    float gCoverAlphaCutoff;
-    uint gCoverFlags;
-    float gCoverOcclusionStrength;
-    float gCoverUvScale;
-}
+ConstantBuffer<TerrainCoverConstants> gCover : register(b3);
 
 struct TerrainProjection
 {
@@ -96,26 +83,25 @@ struct TerrainSurface
 
 TerrainSurface sampleTerrainSurface(TerrainProjection projection, float3 mesh_normal,
     Texture2D<float4> albedo_map, Texture2D<float4> normal_map, Texture2D<float4> material_map,
-    Texture2D<float4> emissive_map, Texture2D<float4> occlusion_map, float3 albedo_factor, float3 emissive_factor,
-    float normal_scale, float2 material_factor, uint material_texture_type, float occlusion_strength, uint flags)
+    Texture2D<float4> emissive_map, Texture2D<float4> occlusion_map, MaterialConstants material)
 {
     TerrainSurface surface;
-    surface.albedo = sampleTerrainTexture(albedo_map, projection).rgb * albedo_factor;
-    surface.normal = sampleTerrainNormal(normal_map, projection, mesh_normal, normal_scale, flags);
-    surface.material = material_factor;
-    if (material_texture_type == kMetallicRoughnessTexture)
+    surface.albedo = sampleTerrainTexture(albedo_map, projection).rgb * material.base_color_factor.rgb;
+    surface.normal = sampleTerrainNormal(normal_map, projection, mesh_normal, material.normal_scale, material.flags);
+    surface.material = float2(material.roughness_factor, material.metallic_factor);
+    if (material.material_texture_type == kMetallicRoughnessTexture)
     {
         surface.material *= sampleTerrainTexture(material_map, projection).gb;
     }
     surface.emissive = 0.0;
-    if (any(emissive_factor > 0.0))
+    if (any(material.emissive_factor > 0.0))
     {
-        surface.emissive = sampleTerrainTexture(emissive_map, projection).rgb * emissive_factor;
+        surface.emissive = sampleTerrainTexture(emissive_map, projection).rgb * material.emissive_factor;
     }
     surface.occlusion = 1.0;
-    if (occlusion_strength > 0.0)
+    if (material.occlusion_strength > 0.0)
     {
-        surface.occlusion = lerp(1.0, sampleTerrainTexture(occlusion_map, projection).r, occlusion_strength);
+        surface.occlusion = lerp(1.0, sampleTerrainTexture(occlusion_map, projection).r, material.occlusion_strength);
     }
     return surface;
 }
@@ -137,22 +123,20 @@ GBufferData pixelShader(VS_OUTPUT input)
     weights.xz *= 1.0 - smoothstep(0.85, 0.96, abs(mesh_normal.y));
     projection.weights = weights / dot(weights, 1.0.xxx);
 
-    const float cover = gCoverUvScale > 0.0 ? 1.0 - saturate(input.color.a) : 0.0;
+    const float cover = gCover.uv_scale > 0.0 ? 1.0 - saturate(input.color.a) : 0.0;
     TerrainSurface surface = (TerrainSurface)0;
     [branch] if (cover < 1.0)
     {
         surface = sampleTerrainSurface(projection, mesh_normal, gBaseColorTexture, gNormalTexture, gMaterialTexture, gEmissiveTexture,
-            gOcclusionTexture, gMeshMaterial.base_color_factor.rgb, gMeshMaterial.emissive_factor, gMeshMaterial.normal_scale, float2(gMeshMaterial.roughness_factor, gMeshMaterial.metallic_factor),
-            gMeshMaterial.material_texture_type, gMeshMaterial.occlusion_strength, gMeshMaterial.flags);
+            gOcclusionTexture, gMeshMaterial);
     }
     [branch] if (cover > 0.0)
     {
-        projection.position *= gCoverUvScale;
-        projection.dx *= gCoverUvScale;
-        projection.dy *= gCoverUvScale;
+        projection.position *= gCover.uv_scale;
+        projection.dx *= gCover.uv_scale;
+        projection.dy *= gCover.uv_scale;
         const TerrainSurface grass = sampleTerrainSurface(projection, mesh_normal, gCoverAlbedo, gCoverNormal, gCoverMaterial,
-            gCoverEmissive, gCoverOcclusion, gCoverBaseColorFactor.rgb, gCoverEmissiveFactor, gCoverNormalScale,
-            float2(gCoverRoughnessFactor, gCoverMetallicFactor), gCoverMaterialTextureType, gCoverOcclusionStrength, gCoverFlags);
+            gCoverEmissive, gCoverOcclusion, gCover.material);
         surface.albedo = lerp(surface.albedo, grass.albedo, cover);
         surface.normal = normalize(lerp(surface.normal, grass.normal, cover));
         surface.material = lerp(surface.material, grass.material, cover);

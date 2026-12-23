@@ -72,7 +72,8 @@ float3 evaluateHitIrradiance(uint index, float3 position, float3 normal, float3 
         const float attenuation = pointLightAttenuation(distance_squared, cutoff);
         irradiance += gHit.lighting.lights.point_gain * (cosine * attenuation);
     }
-    if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 && (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
+    if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 &&
+        (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
     {
         irradiance += gHit.lighting.lights.sun_gain * saturate(dot(normal, gHit.lighting.lights.sun_direction));
     }

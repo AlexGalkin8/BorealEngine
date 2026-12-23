@@ -19,7 +19,7 @@ struct SkyBatch
     ShaderUint rays_per_pixel;
 };
 
-struct SkyRayConstants
+struct DiffuseSkyRayConstants
 {
     ShaderMatrix inverse_view_projection;
     SkyBatch batch;

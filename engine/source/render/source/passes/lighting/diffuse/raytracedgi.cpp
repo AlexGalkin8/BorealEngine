@@ -175,7 +175,7 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimaryWithBounces, specular, false, true)
 	};
-	constexpr uint32_t kSkyConstants = sizeof(SkyRayConstants) / sizeof(uint32_t);
+	constexpr uint32_t kSkyConstants = sizeof(SkyBounceRayConstants) / sizeof(uint32_t);
 	auto* generate_sky = compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 6, 1, kSkyConstants);
 	auto* reduce_sky = compute("lighting/diffuse/software_gi_sky", nullptr, 3, 1, kSkyConstants);
 	const SkyCachePipelines sky_cache{

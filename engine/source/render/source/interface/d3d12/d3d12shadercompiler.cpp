@@ -11,6 +11,7 @@
 #include <fstream>
 #include <type_traits>
 #include <utility>
+#include <unordered_map>
 
 
 namespace render {
@@ -76,6 +77,50 @@ static bool loadShaderSourceFromFile(const std::filesystem::path& path, std::str
 }
 
 
+#ifndef BOREAL_DEPLOY
+// A running executable cannot pick up changes to CPU field offsets, flags or dispatch sizes.
+// Lazy pipelines must see the same contracts as pipelines compiled at startup.
+using SharedShaderHeaders = std::unordered_map<std::filesystem::path, std::string>;
+
+static const SharedShaderHeaders& getSharedShaderHeaders()
+{
+	static const SharedShaderHeaders headers = []()
+	{
+		SharedShaderHeaders result;
+		std::error_code error;
+		const auto directory = D3D12ShaderCompiler::getShaderDirectory() / L"shared";
+		std::filesystem::recursive_directory_iterator it(directory, error);
+		for (; !error && it != std::filesystem::recursive_directory_iterator{}; it.increment(error))
+		{
+			const auto& path = it->path();
+			std::string source;
+			if (path.extension() == L".hlsli" && loadShaderSourceFromFile(path, source, nullptr))
+			{
+				result.emplace(path.lexically_normal(), std::move(source));
+			}
+		}
+		return result;
+	}();
+	return headers;
+}
+
+
+bool D3D12ShaderCompiler::canReloadShaders()
+{
+	std::string source;
+	for (const auto& [path, original] : getSharedShaderHeaders())
+	{
+		if (!loadShaderSourceFromFile(path, source, nullptr) || source != original)
+		{
+			LOG_WARNING("ShaderReload", "Shared header '{}' changed. Rebuild and restart, or restore the header.", path.string());
+			return false;
+		}
+	}
+	return true;
+}
+#endif
+
+
 class IncludeHandler : public IDxcIncludeHandler
 {
 public:
@@ -107,6 +152,17 @@ public:
 		const std::filesystem::path filename(pFilename);
 		const std::filesystem::path path = resolveShaderPath(filename);
 		std::error_code error;
+#ifndef BOREAL_DEPLOY
+		const auto& headers = getSharedShaderHeaders();
+		if (const auto header = headers.find(path); header != headers.end())
+		{
+			if (dependencies_)
+			{
+				dependencies_->push_back(path);
+			}
+			return createInclude(header->second, ppIncludeSource);
+		}
+#endif
 		if (!std::filesystem::is_regular_file(path, error) && filename.is_relative())
 		{
 			// A new local include can fix a failed reload or take precedence over the staged fallback.
@@ -126,11 +182,18 @@ public:
 			return E_FAIL;
 		}
 
+		return createInclude(shader_source, ppIncludeSource);
+	}
+
+private:
+	HRESULT createInclude(const std::string& shader_source, IDxcBlob** ppIncludeSource)
+	{
 		Microsoft::WRL::ComPtr<IDxcBlobEncoding> include;
 		const HRESULT result = utils_.CreateBlob(shader_source.data(), static_cast<UINT32>(shader_source.size()), CP_UTF8, &include);
 		*ppIncludeSource = include.Detach();
 		return result;
 	}
+
 private:
 	IDxcUtils& utils_;
 	std::vector<std::filesystem::path>* dependencies_;
@@ -153,6 +216,9 @@ struct D3D12ShaderCompiler::DxcState
 
 std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_debug_info)
 {
+#ifndef BOREAL_DEPLOY
+	getSharedShaderHeaders();
+#endif
 	std::unique_ptr<DxcState> state = std::make_unique<DxcState>();
 #ifdef BOREAL_DEPLOY
 	const std::filesystem::path library = std::filesystem::path(utility::getExecutableDirectory()) / L"dxcompiler.dll";

@@ -161,8 +161,8 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             uint shadow_index = kMaxPointShadowMaps;
             if (light.casts_shadows != 0)
             {
-                const uint word = index / kPointShadowSlotsPerWord;
-                const uint packed_slots = gLighting.point_shadow_slots[word / 4][word % 4];
+                const uint slot_word = index / kPointShadowSlotsPerWord;
+                const uint packed_slots = gLighting.point_shadow_slots[slot_word / 4][slot_word % 4];
                 shadow_index = unpackPointShadowSlot(packed_slots, index) - 1u;
             }
             if (shadow_index < kMaxPointShadowMaps)

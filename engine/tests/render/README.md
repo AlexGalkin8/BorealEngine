@@ -10,6 +10,18 @@ See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
 
+## Shared shader headers
+
+Compile the same translation unit as C++ and HLSL to catch name collisions
+and validate the shared layouts and packed point shadow indices.
+
+~~~powershell
+$check = "engine\tests\render\sharedheaderscheck.hlsl"
+cl /nologo /std:c++20 /TP /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Iengine\shaders /Fo"$env:TEMP\\" /Fe"$env:TEMP\sharedheaders.exe" $check
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\sharedheaders.exe" }
+dxc -HV 2021 -T cs_6_6 -E computeShader -I engine/shaders -Fo "$env:TEMP\sharedheaders.dxil" $check
+~~~
+
 ## Lighting plan check
 
 Run this standalone check before changing GI fallback, reflection debug views,

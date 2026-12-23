@@ -9,12 +9,15 @@ namespace render {
 #include "shared/types.hlsli"
 #endif
 
+static const ShaderUint kMetallicRoughnessTexture = 1;
+static const ShaderUint kSpecularGlossinessTexture = 2;
+
 #ifdef __cplusplus
 enum class EMaterialTextureType : uint32_t
 {
 	kNone = 0,
-	kMetallicRoughness = 1,
-	kSpecularGlossiness = 2,
+	kMetallicRoughness = kMetallicRoughnessTexture,
+	kSpecularGlossiness = kSpecularGlossinessTexture,
 };
 #else
 typedef uint EMaterialTextureType;
@@ -56,6 +59,12 @@ struct GBufferDraw
     MaterialConstants material;
     ShaderUint first_visible_instance;
     ShaderUint textures[kMeshMaterialTextureCount];
+};
+
+struct TerrainCoverConstants
+{
+    MaterialConstants material;
+    float uv_scale;
 };
 
 #ifdef __cplusplus

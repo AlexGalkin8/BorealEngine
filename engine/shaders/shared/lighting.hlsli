@@ -19,6 +19,10 @@ using ShaderLightingModel = ELightingModel;
 typedef uint ShaderLightingModel;
 #endif
 
+static const ShaderUint kLightingDiffuse = 0;
+static const ShaderUint kLightingBlinnPhong = 1;
+static const ShaderUint kLightingPBR = 2;
+
 static const ShaderUint kSpecularAntiAliasing = 1u;
 static const ShaderUint kIsolateLighting = 2u;
 static const ShaderUint kUnfilteredPointShadows = 4u;
@@ -74,6 +78,9 @@ struct LightingConstants
 };
 
 #ifdef __cplusplus
+static_assert(kLightingDiffuse == static_cast<uint32_t>(ELightingModel::kDiffuse));
+static_assert(kLightingBlinnPhong == static_cast<uint32_t>(ELightingModel::kBlinnPhong));
+static_assert(kLightingPBR == static_cast<uint32_t>(ELightingModel::kPBR));
 static_assert(scene::kMaxPointShadowMaps <= kPointShadowSlotMask && scene::kMaxPointShadowMaps % 4 == 0);
 static_assert(scene::kMaxPointLights % (4 * kPointShadowSlotsPerWord) == 0);
 static_assert(sizeof(DirectionalLightConstants) == 32);

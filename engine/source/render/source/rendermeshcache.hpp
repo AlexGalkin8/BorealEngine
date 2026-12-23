@@ -39,12 +39,6 @@ struct TerrainMeshes
 	float cover_uv_scale = 0.0f;
 };
 
-struct TerrainCoverConstants
-{
-	MaterialConstants material;
-	float uv_scale;
-};
-
 static_assert(sizeof(TerrainCoverConstants) == 15 * sizeof(uint32_t));
 
 struct FoliageInstances

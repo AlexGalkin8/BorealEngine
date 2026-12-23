@@ -204,6 +204,19 @@
     <File Path="shaders/raytracing/traversal/radeon_wide_trace.hlsl" />
     <File Path="shaders/raytracing/traversal/wide_stack.hlsli" />
   </Folder>
+  <Folder Name="/shaders/shared/">
+    <File Path="shaders/shared/culling.hlsli" />
+    <File Path="shaders/shared/diffuse.hlsli" />
+    <File Path="shaders/shared/geometry.hlsli" />
+    <File Path="shaders/shared/gi_lighting.hlsli" />
+    <File Path="shaders/shared/lighting.hlsli" />
+    <File Path="shaders/shared/material.hlsli" />
+    <File Path="shaders/shared/pixel_gi.hlsli" />
+    <File Path="shaders/shared/point_light.hlsli" />
+    <File Path="shaders/shared/postprocess.hlsli" />
+    <File Path="shaders/shared/shadows.hlsli" />
+    <File Path="shaders/shared/types.hlsli" />
+  </Folder>
   <Folder Name="/shaders/terrain/">
     <File Path="shaders/terrain/gbuffer_terrain.hlsl" />
   </Folder>
