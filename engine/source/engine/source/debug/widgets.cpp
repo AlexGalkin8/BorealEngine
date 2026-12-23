@@ -1,28 +1,104 @@
 #include "widgets.hpp"
 #include <imgui_internal.h>
+#include <iterator>
 
 
 namespace engine {
 
+namespace {
+
+struct StyleColor
+{
+	ImGuiCol slot;
+	ImU32 color;
+};
+
+constexpr ImU32 kPanel = IM_COL32(26, 34, 43, 255);
+constexpr ImU32 kInset = IM_COL32(16, 21, 27, 255);
+constexpr ImU32 kBorder = IM_COL32(52, 65, 78, 255);
+constexpr ImU32 kSelected = IM_COL32(39, 57, 74, 255);
+constexpr ImU32 kHover = IM_COL32(45, 66, 86, 255);
+constexpr ImU32 kAccent = IM_COL32(121, 188, 255, 255);
+
+constexpr StyleColor kWindowColors[] = {
+	{ ImGuiCol_Text, IM_COL32(237, 243, 250, 255) },
+	{ ImGuiCol_TextDisabled, IM_COL32(159, 179, 198, 255) },
+	{ ImGuiCol_WindowBg, kPanel },
+	{ ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0) },
+	{ ImGuiCol_PopupBg, kInset },
+	{ ImGuiCol_TitleBg, kPanel },
+	{ ImGuiCol_TitleBgCollapsed, kPanel },
+	{ ImGuiCol_TitleBgActive, IM_COL32(32, 43, 54, 255) },
+	{ ImGuiCol_Border, kBorder },
+	{ ImGuiCol_Separator, kBorder },
+	{ ImGuiCol_FrameBg, kInset },
+	{ ImGuiCol_FrameBgHovered, kSelected },
+	{ ImGuiCol_FrameBgActive, kHover },
+	{ ImGuiCol_CheckMark, kAccent },
+	{ ImGuiCol_SliderGrab, kAccent },
+	{ ImGuiCol_SliderGrabActive, IM_COL32(177, 218, 255, 255) },
+	{ ImGuiCol_Button, kInset },
+	{ ImGuiCol_ButtonHovered, kHover },
+	{ ImGuiCol_ButtonActive, IM_COL32(54, 87, 115, 255) },
+	{ ImGuiCol_Header, kSelected },
+	{ ImGuiCol_HeaderHovered, kHover },
+	{ ImGuiCol_HeaderActive, IM_COL32(54, 87, 115, 255) },
+	{ ImGuiCol_Tab, kInset },
+	{ ImGuiCol_TabSelected, kSelected },
+	{ ImGuiCol_TabHovered, kHover },
+	{ ImGuiCol_TabSelectedOverline, kAccent },
+	{ ImGuiCol_TabDimmed, kInset },
+	{ ImGuiCol_TabDimmedSelected, kSelected },
+	{ ImGuiCol_TabDimmedSelectedOverline, kAccent },
+	{ ImGuiCol_TableHeaderBg, IM_COL32(37, 54, 72, 255) },
+	{ ImGuiCol_TableRowBg, IM_COL32(17, 24, 31, 255) },
+	{ ImGuiCol_TableRowBgAlt, IM_COL32(21, 29, 38, 255) },
+	{ ImGuiCol_TableBorderStrong, kBorder },
+	{ ImGuiCol_TableBorderLight, IM_COL32(39, 51, 64, 255) },
+	{ ImGuiCol_ScrollbarBg, kInset },
+	{ ImGuiCol_ScrollbarGrab, IM_COL32(66, 84, 101, 255) },
+	{ ImGuiCol_ScrollbarGrabHovered, IM_COL32(86, 111, 135, 255) },
+	{ ImGuiCol_ScrollbarGrabActive, kAccent }
+};
+
+}  // namespace
+
+
+DebugWindowStyle::DebugWindowStyle(ImFont* font)
+{
+	ImGui::PushFont(font);
+	for (const auto& entry : kWindowColors) ImGui::PushStyleColor(entry.slot, entry.color);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 6.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 3.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 9, 5 });
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 12, 9 });
+	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { 6, 4 });
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8, 6 });
+}
+
+
+DebugWindowStyle::~DebugWindowStyle()
+{
+	ImGui::PopStyleVar(9);
+	ImGui::PopStyleColor(static_cast<int>(std::size(kWindowColors)));
+	ImGui::PopFont();
+}
+
+
 bool drawProfileButton(const char* label, bool active)
 {
-	constexpr ImVec4 kButtonBackgroundColor(0.62f, 0.72f, 0.77f, 0.06f);
-	constexpr ImVec4 kButtonBorderColor(0.62f, 0.72f, 0.77f, 0.60f);
-	constexpr ImVec4 kButtonActiveBorderColor(0.53f, 0.84f, 0.74f, 0.85f);
-	constexpr ImVec4 kButtonHoverColor(0.53f, 0.84f, 0.74f, 0.16f);
-	constexpr ImVec4 kButtonPressedColor(0.53f, 0.84f, 0.74f, 0.26f);
-	ImGui::PushStyleColor(ImGuiCol_Button, kButtonBackgroundColor);
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kButtonHoverColor);
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive, kButtonPressedColor);
-	ImGui::PushStyleColor(ImGuiCol_Border, active ? kButtonActiveBorderColor : kButtonBorderColor);
-	ImGui::PushStyleColor(ImGuiCol_Text, active ? kNormalMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+	if (!active) return ImGui::SmallButton(label);
+	ImGui::PushStyleColor(ImGuiCol_Border, kAccent);
+	ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
+	ImGui::PushStyleColor(ImGuiCol_Button, kSelected);
 	const bool pressed = ImGui::SmallButton(label);
-	ImGui::PopStyleVar(2);
-	ImGui::PopStyleColor(5);
+	ImGui::PopStyleColor(3);
 	return pressed;
 }
+
 
 
 static void drawWindowPin(bool& pinned)
@@ -84,7 +160,6 @@ bool beginPinnableWindow(const char* name, bool& open, bool& pinned, ImGuiWindow
 		return ImGui::Begin(name, &open, flags);
 	}
 
-	const DebugWindowTitleStyle title_style;
 	const bool draw_contents = ImGui::Begin(name, &open, flags);
 	if (!open)
 	{

@@ -1,4 +1,6 @@
 #include "passmap.hpp"
+#include "frametimings.hpp"
+#include <utility>
 #include "graphinspection.hpp"
 #include "passcontrols.hpp"
 #include "passprofile.hpp"
@@ -160,7 +162,8 @@ Map buildMap(const render::PassMapFrameGraph& graph, const render::RenderPassFra
 		const auto& node = frame.nodes[i];
 		if (node.group) continue;
 		const auto index = map.cards.size();
-		const Pass owner = getOwner(node.name, graph, status);
+		const Pass method = getOwner(node.name, graph, status);
+		const Pass owner = isGiPass(method) ? Pass::kGlobalIllumination : method;
 		const Stage stage = stageFor(owner);
 		std::set<std::string_view> threads;
 		for (const auto& lane : node.recordings) threads.insert(lane.thread);
@@ -659,15 +662,15 @@ const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen,
 }
 
 
-void drawTimings(const Card& card, const Graph& graph, const Graph::Node& selected, PassMapFrameState& state, const PassMapFrameSnapshot*& freeze, bool& resumeLive)
+void drawTimings(const Card& card, const Graph& graph, const Graph::Node& selected, PassMapFrameState& state, DebugWindowState& options, const PassMapFrameSnapshot*& freeze, bool& resumeLive)
 {
-	auto* storage = ImGui::GetStateStorage();
-	const auto key = ImGui::GetID("CPU recording");
-	bool cpu = storage->GetBool(key);
+	auto& plot = *options.plot;
+	bool cpu = options.cpu_recording;
 	if (ImGui::RadioButton("GPU execution", !cpu)) cpu = false;
 	ImGui::SameLine();
 	if (ImGui::RadioButton("CPU recording", cpu)) cpu = true;
-	storage->SetBool(key, cpu);
+	if (options.cpu_recording != cpu) ImGui::MarkIniSettingsDirty();
+	options.cpu_recording = cpu;
 	ImGui::SameLine();
 	ImGui::TextDisabled("%s", cpu ? "Sum of pass recording spans" : "Overlapping GPU intervals counted once");
 
@@ -701,7 +704,6 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 		return;
 	}
 	const auto& latest = samples.back();
-	auto& plot = state.plot;
 	auto identity = std::format("{}:{}", card.key, cpu);
 	for (const auto index : nodes) identity += std::format("/{}:{}", graph.nodes[index].name, int(graph.nodes[index].queue));
 	if (plot.key != identity)
@@ -817,114 +819,148 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 
 #endif
 
-void inspect(const Card& card, const Map& map, const Graph& frame, scene::Scene& scene, render::IRenderer& renderer,
-	RenderQualityPreferences& preferences, PassMapNavigation& navigation, const GraphFonts& fonts, PassMapFrameState& state)
+struct Inspection
 {
+	scene::Scene& scene;
+	render::IRenderer& renderer;
+	RenderQualityPreferences& preferences;
+	PassMapFrameState& state;
+	const Graph& graph;
+	const Map& map;
+	bool detailed;
+	DebugFrameTimings timings{};
 	const PassMapFrameSnapshot* freeze = nullptr;
 	bool resume = false;
-	const auto& node = frame.nodes[card.node];
-	bool open = true;
-	ImGui::PushFont(fonts.label);
-	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(26,34,43,255));
-	ImGui::PushStyleColor(ImGuiCol_TitleBg, IM_COL32(26,34,43,255));
-	ImGui::PushStyleColor(ImGuiCol_TitleBgActive, IM_COL32(32,43,54,255));
-	ImGui::PushStyleColor(ImGuiCol_Tab, IM_COL32(16,21,27,255));
-	ImGui::PushStyleColor(ImGuiCol_TabSelected, IM_COL32(39,57,74,255));
-	ImGui::PushStyleColor(ImGuiCol_TabHovered, IM_COL32(45,66,86,255));
-	ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, IM_COL32(121,188,255,255));
-	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 10, 5 });
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 14, 12 });
-	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { 6, 4 });
-	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f);
-	ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, IM_COL32(37,54,72,255));
-	ImGui::PushStyleColor(ImGuiCol_TableRowBg, IM_COL32(17,24,31,255));
-	ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(21,29,38,255));
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
+};
+
+
+void inspect(Inspection& view, DebugWindowState& window, const PassControls* pass, const Card* card, bool focus)
+{
+	const auto& graph = view.graph;
+	const auto& map = view.map;
+	auto& state = view.state;
 	const auto size = ImGui::GetMainViewport()->WorkSize;
 	ImGui::SetNextWindowSize({ std::min(940.f, size.x*.88f), std::min(560.f, size.y*.9f) }, ImGuiCond_FirstUseEver);
-	const auto title = (!card.children.empty() ? groupName(card, node.name) :
-		node.name == "Postprocess" ? std::string("Tone mapping") : node.name) + "###Graph node inspector";
-	const auto* selected = &node;
-	const bool visible = ImGui::Begin(title.c_str(), &open);
-	if (visible)
+	if (focus)
 	{
-		ImGui::TextColored({ .56f,.8f,1.f,1.f }, "%s", kStages[card.stage]);
+		ImGui::SetNextWindowFocus();
+		ImGui::SetNextWindowCollapsed(false);
+	}
+	const auto title = pass ? std::string(pass->name) : graph.nodes[card->node].name + "###Graph node inspector";
+	bool internal_open = true;
+	const bool visible = pass ? beginPinnableWindow(title.c_str(), window.open, window.pinned, ImGuiWindowFlags_HorizontalScrollbar) :
+		ImGui::Begin(title.c_str(), &internal_open);
+	if (!internal_open) window.selected_node.clear();
+	if (!visible)
+	{
+		ImGui::End();
+		return;
+	}
+
+	const auto* selected = card ? &graph.nodes[card->node] : nullptr;
+	if (card)
+	{
+		ImGui::TextColored({ .56f,.8f,1.f,1.f }, "%s", kStages[card->stage]);
 		ImGui::SameLine();
-		ImGui::TextDisabled(" /  %s queue  /  %s", card.mixed_queue ? "Mixed" : kGraphQueues[static_cast<size_t>(node.queue)], card.thread.c_str());
+		ImGui::TextDisabled(" /  %s queue  /  %s", card->mixed_queue ? "Mixed" :
+			kGraphQueues[static_cast<size_t>(selected->queue)], card->thread.c_str());
 		if (map.frames)
 		{
-			ImGui::SameLine();
-			ImGui::TextColored(heat(card.gpu / map.duration), "   GPU %.3f ms   %.1f%%", card.gpu / map.frames,
-				100 * card.gpu / map.duration);
+			if (ImGui::GetContentRegionAvail().x > 0 && ImGui::GetItemRectMax().x + 200 < ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
+				ImGui::SameLine();
+			ImGui::TextColored(heat(card->gpu / map.duration), "GPU %.3f ms   %.1f%%", card->gpu / map.frames,
+				100 * card->gpu / map.duration);
 		}
-		ImGui::Spacing();
 	}
-	if (visible && !card.children.empty())
+	else ImGui::TextDisabled("No recorded commands for this pass in the selected frame.");
+
+	if (card && !card->children.empty())
 	{
-		auto* state = ImGui::GetStateStorage();
-		const auto key = ImGui::GetID(card.key.c_str());
-		const int current = std::clamp(state->GetInt(key), 0, int(card.children.size()));
-		const auto member = [&](int i) { return i ? &frame.nodes[card.children[i-1]] : &node; };
+		const auto member = [&](int i) { return &graph.nodes[i ? card->children[i-1] : card->node]; };
+		const int current = std::clamp(window.child, 0, int(card->children.size()));
 		selected = member(current);
 		ImGui::SetNextItemWidth(-1);
 		if (ImGui::BeginCombo("##Internal pass", selected->name.c_str()))
 		{
-			for (int i = 0; i <= int(card.children.size()); ++i)
+			for (int i = 0; i <= int(card->children.size()); ++i)
 			{
 				ImGui::PushID(i);
 				if (ImGui::Selectable(member(i)->name.c_str(), i == current))
 				{
 					selected = member(i);
-					state->SetInt(key, i);
+					window.child = i;
+					ImGui::MarkIniSettingsDirty();
 				}
 				ImGui::PopID();
 			}
 			ImGui::EndCombo();
 		}
 	}
-	if (visible && ImGui::BeginTabBar("Node", ImGuiTabBarFlags_DrawSelectedOverline))
+	if (ImGui::BeginTabBar("Node", ImGuiTabBarFlags_DrawSelectedOverline))
 	{
-		if (ImGui::BeginTabItem("Settings"))
+		if (window.beginTab("Settings"))
 		{
-			if (const auto* pass = findPassMapPass(card.owner))
-			{
-				ImGui::TextDisabled("Live settings / %s", pass->name);
-				drawGraphSettings(*pass, scene, renderer, navigation.advanced, preferences);
-				if ((card.stage == Diffuse || card.stage == Specular) && ImGui::CollapsingHeader("BVH")) drawBvhStats(renderer);
-				if (card.stage == Diffuse && ImGui::CollapsingHeader("Rays")) drawGiRayStats(renderer);
-			}
+			if (pass) drawGraphSettings(*pass, view.scene, view.renderer, window.advanced_settings, view.preferences);
 			else ImGui::TextDisabled("No editable parameters for this internal pass.");
 			ImGui::EndTabItem();
 		}
-		if (ImGui::BeginTabItem("Shaders"))
+		if (window.beginTab("Shaders"))
 		{
-			drawGraphShaders(frame, nullptr, renderer.getRenderSettings(), renderer.getPassFrameStatus(), selected);
+			const auto& sample = state.frozen ? state.frozen->graph : view.renderer.getPassMapFrameGraph();
+			drawGraphShaders(graph, selected ? nullptr : pass, sample.settings,
+				state.frozen ? state.frozen->statuses : view.renderer.getPassFrameStatus(), selected, window);
 			ImGui::EndTabItem();
 		}
-		if (ImGui::BeginTabItem("Timings"))
+		if (window.beginTab("Timings"))
 		{
 #ifdef BOREAL_PROFILING
-			drawTimings(card, frame, *selected, state, freeze, resume);
+			if (card && (view.detailed || state.frozen))
+			{
+				if (!window.plot)
+				{
+					window.plot = std::make_unique<PassTimingHistory>();
+					static_cast<PassTimingOptions&>(*window.plot) = window.timing;
+				}
+				drawTimings(*card, graph, *selected, state, window, view.freeze, view.resume);
+				const auto& next = *window.plot;
+				const auto& old = window.timing;
+				if (old.by_frame != next.by_frame || old.frame_range != next.frame_range || old.range != next.range ||
+					old.fixed_scale != next.fixed_scale || (next.fixed_scale && old.scale != next.scale))
+					ImGui::MarkIniSettingsDirty();
+				window.timing = next;
+			}
+			else if (!view.detailed) ImGui::TextDisabled("Detailed timing collection is off.");
+			if (pass && ImGui::CollapsingHeader("GPU zones"))
+				drawPassProfile(*pass, view.renderer, view.timings.get(), view.detailed, state.frozen ? &*state.frozen : nullptr);
 #else
-			drawRecording(*selected, frame, state.frozen ? state.frozen->graph.frame_id : renderer.getPassMapFrameGraph().frame_id);
+			if (selected) drawRecording(*selected, graph, view.renderer.getPassMapFrameGraph().frame_id);
 #endif
 			ImGui::EndTabItem();
 		}
-		if (ImGui::BeginTabItem("Resources"))
+		if (window.beginTab("Resources"))
 		{
-			drawGraphResources(frame, *selected, renderer, state.frozen.has_value());
+			if (selected) drawGraphResources(graph, *selected, view.renderer, state.frozen.has_value(), window);
+			else ImGui::TextDisabled("No resource bindings in this frame.");
+			ImGui::EndTabItem();
+		}
+		const bool diffuse = pass && pass->pass == Pass::kGlobalIllumination;
+		if ((diffuse || (pass && pass->pass == Pass::kSoftwareSpecular)) && window.beginTab("BVH"))
+		{
+			const bool previous = window.sample_traversal;
+			drawBvhStats(view.renderer, window.sample_traversal);
+			if (previous != window.sample_traversal) ImGui::MarkIniSettingsDirty();
+			ImGui::EndTabItem();
+		}
+		if (diffuse && window.beginTab("Rays"))
+		{
+			drawGiRayStats(view.renderer);
 			ImGui::EndTabItem();
 		}
 		ImGui::EndTabBar();
 	}
 	ImGui::End();
-	ImGui::PopStyleVar(5);
-	ImGui::PopStyleColor(10);
-	ImGui::PopFont();
-	if (!open) navigation.inspected.clear();
-	if (resume) state.frozen.reset();
-	else if (freeze) state.frozen = *freeze;
 }
+
 
 
 constexpr float kWidth = 174;
@@ -1278,16 +1314,21 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 				if (!c.group_key.empty() && ImGui::IsMouseHoveringRect({ c.pos.x + 6*z, c.pos.y + 6*z },
 					{ c.pos.x + 31*z, c.pos.y + 33*z }))
 				{
+					ImGui::MarkIniSettingsDirty();
 					if (c.children.empty()) nav.expanded.erase(c.group_key);
 					else nav.expanded.insert(c.group_key);
 				}
 				else
 				{
 					nav.inspected = c.key;
-					ImGui::SetWindowFocus("###Graph node inspector");
+					ImGui::MarkIniSettingsDirty();
 				}
 			}
-			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) nav.focus = nav.focus == c.key ? "" : c.key;
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+			{
+				nav.focus = nav.focus == c.key ? "" : c.key;
+				ImGui::MarkIniSettingsDirty();
+			}
 		}
 		if (nav.focus == c.key) focus = i;
 	}
@@ -1465,35 +1506,35 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 	}
 }
 
-}  // namespace
+Map prepareMap(render::IRenderer& renderer, PassMapFrameState& frame, const PassMapNavigation& nav)
+{
+	const auto& live = renderer.getPassMapFrameGraph();
+	const auto& graph = frame.frozen ? frame.frozen->graph : live;
+	const auto& status = frame.frozen ? frame.frozen->statuses : renderer.getPassFrameStatus();
+	const auto passes = buildMap(graph, status);
+	auto map = groupPasses(passes, graph.recording, nav);
+#ifdef BOREAL_PROFILING
+	if (frame.frozen) accumulate(map, graph.recording, graph);
+	else
+	{
+		for (auto it = frame.history.rbegin(); it != frame.history.rend() && map.frames < 16; ++it)
+			accumulate(map, graph.recording, it->graph);
+		if (frame.history.empty() || frame.history.back().graph.frame_id != live.frame_id) accumulate(map, graph.recording, live);
+	}
+#endif
+	return map;
+}
 
 
-void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences, bool& open, bool& pinned,
-	PassMapFrameState& frame, PassMapNavigation& nav, const GraphFonts& fonts)
+void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, PassMapFrameState& frame,
+	PassMapNavigation& nav, const GraphFonts& fonts, Map& map)
 {
 	const auto viewport = ImGui::GetMainViewport()->WorkSize;
 	ImGui::SetNextWindowSize({ viewport.x * .96f, viewport.y * .94f }, ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSizeConstraints({ std::min(520.f, viewport.x), std::min(240.f, viewport.y) }, viewport);
-	ImGui::PushFont(fonts.label);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 12, 9 });
-	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 9, 5 });
-	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f);
-	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(26,34,43,255));
-	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(16,21,27,255));
-	ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(52,65,78,255));
-	ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(237,243,250,255));
-	const auto finish = []()
-	{
-		ImGui::End();
-		ImGui::PopStyleColor(4);
-		ImGui::PopStyleVar(5);
-		ImGui::PopFont();
-	};
 	if (!beginPinnableWindow(kRenderGraphWindowName, open, pinned, ImGuiWindowFlags_NoScrollbar))
 	{
-		finish();
+		ImGui::End();
 		return;
 	}
 	const auto& live = renderer.getPassMapFrameGraph();
@@ -1534,18 +1575,7 @@ void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQuality
 	}
 	const float below = ImGui::GetCursorPosY();
 	const auto& graph = frame.frozen ? frame.frozen->graph : live;
-	const auto& status = frame.frozen ? frame.frozen->statuses : renderer.getPassFrameStatus();
-	const auto passes = buildMap(graph, status);
-	auto map = groupPasses(passes, graph.recording, nav);
-#ifdef BOREAL_PROFILING
-	if (frame.frozen) accumulate(map, graph.recording, graph);
-	else
-	{
-		for (auto it = frame.history.rbegin(); it != frame.history.rend() && map.frames < 16; ++it)
-			accumulate(map, graph.recording, it->graph);
-		if (frame.history.empty() || frame.history.back().graph.frame_id != live.frame_id) accumulate(map, graph.recording, live);
-	}
-#endif
+	map = prepareMap(renderer, frame, nav);
 	const auto number = map.frames ? map.latest : graph.frame_id;
 	const auto sample = std::ranges::find_if(frame.history, [&](const auto& item) { return item.graph.frame_id == number; });
 	const auto* snapshot = frame.frozen ? &*frame.frozen : sample == frame.history.end() ? nullptr : &*sample;
@@ -1578,9 +1608,9 @@ void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQuality
 	ImGui::EndChild();
 	ImGui::PopStyleColor();
 	std::array<size_t, 3> queues{};
-	for (const auto& card : passes.cards) ++queues[static_cast<size_t>(graph.recording.nodes[card.node].queue)];
+	for (const auto& node : graph.recording.nodes) if (!node.group) ++queues[static_cast<size_t>(node.queue)];
 	ImGui::PushFont(fonts.number);
-	ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu", passes.cards.size(), queues[0], queues[1], queues[2]);
+	ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu", queues[0] + queues[1] + queues[2], queues[0], queues[1], queues[2]);
 	ImGui::PopFont();
 	ImGui::Separator();
 	ImGui::PushFont(fonts.emphasis);
@@ -1606,13 +1636,78 @@ void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQuality
 		ImGui::SameLine(0, 4);
 		ImGui::TextDisabled("%s", percent == 15 ? "< 15%" : percent == 55 ? ">= 55%" : "35%");
 	}
-	finish();
-	if (!nav.inspected.empty())
+	ImGui::End();
+}
+
+}  // namespace
+
+
+void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences,
+	DebugWindowState& graph_window, std::span<DebugWindowState> windows, bool menu_visible, bool detailed_timings,
+	PassMapFrameState& frame, PassMapNavigation& nav, const GraphFonts& fonts)
+{
+	Map map;
+	if (graph_window.isVisible(menu_visible))
 	{
-		const auto it = std::ranges::find(map.cards, nav.inspected, &Card::key);
-		if (it != map.cards.end()) inspect(*it, map, graph.recording, scene, renderer, preferences, nav, fonts, frame);
-		else nav.inspected.clear();
+		drawCanvasWindow(renderer, graph_window.open, graph_window.pinned, frame, nav, fonts, map);
+		graph_window.pinned &= graph_window.open;
 	}
+	if (map.cards.empty())
+	{
+		if (std::ranges::none_of(windows, [&](const auto& window) { return window.isVisible(menu_visible); })) return;
+		map = prepareMap(renderer, frame, nav);
+	}
+	const auto& graph = frame.frozen ? frame.frozen->graph : renderer.getPassMapFrameGraph();
+	Inspection view{ scene, renderer, preferences, frame, graph.recording, map, detailed_timings };
+	const auto requested = std::exchange(nav.inspected, {});
+	const auto clicked = std::ranges::find(map.cards, requested, &Card::key);
+	DebugWindowState* focus = nullptr;
+	if (clicked != map.cards.end())
+	{
+		if (const auto* pass = findPassMapPass(clicked->owner))
+		{
+			auto& window = windows[pass - kPasses];
+			window.open = true;
+			if (!menu_visible) window.pinned = true;
+			if (window.selected_node != clicked->key) window.child = 0;
+			window.selected_node = clicked->key;
+			focus = &window;
+			ImGui::MarkIniSettingsDirty();
+		}
+		else graph_window.selected_node = clicked->key;
+	}
+	for (size_t index = 0; index < windows.size(); ++index)
+	{
+		auto& window = windows[index];
+		if (!window.isVisible(menu_visible) && focus != &window) continue;
+		const auto& pass = kPasses[index];
+		const Card* selected = nullptr;
+		for (const auto& card : map.cards)
+		{
+			if (card.owner != pass.pass) continue;
+			if (!selected) selected = &card;
+			if (card.key == window.selected_node)
+			{
+				selected = &card;
+				break;
+			}
+		}
+		inspect(view, window, &pass, selected, focus == &window);
+		window.pinned &= window.open;
+		if (!window.open) window.plot.reset();
+	}
+	if (graph_window.isVisible(menu_visible) && !graph_window.selected_node.empty())
+	{
+		const auto it = std::ranges::find(map.cards, graph_window.selected_node, &Card::key);
+		if (it != map.cards.end() && !findPassMapPass(it->owner))
+		{
+			inspect(view, graph_window, nullptr, &*it, requested == graph_window.selected_node);
+		}
+		else graph_window.selected_node.clear();
+	}
+	// Keep the recording alive until all inspectors have finished reading it.
+	if (view.resume) frame.frozen.reset();
+	else if (view.freeze) frame.frozen = *view.freeze;
 }
 
 }  // namespace engine

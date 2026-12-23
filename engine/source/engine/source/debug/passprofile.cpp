@@ -148,34 +148,6 @@ static void drawTimingTable(const TimingNode& root, const char* zone_column, boo
 }
 
 
-void drawTimingTree(const core::Profiler::Timings& timings)
-{
-	if (timings.empty())
-	{
-		ImGui::TextDisabled("No timing samples.");
-		return;
-	}
-
-	using TimingEntry = core::Profiler::Timings::value_type;
-	std::vector<const TimingEntry*> entries;
-	entries.reserve(timings.size());
-	for (const TimingEntry& timing : timings)
-	{
-		entries.push_back(&timing);
-	}
-	std::sort(entries.begin(), entries.end(), [](const TimingEntry* left, const TimingEntry* right)
-	{
-		return left->second.order < right->second.order;
-	});
-
-	TimingNode root;
-	for (const TimingEntry* timing : entries)
-	{
-		addTimingNode(root, timing->first, timing->second.statistics);
-	}
-	drawTimingTable(root, "Zone", false);
-}
-
 #endif
 
 
@@ -539,7 +511,7 @@ void drawPassProfile(const PassControls& pass, const render::IRenderer& renderer
 #endif
 
 
-void drawBvhStats(render::IRenderer& renderer)
+void drawBvhStats(render::IRenderer& renderer, bool& sample_traversal)
 {
 	const auto stats = renderer.getBvhStats();
 	if (!stats)
@@ -624,7 +596,6 @@ void drawBvhStats(render::IRenderer& renderer)
 	ImGui::TextWrapped("Active hierarchy GPU allocations, including retained binary fallback. "
 		"Build scratch, retired hierarchies, ray buffers and surface shading data are excluded from the total.");
 	ImGui::SeparatorText("Traversal");
-	static bool sample_traversal = false;
 	ImGui::Checkbox("Sample traversal", &sample_traversal);
 	ImGui::SetItemTooltip("Sample one in 64 ray slots in engine-owned scene traversal. Disable when measuring GPU time.");
 	if (sample_traversal)

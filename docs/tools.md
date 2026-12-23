@@ -9,18 +9,18 @@ for the working directory and runtime dependencies.
 - [GPU capture tools](gpu-capture-tools.md) covers RenderDoc and PIX setup, frame capture,
   and opening the capture interface.
 - [Frame inspection](#frame-inspection) covers the pass graph, resource previews,
-  ray counts, and CPU job timeline in Debug and Release.
+  ray counts, and recording threads in Debug and Release.
 - [Profile Stats](#profile-stats) and [Tracy](#tracy) cover local measurements
   and connected captures.
 
 ## Shader Hot Reload
 
-In a Debug or Release build, save your HLSL changes and click **Reload Shaders**
-on the menu bar. Press **F1** in Showcase to show the Debug Menu. Boreal Editor
-has the same button on its own menu bar. Edit files under the executable's
+In a Debug or Release build, save your HLSL changes and choose **Tools > Reload Shaders**
+in the Showcase Debug Menu (**F1**). Boreal Editor keeps its own
+**Reload Shaders** button on the menu bar. Edit files under the executable's
 sibling shader directory if present, otherwise use the engine shader tree.
 
-The button requests a single check at the beginning of the next frame. There is
+The command requests a single check at the beginning of the next frame. There is
 no background polling. The engine checks timestamps for sources and includes
 used by active graphics and compute pipelines. It recompiles affected pipelines
 with their existing layouts and defines. Successful replacement waits for GPU
@@ -45,7 +45,14 @@ remain available in Debug and Release when profiling is disabled.
 
 ## Frame inspection
 
-Open **F1 → Render → Render Graph** in Showcase. The single Frame canvas
+Press **F1** in Showcase to open Debug Menu. Use **Scene** for level selection,
+**Render** for inspection and image settings, **Engine** for profiling and runtime
+options, and **Tools** for shader reload and frame captures. The top bar shows the active scene and frame number.
+With detailed timings enabled, opening the menu collects frame diagnostics
+and displays CPU and GPU durations for the same frame as the graph. Missing
+measurements appear as dashes. Compact windows hide timings first.
+
+Open **Render → Render Graph**. The single Frame canvas
 groups recorded GPU passes by stage. CPU-only groups and culled or guarded
 passes have no cards. Each card shows execution order, actual GPU queue,
 CPU recording thread or thread count, and times in milliseconds. The graph
@@ -64,7 +71,7 @@ Exposure, TAA and FXAA get their own cards when recorded.
 
 Enable **Engine > Collect detailed timings** for GPU data. Live mode uses up
 to 16 completed samples matching the current node order and queues. **Freeze
-Frame** selects a single frame shared with CPU Map and Profile Stats. Incomplete
+Frame** selects a single frame shared with Profile Stats. Incomplete
 or uncalibrated multi-queue timings display as unavailable.
 
 GPU frame time spans the first to last timestamp of recorded graph command
@@ -83,8 +90,11 @@ cycles. Use numeric values without units. These external samples are
 session-local and tied to exact bytecode. Hardware counters require manual
 input from an external profiler.
 
-Open **F1 → Render → Passes** to adjust individual stages. In a profiling
-build, use a pass's **Profile** tab to inspect GPU timings. For Radeon Rays,
+A graph card and **F1 → Render → Passes** open the same pinnable window
+for a pass. Use **Settings**, **Shaders**, **Timings** and **Resources**.
+**Timings → GPU zones** lists nested measurements when profiling is enabled.
+Inactive passes remain configurable through the menu. Graph nodes without
+editable pass settings use a separate internal inspector. For Radeon Rays,
 open **Indirect Diffuse → Rays** to see the sampled frame number and ray
 counts by stage. **Traced** counts active rays after visibility reuse.
 **Clear** counts valid rays that missed geometry within their trace distance.
@@ -95,22 +105,22 @@ traversal statistics. **Sample traversal** samples one in 64 ray slots in
 engine-owned scene traversal. Turn it off for GPU timing comparisons.
 See [BVH modes and settings](rendering.md#uncommitted-ray-tracing-changes).
 
-In a profiling build, enable **F1 → Engine → Collect detailed timings** and
-open **Engine → CPU Map** to see main-thread stages, Render Thread,
-GPU Submission Thread and worker jobs when active. Thread rows measure
-the union of recorded intervals, including waits. Hover for zone names.
+In a profiling build, enable **Engine > Collect detailed timings**.
+Render Graph and the pass windows share the selected frame and the **Set A**
+baseline. Each pass keeps its own timing plot. The per-project Debug Menu
+layout restores tabs, resource units, shader selection, graph groups, plot
+ranges and manual scales. It also remembers Profile Stats mode, the memory
+filter, light guides and the render options changed through the menu.
+Scene edits (including individual lights and scene exposure), debug output
+previews, samples, baselines and frozen captures are session-only.
 
-**Render Graph**, **CPU Map** and **Profile Stats > Advanced > Inspection**
-share a 32-frame history. Select a frame or click the CPU history to
-freeze it. **Set A** retains a baseline. **Resume all** follows live frames.
-The comparison uses the newest completed GPU frame when live and the
-selected frame when frozen. The five-second performance graph and memory
-baseline stay independent. Historical resources retain IDs and uses.
-The Resources tab lists dimensions or buffer bytes, lifetimes and physical IDs.
+In **Render Graph > Timings**, choose **Frames** for individual samples
+(300 by default) or **Time** for interval averages (30 seconds by default).
+Hover to pause the graph while collection continues. Click to inspect the
+selected frame or the peak frame for the time interval.
 
 See the [debug menu](../engine/source/engine/source/debugmenu.cpp) and
-[CPU Map](../engine/source/engine/source/profiling/cpumap.cpp) for the
-collection controls and display logic.
+[graph inspector](../engine/source/engine/source/debug/graphinspection.cpp).
 
 ## Profile Stats
 
@@ -164,17 +174,10 @@ second, including while the five-second graph is frozen.
   Indirect draws contribute to the draw counter only. For indirect batches
   the counter uses the submitted maximum, so GPU culling can reduce the
   actual draw count.
-- **Timing Trees** shows nested CPU and GPU zones in Debug and Release with profiling enabled.
-  **Last**, **Avg**, and **Peak** show the latest completed sample, the smoothed
-  average, and the maximum since the zone's statistics were initialized or reset.
-  Rows stay in execution order, with the highest **Avg** highlighted within
-  each group of active sibling zones.
 
-With **Engine → Collect detailed timings** checked, Release collects local
-timing zones while **Render Graph**, **CPU Map**, **Inspection**,
-**Timing Trees**, or a pass profile is
-visible, including pinned windows. Debug also collects these zones with
-the windows closed. Inspection history pauses while a shared frame is selected.
+With **Engine → Collect detailed timings** enabled, Release collects local
+timing zones while the menu, the graph or a pinned pass is visible.
+Debug also collects zones with the windows closed.
 Frame summaries and Tracy operate independently of the detailed timings switch.
 
 CPU and GPU usage describe the Showcase
@@ -191,7 +194,6 @@ Use **Pin** in a debug window's title bar to keep it visible when F1 hides the
 menu. The button is highlighted while the window is pinned.
 When the menu is hidden, pinned **Profile Stats** uses a translucent background
 and hides its title bar. Press F1 again to access Pin and Close.
-For the built-in ImGui Metrics window, use **Tools → Pin ImGui Metrics**.
 
 ## Tracy
 

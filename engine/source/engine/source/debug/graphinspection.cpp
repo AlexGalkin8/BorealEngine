@@ -1,3 +1,4 @@
+#include <imgui_internal.h>
 #include "graphinspection.hpp"
 #include "passcontrols.hpp"
 #include "passprofile.hpp"
@@ -16,39 +17,6 @@ namespace engine {
 
 namespace {
 
-constexpr ImU32 kQueueColors[] = { IM_COL32(78, 172, 246, 255), IM_COL32(79, 206, 162, 255), IM_COL32(236, 182, 85, 255) };
-
-double milliseconds(std::chrono::steady_clock::duration duration)
-{
-	return std::chrono::duration<double, std::milli>(duration).count();
-}
-
-
-void interval(float start, float end, ImU32 color)
-{
-	const ImVec2 pos = ImGui::GetCursorScreenPos();
-	const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-	const float height = ImGui::GetTextLineHeight();
-	auto& draw = *ImGui::GetWindowDrawList();
-	draw.AddRectFilled(pos, { pos.x + width, pos.y + height }, IM_COL32(37, 44, 51, 255), 2.f);
-	const float left = pos.x + width * std::clamp(start, 0.f, 1.f);
-	draw.AddRectFilled({ left, pos.y }, { std::max(left + 1.f, pos.x + width * std::clamp(end, 0.f, 1.f)), pos.y + height }, color, 2.f);
-	ImGui::Dummy({ width, height });
-}
-
-
-bool table(const char* name, std::initializer_list<const char*> headers)
-{
-	if (!ImGui::BeginTable(name, static_cast<int>(headers.size()), ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg |
-		ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV)) return false;
-	ImGui::TableSetupScrollFreeze(0, 1);
-	size_t index = 0;
-	for (const auto* title : headers) ImGui::TableSetupColumn(title, ImGuiTableColumnFlags_WidthStretch, index++ ? 1.f : 2.4f);
-	ImGui::TableHeadersRow();
-	return true;
-}
-
-
 #ifdef BOREAL_PROFILING
 void shaderRow(const char* label, const std::string& value)
 {
@@ -61,53 +29,6 @@ void shaderRow(const char* label, const std::string& value)
 #endif
 
 }  // namespace
-
-
-void drawGraphSchedule(const render::GraphRecording& graph)
-{
-	using Clock = render::CommandRecording::Clock;
-	auto first = Clock::time_point::max();
-	auto last = Clock::time_point::min();
-	for (const auto& node : graph.nodes)
-		for (const auto& lane : node.recordings)
-		{
-			first = std::min(first, lane.begin);
-			last = std::max(last, lane.end);
-		}
-	if (last <= first)
-	{
-		ImGui::TextDisabled("Waiting for recorded CPU work.");
-		return;
-	}
-	const double span = milliseconds(last - first);
-	ImGui::TextWrapped("CPU recording %.3f ms   |   Waits refer to compiled schedule slots. They do not measure GPU stalls.", span);
-	if (!table("Schedule", { "Slot / pass", "Thread", "CPU span", "CPU ms", "Queue", "Wait for", "Signal" })) return;
-	for (const auto& node : graph.nodes)
-	{
-		for (const auto& lane : node.recordings)
-		{
-			const size_t q = static_cast<size_t>(node.queue);
-			ImGui::TableNextRow();
-			ImGui::TableSetColumnIndex(0);
-			ImGui::Text("%03zu  %s", node.schedule_position + 1, node.name.c_str());
-			ImGui::TableSetColumnIndex(1);
-			ImGui::TextUnformatted(lane.thread.c_str());
-			ImGui::TableSetColumnIndex(2);
-			interval(float(milliseconds(lane.begin - first) / span), float(milliseconds(lane.end - first) / span), kQueueColors[q]);
-			ImGui::SetItemTooltip("%.3f - %.3f ms", milliseconds(lane.begin - first), milliseconds(lane.end - first));
-			ImGui::TableSetColumnIndex(3);
-			ImGui::Text("%.3f", milliseconds(lane.end - lane.begin));
-			ImGui::TableSetColumnIndex(4);
-			ImGui::TextUnformatted(kGraphQueues[q]);
-			ImGui::TableSetColumnIndex(5);
-			for (size_t i = 0; i < node.waits.size(); ++i)
-				if (node.waits[i]) ImGui::Text("%s #%zu", kGraphQueues[i], node.waits[i]);
-			ImGui::TableSetColumnIndex(6);
-			if (node.signal) ImGui::TextUnformatted("Yes");
-		}
-	}
-	ImGui::EndTable();
-}
 
 
 namespace {
@@ -127,7 +48,7 @@ std::string shortSource(const std::string& source)
 }
 
 
-void drawShaderSlots(const render::GraphRecording::Node& node)
+void drawShaderSlots(const render::GraphRecording::Node& node, DebugWindowState& window)
 {
 	ImGui::TextDisabled("DXIL declarations by shader stage. Slots can be rebound between draws.");
 	std::set<std::string_view> stages;
@@ -141,10 +62,8 @@ void drawShaderSlots(const render::GraphRecording::Node& node)
 	std::string_view selected = *stages.begin();
 	if (stages.size() > 1)
 	{
-		auto* storage = ImGui::GetStateStorage();
-		const auto key = ImGui::GetID("Resource stage");
 		constexpr const char* names[] = { "Vertex", "Pixel", "Compute", "Other" };
-		const int current = storage->GetInt(key);
+		const int current = window.resource_stage;
 		selected = stages.contains(names[current]) ? names[current] : *stages.begin();
 		bool first = true;
 		for (int i = 0; i < 4; ++i)
@@ -154,7 +73,8 @@ void drawShaderSlots(const render::GraphRecording::Node& node)
 			if (ImGui::RadioButton(names[i], selected == names[i]))
 			{
 				selected = names[i];
-				storage->SetInt(key, i);
+				window.resource_stage = i;
+				ImGui::MarkIniSettingsDirty();
 			}
 			first = false;
 		}
@@ -338,27 +258,23 @@ void drawGraphLinkResource(const render::GraphRecording::Resource& resource,
 
 
 void drawGraphResources(const render::GraphRecording& graph, const render::GraphRecording::Node& selected,
-	render::IRenderer& renderer, bool frozen)
+	render::IRenderer& renderer, bool frozen, DebugWindowState& window)
 {
-	auto* storage = ImGui::GetStateStorage();
-	const auto stage_key = ImGui::GetID("Stage view");
-	bool by_stage = storage->GetBool(stage_key);
-	if (ImGui::Checkbox("By shader stage", &by_stage)) storage->SetBool(stage_key, by_stage);
+	bool& by_stage = window.by_stage;
+	if (ImGui::Checkbox("By shader stage", &by_stage)) ImGui::MarkIniSettingsDirty();
 	if (by_stage)
 	{
-		drawShaderSlots(selected);
+		drawShaderSlots(selected, window);
 		return;
 	}
 	ImGui::SameLine();
-	const auto size_key = ImGui::GetID("Texture size");
-	int texture_size = storage->GetInt(size_key);
+	int& texture_size = window.texture_size;
 	ImGui::SetNextItemWidth(120);
-	if (ImGui::Combo("Texture size", &texture_size, "Pixels\0GPU memory\0")) storage->SetInt(size_key, texture_size);
+	if (ImGui::Combo("Texture size", &texture_size, "Pixels\0GPU memory\0")) ImGui::MarkIniSettingsDirty();
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(90);
-	const auto unit_key = ImGui::GetID("Size units");
-	int unit = storage->GetInt(unit_key);
-	if (ImGui::Combo("Units", &unit, "Auto\0B\0KB\0MB\0GB\0")) storage->SetInt(unit_key, unit);
+	int& unit = window.size_unit;
+	if (ImGui::Combo("Units", &unit, "Auto\0B\0KB\0MB\0GB\0")) ImGui::MarkIniSettingsDirty();
 	if (selected.accesses.empty())
 	{
 		ImGui::TextDisabled("No resources recorded for this pass.");
@@ -466,7 +382,7 @@ void drawGraphResources(const render::GraphRecording& graph, const render::Graph
 
 
 void drawGraphShaders(const render::GraphRecording& graph, const PassControls* pass, const render::RenderSettings& settings,
-	const render::RenderPassFrameStatus& status, const render::GraphRecording::Node* selected)
+	const render::RenderPassFrameStatus& status, const render::GraphRecording::Node* selected, DebugWindowState& window)
 {
 #ifdef BOREAL_PROFILING
 	std::vector<const render::CommandRecording::Binding*> shaders;
@@ -492,10 +408,7 @@ void drawGraphShaders(const render::GraphRecording& graph, const PassControls* p
 		ImGui::TextDisabled("No shader bindings recorded in this frame.");
 		return;
 	}
-
-	auto* storage = ImGui::GetStateStorage();
-	const auto key = ImGui::GetID("Selected shader");
-	int current = std::clamp(storage->GetInt(key), 0, int(shaders.size())-1);
+	int current = std::clamp(window.shader, 0, int(shaders.size())-1);
 	const auto label = [&](int i)
 	{
 		const auto& s = *shaders[i]->shader;
@@ -510,7 +423,8 @@ void drawGraphShaders(const render::GraphRecording& graph, const PassControls* p
 			if (ImGui::Selectable(label(i).c_str(), current == i))
 			{
 				current = i;
-				storage->SetInt(key, i);
+				window.shader = i;
+				ImGui::MarkIniSettingsDirty();
 			}
 			if (!variant.defines.empty()) ImGui::SetItemTooltip("%s", variant.defines.c_str());
 		}
@@ -574,164 +488,6 @@ void collectInspectionFrame(PassMapFrameState& state, const render::IRenderer& r
 	const auto cpu = core::CpuTimeline::getLatestFrame();
 	if (cpu && cpu->number == graph.frame_id) sample.cpu = cpu;
 	if (state.history.size() > 32) state.history.pop_front();
-}
-
-
-static double cpuDuration(const PassMapFrameSnapshot& frame)
-{
-	return frame.cpu ? milliseconds(frame.cpu->end - frame.cpu->begin) : 0;
-}
-
-
-static void drawComparison(PassMapFrameSnapshot& current, PassMapFrameSnapshot& baseline)
-{
-	resolveFrame(current);
-	resolveFrame(baseline);
-	ImGui::TextDisabled("A #%llu   B #%llu", static_cast<unsigned long long>(baseline.graph.frame_id),
-		static_cast<unsigned long long>(current.graph.frame_id));
-	if (baseline.cpu && current.cpu)
-	{
-		ImGui::SameLine();
-		ImGui::Text("CPU %+.2f ms", cpuDuration(current) - cpuDuration(baseline));
-	}
-	if (!baseline.timings_ready || !current.timings_ready)
-	{
-		ImGui::TextDisabled("GPU comparison requires completed queries in both frames.");
-		return;
-	}
-	const auto totals = [](const auto& frame)
-	{
-		std::array<double, 3> sums{};
-		if (frame.graph.recording.list_timings)
-			for (const auto& list : *frame.graph.recording.list_timings)
-			{
-				auto& sum = sums[static_cast<size_t>(list.queue)];
-				if (sum >= 0) sum = list.milliseconds < 0 ? -1 : sum + list.milliseconds;
-			}
-		return sums;
-	};
-	const auto a = totals(baseline);
-	const auto b = totals(current);
-	for (size_t i = 0; i < a.size(); ++i)
-	{
-		if (a[i] < 0 || b[i] < 0 || (a[i] == 0 && b[i] == 0)) continue;
-		ImGui::SameLine();
-		ImGui::Text("%s %+.3f ms", kGraphQueues[i], b[i] - a[i]);
-	}
-}
-
-
-void drawFrameSelection(PassMapFrameState& state, bool graph_toolbar)
-{
-	if (state.history.empty() && !state.frozen) return;
-	ImGui::PushID("Shared selection");
-	if (!graph_toolbar)
-	{
-		if (ImGui::SmallButton(state.frozen ? "Resume all" : "Freeze all"))
-		{
-			if (state.frozen) state.frozen.reset();
-			else state.frozen = state.history.back();
-		}
-		ImGui::SameLine();
-	}
-	ImGui::SetNextItemWidth(140.f);
-	const auto label = state.frozen ? std::format("Frame #{}", state.frozen->graph.frame_id) : std::string("Live");
-	if (ImGui::BeginCombo("##Frame", label.c_str()))
-	{
-		if (ImGui::Selectable("Live", !state.frozen)) state.frozen.reset();
-		for (auto it = state.history.rbegin(); it != state.history.rend(); ++it)
-		{
-			const auto name = it->cpu ? std::format("#{}   {:.2f} ms", it->graph.frame_id, cpuDuration(*it)) :
-				std::format("#{}   GPU only", it->graph.frame_id);
-			if (ImGui::Selectable(name.c_str(), state.frozen && state.frozen->graph.frame_id == it->graph.frame_id)) state.frozen = *it;
-		}
-		ImGui::EndCombo();
-	}
-	ImGui::SetItemTooltip("Shared by Render Graph, CPU Map and Profile Stats / Inspection.");
-	if (!state.history.empty() || state.frozen)
-	{
-		auto& current = state.frozen ? *state.frozen : state.history.back();
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Set A")) state.baseline = current;
-		if (state.baseline)
-		{
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Clear A")) state.baseline.reset();
-			else
-			{
-				auto* comparison = &current;
-				if (!state.frozen)
-				{
-					for (auto it = state.history.rbegin(); it != state.history.rend(); ++it)
-					{
-						if (!it->graph.gpu || !it->graph.gpu->tryRead()) continue;
-						comparison = &*it;
-						break;
-					}
-				}
-				drawComparison(*comparison, *state.baseline);
-			}
-		}
-	}
-	ImGui::PopID();
-}
-
-
-void drawThreadActivity(const core::CpuTimeline::Frame& frame, const core::CpuTimeline::Frame* baseline)
-{
-	const auto span = milliseconds(frame.end - frame.begin);
-	if (span <= 0) return;
-	ImGui::Text("CPU #%llu   %.2f ms%s", static_cast<unsigned long long>(frame.number), span, frame.truncated ? " (truncated)" : "");
-	ImGui::SetItemTooltip("Instrumented intervals include waits. White markers indicate explicit waits. Rows can overlap.");
-	const auto coverage = [](const auto& track)
-	{
-		auto end = core::CpuTimeline::Clock::time_point::min();
-		double total = 0;
-		for (const auto& zone : track.zones)
-		{
-			if (zone.end <= end) continue;
-			total += milliseconds(zone.end - std::max(end, zone.begin));
-			end = zone.end;
-		}
-		return total;
-	};
-	const float label_width = ImGui::CalcTextSize("GPU Submission Thread  ").x;
-	for (const auto& track : frame.tracks)
-	{
-		if (track.zones.empty()) continue;
-		ImGui::TextUnformatted(track.name.c_str());
-		ImGui::SameLine(label_width);
-		const double elapsed = coverage(track);
-		ImGui::Text("%.2f ms", elapsed);
-		if (baseline)
-		{
-			const auto ref = std::ranges::find(baseline->tracks, track.thread_id, &core::CpuTimeline::Track::thread_id);
-			if (ref != baseline->tracks.end())
-			{
-				ImGui::SameLine();
-				ImGui::TextDisabled("%+.2f", elapsed - coverage(*ref));
-			}
-		}
-		ImGui::SameLine(label_width + ImGui::CalcTextSize("000.00 ms  +000.00   ").x);
-		const auto pos = ImGui::GetCursorScreenPos();
-		const float w = std::max(1.f, ImGui::GetContentRegionAvail().x);
-		const float h = ImGui::GetTextLineHeight();
-		auto& draw = *ImGui::GetWindowDrawList();
-		draw.AddRectFilled(pos, { pos.x + w, pos.y + h }, IM_COL32(35, 43, 50, 255));
-		const core::CpuTimeline::Zone* hover = nullptr;
-		for (const auto& zone : track.zones)
-		{
-			const bool wait = zone.kind == core::CpuTimeline::EZoneKind::kJobWait || zone.name.starts_with("Wait ");
-			const float x = pos.x + float(milliseconds(zone.begin - frame.begin) / span) * w;
-			const float right = std::max(x + 1, pos.x + float(milliseconds(zone.end - frame.begin) / span) * w);
-			const ImVec2 a{ x, pos.y + (wait ? h * .65f : 0.f) };
-			const ImVec2 b{ right, pos.y + h };
-			draw.AddRectFilled(a, b, wait ? IM_COL32_WHITE : kQueueColors[zone.depth % 3]);
-			if (ImGui::IsMouseHoveringRect(a, b)) hover = &zone;
-		}
-		ImGui::Dummy({ w, h });
-		if (hover && ImGui::IsItemHovered()) ImGui::SetTooltip("%s   %.3f ms", hover->name.c_str(), milliseconds(hover->end - hover->begin));
-	}
 }
 #endif
 

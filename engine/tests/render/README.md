@@ -23,7 +23,7 @@ cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /DBOREAL_RELEASE /DBOREAL_DEPLOY `
 if ($LASTEXITCODE -eq 0) { & ./engine/build/checks/renderthreadcheck.exe }
 ~~~
 
-For integrated checks, pin CPU Map and close the interactive Debug Menu.
+For integrated checks, pin Render Graph with detailed timings enabled and close the interactive Debug Menu.
 Compare the Main Thread Game update zone inside Prepare next simulation
 with Render scene on Render Thread via CpuTimeline::getLatestFrame().
 Check the same transition with a frame-bound overlay and verify that no

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string_view>
 #include <string>
 
@@ -49,7 +50,6 @@ struct PassMapNavigation
 	std::string focus;
 	std::set<std::string> expanded;
 	std::string inspected;
-	bool advanced = false;
 };
 
 struct PassMapGpuTiming
@@ -94,18 +94,23 @@ struct PassTimingWindow
 };
 
 
-struct PassTimingHistory
+struct PassTimingOptions
+{
+	bool by_frame = true;
+	int frame_range = 3;
+	float scale = 0;
+	int range = 2;
+	bool fixed_scale = false;
+};
+
+
+struct PassTimingHistory : PassTimingOptions
 {
 	std::string key;
 	uint64_t last_frame = 0;
 	std::array<PassTimingWindow, 4> windows;
 	PassTimingWindow frames;
-	bool by_frame = true;
-	int frame_range = 3;
 	std::optional<PassTimingWindow> paused;
-	float scale = 0;
-	int range = 2;
-	bool fixed_scale = false;
 };
 
 
@@ -114,13 +119,37 @@ struct PassMapFrameState
 	std::optional<PassMapFrameSnapshot> frozen;
 	std::optional<PassMapFrameSnapshot> baseline;
 	std::deque<PassMapFrameSnapshot> history;
-	PassTimingHistory plot;
 };
 
 
+struct DebugWindowState
+{
+	bool open = false;
+	bool pinned = false;
+	bool advanced_settings = false;
+	std::string selected_node;
+	std::string tab;
+	bool restore_tab = false;
+	int child = 0;
+	int shader = 0;
+	int resource_stage = 0;
+	int texture_size = 0;
+	int size_unit = 0;
+	bool by_stage = false;
+	bool cpu_recording = false;
+	bool sample_traversal = false;
+	PassTimingOptions timing;
+	bool beginTab(const char* label);
+	std::unique_ptr<PassTimingHistory> plot;
+
+	bool isVisible(bool menu_visible) const { return open && (menu_visible || pinned); }
+	void drawMenuItem(const char* label);
+};
+
 struct RenderQualityPreferences;
 
-void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences, bool& open, bool& pinned,
+void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQualityPreferences& preferences,
+	DebugWindowState& graph_window, std::span<DebugWindowState> windows, bool menu_visible, bool detailed_timings,
 	PassMapFrameState& frame, PassMapNavigation& navigation, const GraphFonts& fonts);
 
 }  // namespace engine

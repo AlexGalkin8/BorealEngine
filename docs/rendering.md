@@ -345,7 +345,7 @@ such as picking keep the work that produces them alive.
   lists in schedule order. Worker callers and devices without jobs record
   serially. For A/B runs set `BOREAL_PARALLEL_RECORDING` before launch to
   `off` (serial) or `2` (pairs). Neither changes graph declarations.
-  CPU Map shows `Record graph owner` and `Record graph worker`.
+  CPU profiling zones include `Record graph owner` and `Record graph worker`.
 - `builder.splitRaster(...)` records one logical raster pass in ordered
   command lists. Choose the list count after the culling output is available.
   Every callback binds its own attachments, viewport, pipelines and descriptors.

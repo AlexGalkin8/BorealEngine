@@ -782,7 +782,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		core::Profiler::setLocalTimingEnabled(debug_menu_->shouldCollectDetailedTimings());
 	}
-	core::CpuTimelineFrameScope cpu_timeline_frame(debug_menu_ && debug_menu_->shouldCaptureCpuMap());
+	core::CpuTimelineFrameScope cpu_timeline_frame(debug_menu_ && debug_menu_->shouldCaptureFrameDiagnostics());
 #endif
 	PROFILE_CPU_FUNCTION();
 #ifndef BOREAL_DEPLOY

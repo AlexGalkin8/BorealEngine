@@ -4,10 +4,7 @@
 #include "debug/passmap.hpp"
 #include "renderquality.hpp"
 
-#ifdef BOREAL_PROFILING
-#include "profiling/cpumap.hpp"
-#endif
-
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -31,7 +28,6 @@ class Scene;
 
 namespace engine {
 
-struct DebugFrameTimings;
 
 class DebugMenu
 {
@@ -47,7 +43,7 @@ public:
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
 #ifdef BOREAL_PROFILING
 	bool shouldCollectDetailedTimings() const;
-	bool shouldCaptureCpuMap() const;
+	bool shouldCaptureFrameDiagnostics() const;
 #endif
 	void recordFrameInterval(float seconds, core::TimingStatistics::Clock::time_point now);
 	void discardPendingFrameTiming();
@@ -89,21 +85,16 @@ public:
 private:
 	class Statistics;
 
-	struct WindowState
-	{
-		bool open = false;
-		bool pinned = false;
-		bool advanced_settings = false;
-
-		bool isVisible(bool menu_visible) const { return open && (menu_visible || pinned); }
-		void drawMenuItem(const char* label);
-	};
+	using WindowState = DebugWindowState;
 
 private:
 	void drawLightControls(scene::Scene& scene);
-	void drawProfileStats(const render::IRenderer& renderer, float menu_height, DebugFrameTimings& frame);
+	void drawProfileStats(const render::IRenderer& renderer, float menu_height);
 	bool isProfileAdvanced() const;
 	void setProfileAdvanced(bool advanced);
+	std::map<std::string, std::string, std::less<>> render_options_;
+	void rememberRenderOptions(const render::RenderSettings& current, const render::RenderSettings& previous);
+	void restoreRenderOptions(render::IRenderer& renderer);
 	void configureLayout(const std::string& settings_file_name);
 	WindowState* findWindowState(std::string_view name);
 #ifdef BOREAL_PROFILING
@@ -115,8 +106,10 @@ private:
 	render::IRenderDevice& render_device_;
 	const std::vector<std::string>& scene_names_;
 	const std::string& active_scene_name_;
-	ImFont* profile_stats_font_ = nullptr;
 	GraphFonts graph_fonts_;
+	ImFont* stats_font_ = nullptr;
+	ImFont* menu_bar_font_ = nullptr;
+	ImFont* menu_item_font_ = nullptr;
 	std::string layout_ini_path_;
 	RenderQualityPreferences quality_preferences_;
 
@@ -127,9 +120,6 @@ private:
 	int point_light_guide_number_ = 1;
 #ifdef BOREAL_PROFILING
 	bool detailed_timings_enabled_ = true;
-	bool timing_trees_visible_ = false;
-	WindowState cpu_map_window_;
-	CpuMap cpu_map_;
 #endif
 	WindowState directional_light_;
 	WindowState point_lights_;
@@ -137,7 +127,11 @@ private:
 	PassMapNavigation pass_map_navigation_;
 	PassMapFrameState pass_map_frame_;
 	WindowState profile_stats_;
-	WindowState imgui_metrics_;
+	bool simple_memory_open_ = false;
+	bool memory_peak_ = false;
+	char resource_filter_[96]{};
+	float advanced_width_ = 820.f;
+	float advanced_height_ = 540.f;
 	std::vector<WindowState> pass_windows_;
 	std::unique_ptr<Statistics> statistics_;
 };

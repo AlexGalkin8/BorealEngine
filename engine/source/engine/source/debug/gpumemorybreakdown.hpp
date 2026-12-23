@@ -15,7 +15,7 @@ public:
 	void sample(const render::GpuResourceManager& resources);
 	void markBaseline() { baseline_ = live_.totals; }
 	void clearBaseline() { baseline_.reset(); }
-	void draw(render::GpuResourceManager& resources, uint64_t default_heap_bytes);
+	void draw(render::GpuResourceManager& resources, uint64_t default_heap_bytes, bool& show_peak, char (&search)[96]);
 
 private:
 	static constexpr size_t kGroupCount = static_cast<size_t>(render::EGpuMemoryGroup::kCount);
@@ -34,8 +34,6 @@ private:
 	render::GpuMemoryTotals group_peaks_{};
 	std::optional<render::GpuMemoryTotals> baseline_;
 	render::FenceValue last_submission_ = 0;
-	bool show_peak_ = false;
-	char search_[96]{};
 };
 
 }  // namespace engine

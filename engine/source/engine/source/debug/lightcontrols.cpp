@@ -1,5 +1,6 @@
 #include "../debugmenu.h"
 #include "widgets.hpp"
+#include <imgui_internal.h>
 #include <engine/render/debug/viewportguides.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/scene.h>
@@ -10,20 +11,21 @@ namespace engine {
 
 static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bool& show_positions, bool& show_radius, int& guide_light_number)
 {
-	ImGui::SetNextWindowSize(ImVec2(400.0f, 420.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(490.0f, 460.0f), ImGuiCond_FirstUseEver);
 	if (beginPinnableWindow("Point lights", is_open, pinned))
 	{
 		std::vector<scene::PointLight>& lights = scene.getPointLights();
-		ImGui::Checkbox("Show positions", &show_positions);
+		if (ImGui::Checkbox("Show positions", &show_positions)) ImGui::MarkIniSettingsDirty();
 		ImGui::SetItemTooltip("Show light positions. Left-click a marker in the viewport to toggle its light.");
 		ImGui::SameLine();
-		ImGui::Checkbox("Show radius", &show_radius);
+		if (ImGui::Checkbox("Show radius", &show_radius)) ImGui::MarkIniSettingsDirty();
 		ImGui::SetItemTooltip("Show the radius of the selected point light.");
 		const int max_light_number = std::max(1, static_cast<int>(lights.size()));
 		guide_light_number = std::clamp(guide_light_number, 1, max_light_number);
 		if (show_radius && !lights.empty())
 		{
-			ImGui::SliderInt("Radius for point light", &guide_light_number, 1, max_light_number, "#%d", ImGuiSliderFlags_AlwaysClamp);
+			if (ImGui::SliderInt("Radius for point light", &guide_light_number, 1, max_light_number, "#%d", ImGuiSliderFlags_AlwaysClamp))
+				ImGui::MarkIniSettingsDirty();
 		}
 		for (size_t index = 0; index < lights.size(); ++index)
 		{
@@ -77,6 +79,7 @@ void DebugMenu::drawLightControls(scene::Scene& scene)
 {
 	if (directional_light_.isVisible(visible_))
 	{
+		ImGui::SetNextWindowSize({ 490, 245 }, ImGuiCond_FirstUseEver);
 		if (beginPinnableWindow("Directional light", directional_light_.open, directional_light_.pinned))
 		{
 			scene::DirectionalLight& light = scene.getDirectionalLight();

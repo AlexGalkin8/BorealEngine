@@ -115,13 +115,13 @@ void GpuMemoryBreakdown::Snapshot::update(std::vector<render::GpuMemoryEntry> en
 }
 
 
-void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t default_heap_bytes)
+void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t default_heap_bytes, bool& show_peak, char (&search)[96])
 {
 	ImGui::SeparatorText("GPU Memory Breakdown");
 	ImGui::SetItemTooltip("Live DEFAULT heap allocations, including resources waiting for GPU completion. Shared allocations count once.");
-	if (drawProfileButton("Live", !show_peak_)) show_peak_ = false;
+	if (drawProfileButton("Live", !show_peak)) { show_peak = false; ImGui::MarkIniSettingsDirty(); }
 	ImGui::SameLine();
-	if (drawProfileButton("At peak", show_peak_)) show_peak_ = true;
+	if (drawProfileButton("At peak", show_peak)) { show_peak = true; ImGui::MarkIniSettingsDirty(); }
 	ImGui::SetItemTooltip("Allocations present at the highest combined DEFAULT usage. Names and retirement fences can be recorded later.");
 	ImGui::SameLine();
 	if (drawProfileButton("Reset Peaks##GPU"))
@@ -133,21 +133,21 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 	ImGui::SameLine();
 	ImGui::Text("Live %.2f MiB    Peak %.2f MiB", live_.bytes / kBytesPerMiB, peak_.bytes / kBytesPerMiB);
 	ImGui::SetItemTooltip("Last direct submission before the peak: %llu", last_submission_);
-	const auto& snapshot = show_peak_ ? peak_ : live_;
+	const auto& snapshot = show_peak ? peak_ : live_;
 	const auto& groups = snapshot.groups;
 	const auto& totals = snapshot.totals;
 	const auto bytes = snapshot.bytes;
-	if (!show_peak_ && bytes != default_heap_bytes)
+	if (!show_peak && bytes != default_heap_bytes)
 	{
 		ImGui::TextColored(kElevatedMetricColor, "Allocator gap %+.2f MiB", (double(default_heap_bytes) - double(bytes)) / kBytesPerMiB);
 		ImGui::SetItemTooltip("DEFAULT heap minus tracked resources. Direct allocations or concurrent updates may cause a difference.");
 		ImGui::SameLine();
 	}
 	ImGui::SetNextItemWidth(-1.0f);
-	ImGui::InputTextWithHint("##ResourceSearch", "Find subsystem or resource", search_, sizeof(search_));
+	if (ImGui::InputTextWithHint("##ResourceSearch", "Find subsystem or resource", search, sizeof(search))) ImGui::MarkIniSettingsDirty();
 	ImGui::SetItemTooltip("Search expands matching groups. Totals and baseline changes always include the entire group.");
 
-	const bool marked = !show_peak_ && baseline_.has_value();
+	const bool marked = !show_peak && baseline_.has_value();
 	const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
 	if (!ImGui::BeginTable(marked ? "GPU resources delta" : "GPU resources", marked ? 6 : 5, flags, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 15)))
 	{
@@ -156,13 +156,13 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 	ImGui::TableSetupScrollFreeze(0, 1);
 	ImGui::TableSetupColumn("Subsystem / resource", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Count  ").x);
-	ImGui::TableSetupColumn(show_peak_ ? "At peak" : "Live MiB", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00000.00 ").x);
+	ImGui::TableSetupColumn(show_peak ? "At peak" : "Live MiB", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00000.00 ").x);
 	ImGui::TableSetupColumn("Peak MiB", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00000.00 ").x);
 	if (marked)
 	{
 		ImGui::TableSetupColumn("Delta MiB", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("+00000.00 ").x);
 	}
-	ImGui::TableSetupColumn(show_peak_ ? "Share / state" : "Share / size", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Share / state    ").x);
+	ImGui::TableSetupColumn(show_peak ? "Share / state" : "Share / size", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Share / state    ").x);
 	ImGui::TableHeadersRow();
 
 	std::array<size_t, kGroupCount> order;
@@ -174,8 +174,8 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 		const auto& group = groups[index];
 		const uint64_t previous = marked ? (*baseline_)[index] : 0;
 		const char* name = kGroupNames[index];
-		const bool all = !search_[0] || ImStristr(name, nullptr, search_, nullptr);
-		const auto matches = [this](const auto& entry) { return ImStristr(entry.name.c_str(), nullptr, search_, nullptr) != nullptr; };
+		const bool all = !search[0] || ImStristr(name, nullptr, search, nullptr);
+		const auto matches = [&search](const auto& entry) { return ImStristr(entry.name.c_str(), nullptr, search, nullptr) != nullptr; };
 		if ((group.empty() && !previous && !group_peaks_[index]) || (!all && std::none_of(group.begin(), group.end(), matches)))
 		{
 			continue;
@@ -183,8 +183,8 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 		found = true;
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn();
-		const bool expanded = search_[0] || ImGui::TreeNodeEx(name, ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
-		if (search_[0])
+		const bool expanded = search[0] || ImGui::TreeNodeEx(name, ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
+		if (search[0])
 		{
 			ImGui::TextUnformatted(name);
 		}
@@ -221,7 +221,7 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 			{
 				for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
 				{
-					drawResource(group[i], marked, show_peak_ && !live_ids_.contains(group[i].id));
+					drawResource(group[i], marked, show_peak && !live_ids_.contains(group[i].id));
 				}
 			}
 		}
@@ -231,7 +231,7 @@ void GpuMemoryBreakdown::draw(render::GpuResourceManager& resources, uint64_t de
 			{
 				if (matches(entry))
 				{
-					drawResource(entry, marked, show_peak_ && !live_ids_.contains(entry.id));
+					drawResource(entry, marked, show_peak && !live_ids_.contains(entry.id));
 				}
 			}
 		}

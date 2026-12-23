@@ -1,11 +1,9 @@
 #include "../debugmenu.h"
-#include "frametimings.hpp"
 #include "graphinspection.hpp"
 #include "gpumemorybreakdown.hpp"
 #include "passprofile.hpp"
 #include "widgets.hpp"
 #include <engine/core/utility/debugstats.h>
-#include <engine/render/imguibackend.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/renderer.h>
 #include <imgui_internal.h>
@@ -107,14 +105,14 @@ public:
 	bool isAdvanced() const { return advanced_; }
 	void setAdvanced(bool advanced) { advanced_ = advanced; }
 
-	ImGuiWindowFlags prepareWindow()
+	ImGuiWindowFlags prepareWindow(ImVec2 advanced_size)
 	{
 		if (!advanced_)
 		{
-			ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(500.0f, 0.0f), ImGuiCond_Always);
 			return ImGuiWindowFlags_AlwaysAutoResize;
 		}
-		ImGui::SetNextWindowSize(advanced_size_, restore_advanced_size_ ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSize(advanced_size, restore_advanced_size_ ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSizeConstraints(ImVec2(550.0f, 310.0f), ImVec2(FLT_MAX, FLT_MAX));
 		restore_advanced_size_ = false;
 		return ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -146,7 +144,7 @@ public:
 		}
 	}
 
-	void drawSimple(render::IRenderDevice& render_device)
+	void drawSimple(render::IRenderDevice& render_device, bool& memory_open)
 	{
 		const float start = ImGui::GetCursorPosX();
 		const float width = ImGui::GetContentRegionAvail().x;
@@ -170,17 +168,18 @@ public:
 			ImGui::SetItemTooltip("GPU usage is estimated from D3D12 queue timings.");
 		}
 		const ImGuiStyle& style = ImGui::GetStyle();
-		const char* memory_label = simple_memory_open_ ? "v Memory" : "> Memory";
+		const char* memory_label = memory_open ? "v Memory" : "> Memory";
 		const float button_padding = 4.0f * style.FramePadding.x + style.ItemSpacing.x;
 		const float controls_width = ImGui::CalcTextSize(memory_label).x + ImGui::CalcTextSize("Advanced").x + button_padding;
 		ImGui::SameLine(start + width - controls_width);
-		if (drawProfileButton(memory_label, simple_memory_open_))
+		if (drawProfileButton(memory_label, memory_open))
 		{
-			simple_memory_open_ = !simple_memory_open_;
+			memory_open = !memory_open;
+			ImGui::MarkIniSettingsDirty();
 		}
 		ImGui::SameLine();
 		drawModeButton();
-		if (simple_memory_open_)
+		if (memory_open)
 		{
 			drawSimpleMemory(render_device);
 		}
@@ -188,7 +187,6 @@ public:
 
 	void drawAdvancedSummary(uint32_t width, uint32_t height)
 	{
-		advanced_size_ = ImGui::GetWindowSize();
 		const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
 		ImGui::TextDisabled("Back buffer  %u x %u", width, height);
 		ImGui::SameLine(right - ImGui::CalcTextSize("Simple").x - 2.0f * ImGui::GetStyle().FramePadding.x);
@@ -266,7 +264,8 @@ public:
 		}
 	}
 
-	void drawAdvancedMemory(render::IRenderDevice& render_device, const render::IRenderer& renderer, const std::string& scene_name)
+	void drawAdvancedMemory(render::IRenderDevice& render_device, const render::IRenderer& renderer, const std::string& scene_name,
+		bool& show_peak, char (&search)[96])
 	{
 		const bool mark_baseline = drawProfileButton("Mark Baseline");
 		const auto now = std::chrono::steady_clock::now();
@@ -337,7 +336,7 @@ public:
 			ImGui::EndTable();
 		}
 		drawAllocatorMemory();
-		breakdown_.draw(render_device.getResourceManager(), allocator_stats_.gpu.allocation_bytes);
+		breakdown_.draw(render_device.getResourceManager(), allocator_stats_.gpu.allocation_bytes, show_peak, search);
 		drawResourceCache();
 		drawTrackedMemory(allocations);
 	}
@@ -511,7 +510,7 @@ private:
 		};
 		draw_phase("Before Present", cpu_frame_times_, "Total before Present. Includes Update, Render, UI, and additional work.");
 		draw_phase("Update", cpu_update_times_, "Scene transition work on the main thread, input, and game and scene updates.");
-		draw_phase("Render", cpu_render_times_, "Main thread render interval, including any overlap with the next simulation. See Inspection for thread spans.");
+		draw_phase("Render", cpu_render_times_, "Main thread render interval, including any overlap with the next simulation.");
 		draw_phase("UI", cpu_ui_times_, "Debug menu construction and rendering the game overlay and ImGui.");
 		draw_phase("Present", cpu_present_times_, "CPU time spent in the swap chain Present call, including waits.");
 		ImGui::EndTable();
@@ -1303,10 +1302,8 @@ private:
 	double gpu_usage_ = -1.0;
 	double gpu_busy_estimate_ = -1.0;
 	bool cpu_times_pending_ = false;
-	ImVec2 advanced_size_ = ImVec2(710.0f, 490.0f);
 	bool advanced_ = false;
 	bool restore_advanced_size_ = false;
-	bool simple_memory_open_ = false;
 };
 
 
@@ -1461,13 +1458,14 @@ void DebugMenu::setProfileAdvanced(bool advanced)
 }
 
 
-void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_height, [[maybe_unused]] DebugFrameTimings& frame)
+void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_height)
 {
 	if (isShowingProfileStats())
 	{
+		ImGui::PushFont(stats_font_);
 		const bool advanced = statistics_->isAdvanced();
 		ImGui::SetNextWindowPos(ImVec2(12.0f, menu_height + 8.0f), ImGuiCond_FirstUseEver);
-		ImGuiWindowFlags flags = statistics_->prepareWindow();
+		ImGuiWindowFlags flags = statistics_->prepareWindow({ advanced_width_, advanced_height_ });
 		if (!visible_)
 		{
 			flags |= ImGuiWindowFlags_NoTitleBar;
@@ -1477,25 +1475,22 @@ void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_h
 		{
 			ImGui::SetNextWindowBgAlpha(0.98f);
 		}
-		ImGui::PushFont(render::ImGuiBackend::getFontForScale(profile_stats_font_));
 		if (beginPinnableWindow("Profile Stats", profile_stats_.open, profile_stats_.pinned, flags))
 		{
 			statistics_->update(render_device_);
 			if (!advanced)
 			{
-				statistics_->drawSimple(render_device_);
+				statistics_->drawSimple(render_device_, simple_memory_open_);
 			}
 			else
 			{
 				const auto& render_settings = renderer.getRenderSettings();
+				advanced_width_ = ImGui::GetWindowWidth();
+				advanced_height_ = ImGui::GetWindowHeight();
 				statistics_->drawAdvancedSummary(render_settings.render_width, render_settings.render_height);
-				ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.15f, 0.17f, 0.18f, 1.0f));
-				ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.26f, 0.37f, 0.36f, 1.0f));
-				ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.19f, 0.27f, 0.26f, 1.0f));
-				ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, kNormalMetricColor);
-				if (ImGui::BeginTabBar("Profile views"))
+				if (ImGui::BeginTabBar("Profile views", ImGuiTabBarFlags_DrawSelectedOverline))
 				{
-					if (ImGui::BeginTabItem("Frame Timing"))
+					if (profile_stats_.beginTab("Frame Timing"))
 					{
 						if (ImGui::BeginChild("Timing details"))
 						{
@@ -1504,16 +1499,16 @@ void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_h
 						ImGui::EndChild();
 						ImGui::EndTabItem();
 					}
-					if (ImGui::BeginTabItem("Memory"))
+					if (profile_stats_.beginTab("Memory"))
 					{
 						if (ImGui::BeginChild("Memory details"))
 						{
-							statistics_->drawAdvancedMemory(render_device_, renderer, active_scene_name_);
+							statistics_->drawAdvancedMemory(render_device_, renderer, active_scene_name_, memory_peak_, resource_filter_);
 						}
 						ImGui::EndChild();
 						ImGui::EndTabItem();
 					}
-					if (ImGui::BeginTabItem("Counters"))
+					if (profile_stats_.beginTab("Counters"))
 					{
 						if (ImGui::BeginChild("Counter details"))
 						{
@@ -1530,55 +1525,8 @@ void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_h
 						ImGui::EndChild();
 						ImGui::EndTabItem();
 					}
-#ifdef BOREAL_PROFILING
-					if (ImGui::BeginTabItem("Inspection"))
-					{
-						timing_trees_visible_ = true;
-						drawFrameSelection(pass_map_frame_);
-						const auto* selected = pass_map_frame_.frozen ? &*pass_map_frame_.frozen :
-							pass_map_frame_.history.empty() ? nullptr : &pass_map_frame_.history.back();
-						if (selected && selected->cpu)
-						{
-							drawThreadActivity(*selected->cpu, pass_map_frame_.baseline ? pass_map_frame_.baseline->cpu.get() : nullptr);
-							ImGui::SeparatorText("Graph recording");
-							drawGraphSchedule(selected->graph.recording);
-						}
-						else ImGui::TextDisabled("Waiting for CPU capture. Enable detailed timings.");
-						ImGui::EndTabItem();
-					}
-					if (ImGui::BeginTabItem("Timing Trees"))
-					{
-						if (ImGui::BeginChild("Timing trees"))
-						{
-							timing_trees_visible_ = true;
-							if (detailed_timings_enabled_)
-							{
-								const auto& timings = frame.get();
-								if (ImGui::CollapsingHeader("CPU zones", ImGuiTreeNodeFlags_DefaultOpen))
-								{
-									ImGui::PushID("cpu_timings");
-									drawTimingTree(timings.cpu);
-									ImGui::PopID();
-								}
-								if (ImGui::CollapsingHeader("GPU zones (last completed)", ImGuiTreeNodeFlags_DefaultOpen))
-								{
-									ImGui::PushID("gpu_timings");
-									drawTimingTree(timings.gpu);
-									ImGui::PopID();
-								}
-							}
-							else
-							{
-								ImGui::TextDisabled("Detailed timing collection is off.");
-							}
-						}
-						ImGui::EndChild();
-						ImGui::EndTabItem();
-					}
-#endif
 					ImGui::EndTabBar();
 				}
-				ImGui::PopStyleColor(4);
 			}
 		}
 		ImGui::End();

@@ -45,9 +45,6 @@
     <ClInclude Include="source\renderquality.hpp">
       <Filter>source</Filter>
     </ClInclude>
-    <ClInclude Include="source\profiling\cpumap.hpp">
-      <Filter>source\profiling</Filter>
-    </ClInclude>
     <ClInclude Include="source\profiling\engineprofiler.hpp">
       <Filter>source\profiling</Filter>
     </ClInclude>
@@ -100,9 +97,6 @@
     </ClCompile>
     <ClCompile Include="source\debug\widgets.cpp">
       <Filter>source\debug</Filter>
-    </ClCompile>
-    <ClCompile Include="source\profiling\cpumap.cpp">
-      <Filter>source\profiling</Filter>
     </ClCompile>
     <ClCompile Include="source\profiling\engineprofiler.cpp">
       <Filter>source\profiling</Filter>

@@ -95,14 +95,247 @@ static void readPassMapSettings(PassMapNavigation& navigation, std::string_view 
 		navigation.fit_pending = false;
 	}
 	else if (key == "AllLinks") navigation.all_links = value == "1";
+	else if (key == "SyncOnly") navigation.sync_only = value == "1";
+	else if (key == "Focus") navigation.focus = value;
+	else if (key == "Expanded" && !value.empty()) navigation.expanded.emplace(value);
 }
 
 
 static void writePassMapSettings(const PassMapNavigation& navigation, ImGuiTextBuffer& output)
 {
-	output.appendf("[%s][%s]\nFrameCanvas=%f %f %f\nAllLinks=%d\n\n", kDebugLayoutSettingsType, kPassMapSettingsName,
+	output.appendf("[%s][%s]\nFrameCanvas=%f %f %f\nAllLinks=%d\n", kDebugLayoutSettingsType, kPassMapSettingsName,
 		navigation.zoom, navigation.offset_x, navigation.offset_y, navigation.all_links ? 1 : 0);
+	output.appendf("SyncOnly=%d\nFocus=%s\n", navigation.sync_only, navigation.focus.c_str());
+	for (const auto& key : navigation.expanded) output.appendf("Expanded=%s\n", key.c_str());
+	output.append("\n");
 }
+
+
+static void readWindowOption(DebugWindowState& window, std::string_view key, std::string_view value)
+{
+	const auto number = [&](auto& target, int maximum)
+	{
+		using T = std::remove_reference_t<decltype(target)>;
+		T parsed{};
+		const auto end = value.data() + value.size();
+		const auto result = std::from_chars(value.data(), end, parsed);
+		if (result.ec == std::errc{} && result.ptr == end && parsed >= 0 && parsed <= static_cast<T>(maximum))
+			target = parsed;
+	};
+	if (key == "Tab")
+	{
+		window.tab = value;
+		window.restore_tab = !value.empty();
+	}
+	else if (key == "Node") window.selected_node = value;
+	else if (key == "Child") number(window.child, 65535);
+	else if (key == "Shader") number(window.shader, 65535);
+	else if (key == "Stage") number(window.resource_stage, 3);
+	else if (key == "ByStage") window.by_stage = value == "1";
+	else if (key == "SizeUnit") number(window.size_unit, 4);
+	else if (key == "TextureSize") number(window.texture_size, 1);
+	else if (key == "Traversal") window.sample_traversal = value == "1";
+	else if (key == "CpuRecording") window.cpu_recording = value == "1";
+	else if (key == "ByFrame") window.timing.by_frame = value == "1";
+	else if (key == "FrameRange") number(window.timing.frame_range, 5);
+	else if (key == "TimeRange") number(window.timing.range, 3);
+	else if (key == "FixedScale") window.timing.fixed_scale = value == "1";
+	else if (key == "Scale") number(window.timing.scale, 10000);
+}
+
+
+static void writeWindowOptions(const DebugWindowState& window, ImGuiTextBuffer& output)
+{
+	if (!window.tab.empty()) output.appendf("Tab=%s\n", window.tab.c_str());
+	if (!window.selected_node.empty()) output.appendf("Node=%s\n", window.selected_node.c_str());
+	if (window.child) output.appendf("Child=%d\n", window.child);
+	if (window.shader) output.appendf("Shader=%d\n", window.shader);
+	if (window.resource_stage) output.appendf("Stage=%d\n", window.resource_stage);
+	if (window.by_stage) output.append("ByStage=1\n");
+	if (window.size_unit) output.appendf("SizeUnit=%d\n", window.size_unit);
+	if (window.texture_size) output.appendf("TextureSize=%d\n", window.texture_size);
+	if (window.sample_traversal) output.append("Traversal=1\n");
+	if (window.cpu_recording) output.append("CpuRecording=1\n");
+	const auto& timing = window.timing;
+	if (!timing.by_frame) output.append("ByFrame=0\n");
+	if (timing.frame_range != 3) output.appendf("FrameRange=%d\n", timing.frame_range);
+	if (timing.range != 2) output.appendf("TimeRange=%d\n", timing.range);
+	if (timing.fixed_scale) output.appendf("FixedScale=1\nScale=%f\n", timing.scale);
+}
+
+// Only remember edits made while drawing the menu. Scene data, including EV,
+// and application-selected defaults are not part of the window layout.
+template<class Settings, class Visit>
+static void visitRenderOptions(Settings& current, const render::RenderSettings& previous, Visit visit)
+{
+	visit("LightingModel", current.lighting_model, previous.lighting_model, 0, 2);
+	visit("AmbientOcclusion", current.ambient_occlusion, previous.ambient_occlusion, 0, 2);
+	visit("TaaImplementation", current.taa_implementation, previous.taa_implementation, 0, 1);
+
+	{
+		auto& value = current.passes.geometry;
+		const auto& old = previous.passes.geometry;
+		visit("geometry.lod_error_pixels", value.lod_error_pixels, old.lod_error_pixels, 1, 4);
+		visit("geometry.gpu_mesh_culling", value.gpu_mesh_culling, old.gpu_mesh_culling);
+		visit("geometry.gpu_occlusion_culling", value.gpu_occlusion_culling, old.gpu_occlusion_culling);
+		visit("geometry.gpu_sorting", value.gpu_sorting, old.gpu_sorting);
+		visit("geometry.depth_prepass", value.depth_prepass, old.depth_prepass);
+		visit("geometry.gbuffer", value.gbuffer, old.gbuffer);
+		visit("geometry.sky", value.sky, old.sky);
+		visit("geometry.forward_translucency", value.forward_translucency, old.forward_translucency);
+	}
+
+	{
+		auto& value = current.passes.direct;
+		const auto& old = previous.passes.direct;
+		visit("direct.enabled", value.enabled, old.enabled);
+		visit("direct.tiled_point_lights", value.tiled_point_lights, old.tiled_point_lights);
+	}
+
+	{
+		auto& value = current.passes.shadows;
+		const auto& old = previous.passes.shadows;
+		visit("shadows.directional_filter_limit", value.directional_filter_limit, old.directional_filter_limit, 0, 2);
+		visit("shadows.directional", value.directional, old.directional);
+		visit("shadows.point", value.point, old.point);
+		visit("shadows.point_strength_percent", value.point_strength_percent, old.point_strength_percent, 0, 100);
+		visit("shadows.point_filtering", value.point_filtering, old.point_filtering);
+		visit("shadows.point_pcss", value.point_pcss, old.point_pcss);
+	}
+
+	{
+		auto& value = current.passes.ambient_occlusion;
+		const auto& old = previous.passes.ambient_occlusion;
+		visit("ambient_occlusion.enabled", value.enabled, old.enabled);
+		visit("ambient_occlusion.blur", value.blur, old.blur);
+		visit("ambient_occlusion.ssao_radius", value.ssao_radius, old.ssao_radius, .05, 1);
+		visit("ambient_occlusion.ssao_power", value.ssao_power, old.ssao_power, .5, 5);
+		visit("ambient_occlusion.ssao_sample_count", value.ssao_sample_count, old.ssao_sample_count, 8, 32);
+		visit("ambient_occlusion.xegtao_radius", value.xegtao_radius, old.xegtao_radius, .05, 2);
+		visit("ambient_occlusion.xegtao_quality", value.xegtao_quality, old.xegtao_quality, 0, 3);
+		visit("ambient_occlusion.xegtao_denoise", value.xegtao_denoise, old.xegtao_denoise, 0, 4);
+		visit("ambient_occlusion.ssao_noise_pattern", value.ssao_noise_pattern, old.ssao_noise_pattern, 0, 1);
+		visit("ambient_occlusion.xegtao_tuning.radius_multiplier", value.xegtao_tuning.radius_multiplier, old.xegtao_tuning.radius_multiplier, .3, 3);
+		visit("ambient_occlusion.xegtao_tuning.falloff_range", value.xegtao_tuning.falloff_range, old.xegtao_tuning.falloff_range, .01, 1);
+		visit("ambient_occlusion.xegtao_tuning.sample_distribution_power", value.xegtao_tuning.sample_distribution_power, old.xegtao_tuning.sample_distribution_power, 1, 3);
+		visit("ambient_occlusion.xegtao_tuning.thin_occluder_compensation", value.xegtao_tuning.thin_occluder_compensation, old.xegtao_tuning.thin_occluder_compensation, 0, .7);
+		visit("ambient_occlusion.xegtao_tuning.final_power", value.xegtao_tuning.final_power, old.xegtao_tuning.final_power, .5, 5);
+		visit("ambient_occlusion.xegtao_tuning.depth_mip_sampling_offset", value.xegtao_tuning.depth_mip_sampling_offset, old.xegtao_tuning.depth_mip_sampling_offset, 2, 6);
+	}
+
+	{
+		auto& value = current.passes.indirect_diffuse;
+		const auto& old = previous.passes.indirect_diffuse;
+		visit("indirect_diffuse.enabled", value.enabled, old.enabled);
+		visit("indirect_diffuse.ssgi", value.ssgi, old.ssgi);
+		visit("indirect_diffuse.software_gi", value.software_gi, old.software_gi);
+		visit("indirect_diffuse.ssgi_fallback", value.ssgi_fallback, old.ssgi_fallback);
+		visit("indirect_diffuse.reproject_hits", value.reproject_hits, old.reproject_hits);
+		visit("indirect_diffuse.sky_bounce", value.sky_bounce, old.sky_bounce);
+		visit("indirect_diffuse.merge_sky_bounces", value.merge_sky_bounces, old.merge_sky_bounces);
+		visit("indirect_diffuse.rays_per_pixel", value.rays_per_pixel, old.rays_per_pixel, 1, 16);
+		visit("indirect_diffuse.bounces", value.bounces, old.bounces, 1, 6);
+		visit("indirect_diffuse.resolution", value.resolution, old.resolution, 0, 16);
+		visit("indirect_diffuse.denoiser", value.denoiser, old.denoiser, 0, 2);
+		visit("indirect_diffuse.sky_visibility", value.sky_visibility, old.sky_visibility);
+		visit("indirect_diffuse.sky_nrd_relax", value.sky_nrd_relax, old.sky_nrd_relax);
+		visit("indirect_diffuse.sky_trace_distance", value.sky_trace_distance, old.sky_trace_distance, 0, 10000);
+		visit("indirect_diffuse.ssgi_noise_pattern", value.ssgi_noise_pattern, old.ssgi_noise_pattern, 0, 1);
+		visit("indirect_diffuse.ssgi_trace_method", value.ssgi_trace_method, old.ssgi_trace_method, 0, 1);
+		visit("indirect_diffuse.ssgi_temporal", value.ssgi_temporal, old.ssgi_temporal);
+		visit("indirect_diffuse.ssgi_ray_count", value.ssgi_ray_count, old.ssgi_ray_count, 4, 32);
+		visit("indirect_diffuse.ssgi_max_trace_distance", value.ssgi_max_trace_distance, old.ssgi_max_trace_distance, .2, 20);
+	}
+
+	{
+		auto& value = current.passes.indirect_specular;
+		const auto& old = previous.passes.indirect_specular;
+		visit("indirect_specular.ssr", value.ssr, old.ssr);
+		visit("indirect_specular.software_specular", value.software_specular, old.software_specular);
+		visit("indirect_specular.ssr_fallback", value.ssr_fallback, old.ssr_fallback);
+		visit("indirect_specular.resolution", value.resolution, old.resolution, 0, 16);
+		visit("indirect_specular.anti_aliasing", value.anti_aliasing, old.anti_aliasing);
+		visit("indirect_specular.ssr_noise_pattern", value.ssr_noise_pattern, old.ssr_noise_pattern, 0, 1);
+		visit("indirect_specular.ssr_trace_method", value.ssr_trace_method, old.ssr_trace_method, 0, 1);
+		visit("indirect_specular.ssr_step_count", value.ssr_step_count, old.ssr_step_count, 16, 256);
+		visit("indirect_specular.ssr_max_trace_distance", value.ssr_max_trace_distance, old.ssr_max_trace_distance, .05, 20);
+	}
+
+	{
+		auto& value = current.passes.ray_tracing;
+		const auto& old = previous.passes.ray_tracing;
+		visit("ray_tracing.hit_lighting_cache", value.hit_lighting_cache, old.hit_lighting_cache);
+		visit("ray_tracing.sun_csm", value.sun_csm, old.sun_csm);
+		visit("ray_tracing.sky_bounce_cache", value.sky_bounce_cache, old.sky_bounce_cache);
+		visit("ray_tracing.compaction", value.compaction, old.compaction, 0, 1);
+		visit("ray_tracing.sorting", value.sorting, old.sorting, 0, 1);
+		visit("ray_tracing.pair_gi_specular_primary_rays", value.pair_gi_specular_primary_rays, old.pair_gi_specular_primary_rays);
+		visit("ray_tracing.pair_gi_specular_shadows", value.pair_gi_specular_shadows, old.pair_gi_specular_shadows);
+		visit("ray_tracing.geometry_lod", value.geometry_lod, old.geometry_lod, 0, 2);
+		visit("ray_tracing.bvh_mode", value.bvh_mode, old.bvh_mode, 0, 2);
+		visit("ray_tracing.cluster_triangles", value.cluster_triangles, old.cluster_triangles, 65536, 1048576);
+		visit("ray_tracing.leaf_triangles", value.leaf_triangles, old.leaf_triangles, 1, 8);
+	}
+
+	{
+		auto& value = current.passes.postprocess;
+		const auto& old = previous.passes.postprocess;
+		visit("postprocess.enabled", value.enabled, old.enabled);
+		visit("postprocess.anti_aliasing.taa", value.anti_aliasing.taa, old.anti_aliasing.taa);
+		visit("postprocess.anti_aliasing.taa_jitter", value.anti_aliasing.taa_jitter, old.anti_aliasing.taa_jitter);
+		visit("postprocess.anti_aliasing.taa_debug_view", value.anti_aliasing.taa_debug_view, old.anti_aliasing.taa_debug_view, 0, 2);
+		visit("postprocess.anti_aliasing.fxaa", value.anti_aliasing.fxaa, old.anti_aliasing.fxaa);
+		visit("postprocess.anti_aliasing.fxaa_search_steps", value.anti_aliasing.fxaa_search_steps, old.anti_aliasing.fxaa_search_steps, 1, 8);
+		visit("postprocess.exposure.enabled", value.exposure.enabled, old.exposure.enabled);
+		visit("postprocess.exposure.automatic", value.exposure.automatic, old.exposure.automatic);
+		visit("postprocess.exposure.brighten_rate", value.exposure.brighten_rate, old.exposure.brighten_rate, .1, 10);
+		visit("postprocess.exposure.darken_rate", value.exposure.darken_rate, old.exposure.darken_rate, .1, 10);
+		visit("postprocess.tone_mapping.enabled", value.tone_mapping.enabled, old.tone_mapping.enabled);
+	}
+}
+
+
+void DebugMenu::rememberRenderOptions(const render::RenderSettings& current, const render::RenderSettings& previous)
+{
+	visitRenderOptions(current, previous, [&](const char* key, auto value, auto old, double = 0, double = 1)
+	{
+		if (value == old) return;
+		if constexpr (std::is_floating_point_v<decltype(value)>) render_options_[key] = std::format("{}", value);
+		else render_options_[key] = std::to_string(static_cast<int>(value));
+		ImGui::MarkIniSettingsDirty();
+	});
+}
+
+
+void DebugMenu::restoreRenderOptions(render::IRenderer& renderer)
+{
+	auto settings = renderer.getRenderSettings();
+	visitRenderOptions(settings, renderer.getRenderSettings(), [&](const char* key, auto& target, auto, double low = 0, double high = 1)
+	{
+		const auto found = render_options_.find(key);
+		if (found == render_options_.end()) return;
+		using T = std::remove_reference_t<decltype(target)>;
+		std::conditional_t<std::is_floating_point_v<T>, float, int> value{};
+		const auto& text = found->second;
+		const auto end = text.data() + text.size();
+		const auto parsed = std::from_chars(text.data(), end, value);
+		if (parsed.ec != std::errc{} || parsed.ptr != end || !(value >= static_cast<decltype(value)>(low) &&
+			value <= static_cast<decltype(value)>(high))) return;
+		if constexpr (std::is_same_v<T, render::ESoftwareGiPixelResolution>)
+			if (value && (value & (value - 1))) return;
+		target = static_cast<T>(value);
+	});
+	auto& rays = settings.passes.ray_tracing;
+	if (std::ranges::find(render::kRayTracingClusterTriangleCounts, rays.cluster_triangles) == std::end(render::kRayTracingClusterTriangleCounts))
+		rays.cluster_triangles = render::kDefaultRayTracingClusterTriangles;
+	if (std::ranges::find(render::kRayTracingLeafTriangleCounts, rays.leaf_triangles) == std::end(render::kRayTracingLeafTriangleCounts)) rays.leaf_triangles = 1;
+	renderer.setAmbientOcclusion(settings.ambient_occlusion);
+	renderer.setTaaImplementation(settings.taa_implementation);
+	renderer.setLightingModel(settings.lighting_model);
+	renderer.setPassSettings(settings.passes);
+}
+
+
 
 void DebugMenu::configureLayout(const std::string& settings_file_name)
 {
@@ -119,6 +352,7 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, const char* name) -> void*
 	{
 		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		if (std::string_view(name) == "Render Options") return &menu.render_options_;
 		if (std::string_view(name) == kRenderQualityName)
 		{
 			return &menu.quality_preferences_;
@@ -137,6 +371,13 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 	{
 		DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
 		const std::string_view line = text;
+		if (entry == &menu.render_options_)
+		{
+			const auto split = line.find('=');
+			if (split != std::string_view::npos && split > 0 && line.size() < 128)
+				menu.render_options_[std::string(line.substr(0, split))] = line.substr(split + 1);
+			return;
+		}
 		if (entry == &menu.quality_preferences_)
 		{
 			menu.quality_preferences_.read(line);
@@ -144,6 +385,25 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		}
 		if (entry == menu.statistics_.get())
 		{
+			const auto read_int = [&](std::string_view key, int min_value, int max_value, auto& target)
+			{
+				if (!line.starts_with(key)) return;
+				int value{};
+				const auto end = line.data() + line.size();
+				const auto parsed = std::from_chars(line.data() + key.size(), end, value);
+				if (parsed.ec == std::errc{} && parsed.ptr == end && min_value <= value && value <= max_value)
+					target = static_cast<std::remove_reference_t<decltype(target)>>(value);
+			};
+			read_int("Width=", 550, 16384, menu.advanced_width_);
+			read_int("Height=", 310, 16384, menu.advanced_height_);
+			if (line.starts_with("Filter=") && line.size() - 7 < sizeof(menu.resource_filter_))
+				strcpy_s(menu.resource_filter_, text + 7);
+			if (line.starts_with("Peak=")) menu.memory_peak_ = line == "Peak=1";
+			if (line.starts_with("PauseUnfocused=")) menu.pause_on_focus_lost_ = line == "PauseUnfocused=1";
+#ifdef BOREAL_PROFILING
+			if (line.starts_with("Detailed=")) menu.detailed_timings_enabled_ = line == "Detailed=1";
+#endif
+			if (line.starts_with("MemoryOpen=")) menu.simple_memory_open_ = line == "MemoryOpen=1";
 			if (line == "Advanced=0" || line == "Advanced=1")
 			{
 				menu.setProfileAdvanced(line.back() == '1');
@@ -156,6 +416,18 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 			return;
 		}
 		WindowState& window = *static_cast<WindowState*>(entry);
+		if (entry == &menu.point_lights_)
+		{
+			if (line.starts_with("Positions=")) menu.show_point_light_positions_ = line == "Positions=1";
+			if (line.starts_with("Radius=")) menu.show_point_light_radius_ = line == "Radius=1";
+			if (line.starts_with("Guide="))
+			{
+				int guide{};
+				const auto end = line.data() + line.size();
+				const auto parsed = std::from_chars(line.data() + 6, end, guide);
+				if (parsed.ec == std::errc{} && parsed.ptr == end && guide > 0) menu.point_light_guide_number_ = guide;
+			}
+		}
 		if (line == "Open=0" || line == "Open=1")
 		{
 			window.open = line.back() == '1';
@@ -168,10 +440,17 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		{
 			window.advanced_settings = line.back() == '1';
 		}
+		else if (const auto split = line.find('='); split != std::string_view::npos)
+		{
+			readWindowOption(window, line.substr(0, split), line.substr(split + 1));
+		}
 	};
 	handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* settings, ImGuiTextBuffer* output)
 	{
 		const DebugMenu& menu = *static_cast<DebugMenu*>(settings->UserData);
+		output->appendf("[%s][Render Options]\n", kDebugLayoutSettingsType);
+		for (const auto& [key, value] : menu.render_options_) output->appendf("%s=%s\n", key.c_str(), value.c_str());
+		output->append("\n");
 		output->appendf("[%s][%s]\n", kDebugLayoutSettingsType, kRenderQualityName);
 		for (const auto& entry : menu.quality_preferences_.entries)
 		{
@@ -181,9 +460,13 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 			}
 		}
 		output->append("\n");
-		const auto write_window = [output](const char* name, const WindowState& window)
+		const auto write_window = [output, &menu](const char* name, const WindowState& window)
 		{
 			output->appendf("[%s][%s]\nOpen=%d\nPinned=%d\n", kDebugLayoutSettingsType, name, window.open, window.open && window.pinned);
+			if (&window == &menu.point_lights_)
+				output->appendf("Positions=%d\nRadius=%d\nGuide=%d\n", menu.show_point_light_positions_,
+					menu.show_point_light_radius_, menu.point_light_guide_number_);
+			writeWindowOptions(window, *output);
 			if (window.advanced_settings)
 			{
 				output->appendf("AdvancedSettings=1\n");
@@ -195,10 +478,6 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		write_window(kRenderGraphWindowName, menu.pass_map_);
 		writePassMapSettings(menu.pass_map_navigation_, *output);
 		write_window("Profile Stats", menu.profile_stats_);
-#ifdef BOREAL_PROFILING
-		write_window("CPU Map", menu.cpu_map_window_);
-#endif
-		write_window("ImGui Metrics", menu.imgui_metrics_);
 		for (size_t index = 0; index < menu.pass_windows_.size(); ++index)
 		{
 			if (!isGiPass(kPasses[index].pass))
@@ -206,7 +485,13 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 				write_window(kPasses[index].name, menu.pass_windows_[index]);
 			}
 		}
-		output->appendf("[%s][%s]\nAdvanced=%d\n\n", kDebugLayoutSettingsType, kProfileModeSettingsName, menu.isProfileAdvanced());
+		output->appendf("[%s][%s]\nAdvanced=%d\nMemoryOpen=%d\nWidth=%.0f\nHeight=%.0f\n", kDebugLayoutSettingsType,
+			kProfileModeSettingsName, menu.isProfileAdvanced(), menu.simple_memory_open_, menu.advanced_width_, menu.advanced_height_);
+		output->appendf("Filter=%s\nPeak=%d\nPauseUnfocused=%d\n", menu.resource_filter_, menu.memory_peak_, menu.pause_on_focus_lost_);
+#ifdef BOREAL_PROFILING
+		output->appendf("Detailed=%d\n", menu.detailed_timings_enabled_);
+#endif
+		output->append("\n");
 	};
 	ImGui::AddSettingsHandler(&handler);
 	ImGui::GetIO().IniFilename = layout_ini_path_.c_str();
@@ -240,10 +525,6 @@ DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
 		{ kRenderGraphWindowName, &pass_map_ },
 		{ "Pass Map", &pass_map_ },
 		{ "Profile Stats", &profile_stats_ },
-#ifdef BOREAL_PROFILING
-		{ "CPU Map", &cpu_map_window_ },
-#endif
-		{ "ImGui Metrics", &imgui_metrics_ },
 	};
 	for (const auto& [label, window] : windows)
 	{

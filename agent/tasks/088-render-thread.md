@@ -34,7 +34,7 @@ versioning, stable build qualification and [release](083-engine-release.md).
   graph recording. A single slot bounds the lead to one simulation tick.
   Main joins before reusing resources, calling overlays or presenting.
   Pending transitions, interactive Debug Menu, viewport host and overlays
-  requiring exact frame state keep ordered updates. A pinned CPU Map is
+  requiring exact frame state keep ordered updates. A pinned Render Graph is
   supported. Showcase opts into late HUD input.
 - New static VB/IB uploads use Copy. Material textures stay on Direct. The GPU
   joins both queues before activation. Copy staging retires on copy completion.
