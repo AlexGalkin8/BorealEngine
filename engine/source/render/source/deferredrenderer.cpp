@@ -50,20 +50,38 @@ std::unique_ptr<DeferredRenderer> DeferredRenderer::create(IRenderDevice& render
 
 
 void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& scene_camera, ITexture& output_target, ERenderOutput output,
-	float delta_seconds)
+	float delta_seconds, const FrameExecutor& execute)
 {
 	PROFILE_CPU("Deferred renderer");
 	beginFrame();
+	auto view = render_view_.prepare(scene_camera, render_settings_);
+	const auto prepared = render_scene_->prepare(sceneInputs(scene, view));
+	const auto frame = prepareFrame(view, prepared);
+
+	// All scene access ends here. The executor joins before the render caches can be reused.
+	const auto record = [this, &frame, &output_target, output, delta_seconds, frame_id = core::FrameDiagnostics::currentOrNext()]
+	{
+		const core::FrameDiagnostics diagnostics(frame_id);
+		submitFrame(frame, output_target, output, delta_seconds);
+	};
+	if (execute) execute(record);
+	else record();
+}
+
+
+void DeferredRenderer::submitFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds)
+{
 	PROFILE_GPU_TIMING_FRAME();
 #ifdef BOREAL_DEPLOY
 	FrameRecording recording(transient_pool_);
 #else
+	pass_map_.graph.frame_id = core::FrameDiagnostics::current();
+	pass_map_.graph.settings = frame.settings;
+#ifdef BOREAL_PROFILING
+	pass_map_.graph.gpu = core::GpuTimingFrameScope::getCurrent();
+#endif
 	FrameRecording recording(transient_pool_, &pass_map_.graph.recording);
 #endif
-
-	auto view = render_view_.prepare(scene_camera, render_settings_);
-	const auto prepared = render_scene_->prepare(sceneInputs(scene, view));
-	const auto frame = prepareFrame(scene, view, prepared);
 
 	const bool fxaa = frame.settings.debug_view == EDebugRenderView::kFinal && frame.settings.passes.postprocess.isFxaaActive();
 	// Allocation is atomic and precedes all callbacks, so retrying cannot advance history twice.
@@ -75,6 +93,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	}
 	endFrame(frame);
 	if (recorded) recording.completeReadbacks();
+#ifndef BOREAL_DEPLOY
+	thumbnail_request_.clear();
+	if (!recorded) thumbnail_ready_.clear();
+#endif
 	if (!recorded)
 	{
 		LOG_ERROR("RenderGraph", "Failed to build or allocate the frame graph.");
@@ -93,7 +115,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 	auto& graph = targets.graph;
 	if (!passes_.geometry->addPasses(targets, frame, geometry)) return false;
 #ifndef BOREAL_DEPLOY
-	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(recording, targets, frame.scene, frame.prepared.draws.opaque,
+	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(recording, targets, frame.prepared.draws.opaque,
 		frame.view.camera, geometry.lod_view)) return false;
 #endif
 
@@ -123,6 +145,36 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 
 	if (!passes_.postprocess->addPasses(targets, frame, lighting, postprocess, output, delta_seconds, fxaa)) return false;
 #ifndef BOREAL_DEPLOY
+	thumbnail_ready_.clear();
+	if (!thumbnail_request_.empty())
+	{
+		if (const auto source = graph.findPreviewSource(thumbnail_request_))
+		{
+			auto& image = pass_map_.thumbnail;
+			if (!image) image = render_device_.getResourceManager().createUniqueTexture({ 320, 180, 1, 1, kBackBufferFormat, true });
+			if (image)
+			{
+				const auto target = graph.importTexture("Inspector thumbnail", *image);
+				if (!graph.addPass("Inspector thumbnail", [&](RenderGraphBuilder& builder)
+				{
+					builder.read(*source, EResourceState::kShaderResource);
+					builder.write(target, EResourceState::kRenderTarget);
+					builder.finish(target, EResourceState::kShaderResource);
+					builder.setSideEffect();
+				}, [this, handle = *source, target, &frame](RenderGraphContext& context)
+				{
+					const auto& input = context.getTexture(handle);
+					const auto& camera = frame.view.camera;
+					using Mode = PassResourcePreview::Mode;
+					pass_map_.preview().draw(context.commands, input, context.getTexture(target),
+						isDepthTextureFormat(input.getDesc().format) ? Mode::kDepth : Mode::kHdr,
+						{ camera.getNearPlane(), camera.getFarPlane() });
+					thumbnail_texture_ = pass_map_.thumbnail.get();
+					thumbnail_ready_ = thumbnail_request_;
+				})) return false;
+			}
+		}
+	}
 	const auto read_frame = [&](RenderGraphBuilder& builder)
 	{
 		builder.read(targets.output);
@@ -147,7 +199,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 			recordPassMap(frame, geometry, *lighting, postprocess, output_target, &context.commands);
 		})) return false;
 	}
-	else if (!graph.addGroup("Pass Map", read_frame, [&]
+	else if (!graph.addGroup("Graph diagnostics", read_frame, [&]
 	{
 		recordPassMap(frame, geometry, *lighting, postprocess, output_target, nullptr);
 	})) return false;
@@ -177,7 +229,7 @@ RenderSceneInputs DeferredRenderer::sceneInputs(const scene::Scene& scene, const
 }
 
 
-FrameContext DeferredRenderer::prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared)
+FrameContext DeferredRenderer::prepareFrame(RenderViewFrame& view, const RenderSceneFrame& prepared)
 {
 	if (prepared.reset_motion)
 	{
@@ -186,7 +238,6 @@ FrameContext DeferredRenderer::prepareFrame(const scene::Scene& scene, RenderVie
 	view.applyJitter(passes_.postprocess->antiAliasing(), render_settings_.render_width, render_settings_.render_height);
 
 	return {
-		.scene = scene,
 		.view = view,
 		.prepared = prepared,
 		.settings = render_settings_,
@@ -353,7 +404,7 @@ std::optional<BvhStats> DeferredRenderer::getBvhStats() const
 
 
 ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-	const ViewportRenderSettings& settings, float delta_seconds)
+	const ViewportRenderSettings& settings, float delta_seconds, const FrameExecutor& execute)
 {
 	EditorRendering::Viewport viewport(editor_, settings, render_settings_.debug_view);
 	if (viewport.reset_motion)
@@ -364,8 +415,10 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 	{
 		passes_.postprocess->antiAliasing().invalidateTaaHistory();
 	}
-	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds);
-	return std::move(viewport.pick);
+	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds, execute);
+	const auto& actors = scene.getStaticMeshActors();
+	if (viewport.pick_actor >= actors.size()) return {};
+	return { actors[viewport.pick_actor], viewport.pick_node };
 }
 #endif
 

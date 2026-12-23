@@ -28,6 +28,8 @@ struct DirectLightingBindings
 	PointShadowSlots slots{};
 	PointShadowValues near_planes{};
 	PointShadowValues source_radii{};
+
+	void bindPointShadows(std::span<const scene::PointLight> lights_in_scene, const ShadowSettings& settings);
 };
 
 
@@ -53,7 +55,7 @@ public:
 
 private:
 	explicit DirectLighting(IRenderDevice& render_device);
-	uint32_t updateLights(std::span<const scene::PointLight> lights, const PointShadowMaps& shadows, PointShadowSlots& slots);
+	uint32_t updateLights(std::span<const scene::PointLight> lights);
 	void uploadOrder(std::span<const scene::PointLight> lights, const math::Vector3& eye);
 
 	IRenderDevice& render_device_;

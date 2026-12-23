@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 
 namespace render {
@@ -97,30 +99,16 @@ std::optional<PointLightCullingStats> DirectLighting::getPointLightCullingStats(
 #endif
 
 
-uint32_t DirectLighting::updateLights(std::span<const scene::PointLight> scene_lights, const PointShadowMaps& shadows,
-	PointShadowSlots& slots)
+uint32_t DirectLighting::updateLights(std::span<const scene::PointLight> scene_lights)
 {
 	point_lights_.clear();
 	uint32_t active_count = 0;
-	slots.fill(0);
 	point_lights_.reserve(scene_lights.size());
 	for (uint32_t light_index = 0; light_index < scene_lights.size(); ++light_index)
 	{
 		const scene::PointLight& point = scene_lights[light_index];
 		const bool active = isPointLightActive(point);
 		active_count += active ? 1u : 0u;
-		if (point.casts_shadows)
-		{
-			const auto shadow = std::find_if(shadows.begin(), shadows.end(),
-				[&point](const PointShadowMap& map) { return map.light == &point; });
-			if (shadow != shadows.end())
-			{
-				const uint32_t slot = static_cast<uint32_t>(shadow - shadows.begin());
-				const uint32_t shift = pointShadowSlotShift(light_index);
-				const uint32_t packed_slot = slot + 1;
-				slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
-			}
-		}
 		point_lights_.push_back({
 			{ point.position.x, point.position.y, point.position.z }, active ? point.radius : 0.0f,
 			{ std::max(point.color.x, 0.0f) * point.intensity,
@@ -162,9 +150,8 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 		render_device_.waitForDirectQueue(previous_use);
 	}
 	used_this_frame_ = true;
-	PointShadowSlots slots;
 	scene_lights = scene_lights.first(std::min<size_t>(scene_lights.size(), scene::kMaxPointLights));
-	const uint32_t active_count = updateLights(scene_lights, shadows, slots);
+	const uint32_t active_count = updateLights(scene_lights);
 	const uint32_t count = diffuse_ibl_only ? 0u : active_count;
 	const bool sort = passes.geometry.gpu_sorting && point_light_sort_pipeline_ && count > 1;
 	if (!sort && count) uploadOrder(scene_lights, camera.getPosition());
@@ -180,7 +167,6 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 #endif
 	DirectLightingBindings bindings{ *point_light_buffers_[point_light_slot_], point_light_index_buffers_[frame_slot].get(),
 		point_tile_fallback_.get(), count, 0, shadows };
-	bindings.slots = slots;
 	bindings.directional.lighting_model = lighting_model;
 	if (!diffuse_ibl_only && light.enabled && light.intensity > 0.0f && light.direction_to_light.lengthSq() > 0.0f)
 	{
@@ -192,16 +178,38 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 			  std::max(light.color.z, 0.0f) * light.intensity }, 1,
 		};
 	}
+	return bindings;
+}
+
+
+void DirectLightingBindings::bindPointShadows(std::span<const scene::PointLight> lights_in_scene, const ShadowSettings& settings)
+{
+	lights_in_scene = lights_in_scene.first(std::min<size_t>(lights_in_scene.size(), scene::kMaxPointLights));
+	for (uint32_t light_index = 0; light_index < lights_in_scene.size(); ++light_index)
+	{
+		const auto& point = lights_in_scene[light_index];
+		if (point.casts_shadows)
+		{
+			const auto shadow = std::find_if(shadows.begin(), shadows.end(),
+				[&point](const PointShadowMap& map) { return map.light == &point; });
+			if (shadow != shadows.end())
+			{
+				const uint32_t slot = static_cast<uint32_t>(shadow - shadows.begin());
+				const uint32_t shift = pointShadowSlotShift(light_index);
+				const uint32_t packed_slot = slot + 1;
+				slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
+			}
+		}
+	}
 	for (uint32_t index = 0; index < scene::kMaxPointShadowMaps; ++index)
 	{
 		const PointShadowMap& shadow = shadows[index];
-		bindings.near_planes[index] = shadow.near_plane;
-		if (passes.shadows.point_filtering && passes.shadows.point_pcss && shadow.light && std::isfinite(shadow.light->source_radius))
+		near_planes[index] = shadow.near_plane;
+		if (settings.point_filtering && settings.point_pcss && shadow.light && std::isfinite(shadow.light->source_radius))
 		{
-			bindings.source_radii[index] = std::clamp(shadow.light->source_radius, 0.0f, shadow.light->radius);
+			source_radii[index] = std::clamp(shadow.light->source_radius, 0.0f, shadow.light->radius);
 		}
 	}
-	return bindings;
 }
 
 
@@ -238,6 +246,19 @@ bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLighting
 	lights = lights.first(std::min<size_t>(lights.size(), scene::kMaxPointLights));
 	const auto count = static_cast<uint32_t>(std::count_if(lights.begin(), lights.end(), isPointLightActive));
 	auto& graph = targets.graph;
+	const bool tiled = passes.direct.tiled_point_lights && point_light_culling_pass_ && count >= kMinTiledPointLights;
+	char mode[8]{};
+	size_t length = 0;
+	const bool async = tiled && !targets.point_shadows.empty() &&
+		getenv_s(&length, mode, sizeof(mode), "BOREAL_ASYNC_POINT_LIGHTS") == 0 && std::string_view(mode) == "1";
+	const auto read_lights = [&](RenderGraphBuilder& builder)
+	{
+		builder.read(targets.lights);
+		if (!async) return;
+		builder.setQueue(ECommandListType::kCompute);
+		builder.allowParallelRecording();
+		builder.overlapWithWriter(targets.point_shadows.front());
+	};
 	if (passes.geometry.gpu_sorting && point_light_sort_pipeline_ && count > 1)
 	{
 		const auto indices = graph.createBuffer("GpuPointLightIndices", { point_light_index_buffers_[frame_slot_]->getDesc().size,
@@ -245,7 +266,7 @@ bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLighting
 		targets.point_order = indices;
 		if (!graph.addPass("Point light sort", [&](RenderGraphBuilder& builder)
 		{
-			builder.read(targets.lights);
+			read_lights(builder);
 			builder.singleDispatch();
 			builder.write(indices, EResourceState::kUnorderedAccess);
 		}, [this, &bindings, &camera, lights, indices](RenderGraphContext& context)
@@ -270,14 +291,14 @@ bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLighting
 		})) return false;
 	}
 
-	if (!passes.direct.tiled_point_lights || !point_light_culling_pass_ || count < kMinTiledPointLights) return true;
+	if (!tiled) return true;
 	const auto& size = graph.getTexture(targets.depth)->desc;
 	const auto masks = graph.createBuffer("PointLightTileMasks", PointLightCullingPass::maskDesc(count, size.width, size.height),
 		EGpuMemoryGroup::kLighting);
 	targets.point_masks = masks;
 	return graph.addPass("Point light culling", [&](RenderGraphBuilder& builder)
 	{
-		builder.read(targets.lights);
+		read_lights(builder);
 		if (targets.point_order) builder.read(*targets.point_order, EResourceState::kShaderResource);
 		builder.write(masks, EResourceState::kUnorderedAccess);
 	}, [this, &bindings, &camera, masks, size](RenderGraphContext& context)

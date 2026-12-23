@@ -78,35 +78,45 @@ bool PointShadowPass::addPass(RenderGraph& graph, GraphValueHandle casters, std:
 	}
 	if (maps.empty()) return true;
 
-	return graph.addPass("PointShadow", [&](RenderGraphBuilder& builder)
+	// Keep small light sets on one list. Each range owns whole cubes, reads
+	// the same immutable draw batch and writes distinct output entries.
+	const size_t ranges = std::clamp<size_t>(maps.size() / 8, 1, 4);
+	for (size_t range = 0; range < ranges; ++range)
 	{
-		builder.read(casters);
-		for (auto map : maps) builder.write(map, EResourceState::kDepthWrite);
-	}, [this, &maps, &output, &draws, &batch](RenderGraphContext& context)
-	{
-		auto& commands = context.commands;
-		for (size_t i = 0; i < maps.size(); ++i)
+		const size_t begin = maps.size() * range / ranges;
+		const size_t end = maps.size() * (range + 1) / ranges;
+		if (!graph.addPass("PointShadow", [&](RenderGraphBuilder& builder)
 		{
-			auto& entry = output.maps[i];
-			auto& shadow_map = context.getTexture(maps[i]);
-			entry.texture = &shadow_map;
-			SET_RENDER_OBJECT_DEBUG_NAME(shadow_map, "PointShadowCube {}", i);
-			const auto& light = *entry.light;
-			commands.setFullscreenViewport(shadow_map);
-			const auto projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, entry.near_plane, light.radius);
-			for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
+			builder.allowParallelRecording();
+			builder.read(casters);
+			for (size_t i = begin; i < end; ++i) builder.write(maps[i], EResourceState::kDepthWrite);
+		}, [this, begin, end, &maps, &output, &draws, &batch](RenderGraphContext& context)
+		{
+			auto& commands = context.commands;
+			for (size_t i = begin; i < end; ++i)
 			{
-				const CubeFace& face = kCubeFaces[face_index];
-				const auto view = math::lookAtLH(light.position, light.position + face.direction, face.up);
-				commands.clearDepthStencil(shadow_map, 1.0f, 0, face_index);
-				commands.setDepthStencil(shadow_map, face_index);
-				drawShadowDepth(commands, draws, projection * view, depth_pipelines_, batch);
+				auto& entry = output.maps[i];
+				auto& shadow_map = context.getTexture(maps[i]);
+				entry.texture = &shadow_map;
+				SET_RENDER_OBJECT_DEBUG_NAME(shadow_map, "PointShadowCube {}", i);
+				const auto& light = *entry.light;
+				commands.setFullscreenViewport(shadow_map);
+				const auto projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, entry.near_plane, light.radius);
+				for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)
+				{
+					const CubeFace& face = kCubeFaces[face_index];
+					const auto view = math::lookAtLH(light.position, light.position + face.direction, face.up);
+					commands.clearDepthStencil(shadow_map, 1.0f, 0, face_index);
+					commands.setDepthStencil(shadow_map, face_index);
+					drawShadowDepth(commands, draws, projection * view, depth_pipelines_, batch);
+				}
 			}
-		}
 #ifndef BOREAL_DEPLOY
-		output.status = ERenderPassStatus::kScheduled;
+			if (begin == 0) output.status = ERenderPassStatus::kScheduled;
 #endif
-	});
+		})) return false;
+	}
+	return true;
 }
 
 }  // namespace render

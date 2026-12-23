@@ -35,6 +35,7 @@ enum class EResourceState;
 
 namespace engine {
 class DebugMenu;
+class RenderThread;
 #ifdef BOREAL_PROFILING
 class EngineProfiler;
 #endif
@@ -72,7 +73,9 @@ public:
 		ESceneChangeStatus status = ESceneChangeStatus::kNone;
 	};
 
-	void run(const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {});
+	// Frame overlays observe their own simulation state. Late HUDs can use the latest input over the completed image.
+	enum class EOverlayTiming { kFrame, kLatest };
+	void run(const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {}, EOverlayTiming timing = EOverlayTiming::kFrame);
 #ifndef BOREAL_DEPLOY
 	void run(engine::IViewportHost& viewport_host, const GameUpdate& game_update = {}, const GameOverlay& game_overlay = {});
 #endif
@@ -87,7 +90,7 @@ public:
 	scene::Scene& getGameScene();
 	const SceneChangeResult& getLastSceneChangeResult() const { return scene_change_result_; }
 	const std::vector<std::string>& getSceneNames() const { return scene_names_; }
-	render::IRenderDevice& getRenderDevice() const { return *render_device_; }
+	render::IRenderDevice& getRenderDevice() const;
 	core::JobManager& getJobManager() const { return *job_manager_; }
 	platform::IInput* getInput() const { return input_.get(); }
 	bool getGamePointerPosition(float& x, float& y) const;
@@ -114,7 +117,9 @@ private:
 	void resume();
 	bool isPaused() const;
 
-	void frame(const GameUpdate& game_update, const GameOverlay& game_overlay);
+	void frame(const GameUpdate& game_update, const GameOverlay& game_overlay, bool allow_overlap);
+	void prepareNextSimulation(const GameUpdate& game_update);
+	void updateGameScene(double dt);
 
 private:
 	std::unique_ptr<engine::Settings> settings_;
@@ -125,6 +130,7 @@ private:
 	std::unique_ptr<render::IRenderDevice> render_device_;
 	std::unique_ptr<render::ISwapChain> swap_chain_;
 	std::unique_ptr<render::IRenderer> renderer_;
+	std::unique_ptr<engine::RenderThread> render_thread_;
 #ifndef BOREAL_DEPLOY
 	// ImGui saves the layout from DebugMenu when its context shuts down.
 	std::unique_ptr<engine::DebugMenu> debug_menu_;
@@ -157,6 +163,8 @@ private:
 	render::FenceValue scene_upload_fence_ = 0;
 	std::unique_ptr<core::JobManager> job_manager_;
 
+	enum class EPreparation { kNone, kEvents, kInput, kSimulated };
+	EPreparation preparation_ = EPreparation::kNone;
 	bool game_input_captured_ = false;
 	bool is_running_ = false;
 	core::Time time_;

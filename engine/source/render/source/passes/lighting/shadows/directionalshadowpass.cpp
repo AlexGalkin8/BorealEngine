@@ -258,6 +258,7 @@ bool DirectionalShadowPass::addPasses(FrameGraph& targets, GraphValueHandle cast
 		targets.shadow_coverage = rows;
 		if (!graph.addPass("CSM receivers", [&](RenderGraphBuilder& builder)
 		{
+			builder.allowParallelRecording();
 			builder.read(targets.depth, EResourceState::kShaderResource);
 			builder.read(targets.colors[1]);
 			if (geometry.use_gpu_culling) targets.readDraws(builder);
@@ -295,6 +296,7 @@ bool DirectionalShadowPass::addPasses(FrameGraph& targets, GraphValueHandle cast
 
 	if (!graph.addPass("DirectionalShadow", [&](RenderGraphBuilder& builder)
 	{
+		builder.allowParallelRecording();
 		if (active) builder.read(casters);
 		if (indirect) builder.read(*indirect);
 		builder.write(atlas, EResourceState::kDepthWrite);

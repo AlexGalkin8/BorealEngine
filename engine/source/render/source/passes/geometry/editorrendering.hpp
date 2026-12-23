@@ -33,7 +33,8 @@ public:
 		~Viewport();
 
 		ViewportRenderSettings settings;
-		ViewportPick pick;
+		size_t pick_actor = StaticMeshDraw::kNoActor;
+		uint32_t pick_node = UINT32_MAX;
 		bool reset_motion;
 		bool reset_taa;
 
@@ -44,7 +45,7 @@ public:
 	};
 
 	void applySceneInputs(RenderSceneInputs& inputs) const;
-	bool addPickingPass(FrameRecording& recording, FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
+	bool addPickingPass(FrameRecording& recording, FrameGraph& targets, const StaticMeshDrawList& draws, const scene::Camera& camera,
 		const MeshLodView& lod_view);
 	bool hasWorldGrid() const { return viewport_ && !grid_unavailable_ && viewport_->settings.world_grid_spacing > 0.0f; }
 	void drawWorldGrid(ICommandList& commands, const scene::Camera& camera, ITexture& scene_color, ITexture& depth);

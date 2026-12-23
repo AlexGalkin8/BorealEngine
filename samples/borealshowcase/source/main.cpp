@@ -30,7 +30,7 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 		[&loading_screen](const Engine& game, render::ITexture& target, render::EResourceState target_state)
 	{
 		loading_screen->draw(game.getLastSceneChangeResult(), target, target_state);
-	});
+	}, Engine::EOverlayTiming::kLatest);
 	return EXIT_SUCCESS;
 }
 #else

@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "commandlinehandler.h"
+#include "renderthread.hpp"
 #ifndef BOREAL_DEPLOY
 #include "debugmenu.h"
 #include <engine/core/utility/debugstats.h>
@@ -202,11 +203,12 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 #endif
 	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
 	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
+	engine->render_thread_ = std::make_unique<engine::RenderThread>();
 	return engine;
 }
 
 
-void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
+void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay, EOverlayTiming timing)
 {
 #ifdef BOREAL_PROFILING
 	if (profiler_)
@@ -214,6 +216,7 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 		profiler_->prepareRun();
 	}
 #endif
+	preparation_ = EPreparation::kNone;
 	is_running_ = true;
 	time_.reset();
 #ifndef BOREAL_DEPLOY
@@ -225,7 +228,7 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 
 	while (is_running_)
 	{
-		if (window_ && !window_->pumpEvents())
+		if (preparation_ == EPreparation::kNone && window_ && !window_->pumpEvents())
 		{
 			stop();
 			break;
@@ -262,7 +265,7 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay)
 			profiler_->applyRenderParameters(*renderer_);
 		}
 #endif
-		frame(game_update, game_overlay);
+		frame(game_update, game_overlay, !game_overlay || timing == EOverlayTiming::kLatest);
 	}
 }
 
@@ -354,8 +357,16 @@ bool Engine::getGamePointerPosition(float& x, float& y) const
 }
 
 
+render::IRenderDevice& Engine::getRenderDevice() const
+{
+	if (render_thread_) render_thread_->wait();
+	return *render_device_;
+}
+
+
 Engine::~Engine()
 {
+	render_thread_.reset();
 	job_manager_.reset();
 	if (render_device_)
 	{
@@ -711,8 +722,61 @@ bool Engine::isPaused() const
 }
 
 
-void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay)
+void Engine::prepareNextSimulation(const GameUpdate& game_update)
 {
+	// Transitions and tool interactions require the render owner. Leave those ticks to the normal frame boundary.
+	if (scene_change_result_.status == ESceneChangeStatus::kPending || scene_load_job_ || scene_preparation_job_ || scene_upload_fence_) return;
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_ && debug_menu_->isOpen()) return;
+#endif
+	PROFILE_CPU("Prepare next simulation");
+	if (!window_->pumpEvents())
+	{
+		stop();
+		return;
+	}
+	preparation_ = EPreparation::kEvents;
+	if (window_->hasPendingResize()) return;
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_ && debug_menu_->shouldPauseOnFocusLost() && !window_->isActive()) return;
+#endif
+	input_->update();
+	preparation_ = EPreparation::kInput;
+	if (input_->isKeyPressed(platform::EKey::kF11) || input_->isKeyPressed(platform::EKey::kF1)) return;
+
+	const double dt = time_.tick(0.0, 0.1);
+	if (game_update)
+	{
+		PROFILE_CPU("Game update");
+		game_update(*this, dt);
+	}
+	updateGameScene(dt);
+	preparation_ = EPreparation::kSimulated;
+}
+
+
+void Engine::updateGameScene(double dt)
+{
+	PROFILE_CPU("Scene update");
+	bool mouse_captured = game_input_captured_;
+	bool keyboard_captured = game_input_captured_;
+#ifndef BOREAL_DEPLOY
+	if (debug_menu_ && debug_menu_->hasVisibleInterface())
+	{
+		mouse_captured |= imgui_backend_->wantsMouse();
+		keyboard_captured |= imgui_backend_->wantsKeyboard();
+	}
+#endif
+	input_->setMouseLookEnabled(!mouse_captured);
+	current_scene_->update(dt, !mouse_captured && !keyboard_captured);
+}
+
+
+void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay, bool allow_overlap)
+{
+#ifndef BOREAL_DEPLOY
+	const core::FrameDiagnostics diagnostics;
+#endif
 #ifdef BOREAL_PROFILING
 	if (debug_menu_)
 	{
@@ -726,7 +790,9 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	using CpuMilliseconds = std::chrono::duration<float, std::milli>;
 	const CpuClock::time_point cpu_frame_start = CpuClock::now();
 #endif
-	const double dt = time_.tick(0.0, 0.1);
+	const auto preparation = std::exchange(preparation_, EPreparation::kNone);
+	const bool simulated = preparation == EPreparation::kSimulated;
+	const double dt = simulated ? time_.getDeltaSeconds() : time_.tick(0.0, 0.1);
 	if (time_.isPaused())
 	{
 		return;
@@ -748,10 +814,12 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 #endif
 
+	if (!simulated)
 	{
 		PROFILE_CPU("Update scene transition");
 		updateSceneChange();
 	}
+	if (!simulated && preparation != EPreparation::kInput)
 	{
 		PROFILE_CPU("Update input");
 		input_->update();
@@ -787,7 +855,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		return;
 	}
 
-	if (use_back_buffer && game_update)
+	if (use_back_buffer && !simulated && game_update)
 	{
 		PROFILE_CPU("Game update");
 		game_update(*this, dt);
@@ -892,19 +960,13 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			}
 		}
 	}
-	else
-	{
-		PROFILE_CPU("Scene update");
-		const bool debug_interface_visible = debug_menu_ && debug_menu_->hasVisibleInterface();
-		const bool mouse_captured = debug_interface_visible && imgui_backend_->wantsMouse();
-		input_->setMouseLookEnabled(!mouse_captured && !game_input_captured_);
-		const bool keyboard_captured = debug_interface_visible && imgui_backend_->wantsKeyboard();
-		current_scene_->update(dt, !mouse_captured && !keyboard_captured && !game_input_captured_);
-	}
+	else if (!simulated)
 #else
-	input_->setMouseLookEnabled(!game_input_captured_);
-	current_scene_->update(dt, !game_input_captured_);
+	if (!simulated)
 #endif
+	{
+		updateGameScene(dt);
+	}
 
 #ifndef BOREAL_DEPLOY
 	const CpuClock::time_point cpu_update_end = CpuClock::now();
@@ -922,7 +984,18 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		PROFILE_CPU("Render frame");
 		if (use_back_buffer)
 		{
-			renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer, render::ERenderOutput::kBackBuffer, static_cast<float>(dt));
+			const auto execute = [&](const render::IRenderer::RecordFrame& record)
+			{
+				render_thread_->render(record, [&]
+				{
+#ifndef BOREAL_DEPLOY
+					if (debug_menu_) debug_menu_->drawLightGuides(*current_scene_);
+#endif
+					if (allow_overlap) prepareNextSimulation(game_update);
+				});
+			};
+			renderer_->render(*current_scene_, current_scene_->getCamera(), back_buffer, render::ERenderOutput::kBackBuffer,
+				static_cast<float>(dt), execute);
 		}
 #ifndef BOREAL_DEPLOY
 		else if (viewport_visible && viewport_texture_)
@@ -931,7 +1004,11 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			const scene::Camera& camera = play_scene_ ? play_scene_->getCamera() : *viewport_camera_;
 			const render::ViewportRenderSettings viewport_settings = play_scene_
 				? render::ViewportRenderSettings{} : viewport_host_->getViewportRenderSettings();
-			const render::ViewportPick pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings, static_cast<float>(dt));
+			const auto execute = [this](const render::IRenderer::RecordFrame& record)
+			{
+				render_thread_->render(record, [] {});
+			};
+			const auto pick = renderer_->renderViewport(scene, camera, *viewport_texture_, viewport_settings, static_cast<float>(dt), execute);
 			if (play_scene_ && game_overlay)
 			{
 				game_overlay(*this, *viewport_texture_, render::EResourceState::kShaderResource);
@@ -955,10 +1032,6 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		game_overlay(*this, back_buffer, render::EResourceState::kPresent);
 	}
 #ifndef BOREAL_DEPLOY
-	if (use_back_buffer && debug_menu_)
-	{
-		debug_menu_->drawLightGuides(*current_scene_);
-	}
 	{
 		PROFILE_CPU("Draw debug UI");
 		imgui_backend_->draw(back_buffer, !use_back_buffer);
@@ -976,7 +1049,8 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 #endif
 	{
 		PROFILE_CPU("Present");
-		swap_chain_->present();
+		// A close message during look-ahead may already have destroyed the window.
+		if (is_running_) swap_chain_->present();
 	}
 #ifndef BOREAL_DEPLOY
 	const CpuClock::time_point cpu_present_end = CpuClock::now();

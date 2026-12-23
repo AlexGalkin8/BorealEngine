@@ -25,6 +25,8 @@
 #include <engine/scene/camera.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
 #include <utility>
 
 
@@ -147,11 +149,34 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 		gi.diffuse_buffers.push_back(hit_buffer);
 		scratch.appendTo(gi.diffuse_buffers);
 	}
-	if (!graph.addPass("Indirect Diffuse/Primary Rays", [&](RenderGraphBuilder& builder)
+	// Paired rays need SSR hits. Hierarchical diffuse traces need the screen pyramid.
+	// Neither is available at the start of the sun atlas draw.
+	char mode[8]{};
+	size_t mode_size = 0;
+	const bool async = share_primary && !pair_primary && !gi.requested.ssgi_hierarchy && gi.targets.shadow_atlas &&
+		passes.ray_tracing.bvh_mode == ERayTracingBvhMode::kSpatialSharedWide &&
+		getenv_s(&mode_size, mode, sizeof(mode), "BOREAL_ASYNC_GI") == 0 && std::string_view(mode) == "1";
+	const auto primary = [&](RenderGraphBuilder& builder)
 	{
 		builder.when([&gi] { return gi.sky_ready; });
-		gi.readReceivers(builder);
+		if (async)
+		{
+			builder.setQueue(ECommandListType::kCompute);
+			builder.allowParallelRecording();
+			builder.overlapWithWriter(*gi.targets.shadow_atlas);
+			builder.read(gi.scene_ready);
+		}
+		else builder.read(gi.ready);
+	};
+	const auto world_normal = gi.targets.colors[1];
+	const auto face_normal = gi.targets.colors[4];
+	if (!graph.addPass("Indirect Diffuse/Primary Rays", [&](RenderGraphBuilder& builder)
+	{
+		primary(builder);
 		builder.read(scene_depth, State::kShaderResource);
+		builder.read(world_normal);
+		builder.read(face_normal);
+		if (gi.requested.ssgi_hierarchy && gi.targets.screen_pyramid) builder.read(*gi.targets.screen_pyramid);
 		if (pair_primary) builder.read(ray_buffer);
 		scratch.write(builder);
 		builder.write(ray_buffer);
@@ -162,10 +187,10 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 		const auto& camera = gi.frame.camera;
 		const auto& motion_frame = gi.frame.motion;
 		const auto& radiance = *gi.frame.environment.environment;
-		const auto& depth = gi.receivers->depth;
-		const auto& normal = gi.receivers->normal;
-		const auto& geometric_normal = *gi.receivers->geometric_normal;
-		const auto* depth_pyramid = gi.receivers->depth_pyramid;
+		const auto& depth = context.getTexture(scene_depth);
+		const auto& normal = context.getTexture(world_normal);
+		const auto& geometric_normal = context.getTexture(face_normal);
+		const auto* depth_pyramid = async ? nullptr : gi.receivers->depth_pyramid;
 		const float screen_distance = use_screen_trace
 			? DiffuseScreenTrace::clampDistance(passes.indirect_diffuse.ssgi_max_trace_distance, depth_pyramid) : 0.0f;
 		const float trace_distance = std::max(geometry.trace_distance, std::clamp(passes.indirect_diffuse.sky_trace_distance, 1.0f, 500.0f));
@@ -215,8 +240,7 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 
 	if (!graph.addPass("Diffuse closest hits", [&](RenderGraphBuilder& builder)
 	{
-		builder.when([&gi] { return gi.sky_ready; });
-		builder.read(gi.ready);
+		primary(builder);
 		builder.read(ray_buffer);
 		builder.write(hit_buffer);
 	}, [=, this, &gi](RenderGraphContext& context)

@@ -15,6 +15,7 @@
 #endif
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -78,8 +79,12 @@ public:
 	template<EShadingTechnique shading_technique>
 	static std::unique_ptr<IRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
+	// Invoke the recording exactly once and join before returning. Only render-owned data crosses this boundary.
+	using RecordFrame = std::function<void()>;
+	using FrameExecutor = std::function<void(const RecordFrame&)>;
+
 	virtual void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-		ERenderOutput output = ERenderOutput::kBackBuffer, float delta_seconds = 1.0f / 60.0f) = 0;
+		ERenderOutput output = ERenderOutput::kBackBuffer, float delta_seconds = 1.0f / 60.0f, const FrameExecutor& execute = {}) = 0;
 
 	const RenderSettings& getRenderSettings() const { return render_settings_; }
 	void setDebugView(EDebugRenderView view)
@@ -118,6 +123,11 @@ public:
 	virtual const PassMapResourceInfos& getPassMapResourceInfos() const = 0;
 	virtual const PassMapFrameGraph& getPassMapFrameGraph() const = 0;
 	EPassMapResource getPassResourcePreview() const { return pass_resource_preview_; }
+	const ITexture* requestGraphThumbnail(const std::string& name)
+	{
+		thumbnail_request_ = name;
+		return thumbnail_ready_ == name ? thumbnail_texture_ : nullptr;
+	}
 
 	void setPassResourcePreview(EPassMapResource resource)
 	{
@@ -125,7 +135,7 @@ public:
 		pass_resource_preview_ = resource;
 	}
 	virtual ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) = 0;
+		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f, const FrameExecutor& execute = {}) = 0;
 #endif
 
 	virtual ~IRenderer();
@@ -145,6 +155,9 @@ protected:
 	bool ray_trace_stats_enabled_ = false;
 	bool bvh_traversal_stats_enabled_ = false;
 
+	std::string thumbnail_request_;
+	std::string thumbnail_ready_;
+	const ITexture* thumbnail_texture_ = nullptr;
 private:
 	EPassMapResource pass_resource_preview_ = EPassMapResource::kNone;
 #endif

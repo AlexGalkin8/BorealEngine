@@ -39,7 +39,7 @@ public:
 	static std::unique_ptr<DeferredRenderer> create(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void render(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target, ERenderOutput output,
-		float delta_seconds = 1.0f / 60.0f) override;
+		float delta_seconds = 1.0f / 60.0f, const FrameExecutor& execute = {}) override;
 	FenceValue prepareSceneResources(const scene::Scene& scene) override;
 	std::shared_ptr<const scene::CpuAssetCache> snapshotCpuAssets() const override;
 	bool hasModelResources(const std::string& path) const override;
@@ -59,7 +59,7 @@ public:
 	const PassMapResourceInfos& getPassMapResourceInfos() const override { return pass_map_.resources; }
 	const PassMapFrameGraph& getPassMapFrameGraph() const override { return pass_map_.graph; }
 	ViewportPick renderViewport(const scene::Scene& scene, const scene::Camera& camera, ITexture& output_target,
-		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f) override;
+		const ViewportRenderSettings& settings, float delta_seconds = 1.0f / 60.0f, const FrameExecutor& execute = {}) override;
 #endif
 
 	~DeferredRenderer() override;
@@ -68,9 +68,10 @@ private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void beginFrame();
+	void submitFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds);
 	bool recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa);
 	RenderSceneInputs sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const;
-	FrameContext prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared);
+	FrameContext prepareFrame(RenderViewFrame& view, const RenderSceneFrame& prepared);
 
 #ifndef BOREAL_DEPLOY
 	void recordPassMap(const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting,

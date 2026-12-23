@@ -92,7 +92,7 @@ void EditorRendering::applySceneInputs(RenderSceneInputs& inputs) const
 }
 
 
-bool EditorRendering::addPickingPass(FrameRecording& recording, FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws,
+bool EditorRendering::addPickingPass(FrameRecording& recording, FrameGraph& targets, const StaticMeshDrawList& draws,
 	const scene::Camera& camera, const MeshLodView& lod_view)
 {
 	if (!viewport_ || draws.empty()) return true;
@@ -122,16 +122,14 @@ bool EditorRendering::addPickingPass(FrameRecording& recording, FrameGraph& targ
 		commands.setScissorRect(x, y, x + 1, y + 1);
 		drawStaticMeshIds(commands, draws, camera.getViewProjectionMatrix(), picking_, lod_view);
 
-		recording.readback([this, &scene, &draws, &target, x = settings.pick_x, y = settings.pick_y]
+		recording.readback([this, &draws, &target, x = settings.pick_x, y = settings.pick_y]
 		{
 			const float id = device_.readFloatTexturePixel(target, x, y);
 			if (id >= 1.0f && id <= static_cast<float>(draws.size()))
 			{
 				const StaticMeshDraw& draw = draws[static_cast<size_t>(id) - 1];
-				if (draw.actor_index < scene.getStaticMeshActors().size())
-				{
-					viewport_->pick = { scene.getStaticMeshActors()[draw.actor_index], draw.node_index };
-				}
+				viewport_->pick_actor = draw.actor_index;
+				viewport_->pick_node = draw.node_index;
 			}
 		});
 	})) return false;

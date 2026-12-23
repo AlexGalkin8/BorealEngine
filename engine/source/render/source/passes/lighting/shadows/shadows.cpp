@@ -1,5 +1,6 @@
 #include "shadows.hpp"
 #include "rendergraph/framegraph.hpp"
+#include "renderscene.hpp"
 
 #include "passes/geometry/culling/gpumeshcullingpass.hpp"
 #include "passes/lighting/pointlightorder.hpp"
@@ -38,7 +39,7 @@ Shadows::Shadows(IRenderDevice& device, std::unique_ptr<DirectionalShadowPass> d
 bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const GeometryFrame& geometry,
 	const RenderPassSettings& passes, EDebugRenderView view, ShadowFrame& frame)
 {
-	auto sun = inputs.scene.getDirectionalLight();
+	auto sun = inputs.lights.sun;
 	const auto limit = passes.shadows.directional_filter_limit;
 	if (limit == EDirectionalFilterLimit::kHard)
 	{
@@ -48,8 +49,8 @@ bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const G
 	{
 		sun.shadow_filter = scene::EShadowFilter::kPcf;
 	}
-	const auto& lights = inputs.scene.getPointLights();
-	const uint32_t budget = inputs.scene.getPointShadowMapBudget();
+	const auto& lights = inputs.lights.points;
+	const uint32_t budget = inputs.lights.shadow_budget;
 	frame.use_point_shadows = passes.shadows.point && passes.shadows.point_strength_percent > 0 &&
 		passes.direct.enabled && passes.geometry.gbuffer && view != EDebugRenderView::kDiffuseIblOnly;
 	if (frame.use_point_shadows)
@@ -65,6 +66,7 @@ bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const G
 	const auto casters = targets.graph.createValue("Shadow draw batch");
 	if ((casts_sun || casts_points) && !targets.graph.addPass("Build shadow draw commands", [&](RenderGraphBuilder& builder)
 	{
+		if (cull_cascades && !draws_.hasCachedBatch(inputs.mesh_version, true)) builder.allowParallelRecording();
 		builder.write(casters);
 	}, [this, inputs, &frame, cull_cascades](RenderGraphContext& context)
 	{

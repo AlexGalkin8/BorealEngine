@@ -51,6 +51,9 @@
     <ClInclude Include="..\..\include\engine\engine.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="source\renderthread.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\viewporthost.h">
       <Filter>include</Filter>
     </ClInclude>

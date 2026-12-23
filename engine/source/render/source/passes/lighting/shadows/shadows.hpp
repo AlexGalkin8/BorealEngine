@@ -9,9 +9,11 @@
 
 namespace render {
 
+struct FrameLights;
+
 struct ShadowInputs
 {
-	const scene::Scene& scene;
+	const FrameLights& lights;
 	const scene::Camera& camera;
 	const StaticMeshDrawList& opaque;
 	size_t mesh_count;

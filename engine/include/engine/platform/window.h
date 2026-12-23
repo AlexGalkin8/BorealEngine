@@ -45,6 +45,7 @@ public:
 	bool isActive() const;
 	bool isFullscreen() const;
 
+	bool hasPendingResize() const { return has_pending_resize_; }
 	bool consumeResize(uint32_t& out_width, uint32_t& out_height);
 
 	WindowHandle getHandle() const;

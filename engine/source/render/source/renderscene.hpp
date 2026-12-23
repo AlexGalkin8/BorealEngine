@@ -4,6 +4,8 @@
 #include "rendermeshcache.hpp"
 #include "staticmeshdraw.hpp"
 
+#include <engine/scene/scene.h>
+
 #include <memory>
 #include <span>
 #include <vector>
@@ -25,11 +27,23 @@ struct RenderSceneInputs
 };
 
 
+// Render-owned copy. The point array retains capacity across frames.
+struct FrameLights
+{
+	scene::DirectionalLight sun;
+	std::vector<scene::PointLight> points;
+	float diffuse_ibl = 0.0f;
+	uint32_t shadow_budget = 0;
+	bool show_sun_disk = false;
+};
+
+
 // Draws, transforms and resources are borrowed until endFrame().
 struct RenderSceneFrame
 {
 	const StaticMeshDrawLists& draws;
 	MeshMotionFrame motion;
+	const FrameLights& lights;
 	TerrainMeshes terrain{};
 	FoliageInstances foliage{};
 	EnvironmentTextures environment{};
@@ -71,6 +85,7 @@ private:
 	EnvironmentLightingCache environment_cache_;
 	RenderMeshCache mesh_cache_;
 
+	FrameLights lights_;
 	StaticMeshDrawLists scene_mesh_draws_;
 	ActorWorldTransforms scene_mesh_transforms_;
 	std::weak_ptr<const scene::StaticMeshChanges> scene_mesh_changes_;

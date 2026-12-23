@@ -53,6 +53,7 @@ public:
 	explicit ShadowDrawBatch(IRenderDevice& render_device);
 	~ShadowDrawBatch();
 
+	bool hasCachedBatch(uint64_t version, bool cull_cascades) const;
 	ShadowDrawBatchView prepare(ICommandList& commands, std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades);
 	void recordSubmission(FenceValue fence);
 
@@ -70,6 +71,11 @@ private:
 		uint32_t argument_count = 0;
 		bool ready = false;
 		bool culling_requested = false;
+
+		bool matches(uint64_t mesh_version, bool cull_cascades) const
+		{
+			return ready && version == mesh_version && (!cull_cascades || culling_requested);
+		}
 	};
 
 private:

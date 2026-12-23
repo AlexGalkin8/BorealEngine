@@ -58,7 +58,12 @@ bool RenderScene::hasModelResources(const std::string& path) const
 
 RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 {
-	RenderSceneFrame frame{ scene_mesh_draws_, { inputs.previous_view_projection, 0, 0 } };
+	lights_.sun = inputs.scene.getDirectionalLight();
+	lights_.points = inputs.scene.getPointLights();
+	lights_.diffuse_ibl = inputs.scene.getDiffuseIblIntensity();
+	lights_.shadow_budget = inputs.scene.getPointShadowMapBudget();
+	lights_.show_sun_disk = inputs.scene.showsSunDisk() && inputs.scene.hasDirectionalLight();
+	RenderSceneFrame frame{ scene_mesh_draws_, { inputs.previous_view_projection, 0, 0 }, lights_ };
 #ifndef BOREAL_DEPLOY
 	ModelUploadTimings upload_timings;
 	ModelUploadTimingScope prepare_timing_scope(upload_timings);

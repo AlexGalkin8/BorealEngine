@@ -1,6 +1,7 @@
 #pragma once
 
 #include "passresourcepreview.hpp"
+#include "interface/gpuresourcemanager.h"
 
 #include <engine/render/passmapresources.h>
 #include <engine/render/renderpassstatus.h>
@@ -35,6 +36,8 @@ struct PassMapDiagnostics
 	RenderPassFrameStatus statuses;
 	PassMapResourceInfos resources{};
 	PassMapFrameGraph graph;
+	UniqueTexture thumbnail;
+	const PassResourcePreview& preview() const { return *preview_; }
 
 	bool initialize(IRenderDevice& device, IPipelineStateManager& pipelines);
 	static void readPreview(RenderGraphBuilder& builder, FrameGraph& targets, const PostprocessResult& postprocess, EPassMapResource preview);

@@ -151,11 +151,11 @@ void ForwardTranslucencyPass::record(ICommandList& commands, const FrameContext&
 		const auto* irradiance = frame.prepared.environment.diffuse_irradiance;
 		const ForwardTranslucencyInputs inputs = {
 			irradiance ? *irradiance : frame.resources.white(),
-			irradiance ? frame.scene.getDiffuseIblIntensity() : 0.0f,
+			irradiance ? frame.prepared.lights.diffuse_ibl : 0.0f,
 			frame.resources.depth(), lighting.scene_color,
 			lighting.shadows.atlasOr(frame.resources.white()), lighting.shadows.sampling()
 		};
-		draw(commands, frame.prepared.draws.translucent, frame.view.camera, frame.scene.getDirectionalLight(), inputs,
+		draw(commands, frame.prepared.draws.translucent, frame.view.camera, frame.prepared.lights.sun, inputs,
 			frame.settings.passes.geometry.gpu_sorting ? geometry.gpuMeshes() : nullptr,
 			frame.prepared.snapshot_version, frame.prepared.translucent_version);
 	}

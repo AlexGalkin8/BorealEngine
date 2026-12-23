@@ -80,6 +80,12 @@ ShadowDrawBatch::~ShadowDrawBatch()
 }
 
 
+bool ShadowDrawBatch::hasCachedBatch(uint64_t version, bool cull_cascades) const
+{
+	return std::ranges::any_of(frames_, [=](const Frame& frame) { return frame.matches(version, cull_cascades); });
+}
+
+
 ShadowDrawBatchView ShadowDrawBatch::prepare(ICommandList& commands, std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades)
 {
 	if (draws.size() < 2 || draws.size() > UINT32_MAX)
@@ -88,7 +94,7 @@ ShadowDrawBatchView ShadowDrawBatch::prepare(ICommandList& commands, std::span<c
 	}
 	const auto cached = std::ranges::find_if(frames_, [version, cull_cascades](const Frame& frame)
 	{
-		return frame.ready && frame.version == version && (!cull_cascades || frame.culling_requested);
+		return frame.matches(version, cull_cascades);
 	});
 	if (cached != frames_.end())
 	{

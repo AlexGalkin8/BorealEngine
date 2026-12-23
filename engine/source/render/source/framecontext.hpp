@@ -16,7 +16,6 @@ class DepthPyramids;
 // Pass outputs travel separately so later stages only see completed work.
 struct FrameContext
 {
-	const scene::Scene& scene;
 	const RenderViewFrame& view;
 	const RenderSceneFrame& prepared;
 	const RenderSettings& settings;

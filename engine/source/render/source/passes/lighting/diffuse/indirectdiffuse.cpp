@@ -1,4 +1,5 @@
 #include "indirectdiffuse.hpp"
+#include "renderscene.hpp"
 
 #include "screenspaceglobalilluminationpass.hpp"
 #include "passes/lighting/pointlightorder.hpp"
@@ -12,16 +13,16 @@
 
 namespace render {
 
-void IndirectDiffuseFrame::setLights(const scene::Scene& scene, const ITexture* radiance)
+void IndirectDiffuseFrame::setLights(const FrameLights& sources, const ITexture* radiance)
 {
-	const float intensity = scene.getDiffuseIblIntensity();
+	const float intensity = sources.diffuse_ibl;
 	sky = { (passes.indirect_diffuse.sky_bounce || plan.show_gi_sky) ? radiance : nullptr, intensity, plan.show_gi_sky };
 	environment = { radiance, intensity };
 	if (plan.wants_software_gi || plan.wants_software_specular)
 	{
-		const auto& points = scene.getPointLights();
+		const auto& points = sources.points;
 		const auto light = std::ranges::find_if(points, isPointLightActive);
-		lights = SoftwareGiPass::makeLights(light != points.end() ? &*light : nullptr, scene.getDirectionalLight(), passes.shadows.directional);
+		lights = SoftwareGiPass::makeLights(light != points.end() ? &*light : nullptr, sources.sun, passes.shadows.directional);
 	}
 }
 

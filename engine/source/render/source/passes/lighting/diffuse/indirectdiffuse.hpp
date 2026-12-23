@@ -10,10 +10,9 @@
 #include <span>
 
 
-namespace scene { class Scene; }
-
-
 namespace render {
+
+struct FrameLights;
 
 class FrameTargetResize;
 class IGlobalIlluminationPass;
@@ -37,7 +36,7 @@ struct IndirectDiffuseFrame
 	const ITexture* screen_output = nullptr;
 	const ITexture* software_output = nullptr;
 
-	void setLights(const scene::Scene& scene, const ITexture* radiance);
+	void setLights(const FrameLights& sources, const ITexture* radiance);
 	bool needsDiffuse() const;
 	bool needsSoftwareScene() const;
 };
@@ -53,6 +52,7 @@ struct GiGraph
 	LightingPaths& paths;
 	std::optional<SoftwareGiReceivers>& receivers;
 	GraphValueHandle ready;
+	GraphValueHandle scene_ready;
 	RayTracingScene* scene;
 	bool sky_ready = false;
 	std::optional<GraphTextureHandle> sky;
