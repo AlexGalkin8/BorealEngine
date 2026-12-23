@@ -223,6 +223,7 @@
     <ClInclude Include="source\interface\d3d12\radeonraystraversal.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12widebvh.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shader.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12shadercache.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12shadercompiler.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12swapchain.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12texture.hpp" />
@@ -233,6 +234,7 @@
     <ClInclude Include="source\interface\shader.hpp" />
     <ClInclude Include="source\pipelinestatemanager.hpp" />
     <ClInclude Include="source\shadercompiler.hpp" />
+    <ClInclude Include="source\shadersourceresolver.hpp" />
     <ClInclude Include="source\shaderpermutation.hpp" />
   </ItemGroup>
   <ItemGroup>
@@ -371,6 +373,7 @@
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12widebvh.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shader.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12shadercache.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12shadercompiler.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12swapchain.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12texture.cpp" />
@@ -384,6 +387,7 @@
     <ClCompile Include="source\interface\swapchain.cpp" />
     <ClCompile Include="source\interface\texture.cpp" />
     <ClCompile Include="source\pipelinestatemanager.cpp" />
+    <ClCompile Include="source\shadersourceresolver.cpp" />
     <ClCompile Include="source\shaderpermutation.cpp" />
     <ClCompile Include="source\renderer.cpp" />
     <ClCompile Include="source\shadercompiler.cpp" />
