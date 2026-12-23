@@ -86,6 +86,7 @@ bool PostprocessPass::addPasses(FrameGraph& targets, const FrameContext& frame, 
 	const EResourceState output_state = render_output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource;
 	const ITexture::Desc desc{ frame.settings.render_width, frame.settings.render_height, 1, 1, kBackBufferFormat, true };
 	const auto color = fxaa ? graph.createTexture("FxaaInput", desc) : targets.output;
+	if (fxaa) targets.fxaa_input = color;
 	const bool resolve = frame.settings.debug_view != EDebugRenderView::kFinal || !settings.enabled;
 	if (!graph.addPass(resolve ? "Resolve output" : "Postprocess", [&](RenderGraphBuilder& builder)
 	{

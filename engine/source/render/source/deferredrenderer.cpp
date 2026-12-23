@@ -56,9 +56,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 	beginFrame();
 	PROFILE_GPU_TIMING_FRAME();
 #ifdef BOREAL_DEPLOY
-	RenderGraph::Recording recording(transient_pool_);
+	FrameRecording recording(transient_pool_);
 #else
-	RenderGraph::Recording recording(transient_pool_, &pass_map_.graph.recording);
+	FrameRecording recording(transient_pool_, &pass_map_.graph.recording);
 #endif
 
 	auto view = render_view_.prepare(scene_camera, render_settings_);
@@ -67,11 +67,11 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 
 	const bool fxaa = frame.settings.debug_view == EDebugRenderView::kFinal && frame.settings.passes.postprocess.isFxaaActive();
 	// Allocation is atomic and precedes all callbacks, so retrying cannot advance history twice.
-	bool recorded = recordFrame(frame, output_target, output, delta_seconds, fxaa);
+	bool recorded = recordFrame(recording, frame, output_target, output, delta_seconds, fxaa);
 	if (!recorded && fxaa)
 	{
 		LOG_WARNING("RenderGraph", "Retrying frame without FXAA.");
-		recorded = recordFrame(frame, output_target, output, delta_seconds, false);
+		recorded = recordFrame(recording, frame, output_target, output, delta_seconds, false);
 	}
 	endFrame(frame);
 	if (recorded) recording.completeReadbacks();
@@ -83,8 +83,9 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 }
 
 
-bool DeferredRenderer::recordFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa)
+bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa)
 {
+	recording.beginDeclaration();
 	GeometryFrame geometry{};
 	std::optional<LightingResult> lighting;
 	PostprocessResult postprocess{};
@@ -92,7 +93,7 @@ bool DeferredRenderer::recordFrame(const FrameContext& frame, ITexture& output_t
 	auto& graph = targets.graph;
 	if (!passes_.geometry->addPasses(targets, frame, geometry)) return false;
 #ifndef BOREAL_DEPLOY
-	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(targets, frame.scene, frame.prepared.draws.opaque,
+	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(recording, targets, frame.scene, frame.prepared.draws.opaque,
 		frame.view.camera, geometry.lod_view)) return false;
 #endif
 
@@ -138,6 +139,7 @@ bool DeferredRenderer::recordFrame(const FrameContext& frame, ITexture& output_t
 		if (!graph.addPass("Pass resource preview", [&](RenderGraphBuilder& builder)
 		{
 			read_frame(builder);
+			PassMapDiagnostics::readPreview(builder, targets, postprocess, getPassResourcePreview());
 			builder.write(targets.output, EResourceState::kRenderTarget);
 			builder.finish(targets.output, output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource);
 		}, [&](RenderGraphContext& context)
@@ -150,7 +152,7 @@ bool DeferredRenderer::recordFrame(const FrameContext& frame, ITexture& output_t
 		recordPassMap(frame, geometry, *lighting, postprocess, output_target, nullptr);
 	})) return false;
 #endif
-	return graph.executeFrame();
+	return graph.executeFrame(recording);
 }
 
 

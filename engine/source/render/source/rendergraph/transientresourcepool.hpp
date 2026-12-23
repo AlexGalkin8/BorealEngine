@@ -56,7 +56,7 @@ public:
 	[[nodiscard]] bool allocate(const CompiledRenderGraph& graph)
 	{
 		if (active_build_ || textures_.busy() || buffers_.busy()) return false;
-		if (!bindPlan(graph, *this))
+		if (!bind(textures_, graph.texture_slots_) || !bind(buffers_, graph.buffer_slots_))
 		{
 			discardRecording();
 			return false;
@@ -70,12 +70,13 @@ public:
 	IBuffer* getBuffer(GraphBufferHandle handle) const { return lookup(buffers_, handle); }
 
 	[[nodiscard]] ITexture* acquireTexture(const ITexture::Desc& desc) { return acquire(textures_, desc); }
-	[[nodiscard]] IBuffer* acquireBuffer(const IBuffer::Desc& desc) { return acquire(buffers_, desc); }
 
 	void recordSubmission(FenceValue fence)
 	{
 		if (reuse_ == Reuse::kDirectQueue) trim();
-		if (fence) finish(fence);
+		// A graph containing only groups or skipped passes cannot produce a fence.
+		// A missing fence after a real submission must never unlock its resources.
+		if (fence || cpu_only_) finish(fence);
 	}
 
 	void discardRecording() { finish(0); }
@@ -134,6 +135,7 @@ private:
 
 	UniqueBuffer create(const IBuffer::Desc& desc, EGpuMemoryGroup group)
 	{
+		if (!desc.size) return nullptr;
 		return device_.getResourceManager().createUniqueBuffer(desc, group);
 	}
 
@@ -157,36 +159,29 @@ private:
 		return storage.entries.back().owner.get();
 	}
 
-	bool bindPlan(const CompiledRenderGraph& graph, TransientResourcePool& view)
-	{
-		return bind(textures_, graph.texture_slots_, view.textures_, view.group_) &&
-			bind(buffers_, graph.buffer_slots_, view.buffers_, view.group_);
-	}
-
 	template<class Owner>
-	bool bind(Storage<Owner>& storage, const CompiledRenderGraph::AllocationPlan<typename Owner::element_type>& plan,
-		Storage<Owner>& view, EGpuMemoryGroup group)
+	bool bind(Storage<Owner>& storage, const CompiledRenderGraph::AllocationPlan<typename Owner::element_type>& plan)
 	{
 		using Resource = typename Owner::element_type;
 		// Acquire once per physical slot. Multiple logical indices may refer to the same object.
-		auto& slots = view.slots;
+		auto& slots = storage.slots;
 		while (slots.size() < plan.slots.size())
 		{
 			const auto& slot = plan.slots[slots.size()];
 			Resource* resource = acquire(storage, slot.desc,
-				reuse_ == Reuse::kDirectQueue && CompiledRenderGraph::canReuse(slot.desc), slot.group.value_or(group));
+				reuse_ == Reuse::kDirectQueue && CompiledRenderGraph::canReuse(slot.desc), slot.group);
 			if (!resource) return false;
 			slots.push_back(resource);
 		}
 
-		view.bindings.resize(plan.indices.size());
+		storage.bindings.resize(plan.indices.size());
 		for (size_t i = 0; i < plan.indices.size(); ++i)
 		{
-			if (plan.indices[i]) view.bindings[i] = slots[*plan.indices[i]];
+			if (plan.indices[i]) storage.bindings[i] = slots[*plan.indices[i]];
 		}
 		for (const auto& [index, resource] : plan.imports)
 		{
-			view.bindings[index] = resource;
+			storage.bindings[index] = resource;
 		}
 		return true;
 	}
@@ -203,6 +198,7 @@ private:
 		textures_.finish(fence);
 		buffers_.finish(fence);
 		active_build_ = 0;
+		cpu_only_ = false;
 	}
 
 private:
@@ -210,6 +206,7 @@ private:
 	EGpuMemoryGroup group_;
 	Reuse reuse_;
 	uint64_t active_build_ = 0;
+	bool cpu_only_ = false;
 	Storage<UniqueTexture> textures_;
 	Storage<UniqueBuffer> buffers_;
 };

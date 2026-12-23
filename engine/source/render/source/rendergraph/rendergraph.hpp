@@ -38,54 +38,20 @@ struct GraphResource
 class RenderGraph final
 {
 public:
-	RenderGraph()
-	{
-		if (active_ && active_->program_) active_->program_->start();
-	}
+	RenderGraph() = default;
 	RenderGraph(const RenderGraph&) = delete;
 	RenderGraph& operator=(const RenderGraph&) = delete;
 
-	// One recording owns the complete direct-queue frame, including readbacks.
-	class Recording final
-	{
-		friend class RenderGraph;
-	public:
-		explicit Recording(TransientResourcePool& pool, GraphRecording* diagnostics = nullptr)
-			: pool_(pool), previous_(active_)
-		{
-			active_ = this;
-			if (diagnostics) program_.emplace(*diagnostics);
-		}
-		~Recording() { active_ = previous_; }
-		void completeReadbacks()
-		{
-			for (auto& readback : readbacks_) readback();
-			readbacks_.clear();
-		}
-
-		Recording(const Recording&) = delete;
-		Recording& operator=(const Recording&) = delete;
-
-	private:
-		TransientResourcePool& pool_;
-		Recording* previous_;
-		bool running_ = false;
-		std::vector<std::function<void()>> readbacks_;
-		std::optional<FrameProgram> program_;
-	};
-
 	// A single schedule, handle namespace and slot table for the direct queue.
-	[[nodiscard]] bool executeFrame()
+	[[nodiscard]] bool executeFrame(FrameRecording& recording)
 	{
-		if (running_ || !active_ || active_->running_) return false;
-		auto* program = active_->program_ ? &*active_->program_ : nullptr;
+		if (running_ || recording.running_) return false;
+		auto* program = recording.program_ ? &*recording.program_ : nullptr;
 		if (program) program->stats().declare_ms = program->elapsed();
 		const auto plan = compile();
 		if (program) program->stats().compile_ms = program->elapsed();
-		auto& owner = active_->pool_;
-		TransientResourcePool bindings(owner.device_);
-		if (!owner.bindPlan(plan, bindings)) return false;
-		bindings.active_build_ = build_;
+		auto& bindings = recording.pool_;
+		if (!bindings.allocate(plan)) return false;
 		if (program)
 		{
 			program->stats().bind_ms = program->elapsed();
@@ -103,16 +69,10 @@ public:
 			track(textures_, plan.textures_, bindings.textures_);
 			track(buffers_, plan.buffers_, bindings.buffers_);
 		}
-		RecordingScope scope(active_->running_);
+		RecordingScope scope(recording.running_);
 		run(plan, bindings, program);
 		if (program) program->stats().record_ms = program->elapsed();
 		return true;
-	}
-
-	// CPU consumers of recorded work must wait until the global schedule has been queued.
-	static void readback(std::function<void()> callback)
-	{
-		if (active_) active_->readbacks_.push_back(std::move(callback));
 	}
 
 	// Declare logical resources only. The compiler will decide which need storage.
@@ -252,16 +212,16 @@ private:
 		if (pass.group)
 		{
 			if (pass.single_dispatch) return false;
-			// Groups can write explicitly bound attachments. Their child passes handle transitions.
+			// CPU groups cannot record entry or exit transitions.
 			for (const auto& access : pass.textures)
 			{
 				const auto* resource = getTexture(access.handle);
-				if (access.state || !resource || (!resource->imported && !resource->binding && access.write)) return false;
+				if (access.state || access.final_state || !resource || (!resource->imported && !resource->binding && access.write)) return false;
 			}
 			for (const auto& access : pass.buffers)
 			{
 				const auto* resource = getBuffer(access.handle);
-				if (access.state || !resource || (!resource->imported && !resource->binding && access.write)) return false;
+				if (access.state || access.final_state || !resource || (!resource->imported && !resource->binding && access.write)) return false;
 			}
 		}
 
@@ -304,9 +264,9 @@ private:
 				continue;
 			}
 			schedule.push_back(i - 1);
-			propagateReads(pass.values, live_values);
-			propagateReads(pass.textures, live_textures);
-			propagateReads(pass.buffers, live_buffers);
+			propagateReads(pass.values, live_values, bool(pass.condition));
+			propagateReads(pass.textures, live_textures, bool(pass.condition));
+			propagateReads(pass.buffers, live_buffers, bool(pass.condition));
 		}
 
 		// addPass only creates edges to earlier passes, so declaration order
@@ -387,13 +347,12 @@ private:
 	}
 
 	template<class Resource>
-	static void propagateReads(const Accesses<Resource>& accesses, std::vector<uint8_t>& live)
+	static void propagateReads(const Accesses<Resource>& accesses, std::vector<uint8_t>& live, bool conditional)
 	{
-		// The builder merges all accesses per handle. A full overwrite kills
-		// the old value, while a read-modify-write still needs its producer.
+		// If a guarded overwrite is skipped, consumers still need the preceding writer.
 		for (const auto& access : accesses)
 		{
-			live[access.handle.index_] = access.read;
+			if (!conditional || access.read) live[access.handle.index_] = access.read;
 		}
 	}
 
@@ -580,6 +539,7 @@ private:
 			if (texture) SET_RENDER_OBJECT_DEBUG_NAME(*texture, "{}", resource.name);
 		}
 		RecordingScope scope(running_);
+		bindings.cpu_only_ = true;
 		GraphCommandScratch scratch;
 		scratch.textures.resize(plan.textureSlots().size() + textures_.size());
 		scratch.buffers.resize(plan.bufferSlots().size() + buffers_.size());
@@ -603,6 +563,7 @@ private:
 		}
 		else
 		{
+			bindings.cpu_only_ = false;
 			auto& commands = device.acquireCommandList(ECommandListType::kDirect, pass.name);
 			{
 				RenderGraphContext context(commands, pass, bindings, program, node, scratch);
@@ -614,7 +575,6 @@ private:
 		}
 	}
 
-	inline static thread_local Recording* active_ = nullptr;
 	// Separate graph instances and successive builds can reuse the same slot indices.
 	inline static std::atomic<uint64_t> next_build_ = 0;
 	uint64_t build_ = ++next_build_;

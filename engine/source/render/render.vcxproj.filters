@@ -159,8 +159,8 @@
     <ClInclude Include="source\passes\lighting\lightingplan.hpp">
       <Filter>source\passes\lighting</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\skypass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\skypass.hpp">
+      <Filter>source\passes\lighting</Filter>
     </ClInclude>
     <ClInclude Include="source\debug\modeluploadtimings.hpp">
       <Filter>source\debug</Filter>
@@ -330,8 +330,8 @@
     <ClInclude Include="source\passes\lighting\shadows\directionalshadowpass.hpp">
       <Filter>source\passes\lighting\shadows</Filter>
     </ClInclude>
-    <ClInclude Include="source\passes\pointlightcullingpass.hpp">
-      <Filter>source\passes</Filter>
+    <ClInclude Include="source\passes\lighting\direct\pointlightcullingpass.hpp">
+      <Filter>source\passes\lighting\direct</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\shadows\pointshadowpass.hpp">
       <Filter>source\passes\lighting\shadows</Filter>
@@ -515,8 +515,8 @@
     <ClCompile Include="source\renderview.cpp">
       <Filter>source</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\skypass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\skypass.cpp">
+      <Filter>source\passes\lighting</Filter>
     </ClCompile>
     <ClCompile Include="source\rendermeshcache.cpp">
       <Filter>source</Filter>
@@ -532,6 +532,9 @@
     </ClCompile>
     <ClCompile Include="source\environmentlightingcache.cpp">
       <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\rendergraph\framegraph.cpp">
+      <Filter>source\rendergraph</Filter>
     </ClCompile>
     <ClCompile Include="source\frameresources.cpp">
       <Filter>source</Filter>
@@ -659,8 +662,8 @@
     <ClCompile Include="source\passes\lighting\shadows\directionalshadowpass.cpp">
       <Filter>source\passes\lighting\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="source\passes\pointlightcullingpass.cpp">
-      <Filter>source\passes</Filter>
+    <ClCompile Include="source\passes\lighting\direct\pointlightcullingpass.cpp">
+      <Filter>source\passes\lighting\direct</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\shadows\pointshadowpass.cpp">
       <Filter>source\passes\lighting\shadows</Filter>

@@ -71,6 +71,7 @@ struct FrameGraph
 	std::optional<GraphTextureHandle> reflection_ibl;
 	std::optional<GraphTextureHandle> reflection_response;
 	std::optional<GraphTextureHandle> ssgi_source;
+	std::optional<GraphTextureHandle> fxaa_input;
 	std::optional<GraphTextureHandle> reflection_hits;
 	std::optional<GraphTextureHandle> reflection_color;
 	std::optional<GraphTextureHandle> occlusion_pyramid;

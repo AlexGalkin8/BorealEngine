@@ -7,6 +7,7 @@
 #include "passes/lighting/shadows/shadows.hpp"
 #include "passes/lighting/direct/deferredlightingpass.hpp"
 #include "framecontext.hpp"
+#include "rendergraph/framegraph.hpp"
 #include "passes/geometry/geometry.hpp"
 #include "passes/postprocess/postprocessinputs.hpp"
 
@@ -576,6 +577,35 @@ bool PassMapDiagnostics::initialize(IRenderDevice& device, IPipelineStateManager
 {
 	preview_ = PassResourcePreview::create(device, pipelines);
 	return preview_ != nullptr;
+}
+
+
+// Extend only the selected intermediate beyond its ordinary last consumer.
+// The regular frame dependencies already cover G-buffer, HDR and lighting outputs.
+void PassMapDiagnostics::readPreview(RenderGraphBuilder& builder, FrameGraph& targets, const PostprocessResult& postprocess,
+	EPassMapResource preview)
+{
+	const auto read = [&](const std::optional<GraphTextureHandle>& input)
+	{
+		if (input) builder.read(*input);
+	};
+	switch (preview)
+	{
+	case Resource::kSpecularIbl: read(targets.reflection_ibl); break;
+	case Resource::kSpecularResponse: read(targets.reflection_response); break;
+	case Resource::kSsgiSource: read(targets.ssgi_source); break;
+	case Resource::kToneMappedColor: read(targets.fxaa_input); break;
+	case Resource::kPointShadowDepth:
+		if (!targets.point_shadows.empty()) builder.read(targets.point_shadows.front());
+		break;
+	case Resource::kTemporalColor:
+		if (postprocess.temporal_color) targets.graph.read(builder, "TAA color", *postprocess.temporal_color);
+		break;
+	case Resource::kAutoExposure:
+		if (postprocess.exposure.adapted) targets.graph.read(builder, "Adapted exposure", *postprocess.exposure.adapted);
+		break;
+	default: break;
+	}
 }
 
 

@@ -12,6 +12,8 @@ class ITexture;
 struct PostprocessResult;
 class ICommandList;
 struct FrameContext;
+struct FrameGraph;
+class RenderGraphBuilder;
 struct GeometryFrame;
 struct LightingResult;
 
@@ -35,6 +37,7 @@ struct PassMapDiagnostics
 	PassMapFrameGraph graph;
 
 	bool initialize(IRenderDevice& device, IPipelineStateManager& pipelines);
+	static void readPreview(RenderGraphBuilder& builder, FrameGraph& targets, const PostprocessResult& postprocess, EPassMapResource preview);
 	void record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ICommandList* commands);
 
 private:

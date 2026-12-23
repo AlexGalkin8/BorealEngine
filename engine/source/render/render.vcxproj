@@ -123,7 +123,7 @@
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp" />
     <ClInclude Include="source\debug\passmapdiagnostics.hpp" />
     <ClInclude Include="source\debug\passresourcepreview.hpp" />
-    <ClInclude Include="source\passes\skypass.hpp" />
+    <ClInclude Include="source\passes\lighting\skypass.hpp" />
     <ClInclude Include="source\debug\modeluploadtimings.hpp" />
     <ClInclude Include="source\rendermeshcache.hpp" />
     <ClInclude Include="source\resourcecache.hpp" />
@@ -180,7 +180,7 @@
     <ClInclude Include="source\passes\lighting\specular\screenspacereflectionspass.hpp" />
     <ClInclude Include="source\passes\depthpyramids.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\directionalshadowpass.hpp" />
-    <ClInclude Include="source\passes\pointlightcullingpass.hpp" />
+    <ClInclude Include="source\passes\lighting\direct\pointlightcullingpass.hpp" />
     <ClInclude Include="source\passes\lighting\shadows\pointshadowpass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\diffuseskypass.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\diffusescreentrace.hpp" />
@@ -239,12 +239,13 @@
     <ClCompile Include="source\deferredrenderer.cpp" />
     <ClCompile Include="source\renderscene.cpp" />
     <ClCompile Include="source\renderview.cpp" />
-    <ClCompile Include="source\passes\skypass.cpp" />
+    <ClCompile Include="source\passes\lighting\skypass.cpp" />
     <ClCompile Include="source\rendermeshcache.cpp" />
     <ClCompile Include="source\resourcecache.cpp" />
     <ClCompile Include="source\staticmeshdraw.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\shadowdrawbatch.cpp" />
     <ClCompile Include="source\environmentlightingcache.cpp" />
+    <ClCompile Include="source\rendergraph\framegraph.cpp" />
     <ClCompile Include="source\frameresources.cpp" />
     <ClCompile Include="source\passes\geometry\editorrendering.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\passes\geometry\geometry.cpp" />
@@ -290,7 +291,7 @@
     <ClCompile Include="source\passes\lighting\specular\screenspacereflectionspass.cpp" />
     <ClCompile Include="source\passes\depthpyramids.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\directionalshadowpass.cpp" />
-    <ClCompile Include="source\passes\pointlightcullingpass.cpp" />
+    <ClCompile Include="source\passes\lighting\direct\pointlightcullingpass.cpp" />
     <ClCompile Include="source\passes\lighting\shadows\pointshadowpass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\diffuseskypass.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\diffusescreentrace.cpp" />

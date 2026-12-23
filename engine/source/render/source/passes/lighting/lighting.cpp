@@ -8,7 +8,7 @@
 #include "passes/geometry/geometry.hpp"
 #include "rendergraph/framegraph.hpp"
 #include "passes/depthpyramids.hpp"
-#include "passes/skypass.hpp"
+#include "skypass.hpp"
 #include "raytracing/raytracingscene.hpp"
 
 #include "interface/commandlist.h"

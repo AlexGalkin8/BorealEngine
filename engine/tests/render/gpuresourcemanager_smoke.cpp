@@ -7,6 +7,7 @@
 #include "../../source/render/source/rendermeshcache.hpp"
 
 #include <engine/core/utility/debugstats.h>
+#include <engine/core/utility/profiler.h>
 #include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/texturereadback.h>
@@ -286,8 +287,18 @@ bool checkGraphGroups(render::IRenderDevice& device, render::ITexture& output)
 	{
 		builder.read(target, EResourceState::kShaderResource);
 	}, [] {})) return false;
+	if (graph.addGroup("Unrecorded exit", [&](RenderGraphBuilder& builder)
+	{
+		builder.write(target);
+		builder.finish(target, EResourceState::kPresent);
+	}, [] {})) return false;
 	if (!graph.addGroup("Cull", [&](RenderGraphBuilder& builder) { builder.write(draws); }, [&] { order = 1; })) return false;
 	if (!graph.addGroup("Unused", [&](RenderGraphBuilder& builder) { builder.write(unused); }, [&] { order = -1; })) return false;
+	if (!graph.addGroup("Skipped overwrite", [&](RenderGraphBuilder& builder)
+	{
+		builder.when([] { return false; });
+		builder.write(draws);
+	}, [&] { order = -1; })) return false;
 	if (!graph.addGroup("Refine", [&](RenderGraphBuilder& builder)
 	{
 		builder.read(draws);
@@ -299,7 +310,7 @@ bool checkGraphGroups(render::IRenderDevice& device, render::ITexture& output)
 		builder.write(target);
 	}, [&](RenderGraphContext& context) { order = order == 2 && &context.getTexture(target) == &output ? 3 : -1; })) return false;
 	const auto plan = graph.compile();
-	if (plan.schedule() != std::vector<size_t>{ 0, 2, 3 } || !graph.execute(plan, pool)) return false;
+	if (plan.schedule() != std::vector<size_t>{ 0, 2, 3, 4 } || !graph.execute(plan, pool)) return false;
 	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
 	pool.recordSubmission(fence);
 	if (fence) device.waitForDirectQueue(fence);
@@ -511,12 +522,51 @@ bool checkGraphDirectReuse(render::IRenderDevice& device)
 }
 
 
+bool checkFrameRetry(render::IRenderDevice& device)
+{
+	using namespace render;
+	TransientResourcePool pool(device);
+	FrameRecording recording(pool);
+	const ITexture::Desc desc{ 32, 32, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
+	const auto before = device.getGpuAllocatorStatistics().gpu.allocation_count;
+	bool ran = false;
+	RenderGraph skipped;
+	if (!skipped.addPass("No commands", [](RenderGraphBuilder& builder)
+	{
+		builder.when([] { return false; });
+		builder.setSideEffect();
+	}, [&](RenderGraphContext&) { ran = true; }) || !skipped.executeFrame(recording) || ran) return false;
+	pool.recordSubmission(0);
+	const auto attempt = [&](bool fail)
+	{
+		RenderGraph graph;
+		const auto texture = graph.createTexture("Retry target", desc);
+		const auto invalid = graph.createBuffer("Empty scratch", {});
+		if (!graph.addPass("Retry", [&](RenderGraphBuilder& builder)
+		{
+			builder.write(texture);
+			if (fail) builder.write(invalid);
+			builder.setSideEffect();
+		}, [&](RenderGraphContext&) { ran = true; })) return false;
+		return graph.executeFrame(recording);
+	};
+	// Force failure after binding the texture. The retry must reuse that exact slot.
+	if (attempt(true) || ran || device.getGpuAllocatorStatistics().gpu.allocation_count != before + 1) return false;
+	if (!attempt(false) || !ran || device.getGpuAllocatorStatistics().gpu.allocation_count != before + 1) return false;
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	pool.recordSubmission(fence);
+	if (fence) device.waitForDirectQueue(fence);
+	return true;
+}
+
+
 bool checkFrameProgram(render::IRenderDevice& device)
 {
 	using namespace render;
 	TransientResourcePool pool(device, EGpuMemoryGroup::kFrame, TransientResourcePool::Reuse::kDirectQueue);
 	GraphRecording report;
-	RenderGraph::Recording recording(pool, &report);
+	FrameRecording recording(pool, &report);
+	recording.beginDeclaration();
 	RenderGraph parent;
 	const ITexture::Desc scratch_desc{ 64, 64, 1, 1, ETextureFormat::kRGBA8_Unorm, true };
 	const auto initial = parent.createTexture("Initial scratch", scratch_desc, EGpuMemoryGroup::kGI);
@@ -608,7 +658,7 @@ bool checkFrameProgram(render::IRenderDevice& device)
 	{
 		recorded &= outputs[0] && outputs[1] && &context.getTexture(shared_handle) == shared;
 	})) return false;
-	if (!parent.executeFrame() || entered_dead_pass || parent.passes().size() != 12) return false;
+	if (!parent.executeFrame(recording) || entered_dead_pass || parent.passes().size() != 12) return false;
 	// Shared, one reused scratch slot and two distinct exports.
 	if (device.getGpuAllocatorStatistics().gpu.allocation_count != before + 4) return false;
 	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
@@ -1365,6 +1415,7 @@ bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager&
 {
 	using namespace render;
 
+	FrameRecording recording(pool);
 	FrameTargetResize initial(manager);
 	frame.stageDefaults(initial);
 	if (!frame.applyResize(initial))
@@ -1381,7 +1432,7 @@ bool checkFrameResize(render::FrameResources& frame, render::GpuResourceManager&
 			for (auto color : targets.colors) builder.write(color);
 			builder.write(targets.hdr);
 			builder.setSideEffect();
-		}, [] {}) && targets.graph.executeFrame();
+		}, [] {}) && targets.graph.executeFrame(recording);
 	};
 	if (!allocate(64, 48)) return false;
 	ITexture* white = &frame.white();
@@ -1425,7 +1476,6 @@ bool checkFrameResources(render::IRenderDevice& device)
 	{
 		render::FrameResources frame;
 		render::TransientResourcePool pool(device);
-		render::RenderGraph::Recording recording(pool);
 		if (!checkFrameResize(frame, manager, pool)) return false;
 		manager.deferredReleases().collect();
 		// Nine size-dependent targets and three persistent defaults.
@@ -1518,6 +1568,17 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 
 int main(int argc, char** argv)
 {
+#ifdef BOREAL_PROFILING
+	const bool enabled = core::Profiler::isLocalTimingEnabled();
+	core::Profiler::setLocalTimingEnabled(true);
+	core::Profiler::recordGpu("Repeated zone", 2.0, 1, 1);
+	core::Profiler::recordGpu("Repeated zone", 3.0, 2, 1);
+	const auto sample = core::Profiler::getSnapshot().gpu.at("Repeated zone");
+	if (sample.statistics.getLatest() != 5.f || sample.statistics.getAverage() != 5.f || sample.statistics.getMaximum() != 5.f) return 51;
+	core::Profiler::recordGpu("Repeated zone", 1.0, 3, 2);
+	if (core::Profiler::getSnapshot().gpu.at("Repeated zone").statistics.getLatest() != 1.f) return 52;
+	core::Profiler::setLocalTimingEnabled(enabled);
+#endif
 	auto check_device = [argc, argv]()
 	{
 		render::IRenderDevice::CreationDesc settings{};
@@ -1562,6 +1623,7 @@ int main(int argc, char** argv)
 		if (!checkUploadAllocator(*device, *first_buffer)) return 6;
 		if (!checkGraphPhysicalTextures(*device)) return 45;
 		if (!checkGraphDirectReuse(*device)) return 48;
+		if (!checkFrameRetry(*device)) return 50;
 		if (!checkFrameProgram(*device)) return 49;
 		if (!checkGraphBufferCommands(*device)) return 46;
 		if (!checkFrameResources(*device)) return 7;

@@ -264,7 +264,7 @@ bool ScreenSpaceGlobalIlluminationPass::addPasses(GiGraph& gi, ELightingModel li
 			commands.draw(3, 0);
 		})) return false;
 	}
-	return graph.markOutput(raw);
+	return true;
 }
 
 

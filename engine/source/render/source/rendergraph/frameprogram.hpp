@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -188,6 +190,43 @@ private:
 	struct Binding { const void* logical; size_t index; };
 	std::unordered_map<const void*, Binding> resources_;
 	std::vector<size_t> values_;
+};
+
+
+class TransientResourcePool;
+
+// One direct-queue frame. Readback callbacks run only after its submission.
+class FrameRecording final
+{
+	friend class RenderGraph;
+
+public:
+	explicit FrameRecording(TransientResourcePool& pool, GraphRecording* diagnostics = nullptr) : pool_(pool)
+	{
+		if (diagnostics) program_.emplace(*diagnostics);
+	}
+
+	FrameRecording(const FrameRecording&) = delete;
+	FrameRecording& operator=(const FrameRecording&) = delete;
+
+	void beginDeclaration()
+	{
+		if (program_) program_->start();
+	}
+
+	void readback(std::function<void()> callback) { readbacks_.push_back(std::move(callback)); }
+
+	void completeReadbacks()
+	{
+		for (auto& readback : readbacks_) readback();
+		readbacks_.clear();
+	}
+
+private:
+	TransientResourcePool& pool_;
+	bool running_ = false;
+	std::vector<std::function<void()>> readbacks_;
+	std::optional<FrameProgram> program_;
 };
 
 }  // namespace render

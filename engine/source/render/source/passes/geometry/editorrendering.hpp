@@ -17,6 +17,7 @@ class ICommandList;
 class IPipelineStateManager;
 struct RenderSceneInputs;
 struct FrameGraph;
+class FrameRecording;
 
 
 class EditorRendering final : public utility::NonCopyable
@@ -43,7 +44,7 @@ public:
 	};
 
 	void applySceneInputs(RenderSceneInputs& inputs) const;
-	bool addPickingPass(FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
+	bool addPickingPass(FrameRecording& recording, FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws, const scene::Camera& camera,
 		const MeshLodView& lod_view);
 	bool hasWorldGrid() const { return viewport_ && !grid_unavailable_ && viewport_->settings.world_grid_spacing > 0.0f; }
 	void drawWorldGrid(ICommandList& commands, const scene::Camera& camera, ITexture& scene_color, ITexture& depth);

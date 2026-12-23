@@ -20,6 +20,7 @@ class Camera;
 namespace render {
 class ICommandList;
 struct FrameContext;
+class FrameRecording;
 struct RenderSceneFrame;
 struct RenderSceneInputs;
 struct GeometryFrame;
@@ -67,7 +68,7 @@ private:
 	DeferredRenderer(IRenderDevice& render_device, const RenderSettings& render_settings);
 
 	void beginFrame();
-	bool recordFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa);
+	bool recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa);
 	RenderSceneInputs sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const;
 	FrameContext prepareFrame(const scene::Scene& scene, RenderViewFrame& view, const RenderSceneFrame& prepared);
 

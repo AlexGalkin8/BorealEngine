@@ -1,7 +1,7 @@
 #include "rendergraph/framegraph.hpp"
 #include "directlighting.hpp"
 
-#include "passes/pointlightcullingpass.hpp"
+#include "pointlightcullingpass.hpp"
 #include "passes/lighting/pointlightorder.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"

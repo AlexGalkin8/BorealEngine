@@ -92,7 +92,7 @@ void EditorRendering::applySceneInputs(RenderSceneInputs& inputs) const
 }
 
 
-bool EditorRendering::addPickingPass(FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws,
+bool EditorRendering::addPickingPass(FrameRecording& recording, FrameGraph& targets, const scene::Scene& scene, const StaticMeshDrawList& draws,
 	const scene::Camera& camera, const MeshLodView& lod_view)
 {
 	if (!viewport_ || draws.empty()) return true;
@@ -122,7 +122,7 @@ bool EditorRendering::addPickingPass(FrameGraph& targets, const scene::Scene& sc
 		commands.setScissorRect(x, y, x + 1, y + 1);
 		drawStaticMeshIds(commands, draws, camera.getViewProjectionMatrix(), picking_, lod_view);
 
-		RenderGraph::readback([this, &scene, &draws, &target, x = settings.pick_x, y = settings.pick_y]
+		recording.readback([this, &scene, &draws, &target, x = settings.pick_x, y = settings.pick_y]
 		{
 			const float id = device_.readFloatTexturePixel(target, x, y);
 			if (id >= 1.0f && id <= static_cast<float>(draws.size()))
