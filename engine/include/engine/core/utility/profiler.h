@@ -29,18 +29,27 @@ public:
 		const float elapsed = std::chrono::duration<float>(now - last_sample_).count();
 		if (!has_sample_ || elapsed > kExpirySeconds)
 		{
+			latest_weight_ = 1.0f;
 			average_ = value;
 			maximum_ = value;
 		}
 		else
 		{
-			const float weight = std::sqrt(std::clamp(elapsed / kAverageWindowSeconds, 0.0f, 1.0f));
-			average_ += (value - average_) * weight;
+			latest_weight_ = std::sqrt(std::clamp(elapsed / kAverageWindowSeconds, 0.0f, 1.0f));
+			average_ += (value - average_) * latest_weight_;
 			maximum_ = std::max(maximum_, value);
 		}
 		latest_ = value;
 		last_sample_ = now;
 		has_sample_ = true;
+	}
+
+	// Repeated GPU zones form one frame sample. Preserve its original smoothing weight.
+	void extendLatest(float delta)
+	{
+		latest_ += delta;
+		average_ += delta * latest_weight_;
+		maximum_ = std::max(maximum_, latest_);
 	}
 
 	void resetMaximum() { maximum_ = latest_; }
@@ -57,6 +66,7 @@ private:
 	static constexpr float kExpirySeconds = 4.0f;
 	Clock::time_point last_sample_;
 	float latest_ = 0.0f;
+	float latest_weight_ = 1.0f;
 	float average_ = 0.0f;
 	float maximum_ = 0.0f;
 	bool has_sample_ = false;
@@ -112,7 +122,16 @@ public:
 		}
 		Profiler& profiler = get();
 		const std::lock_guard<std::mutex> lock(profiler.mutex_);
-		recordTiming(profiler.timings_.gpu, name, milliseconds, order).gpu_frame = frame;
+		Timing& timing = profiler.timings_.gpu[std::string(name)];
+		if (frame && frame < timing.gpu_frame) return;
+		if (frame && frame == timing.gpu_frame)
+		{
+			timing.statistics.extendLatest(static_cast<float>(milliseconds));
+			return;
+		}
+		timing.statistics.add(static_cast<float>(milliseconds));
+		timing.order = order;
+		timing.gpu_frame = frame;
 	}
 
 	static Snapshot getSnapshot()

@@ -359,7 +359,7 @@ void updatePassMapGpuTimings(std::span<PassMapGpuTiming> cached_timings, const c
 			average_milliseconds += sample->statistics.getAverage();
 			++sample_count;
 		}
-		if (newest_frame > cached.frame || (newest_frame == cached.frame && sample_count > cached.sample_count))
+		if (newest_frame > cached.frame || (newest_frame == cached.frame && sample_count >= cached.sample_count))
 		{
 			cached.frame = newest_frame;
 			cached.milliseconds = milliseconds;
@@ -376,13 +376,10 @@ void updatePassMapGpuTimings(std::span<PassMapGpuTiming> cached_timings, const c
 
 static std::span<const char* const> getPassProfilePaths(const PassControls& pass, const render::IRenderer& renderer)
 {
-	static constexpr const char* kMeshCulling[] = { "/Deferred renderer/GPU mesh culling", "/Deferred renderer/GPU occlusion depth hierarchy",
-		"/Deferred renderer/GPU occlusion culling" };
 	static constexpr const char* kTranslucency[] = { "/Deferred renderer/Forward translucency" };
 	const auto& frame = renderer.getPassFrameStatus();
 	switch (pass.pass)
 	{
-	case Pass::kGpuMeshCulling: return kMeshCulling;
 	case Pass::kForwardTranslucency: return kTranslucency;
 	default: break;
 	}

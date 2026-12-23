@@ -1243,7 +1243,9 @@ static void drawPassMapToolbar(PassMapNavigation& navigation, PassMapFocus& focu
 	const float focus_width = 168.0f * scale;
 	const ImGuiStyle& style = ImGui::GetStyle();
 	const float freeze_width = std::max(ImGui::CalcTextSize("Freeze Frame").x, ImGui::CalcTextSize("Resume Live").x);
-	const float toolbar_width = ImGui::CalcTextSize("Fit to View").x + ImGui::CalcTextSize("250%").x + freeze_width +
+	const bool canvas = navigation.active_tab != EPassMapTab::kRenderGraph;
+	const float toolbar_width = !canvas ? freeze_width + 2.0f * style.FramePadding.x :
+		ImGui::CalcTextSize("Fit to View").x + ImGui::CalcTextSize("250%").x + freeze_width +
 		ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("GPU load").x + status_width + focus_width +
 		4.0f * style.FramePadding.x + 5.0f * style.ItemSpacing.x;
 	const bool scroll_toolbar = ImGui::GetContentRegionAvail().x < toolbar_width;
@@ -1251,16 +1253,19 @@ static void drawPassMapToolbar(PassMapNavigation& navigation, PassMapFocus& focu
 	const float toolbar_height = ImGui::GetFrameHeight() + style.ScrollbarSize;
 	if (!scroll_toolbar || ImGui::BeginChild("Pass Map Toolbar", ImVec2(0.0f, toolbar_height), ImGuiChildFlags_None, kToolbarFlags))
 	{
-		PassMapCanvasView& active_view = navigation.getView(navigation.active_tab);
-		if (ImGui::Button("Fit to View"))
+		if (canvas)
 		{
-			active_view.fit_pending = true;
-		}
-		ImGui::SetItemTooltip("Scroll to zoom. Drag with the middle mouse button to pan.");
-		ImGui::SameLine();
-		ImGui::TextDisabled("%.0f%%", active_view.zoom * 100.0f);
+			PassMapCanvasView& active_view = navigation.getView(navigation.active_tab);
+			if (ImGui::Button("Fit to View"))
+			{
+				active_view.fit_pending = true;
+			}
+			ImGui::SetItemTooltip("Scroll to zoom. Drag with the middle mouse button to pan.");
+			ImGui::SameLine();
+			ImGui::TextDisabled("%.0f%%", active_view.zoom * 100.0f);
 
-		ImGui::SameLine();
+			ImGui::SameLine();
+		}
 		const ImVec4 freeze_color = frame.frozen ? kElevatedMetricColor : ImGui::GetStyleColorVec4(ImGuiCol_Text);
 		ImGui::PushStyleColor(ImGuiCol_Text, freeze_color);
 		if (ImGui::Button(frame.frozen ? "Resume Live###FreezeFrame" : "Freeze Frame###FreezeFrame"))
@@ -1277,24 +1282,27 @@ static void drawPassMapToolbar(PassMapNavigation& navigation, PassMapFocus& focu
 		ImGui::PopStyleColor();
 		ImGui::SetItemTooltip("Freeze pass statuses, connections, resource parameters, and GPU timings. Debug View shows live rendering.");
 
-		ImGui::SameLine();
-		int selected = static_cast<int>(navigation.status_filter);
-		ImGui::SetNextItemWidth(status_width);
-		if (ImGui::Combo("##PassStatus", &selected, "All passes\0Executed\0Skipped\0"))
+		if (canvas)
 		{
-			navigation.status_filter = static_cast<EPassMapStatusFilter>(selected);
-			ImGui::MarkIniSettingsDirty();
-		}
-		ImGui::SetItemTooltip("Filter cards and links by the displayed frame status.");
+			ImGui::SameLine();
+			int selected = static_cast<int>(navigation.status_filter);
+			ImGui::SetNextItemWidth(status_width);
+			if (ImGui::Combo("##PassStatus", &selected, "All passes\0Executed\0Skipped\0"))
+			{
+				navigation.status_filter = static_cast<EPassMapStatusFilter>(selected);
+				ImGui::MarkIniSettingsDirty();
+			}
+			ImGui::SetItemTooltip("Filter cards and links by the displayed frame status.");
 
-		ImGui::SameLine();
-		if (ImGui::Checkbox("GPU load", &navigation.color_gpu_load))
-		{
-			ImGui::MarkIniSettingsDirty();
+			ImGui::SameLine();
+			if (ImGui::Checkbox("GPU load", &navigation.color_gpu_load))
+			{
+				ImGui::MarkIniSettingsDirty();
+			}
+			ImGui::SetItemTooltip("Color passes by the displayed GPU time across both tabs. Blue is low, amber is medium, and red is high.");
+			ImGui::SameLine();
+			drawPassMapFocusControls(focus, navigation.dependency_mode, focus_width);
 		}
-		ImGui::SetItemTooltip("Color passes by the displayed GPU time across both tabs. Blue is low, amber is medium, and red is high.");
-		ImGui::SameLine();
-		drawPassMapFocusControls(focus, navigation.dependency_mode, focus_width);
 	}
 	if (scroll_toolbar)
 	{
@@ -1439,6 +1447,18 @@ const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevi
 			(navigation.gi_expanded ? ~PassMask{ 0 } : ~kGiPasses);
 		if (ImGui::BeginTabBar("Pass Map Views"))
 		{
+			const auto select_tab = [&](EPassMapTab tab)
+			{
+				if (navigation.requested_tab == tab)
+				{
+					navigation.requested_tab = EPassMapTab::kNone;
+				}
+				if (navigation.requested_tab == EPassMapTab::kNone && navigation.active_tab != tab)
+				{
+					navigation.active_tab = tab;
+					ImGui::MarkIniSettingsDirty();
+				}
+			};
 			const auto draw_tab = [&](EPassMapTab tab, const char* label, const char* canvas, std::span<const char* const> columns,
 				std::span<const PassMapNode> nodes)
 			{
@@ -1452,15 +1472,7 @@ const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevi
 				const std::string tab_label = count != 0 ? std::format("{} ({})###{}", label, count, label) : std::format("{}###{}", label, label);
 				if (ImGui::BeginTabItem(tab_label.c_str(), nullptr, flags))
 				{
-					if (navigation.requested_tab == tab)
-					{
-						navigation.requested_tab = EPassMapTab::kNone;
-					}
-					if (navigation.requested_tab == EPassMapTab::kNone && navigation.active_tab != tab)
-					{
-						navigation.active_tab = tab;
-						ImGui::MarkIniSettingsDirty();
-					}
+					select_tab(tab);
 					const bool has_visible_passes = std::ranges::any_of(nodes, [visible_passes](const PassMapNode& node)
 					{
 						return (visible_passes & passMask(node.pass)) != 0;
@@ -1481,8 +1493,10 @@ const PassControls* drawPassMap(render::IRenderer& renderer, render::IRenderDevi
 			};
 			draw_tab(EPassMapTab::kFrame, "Frame", "Frame Passes", kFrameMapColumns, kFrameMapNodes);
 			draw_tab(EPassMapTab::kPostprocess, "Postprocess", "Postprocess Passes", kPostprocessMapColumns, kPostprocessMapNodes);
-			if (ImGui::BeginTabItem("Render Graph"))
+			const auto flags = navigation.requested_tab == EPassMapTab::kRenderGraph ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+			if (ImGui::BeginTabItem("Render Graph", nullptr, flags))
 			{
+				select_tab(EPassMapTab::kRenderGraph);
 				drawRecordedGraph(graph.recording, device);
 				ImGui::EndTabItem();
 			}

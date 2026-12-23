@@ -26,9 +26,9 @@ struct PassControls
 using Pass = render::ERenderPass;
 inline constexpr PassControls kPasses[] = {
 	{ "GPU mesh culling", [](RenderPassSettings& s) -> bool& { return s.geometry.gpu_mesh_culling; }, Pass::kGpuMeshCulling
-		PASS_TIMING_PATH("GPU mesh culling/Frustum culling") },
+		PASS_TIMING_PATH("GPU mesh culling") },
 	{ "GPU sorting", [](RenderPassSettings& s) -> bool& { return s.geometry.gpu_sorting; }, Pass::kGpuSorting
-		PASS_TIMING_PATH("GPU mesh culling/Sort opaque instances by depth") },
+		PASS_TIMING_PATH("Sort opaque instances") },
 	{ "Depth prepass", [](RenderPassSettings& s) -> bool& { return s.geometry.depth_prepass; }, Pass::kDepthPrepass
 		PASS_TIMING_PATH("Depth prepass") },
 	{ "G-buffer", [](RenderPassSettings& s) -> bool& { return s.geometry.gbuffer; }, Pass::kGBuffer

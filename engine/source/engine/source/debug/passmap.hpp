@@ -17,7 +17,7 @@ struct PassControls;
 
 inline constexpr float kPassMapMinimumZoom = 0.08f;
 inline constexpr float kPassMapMaximumZoom = 2.5f;
-inline constexpr std::string_view kPassMapTabNames[] = { "Frame", "Postprocess" };
+inline constexpr std::string_view kPassMapTabNames[] = { "Frame", "Postprocess", "Render Graph" };
 inline constexpr std::string_view kPassMapStatusNames[] = { "All", "Executed", "Skipped" };
 inline constexpr std::string_view kPassMapDependencyNames[] = { "Both", "Upstream", "Downstream" };
 
@@ -47,6 +47,7 @@ enum class EPassMapTab
 {
 	kFrame,
 	kPostprocess,
+	kRenderGraph,
 	kNone,
 };
 
