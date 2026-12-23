@@ -112,6 +112,7 @@
     <ClInclude Include="..\..\include\engine\render\rendersettings.h" />
     <ClInclude Include="..\..\include\engine\render\renderpassstatus.h" />
     <ClInclude Include="..\..\include\engine\render\passmapresources.h" />
+    <ClInclude Include="..\..\include\engine\render\shaderdiagnostics.h" />
     <ClInclude Include="..\..\include\engine\render\raytracestats.h" />
     <ClInclude Include="..\..\include\engine\render\resourcecachestats.h" />
     <ClInclude Include="..\..\include\engine\render\raytracing.h" />

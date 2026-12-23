@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../pipelinestate.hpp"
+#include <engine/render/shaderdiagnostics.h>
 
 
 struct ID3D12PipelineState;
@@ -20,6 +21,9 @@ class D3D12PipelineState
 public:
 	D3D12PipelineState(ID3D12PipelineState* pipeline_state, ID3D12RootSignature* root_signature, ID3D12CommandSignature* indirect_draw = nullptr);
 	virtual ~D3D12PipelineState();
+#ifdef BOREAL_PROFILING
+	ShaderProfiles profiles;
+#endif
 
 	ID3D12PipelineState* getPipelineState() const { return pipeline_state_; }
 	ID3D12RootSignature* getRootSignature() const { return root_signature_; }

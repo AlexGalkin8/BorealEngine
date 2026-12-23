@@ -60,6 +60,7 @@ public:
 	// Register the current thread for its lifetime, optionally placing it in an ordered group.
 	static void setThreadName(std::string_view name, std::string_view group = {}, uint32_t index_in_group = 0);
 	static std::shared_ptr<const Frame> getLatestFrame();
+	static std::string_view currentThreadName() { return thread_.name; }
 
 private:
 	friend class CpuProfileScope;
@@ -69,6 +70,7 @@ private:
 	struct ThreadRegistration
 	{
 		~ThreadRegistration();
+		std::string name;
 
 		uint64_t id = 0;
 	};

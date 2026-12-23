@@ -120,6 +120,9 @@
     <ClInclude Include="..\..\include\engine\render\passmapresources.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\shaderdiagnostics.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\raytracestats.h">
       <Filter>include</Filter>
     </ClInclude>

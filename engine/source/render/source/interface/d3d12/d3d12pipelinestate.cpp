@@ -528,6 +528,9 @@ D3D12PipelineState::~D3D12PipelineState()
 #ifndef BOREAL_DEPLOY
 void D3D12PipelineState::swapNativeState(D3D12PipelineState& replacement)
 {
+#ifdef BOREAL_PROFILING
+	profiles.swap(replacement.profiles);
+#endif
 	std::swap(pipeline_state_, replacement.pipeline_state_);
 	std::swap(root_signature_, replacement.root_signature_);
 	std::swap(indirect_draw_, replacement.indirect_draw_);
@@ -630,8 +633,14 @@ std::unique_ptr<D3D12GraphicsPipelineState> D3D12GraphicsPipelineState::create(
 			return nullptr;
 		}
 	}
-	return std::unique_ptr<D3D12GraphicsPipelineState>(
+	auto result = std::unique_ptr<D3D12GraphicsPipelineState>(
 		new D3D12GraphicsPipelineState(desc, pipeline_state.Detach(), root_signature.Detach(), indirect_draw.Detach()));
+#ifdef BOREAL_PROFILING
+	for (const auto* shader : { shaders.vertex_shader.get(), shaders.pixel_shader.get(), shaders.hull_shader.get(),
+		shaders.domain_shader.get(), shaders.geometry_shader.get() })
+		if (shader && shader->diagnostics) result->profiles.push_back(shader->diagnostics);
+#endif
+	return result;
 }
 
 
@@ -673,7 +682,11 @@ std::unique_ptr<D3D12ComputePipelineState> D3D12ComputePipelineState::create(
 	{
 		return nullptr;
 	}
-	return std::unique_ptr<D3D12ComputePipelineState>(new D3D12ComputePipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
+	auto result = std::unique_ptr<D3D12ComputePipelineState>(new D3D12ComputePipelineState(desc, pipeline_state.Detach(), root_signature.Detach()));
+#ifdef BOREAL_PROFILING
+	if (shaders.compute_shader->diagnostics) result->profiles.push_back(shaders.compute_shader->diagnostics);
+#endif
+	return result;
 }
 
 

@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -34,6 +35,7 @@ public:
 
 	void schedule(std::string_view name)
 	{
+		frame_id_ = FrameDiagnostics::current();
 		id_ = next_id_.fetch_add(1, std::memory_order_relaxed);
 		if (CpuTimeline::canRecordZone())
 		{
@@ -44,6 +46,9 @@ public:
 
 	void run(std::string_view name, const std::function<void()>& work) const
 	{
+		// A delayed job belongs to its producer even if another iteration is already recording.
+		std::optional<FrameDiagnostics> frame;
+		if (frame_id_) frame.emplace(frame_id_);
 		const ProfileScope scope(name, 0, std::source_location::current(), CpuTimeline::EZoneKind::kJobExecution, id_);
 		work();
 	}
@@ -62,6 +67,7 @@ public:
 
 private:
 	inline static std::atomic<uint64_t> next_id_{ 1 };
+	FrameId frame_id_ = 0;
 	uint64_t id_ = 0;
 };
 

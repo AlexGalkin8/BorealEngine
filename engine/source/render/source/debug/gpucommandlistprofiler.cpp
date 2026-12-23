@@ -4,6 +4,7 @@
 #include <engine/core/utility/profiler.h>
 #include <engine/core/utility/profilerinterface.h>
 #include <engine/render/debug/gpuprofiler.h>
+#include <engine/render/shaderdiagnostics.h>
 
 #include <array>
 #include <utility>
@@ -14,7 +15,7 @@ namespace render {
 void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups, bool record_list_time)
 {
 	const uint64_t capture_id = profiler ? profiler->getCaptureId() : 0;
-	const bool record_local_timings = commands.type_ == ECommandListType::kDirect && core::Profiler::isLocalTimingEnabled();
+	const bool record_local_timings = core::Profiler::isLocalTimingEnabled();
 	const bool record_timestamps = record_local_timings || capture_id != 0;
 	if (!commands.gpu_profiler_ && (record_timestamps || record_debug_groups || record_list_time))
 	{
@@ -27,15 +28,25 @@ void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfi
 
 	GpuCommandListProfiler& recording = *commands.gpu_profiler_;
 	recording.timings_.clear();
+	recording.graph_time_.reset();
 	recording.profiler_ = profiler;
 	recording.capture_id_ = capture_id;
 	recording.cpu_thread_ = capture_id ? profiler->getCpuThread() : 0;
 	recording.record_debug_groups_ = record_debug_groups;
 	recording.record_local_timings_ = record_local_timings;
-	recording.local_frame_ = core::GpuTimingFrameScope::getCurrent();
+	recording.local_frame_ = record_local_timings ? core::GpuTimingFrameScope::getCurrent() : nullptr;
 	recording.record_timestamps_ = record_timestamps || record_list_time;
 	recording.automatic_zone_id_ = beginZone(commands, commands.getName());
 	recording.record_timestamps_ = record_timestamps;
+}
+
+
+void GpuCommandListProfiler::trackGraphList(ICommandList& commands, std::shared_ptr<GraphRecording::ListTiming> milliseconds)
+{
+	if (commands.gpu_profiler_ && commands.gpu_profiler_->local_frame_ && !commands.gpu_profiler_->timings_.empty())
+	{
+		commands.gpu_profiler_->graph_time_ = std::move(milliseconds);
+	}
 }
 
 
@@ -60,7 +71,9 @@ void GpuCommandListProfiler::recordSubmissionOrder(ICommandList& commands)
 {
 	if (commands.gpu_profiler_ && commands.gpu_profiler_->record_local_timings_)
 	{
-		for (Timing& timing : commands.gpu_profiler_->timings_)
+		auto& recording = *commands.gpu_profiler_;
+		if (recording.local_frame_ && !recording.timings_.empty()) recording.local_frame_->submitList();
+		for (Timing& timing : recording.timings_)
 		{
 			timing.order = core::Profiler::nextTimingOrder();
 		}
@@ -76,6 +89,15 @@ void GpuCommandListProfiler::collect(ICommandList& commands, const core::GpuQueu
 		return;
 	}
 	const GpuCommandListProfiler& recording = *commands.gpu_profiler_;
+	// Always release a submitted list, including when timestamp validation fails.
+	struct Completion
+	{
+		std::shared_ptr<core::GpuFrameDiagnostics> frame;
+		~Completion() { if (frame) frame->completeList(); }
+	};
+	const Completion completion{ recording.timings_.empty() ? nullptr : std::move(commands.gpu_profiler_->local_frame_) };
+	const auto& frame = completion.frame;
+	const auto graph_time = std::move(commands.gpu_profiler_->graph_time_);
 	std::array<core::GpuTimingSample, kMaxTimeQueries> samples;
 	for (size_t index = 0; index < recording.timings_.size(); ++index)
 	{
@@ -90,7 +112,22 @@ void GpuCommandListProfiler::collect(ICommandList& commands, const core::GpuQueu
 		if (!timing.path.empty() && timestamp_frequency != 0)
 		{
 			const double milliseconds = 1000.0 * static_cast<double>(gpu_end - gpu_begin) / timestamp_frequency;
-			core::Profiler::recordGpu(timing.path, milliseconds, timing.order, recording.local_frame_);
+			// The automatic list zone already contains every nested GPU zone.
+			if (index == 0 && graph_time)
+			{
+				graph_time->milliseconds = milliseconds;
+				// Convert queue-local ticks to the common QPC timeline before merging overlapping lists.
+				const auto& reference = queue.calibration;
+				graph_time->calibrated = reference.cpu_ticks && queue.cpu_frequency;
+				graph_time->begin_ms = 1000.0 * static_cast<double>(gpu_begin) / timestamp_frequency;
+				if (graph_time->calibrated)
+				{
+					graph_time->begin_ms += 1000.0 * static_cast<double>(reference.cpu_ticks) / queue.cpu_frequency -
+						1000.0 * static_cast<double>(reference.gpu_ticks) / timestamp_frequency;
+				}
+			}
+			if (frame) frame->record(timing.path, milliseconds, timing.order);
+			core::Profiler::recordGpu(timing.path, milliseconds, timing.order, frame ? frame->getId() : 0);
 		}
 	}
 
@@ -132,7 +169,7 @@ uint64_t GpuCommandListProfiler::beginZone(ICommandList& commands, std::string_v
 		{
 			Timing& timing = recording.timings_.back();
 			timing.path = timing.parent_index == core::kNoGpuTimingParent
-				? core::CpuProfileScope::makeGpuPath(timing.name)
+				? (recording.local_frame_ ? "Deferred renderer/" + timing.name : core::CpuProfileScope::makeGpuPath(timing.name))
 				: recording.timings_[timing.parent_index].path + '/' + timing.name;
 		}
 		recording.active_timing_index_ = timing_index;
@@ -172,11 +209,14 @@ void GpuCommandListProfiler::endZone(ICommandList& commands, uint64_t zone_id)
 GpuProfileScope::GpuProfileScope(ICommandList& commands, std::string_view name)
 	: commands_(commands)
 	, zone_id_(GpuCommandListProfiler::beginZone(commands, name))
-{}
+{
+	CommandRecordingScope::pushZone(name);
+}
 
 
 GpuProfileScope::~GpuProfileScope()
 {
+	CommandRecordingScope::popZone();
 	if (zone_id_ != 0)
 	{
 		GpuCommandListProfiler::endZone(commands_, zone_id_);

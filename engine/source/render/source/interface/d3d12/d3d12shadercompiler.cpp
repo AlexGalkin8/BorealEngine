@@ -3,6 +3,7 @@
 
 #include "interface/shader.hpp"
 #include "d3d12common.hpp"
+#include <d3d12shader.h>
 
 #ifdef BOREAL_COOKED_PERMUTATIONS
 #include "cookedpermutations.hpp"
@@ -247,6 +248,77 @@ D3D12ShaderCompiler::D3D12ShaderCompiler(std::unique_ptr<DxcState> state, bool g
 }
 
 
+static std::unique_ptr<IShader> buildShader(std::vector<uint8_t> bytes, [[maybe_unused]] const ShaderPermutation& variant,
+	[[maybe_unused]] DxcCreateInstanceProc create)
+{
+	auto shader = std::make_unique<IShader>(std::move(bytes));
+#ifdef BOREAL_PROFILING
+	auto info = std::make_shared<ShaderDiagnostics>();
+	shader->diagnostics = info;
+	info->source = utility::translateWStringToString(variant.source);
+	info->entry = utility::translateWStringToString(variant.entry);
+	info->profile = utility::translateWStringToString(variant.profile);
+	for (const auto& define : variant.defines)
+		info->defines += utility::translateWStringToString(define.name + L"=" + define.value) + " ";
+	info->bytes = shader->getBytecodeSize();
+	info->bytecode_id = 14695981039346656037ull;
+	for (size_t i = 0; i < info->bytes; ++i)
+		info->bytecode_id = (info->bytecode_id ^ shader->getBytecodeData()[i]) * 1099511628211ull;
+
+	Microsoft::WRL::ComPtr<IDxcUtils> utils;
+	Microsoft::WRL::ComPtr<ID3D12ShaderReflection> reflection;
+	const DxcBuffer buffer{ shader->getBytecodeData(), info->bytes, 0 };
+	D3D12_SHADER_DESC desc{};
+	if (create && SUCCEEDED(create(CLSID_DxcUtils, IID_PPV_ARGS(&utils))) &&
+		SUCCEEDED(utils->CreateReflection(&buffer, IID_PPV_ARGS(&reflection))) && SUCCEEDED(reflection->GetDesc(&desc)))
+	{
+		info->reflected = true;
+		info->instructions = desc.InstructionCount;
+		info->resources = desc.BoundResources;
+		for (UINT i = 0; i < desc.BoundResources; ++i)
+		{
+			D3D12_SHADER_INPUT_BIND_DESC slot{};
+			if (FAILED(reflection->GetResourceBindingDesc(i, &slot))) continue;
+			char prefix = 't';
+			switch (slot.Type)
+			{
+			case D3D_SIT_CBUFFER: prefix = 'b'; break;
+			case D3D_SIT_SAMPLER: prefix = 's'; break;
+			case D3D_SIT_UAV_RWTYPED:
+			case D3D_SIT_UAV_RWSTRUCTURED:
+			case D3D_SIT_UAV_RWBYTEADDRESS:
+			case D3D_SIT_UAV_APPEND_STRUCTURED:
+			case D3D_SIT_UAV_CONSUME_STRUCTURED:
+			case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+			case D3D_SIT_UAV_FEEDBACKTEXTURE: prefix = 'u'; break;
+			}
+			const char* kind = prefix == 'b' ? "Constant buffer" : prefix == 's' ? "Sampler" : "Buffer";
+			switch (slot.Dimension)
+			{
+			case D3D_SRV_DIMENSION_TEXTURE1D: kind = "Texture1D"; break;
+			case D3D_SRV_DIMENSION_TEXTURE2D: kind = "Texture2D"; break;
+			case D3D_SRV_DIMENSION_TEXTURE2DARRAY: kind = "Texture2DArray"; break;
+			case D3D_SRV_DIMENSION_TEXTURE3D: kind = "Texture3D"; break;
+			case D3D_SRV_DIMENSION_TEXTURECUBE: kind = "TextureCube"; break;
+			case D3D_SRV_DIMENSION_TEXTURECUBEARRAY: kind = "TextureCubeArray"; break;
+			case D3D_SRV_DIMENSION_TEXTURE2DMS: kind = "Texture2DMS"; break;
+			case D3D_SRV_DIMENSION_TEXTURE2DMSARRAY: kind = "Texture2DMSArray"; break;
+			case D3D_SRV_DIMENSION_TEXTURE1DARRAY: kind = "Texture1DArray"; break;
+			}
+			info->slots.push_back({ slot.Name ? slot.Name : "", kind, prefix, slot.BindPoint, slot.Space, slot.BindCount });
+		}
+		info->constant_buffers = desc.ConstantBuffers;
+		info->texture_ops = desc.TextureNormalInstructions + desc.TextureLoadInstructions + desc.TextureCompInstructions +
+			desc.TextureBiasInstructions + desc.TextureGradientInstructions;
+		info->branches = desc.DynamicFlowControlCount;
+		if (variant.profile.starts_with(L"cs_"))
+			reflection->GetThreadGroupSize(&info->threads[0], &info->threads[1], &info->threads[2]);
+	}
+#endif
+	return shader;
+}
+
+
 std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, const std::string& source, std::wstring_view entry_point,
 	std::span<const ShaderDefine> defines, ShaderCompileOptions options, std::string& error) const
 {
@@ -298,7 +370,7 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 			error = "Missing compiled permutation for " + source;
 			return nullptr;
 		}
-		return std::make_unique<IShader>(std::vector<uint8_t>(dxil.begin(), dxil.end()));
+		return buildShader({ dxil.begin(), dxil.end() }, variant, state_->create_instance);
 	}
 #endif
 	std::vector<LPCWSTR> arguments{ file.logical_name.c_str() };
@@ -403,8 +475,7 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 		}
 		return nullptr;
 	}
-	// The full DXIL container retains reflection. No PSO currently consumes a separate reflection object.
-	return std::make_unique<IShader>(std::move(dxil));
+	return buildShader(std::move(dxil), variant, state_->create_instance);
 }
 
 }  // namespace render

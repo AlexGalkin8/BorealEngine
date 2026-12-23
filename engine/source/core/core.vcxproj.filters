@@ -189,6 +189,9 @@
     <ClInclude Include="..\..\include\engine\core\utility\cputimeline.h">
       <Filter>include\utility</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\framediagnostics.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h">
       <Filter>include\utility</Filter>
     </ClInclude>

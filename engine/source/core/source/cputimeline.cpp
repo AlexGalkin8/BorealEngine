@@ -1,6 +1,7 @@
 #include <engine/core/utility/cputimeline.h>
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/framediagnostics.h>
 
 #include <algorithm>
 #include <map>
@@ -32,7 +33,6 @@ struct TimelineCapture
 	std::shared_ptr<const CpuTimeline::Frame> latest;
 	CpuTimeline::Clock::time_point begin;
 	uint64_t next_thread = 1;
-	uint64_t next_frame = 1;
 	size_t zone_count = 0;
 	bool truncated = false;
 };
@@ -80,6 +80,7 @@ void CpuTimeline::setThreadName(std::string_view name, std::string_view group, u
 		thread_.id = capture.next_thread++;
 	}
 	TrackCapture& track = capture.tracks[thread_.id];
+	thread_.name = name;
 	track.name = name;
 	track.group = group;
 	track.index_in_group = index_in_group;
@@ -182,7 +183,7 @@ void CpuTimeline::endFrame(bool completed)
 	if (completed)
 	{
 		auto frame = std::make_shared<Frame>();
-		frame->number = capture.next_frame++;
+		frame->number = FrameDiagnostics::currentOrNext();
 		frame->begin = capture.begin;
 		frame->end = end;
 		frame->truncated = capture.truncated;

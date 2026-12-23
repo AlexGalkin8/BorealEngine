@@ -101,6 +101,7 @@
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
     <ClInclude Include="..\..\include\engine\core\utility\cputimeline.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\framediagnostics.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiler.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profiledmutex.h" />
     <ClInclude Include="..\..\include\engine\core\utility\profilerinterface.h" />

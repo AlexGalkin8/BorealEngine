@@ -1,6 +1,7 @@
 #pragma once
 
 #include "interface/common.h"
+#include <engine/render/shaderdiagnostics.h>
 
 #include <vector>
 #include <memory>
@@ -16,6 +17,10 @@ public:
 
 	const uint8_t* getBytecodeData() const { return shader_bytecode.data(); }
 	const size_t getBytecodeSize() const { return shader_bytecode.size(); }
+
+#ifdef BOREAL_PROFILING
+	std::shared_ptr<const ShaderDiagnostics> diagnostics;
+#endif
 
 	bool empty() const { return shader_bytecode.empty(); }
 

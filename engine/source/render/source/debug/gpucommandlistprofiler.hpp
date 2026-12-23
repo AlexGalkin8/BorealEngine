@@ -1,7 +1,9 @@
 #pragma once
 
 #include "interface/commandlist.h"
+#include <engine/render/passmapresources.h>
 
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -10,6 +12,7 @@
 
 namespace core {
 class IProfiler;
+class GpuFrameDiagnostics;
 struct GpuQueueTiming;
 }  // namespace core
 
@@ -20,6 +23,7 @@ class GpuCommandListProfiler final
 {
 public:
 	static void beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups, bool record_list_time);
+	static void trackGraphList(ICommandList& commands, std::shared_ptr<GraphRecording::ListTiming> milliseconds);
 	static void endRecording(ICommandList& commands);
 	static void recordSubmissionOrder(ICommandList& commands);
 	static void collect(ICommandList& commands, const core::GpuQueueTiming& queue, std::span<const uint64_t> timestamps,
@@ -51,7 +55,8 @@ private:
 	std::vector<ActiveZone> active_zones_;
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t capture_id_ = 0;
-	uint64_t local_frame_ = 0;
+	std::shared_ptr<core::GpuFrameDiagnostics> local_frame_;
+	std::shared_ptr<GraphRecording::ListTiming> graph_time_;
 	uint64_t automatic_zone_id_ = 0;
 	uint64_t next_zone_id_ = 1;
 	uint32_t cpu_thread_ = 0;

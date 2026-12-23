@@ -1,18 +1,27 @@
 #pragma once
 
+#include <engine/core/utility/framediagnostics.h>
+#include <engine/render/rendersettings.h>
+#include <engine/render/shaderdiagnostics.h>
 #include <engine/render/interface/common.h>
 #include <engine/render/renderpassstatus.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <optional>
 #include <initializer_list>
 #include <span>
 #include <string>
 #include <vector>
 
 
+namespace core { class GpuFrameDiagnostics; }
+
 namespace render {
+enum class EResourceState;
+enum class EBufferUsage : uint32_t;
 
 enum class EPassMapResource : uint8_t
 {
@@ -87,6 +96,20 @@ struct PassMapConnection
 
 struct GraphRecording
 {
+	// Lists can finish on different queues while the graph is still growing.
+	// A deque keeps the individual timestamp destinations stable until readback.
+	struct ListTiming
+	{
+		size_t node;
+		std::string name;
+		ECommandListType queue;
+		double milliseconds = -1.0;
+		double begin_ms = 0.0;
+		bool calibrated = false;
+	};
+	using ListTimings = std::deque<ListTiming>;
+	std::shared_ptr<ListTimings> list_timings;
+
 	struct Resource
 	{
 		std::string name;
@@ -97,6 +120,12 @@ struct GraphRecording
 		uint32_t height;
 		bool transient;
 		internal::ResourceID id = internal::kInvalidResourceID;
+		uint32_t depth = 1;
+		bool cube = false;
+		ETextureFormat format = ETextureFormat::kUnknown;
+		uint32_t mips = 0;
+		uint32_t stride = 0;
+		EBufferUsage usage{};
 	};
 
 	struct Access
@@ -104,6 +133,7 @@ struct GraphRecording
 		size_t resource;
 		bool read;
 		bool write;
+		std::optional<EResourceState> state;
 	};
 
 	struct Node
@@ -111,6 +141,14 @@ struct GraphRecording
 		std::string name;
 		std::vector<Access> accesses;
 		bool group;
+		ECommandListType queue = ECommandListType::kDirect;
+		// Wall time for a partitionable raster pass, including worker joins.
+		double recording_ms = 0;
+		size_t command_lists = 0;
+		size_t schedule_position = 0;
+		std::array<size_t, 3> waits{};
+		bool signal = false;
+		std::vector<CommandRecording> recordings;
 	};
 
 	struct Issue
@@ -146,6 +184,9 @@ struct GraphRecording
 class PassMapFrameGraph
 {
 public:
+	core::FrameId frame_id = 0;
+	std::shared_ptr<const core::GpuFrameDiagnostics> gpu;
+	RenderSettings settings;
 	GraphRecording recording;
 	std::span<const PassMapConnection> getConnections() const { return connections_; }
 	const PassMapResourceAccess& getAccess(EPassMapResource resource) const { return accesses_[static_cast<size_t>(resource)]; }

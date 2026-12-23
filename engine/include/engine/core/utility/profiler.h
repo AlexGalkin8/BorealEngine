@@ -1,5 +1,7 @@
 #pragma once
 
+#include "framediagnostics.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -8,6 +10,8 @@
 #ifdef BOREAL_PROFILING
 #include <atomic>
 #include <map>
+#include <memory>
+#include <utility>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -171,29 +175,61 @@ private:
 };
 
 
+// Command lists keep the frame alive until their timestamps arrive, even after a newer frame completes.
+class GpuFrameDiagnostics final
+{
+public:
+	explicit GpuFrameDiagnostics(FrameId id) : id_(id) {}
+
+	FrameId getId() const { return id_; }
+	void submitList() { ++pending_; }
+	void completeList() { --pending_; }
+
+	void record(std::string_view path, double milliseconds, uint64_t order)
+	{
+		const std::lock_guard lock(mutex_);
+		auto& timing = snapshot_.gpu[std::string(path)];
+		if (timing.gpu_frame)
+		{
+			timing.statistics.extendLatest(static_cast<float>(milliseconds));
+			timing.order = std::min(order, timing.order);
+			return;
+		}
+		timing.gpu_frame = id_;
+		timing.order = order;
+		timing.statistics.add(static_cast<float>(milliseconds));
+	}
+
+	// Called only after the render thread has published the graph and submitted all its lists.
+	const Profiler::Snapshot* tryRead() const { return pending_.load() == 0 ? &snapshot_ : nullptr; }
+
+private:
+	const FrameId id_;
+	std::atomic<size_t> pending_{0};
+	std::mutex mutex_;
+	Profiler::Snapshot snapshot_;
+};
+
+
 class GpuTimingFrameScope
 {
 public:
 	GpuTimingFrameScope()
-		: previous_(current_)
+		: previous_(std::exchange(current_, Profiler::isLocalTimingEnabled()
+			? std::make_shared<GpuFrameDiagnostics>(FrameDiagnostics::currentOrNext()) : nullptr))
 	{
-		if (Profiler::isLocalTimingEnabled())
-		{
-			current_ = next_.fetch_add(1, std::memory_order_relaxed);
-		}
 	}
 
-	~GpuTimingFrameScope() { current_ = previous_; }
+	~GpuTimingFrameScope() { current_ = std::move(previous_); }
 
-	static uint64_t getCurrent() { return current_; }
+	static const std::shared_ptr<GpuFrameDiagnostics>& getCurrent() { return current_; }
 
 	GpuTimingFrameScope(const GpuTimingFrameScope&) = delete;
 	GpuTimingFrameScope& operator=(const GpuTimingFrameScope&) = delete;
 
 private:
-	inline static std::atomic<uint64_t> next_{1};
-	inline static thread_local uint64_t current_ = 0;
-	uint64_t previous_;
+	inline static thread_local std::shared_ptr<GpuFrameDiagnostics> current_;
+	std::shared_ptr<GpuFrameDiagnostics> previous_;
 };
 
 
