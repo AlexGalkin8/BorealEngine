@@ -85,7 +85,7 @@ std::unique_ptr<EngineProfiler::FramePreview> EngineProfiler::FramePreview::crea
 {
 	using namespace render;
 	GraphicsPipelineDesc pipeline_desc = {};
-	pipeline_desc.shader_state.shader_name = "frame_preview";
+	pipeline_desc.shader_state.shader_name = "debug/frame_preview";
 	pipeline_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	pipeline_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 4);
 	pipeline_desc.output_merger_state.addRenderTarget(kPreviewFormat);

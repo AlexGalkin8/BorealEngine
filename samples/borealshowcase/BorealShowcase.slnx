@@ -35,48 +35,184 @@
     <BuildDependency Project="../../engine/source/engine/engine.vcxproj" />
   </Project>
   <Folder Name="/shaders/">
-    <File Path="../../engine/shaders/blue_noise_2d.hlsli" />
-    <File Path="../../engine/shaders/screen_space_noise.hlsli" />
-    <File Path="../../engine/shaders/hemisphere_sampling.hlsli" />
-    <File Path="../../engine/shaders/screen_space_filter.hlsli" />
-    <File Path="../../engine/shaders/screen_space_trace.hlsli" />
-    <File Path="../../engine/shaders/xegtao.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/common/">
+    <File Path="../../engine/shaders/common/bitonic_sort.hlsli" />
+    <File Path="../../engine/shaders/common/blue_noise_2d.hlsli" />
+    <File Path="../../engine/shaders/common/color.hlsli" />
+    <File Path="../../engine/shaders/common/fullscreen_triangle.hlsli" />
+    <File Path="../../engine/shaders/common/hemisphere_sampling.hlsli" />
+    <File Path="../../engine/shaders/common/normal_encoding.hlsli" />
+    <File Path="../../engine/shaders/common/shader_constants.hlsli" />
+    <File Path="../../engine/shaders/common/space_transform.hlsli" />
+    <File Path="../../engine/shaders/common/static_samplers.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/common/screenspace/">
+    <File Path="../../engine/shaders/common/screenspace/fidelityfx_sssr_trace.hlsli" />
+    <File Path="../../engine/shaders/common/screenspace/screen_space_depth_pyramid.hlsl" />
+    <File Path="../../engine/shaders/common/screenspace/screen_space_filter.hlsli" />
+    <File Path="../../engine/shaders/common/screenspace/screen_space_noise.hlsli" />
+    <File Path="../../engine/shaders/common/screenspace/screen_space_trace.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/debug/">
+    <File Path="../../engine/shaders/debug/frame_preview.hlsl" />
+    <File Path="../../engine/shaders/debug/pass_resource_preview.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/editor/">
+    <File Path="../../engine/shaders/editor/editor_grid.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/foliage/">
+    <File Path="../../engine/shaders/foliage/foliage_transform.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/geometry/">
+    <File Path="../../engine/shaders/geometry/depth_prepass.hlsl" />
+    <File Path="../../engine/shaders/geometry/gbuffer.hlsl" />
+    <File Path="../../engine/shaders/geometry/gbuffer.hlsli" />
+    <File Path="../../engine/shaders/geometry/gbuffer_common.hlsli" />
+    <File Path="../../engine/shaders/geometry/gbuffer_material.hlsli" />
+    <File Path="../../engine/shaders/geometry/indexed_geometry_draw.hlsli" />
+    <File Path="../../engine/shaders/geometry/masked_mesh_depth.hlsli" />
+    <File Path="../../engine/shaders/geometry/mesh_instance.hlsli" />
+    <File Path="../../engine/shaders/geometry/mesh_material.hlsli" />
+    <File Path="../../engine/shaders/geometry/mesh_motion.hlsli" />
+    <File Path="../../engine/shaders/geometry/mesh_transform.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/geometry/culling/">
+    <File Path="../../engine/shaders/geometry/culling/frustum_culling.hlsli" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_culling.hlsl" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_mesh_culling.hlsli" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_mesh_depth_sort.hlsl" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_mesh_draw_commands.hlsl" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_mesh_instance_culling.hlsl" />
+    <File Path="../../engine/shaders/geometry/culling/gpu_mesh_transform_scatter.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/lighting/">
+    <File Path="../../engine/shaders/lighting/blinn_phong_lighting.hlsli" />
+    <File Path="../../engine/shaders/lighting/brdf.hlsli" />
+    <File Path="../../engine/shaders/lighting/diffuse_lighting.hlsli" />
+    <File Path="../../engine/shaders/lighting/environment_sampling.hlsli" />
+    <File Path="../../engine/shaders/lighting/pbr_lighting.hlsli" />
+    <File Path="../../engine/shaders/lighting/sky.hlsl" />
+    <File Path="../../engine/shaders/lighting/surface_material.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/lighting/ambientocclusion/">
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_blur.hlsl" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_blur_compute.hlsl" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_compute.hlsl" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_constants.hlsli" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_filter.hlsli" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_raster.hlsl" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_sampling.hlsli" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/ssao_surface.hlsli" />
+    <File Path="../../engine/shaders/lighting/ambientocclusion/xegtao.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/lighting/denoising/">
+    <File Path="../../engine/shaders/lighting/denoising/nrd_denoiser_input.hlsl" />
+    <File Path="../../engine/shaders/lighting/denoising/reblur_distance.hlsli" />
+    <File Path="../../engine/shaders/lighting/denoising/specular_denoising.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/lighting/diffuse/">
+    <File Path="../../engine/shaders/lighting/diffuse/diffuse_hit_reprojection.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/diffuse_primary.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/diffuse_screen_trace.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/diffuse_sky_sampling.hlsli" />
+    <File Path="../../engine/shaders/lighting/diffuse/screen_space_global_illumination.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/sky_bounce_cache.hlsli" />
+    <File Path="../../engine/shaders/lighting/diffuse/software_gi_pixel_history.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/software_gi_pixel_resolve.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/software_gi_sky.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/ssgi_composite.hlsl" />
+    <File Path="../../engine/shaders/lighting/diffuse/ssgi_filter.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/lighting/direct/">
+    <File Path="../../engine/shaders/lighting/direct/deferred_lighting.hlsl" />
+    <File Path="../../engine/shaders/lighting/direct/light_response.hlsli" />
+    <File Path="../../engine/shaders/lighting/direct/point_light_culling.hlsl" />
+    <File Path="../../engine/shaders/lighting/direct/point_light_data.hlsli" />
+    <File Path="../../engine/shaders/lighting/direct/point_light_sort.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/lighting/indirect/">
+    <File Path="../../engine/shaders/lighting/indirect/adaptive_ray_sampling.hlsl" />
+    <File Path="../../engine/shaders/lighting/indirect/bounce_lighting.hlsli" />
+    <File Path="../../engine/shaders/lighting/indirect/hit_lighting.hlsl" />
+    <File Path="../../engine/shaders/lighting/indirect/hit_lighting_cache.hlsl" />
+    <File Path="../../engine/shaders/lighting/indirect/hit_lighting_cache.hlsli" />
+    <File Path="../../engine/shaders/lighting/indirect/primary_lighting.hlsli" />
+    <File Path="../../engine/shaders/lighting/indirect/ray_generation.hlsl" />
+    <File Path="../../engine/shaders/lighting/indirect/ray_lighting_constants.hlsli" />
+    <File Path="../../engine/shaders/lighting/indirect/raytraced_gi.hlsli" />
+    <File Path="../../engine/shaders/lighting/indirect/software_gi_sun_shadow.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/lighting/shadows/">
+    <File Path="../../engine/shaders/lighting/shadows/csm_caster_culling.hlsl" />
+    <File Path="../../engine/shaders/lighting/shadows/csm_receiver_mask.hlsl" />
+    <File Path="../../engine/shaders/lighting/shadows/csm_receiver_tiles.hlsli" />
+    <File Path="../../engine/shaders/lighting/shadows/csm_translucent_receivers.hlsl" />
+    <File Path="../../engine/shaders/lighting/shadows/directional_shadow_depth.hlsl" />
+    <File Path="../../engine/shaders/lighting/shadows/directional_shadow_sampling.hlsli" />
+    <File Path="../../engine/shaders/lighting/shadows/point_shadow_sampling.hlsli" />
+    <File Path="../../engine/shaders/lighting/shadows/shadow_resolve.hlsl" />
+    <File Path="../../engine/shaders/lighting/shadows/shadow_resolve_constants.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/lighting/specular/">
+    <File Path="../../engine/shaders/lighting/specular/screen_space_reflections.hlsl" />
+    <File Path="../../engine/shaders/lighting/specular/ssr_composite.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/postprocess/">
+    <File Path="../../engine/shaders/postprocess/postprocess.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/postprocess/antialiasing/">
+    <File Path="../../engine/shaders/postprocess/antialiasing/fxaa.hlsl" />
+    <File Path="../../engine/shaders/postprocess/antialiasing/taa_common.hlsli" />
+    <File Path="../../engine/shaders/postprocess/antialiasing/taa_compute.hlsl" />
+    <File Path="../../engine/shaders/postprocess/antialiasing/taa_history.hlsli" />
+    <File Path="../../engine/shaders/postprocess/antialiasing/taa_raster.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/postprocess/exposure/">
+    <File Path="../../engine/shaders/postprocess/exposure/exposure_common.hlsli" />
+    <File Path="../../engine/shaders/postprocess/exposure/exposure_histogram.hlsl" />
+    <File Path="../../engine/shaders/postprocess/exposure/exposure_resolve.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/raytracing/">
+    <File Path="../../engine/shaders/raytracing/ray_compaction.hlsl" />
+    <File Path="../../engine/shaders/raytracing/ray_material.hlsli" />
+    <File Path="../../engine/shaders/raytracing/ray_scene_hits.hlsl" />
+    <File Path="../../engine/shaders/raytracing/ray_sorting.hlsl" />
+    <File Path="../../engine/shaders/raytracing/ray_surface.hlsli" />
+    <File Path="../../engine/shaders/raytracing/ray_trace_stats.hlsl" />
+    <File Path="../../engine/shaders/raytracing/raytracing.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/raytracing/bvh/">
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_alternate_roots.hlsl" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_bvh_layout.hlsli" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_surface_update.hlsl" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_treelet_optimize.hlsl" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_wide_build.hlsl" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_wide_bvh.hlsli" />
+    <File Path="../../engine/shaders/raytracing/bvh/radeon_wide_compaction.hlsli" />
+    <File Path="../../engine/shaders/raytracing/bvh/wide_compression.hlsli" />
+    <File Path="../../engine/shaders/raytracing/bvh/wide_layout.hlsli" />
+    <File Path="../../engine/shaders/raytracing/bvh/wide_sah.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/raytracing/traversal/">
+    <File Path="../../engine/shaders/raytracing/traversal/radeon_intersections.hlsli" />
+    <File Path="../../engine/shaders/raytracing/traversal/radeon_shared_wide_trace.hlsl" />
+    <File Path="../../engine/shaders/raytracing/traversal/radeon_wide_trace.hlsl" />
+    <File Path="../../engine/shaders/raytracing/traversal/wide_stack.hlsli" />
+  </Folder>
+  <Folder Name="/shaders/terrain/">
+    <File Path="../../engine/shaders/terrain/gbuffer_terrain.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/translucency/">
+    <File Path="../../engine/shaders/translucency/forward_translucency.hlsl" />
+    <File Path="../../engine/shaders/translucency/translucent_sort.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/ui/">
+    <File Path="../../engine/shaders/ui/textured.hlsl" />
+  </Folder>
+  <Folder Name="/shaders/xegtao/">
     <File Path="../../engine/shaders/xegtao/XeGTAO.hlsli" />
     <File Path="../../engine/shaders/xegtao/XeGTAOTypes.hlsli" />
-    <File Path="../../engine/shaders/gpu_culling.hlsl" />
-    <File Path="../../engine/shaders/gpu_mesh_instance_culling.hlsl" />
-    <File Path="../../engine/shaders/gpu_mesh_culling.hlsli" />
-    <File Path="../../engine/shaders/gpu_mesh_draw_commands.hlsl" />
-    <File Path="../../engine/shaders/csm_caster_culling.hlsl" />
-    <File Path="../../engine/shaders/csm_receiver_mask.hlsl" />
-    <File Path="../../engine/shaders/csm_receiver_tiles.hlsli" />
-    <File Path="../../engine/shaders/csm_translucent_receivers.hlsl" />
-    <File Path="../../engine/shaders/gpu_mesh_depth_sort.hlsl" />
-    <File Path="../../engine/shaders/point_light_culling.hlsl" />
-    <File Path="../../engine/shaders/point_light_sort.hlsl" />
-    <File Path="../../engine/shaders/bitonic_sort.hlsli" />
-    <File Path="../../engine/shaders/indexed_geometry_draw.hlsli" />
-    <File Path="../../engine/shaders/translucent_sort.hlsl" />
-    <File Path="../../engine/shaders/point_light_data.hlsli" />
-    <File Path="../../engine/shaders/frustum_culling.hlsli" />
-    <File Path="../../engine/shaders/bvh.hlsli" />
-    <File Path="../../engine/shaders/raytracing.hlsli" />
-    <File Path="../../engine/shaders/ray_surface.hlsli" />
-    <File Path="../../engine/shaders/ray_material.hlsli" />
-  </Folder>
-  <Folder Name="/shaders/gi/">
-    <File Path="../../engine/shaders/gi/diffuse_primary.hlsl" />
-    <File Path="../../engine/shaders/gi/screen_space_global_illumination.hlsl" />
-    <File Path="../../engine/shaders/gi/ssgi_filter.hlsl" />
-    <File Path="../../engine/shaders/gi/ssgi_material.hlsli" />
-    <File Path="../../engine/shaders/gi/ssgi_composite.hlsl" />
-    <File Path="../../engine/shaders/gi/raytraced_gi.hlsli" />
-    <File Path="../../engine/shaders/gi/software_gi_pixel_history.hlsl" />
-    <File Path="../../engine/shaders/gi/software_gi_pixel_resolve.hlsl" />
-    <File Path="../../engine/shaders/gi/hit_lighting.hlsl" />
-    <File Path="../../engine/shaders/gi/ray_generation.hlsl" />
-    <File Path="../../engine/shaders/gi/ray_lighting_constants.hlsli" />
-    <File Path="../../engine/shaders/gi/software_gi_sun_shadow.hlsl" />
   </Folder>
   <Folder Name="/third_party/">
     <Project Path="../../engine/third_party/tinygltf/tinygltf.vcxproj" Id="2287d897-b011-4b49-8983-167e357b76da" />

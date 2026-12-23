@@ -317,7 +317,7 @@ std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcc
 	const auto create_pipeline = [&](uint32_t stage, uint32_t srvs, uint32_t uavs, uint32_t quality = 0, bool tuned = false)
 	{
 		ComputePipelineDesc desc = {};
-		desc.shader_state.shader_name = "xegtao";
+		desc.shader_state.shader_name = "lighting/ambientocclusion/xegtao";
 		desc.shader_state.addDefine(L"XE_GTAO_PASS", std::to_wstring(stage));
 		if (tuned)
 		{

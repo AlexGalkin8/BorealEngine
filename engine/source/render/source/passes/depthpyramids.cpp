@@ -25,7 +25,7 @@ void DepthPyramids::initialize(Chain& chain)
 {
 	chain.initialized = true;
 	ComputePipelineDesc desc{};
-	desc.shader_state.shader_name = "screen_space_depth_pyramid";
+	desc.shader_state.shader_name = "common/screenspace/screen_space_depth_pyramid";
 	auto& pipelines = device_.getPipelineStateManager();
 	if (!copy_)
 	{

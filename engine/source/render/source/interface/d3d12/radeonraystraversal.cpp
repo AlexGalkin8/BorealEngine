@@ -52,7 +52,7 @@ IPipelineState* RadeonRaysTraversal::prepareSharedWideTrace(bool closest_hit, bo
 	if (!pipeline)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_shared_wide_trace";
+		desc.shader_state.shader_name = "raytracing/traversal/radeon_shared_wide_trace";
 		if (!closest_hit)
 		{
 			desc.shader_state.addDefine(L"RAY_TRACE_ANY", L"1");

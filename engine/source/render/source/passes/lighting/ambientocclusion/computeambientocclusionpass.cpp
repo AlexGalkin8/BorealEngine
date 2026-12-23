@@ -102,7 +102,7 @@ std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcc
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc desc = {};
-	desc.shader_state.shader_name = "ssao_compute";
+	desc.shader_state.shader_name = "lighting/ambientocclusion/ssao_compute";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});
@@ -110,7 +110,7 @@ std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcc
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to initialize compute SSAO pipeline");
 	ComputePipelineDesc blur_desc = desc;
-	blur_desc.shader_state.shader_name = "ssao_blur_compute";
+	blur_desc.shader_state.shader_name = "lighting/ambientocclusion/ssao_blur_compute";
 	blur_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});

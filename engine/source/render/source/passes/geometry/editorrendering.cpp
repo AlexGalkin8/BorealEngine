@@ -25,7 +25,7 @@ EditorRendering::EditorRendering(IRenderDevice& device, IPipelineStateManager& p
 
 bool EditorRendering::initialize()
 {
-	GraphicsPipelineDesc picking_desc = makeStaticMeshPipelineDesc("depth_prepass");
+	GraphicsPipelineDesc picking_desc = makeStaticMeshPipelineDesc("geometry/depth_prepass");
 	picking_desc.shader_state.addDefine(L"OBJECT_PICKING", L"1");
 	picking_desc.output_merger_state.addRenderTarget(ETextureFormat::kR32_Float);
 	picking_desc.output_merger_state.depth_stencil.depth_write = false;
@@ -155,7 +155,7 @@ void EditorRendering::drawWorldGrid(ICommandList& commands, const scene::Camera&
 	if (!grid_pipeline_)
 	{
 		GraphicsPipelineDesc desc = {};
-		desc.shader_state.shader_name = "editor_grid";
+		desc.shader_state.shader_name = "editor/editor_grid";
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kConstantCount);
 		desc.output_merger_state.addRenderTarget(kSceneLightingFormat, EBlendMode::kAlpha);
 		desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;

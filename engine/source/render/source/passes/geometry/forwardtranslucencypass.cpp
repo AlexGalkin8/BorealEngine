@@ -54,7 +54,7 @@ static_assert(sizeof(ForwardLightingConstants) <= kLightingBufferSize);
 std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "forward_translucency";
+	desc.shader_state.shader_name = "translucency/forward_translucency";
 	desc.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;
 	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
@@ -95,7 +95,7 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 		pass->indirect_pipeline_ = pipeline_state_manager.createPipelineState(desc);
 
 		ComputePipelineDesc sort_desc = {};
-		sort_desc.shader_state.shader_name = "translucent_sort";
+		sort_desc.shader_state.shader_name = "translucency/translucent_sort";
 		sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 			DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 		sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(TranslucentSortConstants) / sizeof(uint32_t));

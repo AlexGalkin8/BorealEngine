@@ -90,7 +90,7 @@ std::unique_ptr<SoftwareGiPass> SoftwareGiPass::create(IRenderDevice& device, IP
 	resolve.output_merger_state.addRenderTarget(kSceneLightingFormat);
 	resolve.output_merger_state.depth_stencil.depth_enable = false;
 	resolve.output_merger_state.depth_stencil.depth_write = false;
-	resolve.shader_state.shader_name = "gi/ssgi_composite";
+	resolve.shader_state.shader_name = "lighting/diffuse/ssgi_composite";
 	resolve.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	resolve.output_merger_state.render_targets[0].blend = EBlendMode::kAdditiveRgb;
 	IPipelineState* composite = pipeline_states.createPipelineState(resolve);

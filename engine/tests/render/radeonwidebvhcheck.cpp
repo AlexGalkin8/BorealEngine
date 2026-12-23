@@ -187,7 +187,7 @@ void checkTreeletRestructure(TestContext& test)
 	IBuffer& counts_readback = test.allocate(zeros.size() * sizeof(uint32_t), 0, EBufferUsage::kCpuRead);
 
 	ComputePipelineDesc desc{};
-	desc.shader_state.shader_name = "gi/radeon_treelet_optimize";
+	desc.shader_state.shader_name = "raytracing/bvh/radeon_treelet_optimize";
 	desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
 	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 2);
 	for (uint32_t slot = 0; slot < 3; ++slot)

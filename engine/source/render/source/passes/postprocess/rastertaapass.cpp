@@ -49,7 +49,7 @@ std::unique_ptr<ITaaPass> ITaaPass::create<ETaaImplementation::kRaster>(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "taa_raster";
+	desc.shader_state.shader_name = "postprocess/antialiasing/taa_raster";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(TaaConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);

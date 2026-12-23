@@ -225,7 +225,7 @@ bool RadeonRaysBLAS::prepareShared()
 	if (!treelet_init_pipeline_ || !treelet_pipeline_)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_treelet_optimize";
+		desc.shader_state.shader_name = "raytracing/bvh/radeon_treelet_optimize";
 #ifndef BOREAL_DEPLOY
 		desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
 #endif
@@ -250,7 +250,7 @@ bool RadeonRaysBLAS::prepareShared()
 	if (!ready())
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_wide_build";
+		desc.shader_state.shader_name = "raytracing/bvh/radeon_wide_build";
 		desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", L"2");
 		desc.shader_state.addDefine(L"WIDE_SHARED_BUILD", L"1");
 #ifndef BOREAL_DEPLOY

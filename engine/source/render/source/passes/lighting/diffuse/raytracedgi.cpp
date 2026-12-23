@@ -156,38 +156,38 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 	constexpr uint32_t kFrameConstants = sizeof(FrameConstants) / sizeof(uint32_t);
 	constexpr uint32_t kLightConstants = sizeof(SoftwareGiLightingConstants) / sizeof(uint32_t);
 	constexpr uint32_t kPixelLightConstants = sizeof(PixelLightingConstants) / sizeof(uint32_t);
-	auto* generate = compute("gi/software_gi_pixel_history", L"SOFTWARE_GI_GENERATE_RAYS",
+	auto* generate = compute("lighting/diffuse/software_gi_pixel_history", L"SOFTWARE_GI_GENERATE_RAYS",
 		specular ? 8u : 3u, specular ? 2u : 1u, kFrameConstants, LightingPass::kNone, specular);
-	auto* shadow = compute("gi/ray_generation", L"SOFTWARE_GI_SHADOW_RAYS", 3, 1, kLightConstants);
-	auto* csm_shadow = compute("gi/software_gi_sun_shadow", nullptr, 5, 2, sizeof(SunShadowConstants) / sizeof(uint32_t));
-	auto* csm_merge = compute("gi/software_gi_sun_shadow", L"SOFTWARE_GI_MERGE_SUN_SHADOW", 1, 1, 1);
-	auto* shade = compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants, LightingPass::kPrimary, specular);
+	auto* shadow = compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_SHADOW_RAYS", 3, 1, kLightConstants);
+	auto* csm_shadow = compute("lighting/indirect/software_gi_sun_shadow", nullptr, 5, 2, sizeof(SunShadowConstants) / sizeof(uint32_t));
+	auto* csm_merge = compute("lighting/indirect/software_gi_sun_shadow", L"SOFTWARE_GI_MERGE_SUN_SHADOW", 1, 1, 1);
+	auto* shade = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants, LightingPass::kPrimary, specular);
 	auto* generate_bounce =
-		compute("gi/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1, sizeof(BounceRayConstants) / sizeof(uint32_t),
+		compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1, sizeof(BounceRayConstants) / sizeof(uint32_t),
 			LightingPass::kGenerateBounce);
-	auto* shade_bounce = compute("gi/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
+	auto* shade_bounce = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
 		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kBounce);
-	auto* shade_with_bounces = compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+	auto* shade_with_bounces = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 		LightingPass::kPrimaryWithBounces, specular);
 	const HitCachePipelines hit_cache{
-		compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimary, specular, false, true),
-		compute("gi/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimaryWithBounces, specular, false, true)
 	};
 	constexpr uint32_t kSkyConstants = sizeof(SkyRayConstants) / sizeof(uint32_t);
-	auto* generate_sky = compute("gi/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 6, 1, kSkyConstants);
-	auto* reduce_sky = compute("gi/software_gi_sky", nullptr, 3, 1, kSkyConstants);
+	auto* generate_sky = compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 6, 1, kSkyConstants);
+	auto* reduce_sky = compute("lighting/diffuse/software_gi_sky", nullptr, 3, 1, kSkyConstants);
 	const SkyCachePipelines sky_cache{
-		compute("gi/software_gi_sky", L"SOFTWARE_GI_CLAIM_SKY_CACHE", 4, 3, kSkyConstants, LightingPass::kNone, false, true),
-		compute("gi/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 10, 1, kSkyConstants, LightingPass::kNone, false, true),
-		compute("gi/software_gi_sky", nullptr, 9, 2, kSkyConstants, LightingPass::kNone, false, true),
-		compute("gi/software_gi_sky", L"SOFTWARE_GI_TERMINAL_SKY", 9, 2, kSkyConstants, LightingPass::kNone, false, true)
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_CLAIM_SKY_CACHE", 4, 3, kSkyConstants, LightingPass::kNone, false, true),
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 10, 1, kSkyConstants, LightingPass::kNone, false, true),
+		compute("lighting/diffuse/software_gi_sky", nullptr, 9, 2, kSkyConstants, LightingPass::kNone, false, true),
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_TERMINAL_SKY", 9, 2, kSkyConstants, LightingPass::kNone, false, true)
 	};
-	auto* history = compute("gi/software_gi_pixel_history", nullptr, 5, 2, kFrameConstants);
+	auto* history = compute("lighting/diffuse/software_gi_pixel_history", nullptr, 5, 2, kFrameConstants);
 
 	GraphicsPipelineDesc desc{};
-	desc.shader_state.shader_name = "gi/software_gi_pixel_resolve";
+	desc.shader_state.shader_name = "lighting/diffuse/software_gi_pixel_resolve";
 	if (specular)
 	{
 		desc.shader_state.addDefine(L"SOFTWARE_GI_SPECULAR", L"1");

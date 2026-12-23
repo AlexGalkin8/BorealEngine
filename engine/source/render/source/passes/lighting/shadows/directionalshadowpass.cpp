@@ -144,7 +144,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	}
 
 	GraphicsPipelineDesc shadow_resolve_desc = {};
-	shadow_resolve_desc.shader_state.shader_name = "shadow_resolve";
+	shadow_resolve_desc.shader_state.shader_name = "lighting/shadows/shadow_resolve";
 	shadow_resolve_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
 	shadow_resolve_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ShadowResolveConstants) / sizeof(uint32_t));
 	shadow_resolve_desc.output_merger_state.addRenderTarget(kDirectionalShadowVisibilityFormat);
@@ -154,7 +154,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	ASSERT_MSG_RETURN_NULL(resolve_pipeline, "Failed to create the directional shadow resolve pipeline");
 
 	ComputePipelineDesc culling_desc{};
-	culling_desc.shader_state.shader_name = "csm_caster_culling";
+	culling_desc.shader_state.shader_name = "lighting/shadows/csm_caster_culling";
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CascadeCullConstants) / sizeof(uint32_t));
@@ -165,7 +165,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	if (culling_pipeline && render_device.getInfo().supports_wave_operations)
 	{
 		ComputePipelineDesc receiver_mask_desc{};
-		receiver_mask_desc.shader_state.shader_name = "csm_receiver_mask";
+		receiver_mask_desc.shader_state.shader_name = "lighting/shadows/csm_receiver_mask";
 		receiver_mask_desc.shader_state.addDefine(L"CSM_RECEIVER_GROUP_SIZE", std::to_wstring(kReceiverGroupSize));
 		receiver_mask_desc.shader_state.addDefine(L"CSM_CASCADE_SIZE", std::to_wstring(kCascadeSize));
 		receiver_mask_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
@@ -174,7 +174,7 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 		receiver_mask_pipeline = pipeline_state_manager.createPipelineState(receiver_mask_desc);
 
 		ComputePipelineDesc translucent_receiver_desc{};
-		translucent_receiver_desc.shader_state.shader_name = "csm_translucent_receivers";
+		translucent_receiver_desc.shader_state.shader_name = "lighting/shadows/csm_translucent_receivers";
 		translucent_receiver_desc.shader_state.addDefine(L"CSM_CULL_GROUP_SIZE", std::to_wstring(kCullGroupSize));
 		translucent_receiver_desc.shader_state.addDefine(L"CSM_CASCADE_SIZE", std::to_wstring(kCascadeSize));
 		translucent_receiver_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({

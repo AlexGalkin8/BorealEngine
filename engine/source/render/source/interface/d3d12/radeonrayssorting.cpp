@@ -43,21 +43,21 @@ bool RadeonRaysSorting::prepare()
 	{
 		pipeline_attempted_ = true;
 		ComputePipelineDesc histogram{};
-		histogram.shader_state.shader_name = "gi/ray_sorting";
+		histogram.shader_state.shader_name = "raytracing/ray_sorting";
 		histogram.shader_state.addDefine(L"RAY_SORT_HISTOGRAM", L"1");
 		histogram.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
 		histogram.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
 		histogram.resource_layout_state[2] = RootParameter::makeConstants32Bits(0, sizeof(RaySortingConstants) / sizeof(uint32_t));
 		histogram_pipeline_ = pipeline_state_manager_.createPipelineState(histogram);
 		ComputePipelineDesc prefix{};
-		prefix.shader_state.shader_name = "gi/ray_sorting";
+		prefix.shader_state.shader_name = "raytracing/ray_sorting";
 		prefix.shader_state.addDefine(L"RAY_SORT_PREFIX", L"1");
 		prefix.resource_layout_state[0] = RootParameter::makeUAVDescriptor(0);
 		prefix.resource_layout_state[1] = RootParameter::makeUAVDescriptor(1);
 		prefix.resource_layout_state[2] = RootParameter::makeConstants32Bits(0, sizeof(RaySortingConstants) / sizeof(uint32_t));
 		prefix_pipeline_ = pipeline_state_manager_.createPipelineState(prefix);
 		ComputePipelineDesc pack{};
-		pack.shader_state.shader_name = "gi/ray_sorting";
+		pack.shader_state.shader_name = "raytracing/ray_sorting";
 		pack.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
 		pack.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
 		pack.resource_layout_state[2] = RootParameter::makeUAVDescriptor(1);

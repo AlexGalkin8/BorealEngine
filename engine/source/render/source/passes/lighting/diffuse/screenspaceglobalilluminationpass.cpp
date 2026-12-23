@@ -59,7 +59,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "gi/screen_space_global_illumination";
+	desc.shader_state.shader_name = "lighting/diffuse/screen_space_global_illumination";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(GlobalIlluminationConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kSceneLightingFormat);
@@ -68,7 +68,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 	IPipelineState* trace_pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(trace_pipeline_state, "Failed to create the screen-space global illumination pipeline");
 
-	desc.shader_state.shader_name = "gi/ssgi_filter";
+	desc.shader_state.shader_name = "lighting/diffuse/ssgi_filter";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, kFilterConstantCount);
 	IPipelineState* filter_pipeline_state = pipeline_state_manager.createPipelineState(desc);
@@ -82,7 +82,7 @@ std::unique_ptr<ScreenSpaceGlobalIlluminationPass> ScreenSpaceGlobalIllumination
 	IPipelineState* temporal_filter_pipeline_state = pipeline_state_manager.createPipelineState(temporal_desc);
 	ASSERT_MSG_RETURN_NULL(temporal_filter_pipeline_state, "Failed to create the temporal SSGI filter pipeline");
 
-	desc.shader_state.shader_name = "gi/ssgi_composite";
+	desc.shader_state.shader_name = "lighting/diffuse/ssgi_composite";
 	desc.resource_layout_state = {};
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	desc.output_merger_state.render_targets[0].blend = EBlendMode::kAdditiveRgb;

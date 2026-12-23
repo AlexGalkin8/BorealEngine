@@ -62,7 +62,7 @@ private:
 std::unique_ptr<ISkyPass> ISkyPass::create(IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc sky_desc = {};
-	sky_desc.shader_state.shader_name = "sky";
+	sky_desc.shader_state.shader_name = "lighting/sky";
 	sky_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	sky_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(SkyConstants) / sizeof(uint32_t));
 	sky_desc.output_merger_state.addRenderTarget(kSceneLightingFormat);

@@ -104,7 +104,7 @@ std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device,
 	static_assert(offsetof(ImDrawVert, pos) == 0 && offsetof(ImDrawVert, uv) == 8 &&
 		offsetof(ImDrawVert, col) == 16 && sizeof(ImDrawVert) == 20);
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "imgui";
+	desc.shader_state.shader_name = "ui/textured";
 	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
 	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);
 	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);

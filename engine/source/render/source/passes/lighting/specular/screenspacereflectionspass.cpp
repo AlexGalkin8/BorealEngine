@@ -52,7 +52,7 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "screen_space_reflections";
+	desc.shader_state.shader_name = "lighting/specular/screen_space_reflections";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 5 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ReflectionConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kScreenSpaceReflectionHitFormat);
@@ -60,7 +60,7 @@ std::unique_ptr<ScreenSpaceReflectionsPass> ScreenSpaceReflectionsPass::create(
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	IPipelineState* pipeline_state = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(pipeline_state, "Failed to create the screen-space reflections pipeline");
-	desc.shader_state.shader_name = "ssr_composite";
+	desc.shader_state.shader_name = "lighting/specular/ssr_composite";
 #ifndef BOREAL_DEPLOY
 	desc.shader_state.addDefine(L"REFLECTION_DEBUG_OUTPUT", L"1");
 #endif

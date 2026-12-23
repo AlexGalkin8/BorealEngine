@@ -52,7 +52,7 @@ std::unique_ptr<ITaaPass> ITaaPass::create<ETaaImplementation::kCompute>(
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc desc = {};
-	desc.shader_state.shader_name = "taa_compute";
+	desc.shader_state.shader_name = "postprocess/antialiasing/taa_compute";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 }
 	});

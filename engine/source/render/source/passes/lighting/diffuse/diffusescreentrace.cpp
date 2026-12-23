@@ -39,12 +39,12 @@ static_assert(sizeof(Constants) == 24 * sizeof(uint32_t));
 std::unique_ptr<DiffuseScreenTrace> DiffuseScreenTrace::create(IRenderDevice& device)
 {
 	ComputePipelineDesc desc{};
-	desc.shader_state.shader_name = "gi/diffuse_screen_trace";
+	desc.shader_state.shader_name = "lighting/diffuse/diffuse_screen_trace";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(Constants) / sizeof(uint32_t));
 	IPipelineState* pipeline = device.getPipelineStateManager().createPipelineState(desc);
-	desc.shader_state.shader_name = "gi/diffuse_hit_reprojection";
+	desc.shader_state.shader_name = "lighting/diffuse/diffuse_hit_reprojection";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	IPipelineState* reproject = device.getPipelineStateManager().createPipelineState(desc);

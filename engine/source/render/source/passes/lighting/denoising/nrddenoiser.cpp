@@ -252,7 +252,7 @@ bool NrdDenoiser::Impl::createPipelines()
 	const auto create_input = [&](const wchar_t* define, uint32_t uavs, uint32_t srvs = 5)
 	{
 		ComputePipelineDesc input{};
-		input.shader_state.shader_name = "gi/nrd_denoiser_input";
+		input.shader_state.shader_name = "lighting/denoising/nrd_denoiser_input";
 		if (define)
 		{
 			input.shader_state.addDefine(define, L"1");

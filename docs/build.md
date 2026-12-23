@@ -109,6 +109,14 @@ stages [the motion preset](../samples/borealshowcase/deploy/motion_vectors_setti
 as `data/settings.json`. It starts in `motion_vectors`. Press **F6** to
 switch to `test_pbr_material`. This package omits the large Sponza dataset.
 
+### Upgrading a staged shader directory
+
+On the first build over the legacy flat shader layout, MSBuild moves known
+old engine shader paths into a unique folder under the project's intermediate
+directory (`legacy-shaders/`). The same migration runs for games that stage
+development shaders. Files at other paths are left in place. Review the backup
+before cleaning intermediate files if you edited a staged shader locally.
+
 ### Select levels
 
 These examples use levels included in the repository. The first builds

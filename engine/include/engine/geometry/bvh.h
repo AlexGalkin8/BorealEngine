@@ -25,7 +25,7 @@ public:
 		math::Vector3 p2;
 	};
 
-	// GPU layout shared with bvh.hlsli. The root's escape index is the total node count.
+	// The root's escape index is the total node count.
 	struct Node
 	{
 		math::Vector3 bounds_min;

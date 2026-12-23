@@ -60,7 +60,7 @@ GpuCullingAABB transformCullingBounds(const GpuCullingAABB& local_bounds, const 
 std::unique_ptr<GpuCullingPass> GpuCullingPass::create(IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc desc = {};
-	desc.shader_state.shader_name = "gpu_culling";
+	desc.shader_state.shader_name = "geometry/culling/gpu_culling";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 }
 	});

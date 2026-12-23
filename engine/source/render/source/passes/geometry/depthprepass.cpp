@@ -12,7 +12,7 @@ namespace render {
 std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	std::unique_ptr<DepthPrepass> pass(new DepthPrepass());
-	GraphicsPipelineDesc depth = makeStaticMeshPipelineDesc("depth_prepass");
+	GraphicsPipelineDesc depth = makeStaticMeshPipelineDesc("geometry/depth_prepass");
 	if (!createStaticMeshPipelines(pipeline_state_manager, depth, pass->opaque_) ||
 		!createMaskedDepthPipelines(pipeline_state_manager, depth, pass->masked_) ||
 		!createMaskedDepthPipelines(pipeline_state_manager, depth, pass->foliage_, true))

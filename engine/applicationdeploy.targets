@@ -21,6 +21,52 @@
              Properties="Configuration=Deploy;Platform=x64;BorealUseAssimp=$(BorealUseAssimp)"
              RemoveProperties="OutDir;IntDir;TargetName" />
   </Target>
+  <!-- Older builds staged engine shaders at the root and under gi/. Keep a backup outside
+       the package and leave unrelated project files in place. Run only for the old layout. -->
+  <Target Name="MigrateBorealShaderLayout" AfterTargets="StageDeployApplication;StageGameShaders"
+          Condition="'$(IntDir)' != '' And '$(OutDir)' != '' And Exists('$(OutDir)shaders\deferred_lighting.hlsl')
+                     And Exists('$(OutDir)shaders\gbuffer.hlsl') And Exists('$(OutDir)shaders\lighting\direct\deferred_lighting.hlsl')">
+    <PropertyGroup>
+      <_ShaderBackup>$(IntDir)legacy-shaders\$([System.Guid]::NewGuid())\</_ShaderBackup>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- Match exact legacy paths only. A matching filename in a different folder may belong to the game. -->
+      <_OldCandidate Include="base.hlsl;bitonic_sort.hlsli;blinn_phong_lighting.hlsli;blue_noise_2d.hlsli;brdf.hlsli;bvh.hlsli" />
+      <_OldCandidate Include="csm_caster_culling.hlsl;csm_receiver_mask.hlsl;csm_receiver_tiles.hlsli;csm_translucent_receivers.hlsl" />
+      <_OldCandidate Include="deferred_lighting.hlsl;depth_prepass.hlsl;diffuse_lighting.hlsli;directional_shadow_depth.hlsl" />
+      <_OldCandidate Include="directional_shadow_sampling.hlsli;editor_grid.hlsl;environment_sampling.hlsli;exposure_common.hlsli" />
+      <_OldCandidate Include="exposure_histogram.hlsl;exposure_resolve.hlsl;fidelityfx_sssr_trace.hlsli;foliage_transform.hlsli" />
+      <_OldCandidate Include="forward_translucency.hlsl;frame_preview.hlsl;frustum_culling.hlsli;fullscreen_triangle.hlsli;fxaa.hlsl" />
+      <_OldCandidate Include="gbuffer.hlsl;gbuffer_base_color.hlsl;gbuffer_terrain.hlsl;gi\adaptive_ray_sampling.hlsl" />
+      <_OldCandidate Include="gi\diffuse_hit_reprojection.hlsl;gi\diffuse_primary.hlsl;gi\diffuse_screen_trace.hlsl" />
+      <_OldCandidate Include="gi\diffuse_sky_sampling.hlsli;gi\hit_lighting.hlsl;gi\hit_lighting_cache.hlsl;gi\hit_lighting_cache.hlsli" />
+      <_OldCandidate Include="gi\nrd_denoiser_input.hlsl;gi\point_rsm_capture.hlsl;gi\point_rsm_coordinates.hlsli" />
+      <_OldCandidate Include="gi\point_rsm_gather.hlsl;gi\point_rsm_resolve.hlsl;gi\point_rsm_samples.hlsl;gi\radeon_alternate_roots.hlsl" />
+      <_OldCandidate Include="gi\radeon_bvh_layout.hlsli;gi\radeon_intersections.hlsli;gi\radeon_scene_trace.hlsl" />
+      <_OldCandidate Include="gi\radeon_shared_wide_trace.hlsl;gi\radeon_surface_update.hlsl;gi\radeon_treelet_optimize.hlsl" />
+      <_OldCandidate Include="gi\radeon_wide_build.hlsl;gi\radeon_wide_bvh.hlsli;gi\radeon_wide_compaction.hlsli" />
+      <_OldCandidate Include="gi\radeon_wide_trace.hlsl;gi\ray_compaction.hlsl;gi\ray_generation.hlsl;gi\ray_lighting_constants.hlsli" />
+      <_OldCandidate Include="gi\ray_scene_hits.hlsl;gi\ray_sorting.hlsl;gi\ray_trace_stats.hlsl;gi\raytraced_gi.hlsli;gi\rsm_bvh.hlsli" />
+      <_OldCandidate Include="gi\rsm_bvh_refit.hlsl;gi\screen_space_global_illumination.hlsl;gi\software_gi_common.hlsli" />
+      <_OldCandidate Include="gi\software_gi_pixel_history.hlsl;gi\software_gi_pixel_resolve.hlsl;gi\software_gi_probe_view.hlsl" />
+      <_OldCandidate Include="gi\software_gi_resolve.hlsl;gi\software_gi_sky.hlsl;gi\software_gi_sun_shadow.hlsl" />
+      <_OldCandidate Include="gi\software_gi_update.hlsl;gi\specular_denoising.hlsli;gi\ssgi_composite.hlsl;gi\ssgi_filter.hlsl" />
+      <_OldCandidate Include="gi\ssgi_material.hlsli;gpu_culling.hlsl;gpu_mesh_culling.hlsli;gpu_mesh_depth_sort.hlsl" />
+      <_OldCandidate Include="gpu_mesh_draw_commands.hlsl;gpu_mesh_instance_culling.hlsl;gpu_mesh_transform_scatter.hlsl" />
+      <_OldCandidate Include="hemisphere_sampling.hlsli;imgui.hlsl;indexed_geometry_draw.hlsli;masked_mesh_depth.hlsli" />
+      <_OldCandidate Include="mesh_instance.hlsli;mesh_material.hlsli;mesh_motion.hlsli;mesh_transform.hlsli;normal_encoding.hlsli" />
+      <_OldCandidate Include="pass_resource_preview.hlsl;pbr_lighting.hlsli;point_light_culling.hlsl;point_light_data.hlsli" />
+      <_OldCandidate Include="point_light_sort.hlsl;postprocess.hlsl;ray_material.hlsli;ray_surface.hlsli;raytracing.hlsli;rmlui.hlsl" />
+      <_OldCandidate Include="screen_space_depth_pyramid.hlsl;screen_space_filter.hlsli;screen_space_noise.hlsli" />
+      <_OldCandidate Include="screen_space_reflections.hlsl;screen_space_trace.hlsli;shader_constants.hlsli;shadow_resolve.hlsl;sky.hlsl" />
+      <_OldCandidate Include="space_transform.hlsli;ssao_blur.hlsl;ssao_blur_compute.hlsl;ssao_compute.hlsl;ssao_constants.hlsli" />
+      <_OldCandidate Include="ssao_filter.hlsli;ssao_raster.hlsl;ssao_sampling.hlsli;ssr_composite.hlsl;static_samplers.hlsli" />
+      <_OldCandidate Include="taa_common.hlsli;taa_compute.hlsl;taa_raster.hlsl;translucent_sort.hlsl;xegtao.hlsl" />
+      <_OldShader Include="@(_OldCandidate)" Condition="Exists('$(OutDir)shaders\%(_OldCandidate.Identity)')" />
+    </ItemGroup>
+    <Move SourceFiles="@(_OldShader->'$(OutDir)shaders\%(Identity)')" DestinationFiles="@(_OldShader->'$(_ShaderBackup)%(Identity)')" />
+    <Message Importance="High" Text="Backed up previous Boreal shader layout to $(_ShaderBackup)" />
+  </Target>
   <Target Name="StageDeployApplication" AfterTargets="Build" DependsOnTargets="CopyDxcRuntime;CopyAssimpRuntime;BuildDeployTextureCooker"
           Condition="'$(Configuration)|$(Platform)' == 'Deploy|x64'">
     <PropertyGroup>
@@ -31,9 +77,9 @@
     </PropertyGroup>
     <ItemGroup>
       <DeployShader Include="$(BorealShaderRoot)**\*.hlsl;$(BorealShaderRoot)**\*.hlsli"
-                    Exclude="$(BorealShaderRoot)imgui.hlsl;$(BorealShaderRoot)editor_grid.hlsl;$(BorealShaderRoot)frame_preview.hlsl;$(BorealShaderRoot)pass_resource_preview.hlsl" />
+                    Exclude="$(BorealShaderRoot)editor\editor_grid.hlsl;$(BorealShaderRoot)debug\frame_preview.hlsl;$(BorealShaderRoot)debug\pass_resource_preview.hlsl" />
     </ItemGroup>
-    <Error Condition="!Exists('$(BorealShaderRoot)deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
+    <Error Condition="!Exists('$(BorealShaderRoot)lighting\direct\deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
     <Copy SourceFiles="@(DeployShader)" DestinationFiles="@(DeployShader->'$(OutDir)shaders\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
     <Exec Condition="'$(BorealDeployScene)' != '' Or '$(BorealDeployLevels)' != '' Or '$(BorealStageDefaultScene)' != 'false'"

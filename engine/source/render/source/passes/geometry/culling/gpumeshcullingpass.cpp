@@ -92,7 +92,7 @@ bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t s
 std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc culling_desc = {};
-	culling_desc.shader_state.shader_name = "gpu_mesh_instance_culling";
+	culling_desc.shader_state.shader_name = "geometry/culling/gpu_mesh_instance_culling";
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CullingConstants) / sizeof(uint32_t));
@@ -103,7 +103,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	}
 
 	ComputePipelineDesc scatter_desc = {};
-	scatter_desc.shader_state.shader_name = "gpu_mesh_transform_scatter";
+	scatter_desc.shader_state.shader_name = "geometry/culling/gpu_mesh_transform_scatter";
 	scatter_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	scatter_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ScatterConstants) / sizeof(uint32_t));
@@ -114,7 +114,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	}
 
 	ComputePipelineDesc depth_sort_desc = {};
-	depth_sort_desc.shader_state.shader_name = "gpu_mesh_depth_sort";
+	depth_sort_desc.shader_state.shader_name = "geometry/culling/gpu_mesh_depth_sort";
 	depth_sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	depth_sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(DepthSortConstants) / sizeof(uint32_t));
@@ -124,7 +124,7 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 		return nullptr;
 	}
 	ComputePipelineDesc draw_commands_desc = {};
-	draw_commands_desc.shader_state.shader_name = "gpu_mesh_draw_commands";
+	draw_commands_desc.shader_state.shader_name = "geometry/culling/gpu_mesh_draw_commands";
 	draw_commands_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	draw_commands_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);

@@ -37,7 +37,7 @@ static_assert(sizeof(PointLightCullingConstants) == 30 * sizeof(uint32_t));
 std::unique_ptr<PointLightCullingPass> PointLightCullingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ComputePipelineDesc desc = {};
-	desc.shader_state.shader_name = "point_light_culling";
+	desc.shader_state.shader_name = "lighting/direct/point_light_culling";
 #ifndef BOREAL_DEPLOY
 	desc.shader_state.addDefine(L"BOREAL_POINT_LIGHT_CULLING_STATS", L"1");
 #endif

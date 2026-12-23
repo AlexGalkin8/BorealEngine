@@ -14,7 +14,7 @@ std::unique_ptr<FxaaPass> FxaaPass::create(
 	IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "fxaa";
+	desc.shader_state.shader_name = "postprocess/antialiasing/fxaa";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
 	desc.output_merger_state.addRenderTarget(kBackBufferFormat);

@@ -251,7 +251,7 @@ std::unique_ptr<RmlUiBackend> RmlUiBackend::create(IRenderDevice& render_device,
 {
 	ASSERT_MSG_RETURN_NULL(!Rml::GetRenderInterface(), "RmlUi already has a render interface");
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "rmlui";
+	desc.shader_state.shader_name = "ui/textured";
 	desc.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRG32_Float);
 	desc.input_layout_state.addAttribute(ESemanticType::kColor, ETextureFormat::kRGBA8_Unorm);
 	desc.input_layout_state.addAttribute(ESemanticType::kTexCoord, ETextureFormat::kRG32_Float);

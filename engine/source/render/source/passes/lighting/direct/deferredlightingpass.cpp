@@ -68,7 +68,7 @@ static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps 
 std::unique_ptr<DeferredLightingPass> DeferredLightingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc lighting_desc = {};
-	lighting_desc.shader_state.shader_name = "deferred_lighting";
+	lighting_desc.shader_state.shader_name = "lighting/direct/deferred_lighting";
 	lighting_desc.shader_state.addDefine(L"POINT_SHADOW_MAP_COUNT", std::to_wstring(scene::kMaxPointShadowMaps));
 	lighting_desc.shader_state.addDefine(L"POINT_SHADOW_SLOT_VECTORS", std::to_wstring(kPointShadowSlotWords / 4));
 	lighting_desc.shader_state.addDefine(L"SKY_IRRADIANCE_REGISTER", L"t" + std::to_wstring(kSkyIrradianceRegister));

@@ -37,7 +37,7 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	std::unique_ptr<GBufferPass> pass(new GBufferPass());
 	Pipelines& equal = pass->equal_depth_;
 	Pipelines& write = pass->write_depth_;
-	GraphicsPipelineDesc desc = makeStaticMeshPipelineDesc("gbuffer");
+	GraphicsPipelineDesc desc = makeStaticMeshPipelineDesc("geometry/gbuffer");
 	configureStaticMeshMaterialPipeline(desc);
 	desc.output_merger_state.addRenderTarget(kGBufferBaseColorFormat);
 	desc.output_merger_state.addRenderTarget(kGBufferNormalFormat);
@@ -61,7 +61,7 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	}
 
 	GraphicsPipelineDesc terrain = desc;
-	terrain.shader_state.shader_name = "gbuffer_terrain";
+	terrain.shader_state.shader_name = "terrain/gbuffer_terrain";
 	terrain.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(math::Matrix4x4) / sizeof(uint32_t), 0);
 	terrain.resource_layout_state[1] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 * kMeshMaterialTextureCount } });

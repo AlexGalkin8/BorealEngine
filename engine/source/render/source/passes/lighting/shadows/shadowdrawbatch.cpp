@@ -236,7 +236,7 @@ bool createShadowDepthPipelines(IPipelineStateManager& pipeline_state_manager, E
 	ShadowDepthPipelines& pipelines)
 {
 	GraphicsPipelineDesc depth{};
-	depth.shader_state.shader_name = "directional_shadow_depth";
+	depth.shader_state.shader_name = "lighting/shadows/directional_shadow_depth";
 	depth.shader_state.shader_stages = EGraphicsShaderStage::kVertex;
 	depth.input_layout_state.addAttribute(ESemanticType::kPosition, ETextureFormat::kRGB32_Float);
 	depth.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kViewProjectionWords * 2);

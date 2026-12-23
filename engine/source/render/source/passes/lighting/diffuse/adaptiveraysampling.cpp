@@ -36,7 +36,7 @@ std::unique_ptr<AdaptiveRaySampling> AdaptiveRaySampling::create(IRenderDevice& 
 	const auto make_pipeline = [&](const wchar_t* define, uint32_t srv_count, bool specular_classification = false, bool large_blocks = false)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/adaptive_ray_sampling";
+		desc.shader_state.shader_name = "lighting/indirect/adaptive_ray_sampling";
 		if (define)
 		{
 			desc.shader_state.addDefine(define, L"1");

@@ -23,7 +23,7 @@ bool RadeonRaysCompaction::prepare(uint32_t ray_count)
 	{
 		pipeline_attempted_ = true;
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/ray_compaction";
+		desc.shader_state.shader_name = "raytracing/ray_compaction";
 		desc.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
 		desc.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
 		desc.resource_layout_state[2] = RootParameter::makeUAVDescriptor(1);

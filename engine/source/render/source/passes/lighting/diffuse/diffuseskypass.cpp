@@ -64,7 +64,7 @@ std::unique_ptr<DiffuseSkyPass> DiffuseSkyPass::create(IRenderDevice& device, IR
 {
 
 	ComputePipelineDesc generate_desc{};
-	generate_desc.shader_state.shader_name = "gi/diffuse_primary";
+	generate_desc.shader_state.shader_name = "lighting/diffuse/diffuse_primary";
 	generate_desc.shader_state.addDefine(L"SKY_GENERATE_RAYS", L"1");
 	generate_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
@@ -413,7 +413,7 @@ bool DiffuseSkyPass::prepareSkyUnpack()
 	{
 		unpack_initialized_ = true;
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/diffuse_primary";
+		desc.shader_state.shader_name = "lighting/diffuse/diffuse_primary";
 		desc.shader_state.addDefine(L"SKY_UNPACK_NRD", L"1");
 		desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 			DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }

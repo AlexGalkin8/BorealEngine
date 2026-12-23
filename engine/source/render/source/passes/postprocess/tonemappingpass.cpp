@@ -30,7 +30,7 @@ static_assert(sizeof(ToneMappingConstants) == 4 * sizeof(uint32_t));
 std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc desc = {};
-	desc.shader_state.shader_name = "postprocess";
+	desc.shader_state.shader_name = "postprocess/postprocess";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 9 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ToneMappingConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kBackBufferFormat);

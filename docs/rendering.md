@@ -3,8 +3,42 @@
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
 standalone sample, press **F1** and open **Render → Pass Map** to see which
 passes ran, why others were skipped, and which textures they produced.
-This guide follows the source at `1204218`. The last section covers
-uncommitted changes in the working tree.
+
+## Shader sources
+
+Use paths relative to [engine/shaders](../engine/shaders/) with forward
+slashes. A pipeline requests `lighting/direct/deferred_lighting` and DXC
+loads `lighting/direct/deferred_lighting.hlsl`. Includes use the same root
+and retain their extension, even inside another include.
+
+| Directory | Contents |
+| --- | --- |
+| `common/` | Shared math, sampling, transforms and screen-space utilities |
+| `geometry/`, `terrain/`, `foliage/` | Mesh processing, culling, depth and G-buffer outputs |
+| `lighting/` | Shared lighting models, sky, direct light, shadows, ambient occlusion, diffuse, specular and denoising |
+| `lighting/indirect/` | Ray generation, hit shading and caches shared by diffuse and specular |
+| `raytracing/` | Ray data, sorting, compaction, BVH construction and traversal |
+| `translucency/`, `postprocess/` | Blending, exposure, anti-aliasing and final output |
+| `ui/`, `editor/`, `debug/` | UI, viewport grid and previews |
+| `xegtao/` | Vendored headers and license |
+
+When moving a shader, update its pipeline requests, includes and both
+the engine and Showcase solution folders. Deploy preserves subdirectories
+and excludes the editor grid and debug previews in
+[applicationdeploy.targets](../engine/applicationdeploy.targets).
+ImGui and RmlUi share the [textured UI shader](../engine/shaders/ui/textured.hlsl).
+For hot reload, edit the active source tree. A staged shaders directory
+next to the executable takes precedence over the development checkout.
+
+### Shared shader code
+
+Keep entry points in HLSL files and include reusable functions through HLSLI
+headers. The pipeline descriptor determines the active bindings for each
+variant. The [hit lighting entry point](../engine/shaders/lighting/indirect/hit_lighting.hlsl)
+declares these bindings before selecting primary or bounce shading. Both
+[wide traversal kernels](../engine/shaders/raytracing/traversal/) bind their
+own stack UAV and select a local capacity before including the shared stack.
+When changing these headers, exercise both closest-hit and any-hit queries.
 
 ## From the scene to the screen
 
@@ -228,9 +262,16 @@ It clears all seven color targets even when G-buffer drawing is disabled.
 | 6 · Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
 
 Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
-against the [mesh shader](../engine/shaders/gbuffer.hlsl) and
-[terrain shader](../engine/shaders/gbuffer_terrain.hlsl) when changing a channel.
-The [space transforms](../engine/shaders/space_transform.hlsli) reconstruct
+against the [shared MRT layout and encoder](../engine/shaders/geometry/gbuffer.hlsli)
+when changing a channel. The [mesh](../engine/shaders/geometry/gbuffer.hlsl)
+and [terrain](../engine/shaders/terrain/gbuffer_terrain.hlsl) entry points use the
+[same vertex transform](../engine/shaders/geometry/gbuffer_common.hlsli).
+Mesh shading computes derivatives before the alpha test. Terrain supplies
+a zero surface offset. Each lighting pass reads only the targets it needs
+and uses the [material helpers](../engine/shaders/lighting/surface_material.hlsli)
+to distinguish explicit reflectance from the metallic workflow.
+
+The [space transforms](../engine/shaders/common/space_transform.hlsli) reconstruct
 world position from pixel center, depth and the inverse view-projection matrix.
 
 ## Lighting and visibility
@@ -249,8 +290,8 @@ is available it already includes visibility. The environment irradiance
 fallback can use raster SSAO, compute SSAO or XeGTAO. This explains why an
 enabled AO pass can have no consumer in the final view.
 
-See the [BRDF](../engine/shaders/brdf.hlsli),
-[deferred lighting shader](../engine/shaders/deferred_lighting.hlsl) and
+See the [BRDF](../engine/shaders/lighting/brdf.hlsli),
+[deferred lighting shader](../engine/shaders/lighting/direct/deferred_lighting.hlsl) and
 [lighting pass](../engine/source/render/source/passes/lighting/direct/deferredlightingpass.cpp).
 
 ## Indirect diffuse and reflections
@@ -281,8 +322,8 @@ weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 See [sample settings](../samples/borealshowcase/data/settings.json),
 [GI selection](../engine/source/engine/source/debugmenu.cpp),
 [software tracing](../engine/source/render/source/passes/lighting/diffuse/raytracedgi.cpp),
-[SSGI composition](../engine/shaders/gi/ssgi_composite.hlsl) and
-[reflection composition](../engine/shaders/ssr_composite.hlsl).
+[SSGI composition](../engine/shaders/lighting/diffuse/ssgi_composite.hlsl) and
+[reflection composition](../engine/shaders/lighting/specular/ssr_composite.hlsl).
 
 ## Render quality
 
@@ -352,7 +393,7 @@ The [Exposure subsystem](../engine/source/render/source/passes/postprocess/expos
 uses manual EV by default. With automatic metering enabled, manual EV acts as
 compensation. Debug views pause metering and lighting views use manual EV.
 Resizing preserves adaptation. Disabling metering resets its history. The
-[histogram metering](../engine/shaders/exposure_resolve.hlsl) computes a
+[histogram metering](../engine/shaders/postprocess/exposure/exposure_resolve.hlsl) computes a
 target EV and adapts toward it over time using separate brightening and
 darkening rates. The first valid reading initializes the history. See the
 [exposure checks](../agent/tasks/032-auto-exposure.md) for reset and resize
@@ -368,7 +409,7 @@ explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the
 [postprocess coordinator](../engine/source/render/source/passes/postprocess/postprocesspass.cpp),
 [tone mapping pass](../engine/source/render/source/passes/postprocess/tonemappingpass.cpp)
-and [output shader](../engine/shaders/postprocess.hlsl).
+and [output shader](../engine/shaders/postprocess/postprocess.hlsl).
 
 [Pass Map diagnostics](../engine/source/render/source/debug/passmapdiagnostics.cpp)
 uses the current frame outputs to report postprocessing stages and their dependencies.

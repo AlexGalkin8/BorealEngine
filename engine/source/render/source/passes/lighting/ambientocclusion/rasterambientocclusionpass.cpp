@@ -100,14 +100,14 @@ std::unique_ptr<IAmbientOcclusionPass> IAmbientOcclusionPass::create<EAmbientOcc
 	IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	GraphicsPipelineDesc ao_desc = {};
-	ao_desc.shader_state.shader_name = "ssao_raster";
+	ao_desc.shader_state.shader_name = "lighting/ambientocclusion/ssao_raster";
 	ao_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 2 } });
 	ao_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(AmbientOcclusionConstants) / sizeof(uint32_t));
 	ao_desc.output_merger_state.addRenderTarget(kAmbientOcclusionFormat);
 	ao_desc.output_merger_state.depth_stencil.depth_enable = false;
 	ao_desc.output_merger_state.depth_stencil.depth_write = false;
 	GraphicsPipelineDesc blur_desc = ao_desc;
-	blur_desc.shader_state.shader_name = "ssao_blur";
+	blur_desc.shader_state.shader_name = "lighting/ambientocclusion/ssao_blur";
 	blur_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 3 } });
 	IPipelineState* ao_pipeline_state = pipeline_state_manager.createPipelineState(ao_desc);
 	ASSERT_MSG_RETURN_NULL(ao_pipeline_state, "Failed to create the raster SSAO pipeline");

@@ -41,7 +41,7 @@ std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipeli
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});
-	desc.shader_state.shader_name = "exposure_histogram";
+	desc.shader_state.shader_name = "postprocess/exposure/exposure_histogram";
 	IPipelineState* histogram_pipeline = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(histogram_pipeline, "Failed to initialize exposure histogram pipeline");
 
@@ -49,7 +49,7 @@ std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipeli
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 }
 	});
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(ExposureResolveConstants) / sizeof(uint32_t));
-	desc.shader_state.shader_name = "exposure_resolve";
+	desc.shader_state.shader_name = "postprocess/exposure/exposure_resolve";
 	IPipelineState* resolve_pipeline = pipeline_state_manager.createPipelineState(desc);
 	ASSERT_MSG_RETURN_NULL(resolve_pipeline, "Failed to initialize exposure resolve pipeline");
 

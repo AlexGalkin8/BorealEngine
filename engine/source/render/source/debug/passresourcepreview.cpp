@@ -31,7 +31,7 @@ std::unique_ptr<PassResourcePreview> PassResourcePreview::create(IRenderDevice& 
 	preview_desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	preview_desc.output_merger_state.depth_stencil.depth_enable = false;
 	preview_desc.output_merger_state.depth_stencil.depth_write = false;
-	preview_desc.shader_state.shader_name = "pass_resource_preview";
+	preview_desc.shader_state.shader_name = "debug/pass_resource_preview";
 	preview_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
 	preview_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PassPreviewConstants) / sizeof(uint32_t));
 	auto* preview_2d = pipelines.createPipelineState(preview_desc);

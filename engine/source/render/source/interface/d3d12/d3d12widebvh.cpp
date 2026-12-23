@@ -54,7 +54,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	auto& pipeline_state_manager = device.getPipelineStateManager();
 	const auto leaf_define = std::to_wstring(leaf_triangles);
 	ComputePipelineDesc build_desc{};
-	build_desc.shader_state.shader_name = "gi/radeon_wide_build";
+	build_desc.shader_state.shader_name = "raytracing/bvh/radeon_wide_build";
 #ifndef BOREAL_DEPLOY
 	build_desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
 #endif
@@ -78,7 +78,7 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 		for (bool indirect : { false, true })
 		{
 			ComputePipelineDesc desc{};
-			desc.shader_state.shader_name = "gi/radeon_wide_trace";
+			desc.shader_state.shader_name = "raytracing/traversal/radeon_wide_trace";
 			desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
 			if (closest_hit)
 			{

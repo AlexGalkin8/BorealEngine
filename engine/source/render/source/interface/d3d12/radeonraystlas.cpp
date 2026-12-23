@@ -109,7 +109,7 @@ bool RadeonRaysTLAS::prepareTransformPipelines()
 	if (!surface_update_pipeline_)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_surface_update";
+		desc.shader_state.shader_name = "raytracing/bvh/radeon_surface_update";
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kSurfaceTransformWords + kSurfaceRangeWords);
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
 		desc.resource_layout_state[2] = RootParameter::makeSRVDescriptor(1);
@@ -120,7 +120,7 @@ bool RadeonRaysTLAS::prepareTransformPipelines()
 	if (!shared_wide_refit_pipeline_)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_alternate_roots";
+		desc.shader_state.shader_name = "raytracing/bvh/radeon_alternate_roots";
 		desc.shader_state.addDefine(L"SHARED_WIDE_REFIT", L"1");
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 5);
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
@@ -176,7 +176,7 @@ bool RadeonRaysTLAS::buildAlternateRoots(D3D12CommandList& commands, SharedHiera
 	if (!pipeline)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/radeon_alternate_roots";
+		desc.shader_state.shader_name = "raytracing/bvh/radeon_alternate_roots";
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 5);
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
 		for (uint32_t slot = 0; slot < 3; ++slot)
@@ -304,7 +304,7 @@ bool RadeonRaysTLAS::prepareSceneRemap()
 	if (!scene_remap_pipeline_)
 	{
 		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "gi/ray_scene_hits";
+		desc.shader_state.shader_name = "raytracing/ray_scene_hits";
 		desc.resource_layout_state[0] = RootParameter::makeSRVDescriptor(0);
 		desc.resource_layout_state[1] = RootParameter::makeUAVDescriptor(0);
 		desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(0, 3);

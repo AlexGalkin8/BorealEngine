@@ -60,7 +60,7 @@ std::unique_ptr<DirectLighting> DirectLighting::create(IRenderDevice& render_dev
 	index_desc.usage = EBufferUsage::kTypedUint32 | EBufferUsage::kCpuWrite;
 	GpuResourceManager& resources = render_device.getResourceManager();
 	ComputePipelineDesc sort_desc = {};
-	sort_desc.shader_state.shader_name = "point_light_sort";
+	sort_desc.shader_state.shader_name = "lighting/direct/point_light_sort";
 	sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 1 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(PointLightSortConstants) / sizeof(uint32_t));

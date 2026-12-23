@@ -12,7 +12,7 @@ namespace render {
 std::unique_ptr<HitLightingCache> HitLightingCache::create(IRenderDevice& device)
 {
 	ComputePipelineDesc desc{};
-	desc.shader_state.shader_name = "gi/hit_lighting_cache";
+	desc.shader_state.shader_name = "lighting/indirect/hit_lighting_cache";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
 	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 2);
