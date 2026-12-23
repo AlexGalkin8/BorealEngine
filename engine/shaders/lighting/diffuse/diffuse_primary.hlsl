@@ -1,3 +1,4 @@
+#include "shared/diffuse.hlsli"
 #include "common/blue_noise_2d.hlsli"
 #include "lighting/diffuse/diffuse_sky_sampling.hlsli"
 #include "common/hemisphere_sampling.hlsli"
@@ -33,11 +34,7 @@ Texture2D<float2> gGeometricNormal : register(t2);
 Texture2D<float4> gTraceResult : register(t3);
 RWTexture2D<float4> gSkyIrradiance : register(u0);
 
-cbuffer SkyFilterConstants : register(b0)
-{
-    float gNear;
-    float gFar;
-}
+ConstantBuffer<SkyFilterConstants> gFilter : register(b0);
 
 [numthreads(8, 8, 1)]
 void computeShader(uint2 pixel : SV_DispatchThreadID)
@@ -59,7 +56,7 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
     }
 
     const float3 normal = decodeOctahedralNormal(gGeometricNormal.Load(center));
-    const float view_z = linearizeDepth(depth, gNear, gFar);
+    const float view_z = linearizeDepth(depth, gFilter.near_plane, gFilter.far_plane);
     uint2 trace_size;
     gTraceResult.GetDimensions(trace_size.x, trace_size.y);
     const float2 scale = float2(full_size) / float2(trace_size);
@@ -90,7 +87,7 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
 
             const float3 sample_normal = decodeOctahedralNormal(gGeometricNormal.Load(sample_texel));
             const float normal_weight = saturate((dot(normal, sample_normal) - 0.75) * 4.0);
-            const float relative_depth = abs(linearizeDepth(sample_depth, gNear, gFar) - view_z) / max(0.025, view_z * 0.015);
+            const float relative_depth = abs(linearizeDepth(sample_depth, gFilter.near_plane, gFilter.far_plane) - view_z) / max(0.025, view_z * 0.015);
             const float2 delta = (float2(sample_receiver) - float2(pixel)) / max(scale, 1.0);
             // Reject samples across depth or normal discontinuities.
             const float weight = normal_weight * saturate(3.0 - relative_depth) * exp2(-dot(delta, delta) - relative_depth * relative_depth);
@@ -119,19 +116,12 @@ StructuredBuffer<uint> gRepresentative : register(t3);
 RWTexture2D<float4> gSkyIrradiance : register(u0);
 #endif
 
-cbuffer DiffusePrimaryConstants : register(b0)
-{
 #ifdef SKY_GENERATE_RAYS
-    float4x4 gInverseViewProjection;
+ConstantBuffer<SkyRayConstants> gSkyRays : register(b0);
+static const SkyBatch gBatch = gSkyRays.batch;
+#else
+ConstantBuffer<SkyBatch> gBatch : register(b0);
 #endif
-    uint2 gTraceSize;
-    uint gRaysPerPixel;
-#ifdef SKY_GENERATE_RAYS
-    float gTraceDistance;
-    uint gJitterRays;
-    uint gSampleIndex;
-#endif
-}
 
 static const float kOriginBias = 0.015;
 static const float kMinDistance = 0.001;
@@ -139,17 +129,17 @@ static const float kMinDistance = 0.001;
 [numthreads(8, 8, 1)]
 void computeShader(uint2 receiver : SV_DispatchThreadID)
 {
-    if (any(receiver >= gTraceSize))
+    if (any(receiver >= uint2(gBatch.width, gBatch.height)))
     {
         return;
     }
 
-    const uint pixel_index = receiver.y * gTraceSize.x + receiver.x;
-    const uint sample_stride = gTraceSize.x * gTraceSize.y;
+    const uint pixel_index = receiver.y * gBatch.width + receiver.x;
+    const uint sample_stride = gBatch.width * gBatch.height;
 #ifdef SKY_GENERATE_RAYS
     uint2 full_size;
     gDepth.GetDimensions(full_size.x, full_size.y);
-    const uint2 full_pixel = getTraceReceiverPixel(receiver, gTraceSize, full_size);
+    const uint2 full_pixel = getTraceReceiverPixel(receiver, uint2(gBatch.width, gBatch.height), full_size);
     const int3 texel = int3(full_pixel, 0);
     const float depth = gDepth.Load(texel);
     const float3 world_normal = gWorldNormal.Load(texel).xyz;
@@ -157,7 +147,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     {
         // Radeon Rays receives a fixed batch size. A zero-length ray occupies an unused slot.
         const RayTracingRay invalid = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
-        for (uint sample_index = 0; sample_index < gRaysPerPixel; ++sample_index)
+        for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
         {
             gRays[sample_index * sample_stride + pixel_index] = invalid;
         }
@@ -166,21 +156,21 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
 
     const float3 geometric_normal = decodeOctahedralNormal(gGeometricNormal.Load(texel));
     const float3 shading_normal = correctRayShadingNormal(world_normal, geometric_normal);
-    const float3 world_position = reconstructWorldPosition(getPixelCenter(int2(full_pixel)), depth, full_size, gInverseViewProjection);
+    const float3 world_position = reconstructWorldPosition(getPixelCenter(int2(full_pixel)), depth, full_size, gSkyRays.inverse_view_projection);
     const float3 origin = world_position + geometric_normal * kOriginBias;
-    const float inverse_ray_count = rcp(float(gRaysPerPixel));
-    const float2 phase = float(gSampleIndex & 255u) * float2(0.75487767, 0.56984029);
+    const float inverse_ray_count = rcp(float(gBatch.rays_per_pixel));
+    const float2 phase = float(gSkyRays.sample_index & 255u) * float2(0.75487767, 0.56984029);
     // Oversampled trace texels can map to the same G-buffer pixel; give each its own sequence.
-    const float azimuth_offset = gJitterRays != 0 ? frac(sampleBlueNoise2D(int2(receiver)) + phase.x) : 0.0;
-    const float radial_offset = gJitterRays != 0 ? frac(sampleBlueNoise2D(int2(receiver) + int2(19, 37)) + phase.y) : 0.0;
+    const float azimuth_offset = gSkyRays.jitter_rays != 0 ? frac(sampleBlueNoise2D(int2(receiver)) + phase.x) : 0.0;
+    const float radial_offset = gSkyRays.jitter_rays != 0 ? frac(sampleBlueNoise2D(int2(receiver) + int2(19, 37)) + phase.y) : 0.0;
 
     // The fixed pattern starts at the pole. Jitter shifts samples inside their respective strata.
-    for (uint sample_index = 0; sample_index < gRaysPerPixel; ++sample_index)
+    for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
     {
         const float radius_squared = (float(sample_index) + radial_offset) * inverse_ray_count;
         const float azimuth = float(reversebits(sample_index)) * (1.0 / 4294967296.0) + 0.25 * inverse_ray_count;
         const RayTracingRay ray = generateDiffuseRay(origin, shading_normal, geometric_normal,
-            float2(radius_squared, azimuth + azimuth_offset), kMinDistance, gTraceDistance);
+            float2(radius_squared, azimuth + azimuth_offset), kMinDistance, gSkyRays.trace_distance);
         gRays[sample_index * sample_stride + pixel_index] = ray;
     }
 #else
@@ -195,14 +185,14 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     }
 
     float3 visible_radiance = 0.0;
-    for (uint sample_index = 0; sample_index < gRaysPerPixel; ++sample_index)
+    for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
     {
         const uint index = sample_index * sample_stride + source_index;
         const RayTracingRay ray = gRays[index];
         visible_radiance += sampleUnoccludedSky(gEnvironment, ray, gHits[index].instance);
     }
     // The cosine-weighted PDF cancels Lambert's cosine / pi. Occluded rays contribute zero.
-    gSkyIrradiance[receiver] = float4(visible_radiance / float(gRaysPerPixel), 0.0);
+    gSkyIrradiance[receiver] = float4(visible_radiance / float(gBatch.rays_per_pixel), 0.0);
 #endif
 }
 #endif

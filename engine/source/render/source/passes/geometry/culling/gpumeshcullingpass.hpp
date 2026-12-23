@@ -101,37 +101,6 @@ public:
 	~GpuMeshCullingPass();
 
 private:
-	struct Instance
-	{
-		math::Matrix4x4 world;
-		math::Matrix4x4 previous_world;
-		uint32_t has_history;
-		uint32_t transform_frame;
-		GpuCullingAABB bounds;
-	};
-
-	struct BatchWork
-	{
-		uint32_t first_instance;
-		uint32_t instance_count;
-		uint32_t batch_instance_offset;
-		uint32_t batch_index;
-		uint32_t lod_count;
-	};
-
-	struct BatchLod
-	{
-		MeshLodRange geometry;
-		uint32_t first_visible_instance;
-	};
-
-	struct GBufferDraw
-	{
-		MaterialConstants material;
-		uint32_t first_visible_instance;
-		std::array<uint32_t, kMeshMaterialTextureCount> textures;
-	};
-
 	struct Frame
 	{
 		bool ready = true;

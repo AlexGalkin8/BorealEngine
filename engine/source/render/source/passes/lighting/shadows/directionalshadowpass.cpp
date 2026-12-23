@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/shadows.hlsli"
+
 #include "directionalshadowpass.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -39,8 +41,7 @@ static constexpr uint32_t kCullGroupSize = 64;
 static constexpr uint32_t kMaxDispatchGroups = 65535;
 static constexpr uint32_t kReceiverGroupSize = 16;
 // One uint stores a complete row of the light-space grid.
-static constexpr uint32_t kReceiverRowsPerCascade = 32;
-static constexpr size_t kReceiverMaskBytes = kDirectionalShadowCascadeCount * kReceiverRowsPerCascade * sizeof(uint32_t);
+static constexpr size_t kReceiverMaskBytes = kDirectionalShadowCascadeCount * kReceiverTiles * sizeof(uint32_t);
 
 [[maybe_unused]] static constexpr std::array kCascadeZoneNames = { "Cascade 0", "Cascade 1", "Cascade 2" };
 static_assert(kCascadeZoneNames.size() == kDirectionalShadowCascadeCount);
@@ -51,40 +52,12 @@ struct CascadeCullUpload
 	std::array<GpuCullingFrustum, kDirectionalShadowCascadeCount> frustums;
 	std::array<uint32_t, kShadowDrawRangeCount> range_headers;
 };
-
-struct CascadeCullConstants
-{
-	uint32_t upload_offset;
-	uint32_t candidate_count;
-	uint32_t argument_count;
-	uint32_t reset_counts;
-	uint32_t use_receiver_mask;
-	float far_lod_error;
-};
-
 static_assert(sizeof(CascadeCullUpload) == (kDirectionalShadowCascadeCount * 24 + kShadowDrawRangeCount) * sizeof(uint32_t));
 static_assert(sizeof(CascadeCullConstants) == 6 * sizeof(uint32_t));
 
 
-struct ShadowResolveConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	DirectionalShadowSamplingConstants sampling;
-};
-
 // The descriptor table consumes the remaining DWORD of the D3D12 root signature.
 static_assert(sizeof(ShadowResolveConstants) == 63 * sizeof(uint32_t));
-
-
-struct TranslucentReceiverConstants
-{
-	math::Vector4 view_depth_row;
-	uint32_t instance_begin;
-	uint32_t instance_count;
-	uint32_t padding[2];
-	DirectionalShadowSamplingConstants sampling;
-};
-
 static_assert(sizeof(TranslucentReceiverConstants) == 55 * sizeof(uint32_t));
 
 

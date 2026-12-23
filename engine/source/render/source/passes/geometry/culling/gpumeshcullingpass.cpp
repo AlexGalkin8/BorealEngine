@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/culling.hlsli"
+
 #include "rendergraph/framegraph.hpp"
 #include "gpumeshcullingpass.hpp"
 
@@ -21,15 +23,9 @@ namespace render {
 
 namespace {
 
-constexpr uint32_t kGroupSize = 64;
+constexpr uint32_t kGroupSize = kMeshCullingGroupSize;
 constexpr uint32_t kMaxWorkGroups = 65535;
 
-struct ScatterConstants
-{
-	uint32_t byte_offset;
-	uint32_t count;
-	uint32_t frame_index;
-};
 
 struct ScatterTransform
 {
@@ -39,31 +35,8 @@ struct ScatterTransform
 };
 
 static_assert(sizeof(ScatterTransform) == 23 * sizeof(uint32_t));
-
-struct CullingConstants
-{
-	GpuCullingFrustum frustum;
-	math::Matrix4x4 view_projection;
-	uint32_t opaque_group_count;
-	uint32_t opaque_count;
-	uint32_t batch_count;
-	uint32_t translucent_count;
-	MeshLodView lod_view;
-	uint32_t occlusion_width;
-	uint32_t occlusion_height;
-	uint32_t occlusion_mips;
-};
-
 static_assert(sizeof(CullingConstants) == 53 * sizeof(uint32_t));
 
-struct DepthSortConstants
-{
-	math::Vector3 view_forward;
-	uint32_t merge_width;
-	uint32_t source_offset;
-	uint32_t destination_offset;
-	uint32_t work_offset;
-};
 
 bool reserveBuffer(GpuResourceManager& resources, UniqueBuffer& buffer, size_t size, uint32_t stride, EBufferUsage usage, const char* name = nullptr)
 {
@@ -146,7 +119,7 @@ bool GpuMeshCullingPass::addPasses(FrameGraph& targets, std::optional<GpuMeshCul
 	{
 		return occlusion || graph.addGroup("Direct draws", [&](RenderGraphBuilder& builder) { builder.write(targets.draws); }, [] {});
 	};
-	static_assert(sizeof(Instance) == 40 * sizeof(uint32_t));
+	static_assert(sizeof(MeshInstance) == 40 * sizeof(uint32_t));
 	static_assert(sizeof(BatchWork) == 5 * sizeof(uint32_t));
 	static_assert(sizeof(BatchLod) == 4 * sizeof(uint32_t));
 	if (!occlusion)
@@ -203,7 +176,7 @@ bool GpuMeshCullingPass::addPasses(FrameGraph& targets, std::optional<GpuMeshCul
 	const size_t work_count = work_.size() + depth_sort_work_.size();
 	// The final argument slot stores the compacted translucent count.
 	const size_t draw_count = batches_.size() + (translucent.empty() ? 0 : 1);
-	if (!reserveInstances(instance_count * sizeof(Instance)) ||
+	if (!reserveInstances(instance_count * sizeof(MeshInstance)) ||
 		!reserveBuffer(resources, frame.work, std::max(size_t{ 1 }, work_count) * sizeof(BatchWork), sizeof(BatchWork), kUpload) ||
 		!reserveBuffer(resources, frame.batch_lods, std::max(size_t{ 1 }, batch_lods_.size()) * sizeof(BatchLod), sizeof(BatchLod), kUpload,
 			"Mesh LOD Batches"))
@@ -390,7 +363,6 @@ bool GpuMeshCullingPass::addPasses(FrameGraph& targets, std::optional<GpuMeshCul
 	})) return false;
 	return true;
 }
-
 
 
 void GpuMeshCullingPass::recordSubmission(FenceValue fence)
@@ -662,8 +634,12 @@ void GpuMeshCullingPass::appendGBufferDrawTemplates()
 				const uint32_t material_index = static_cast<uint32_t>(gbuffer_materials_.size());
 				draw_templates_.push_back({ {}, material_index, 0, index, 0, 0, 0 });
 				GBufferDraw& material = gbuffer_materials_.emplace_back(GBufferDraw{ mesh.material, batch.first_instance, {} });
-				const std::array<const ITexture*, kMeshMaterialTextureCount> textures{
-					mesh.base_color_texture, mesh.normal_texture, mesh.material_texture, mesh.emissive_texture, mesh.occlusion_texture };
+				std::array<const ITexture*, kMeshMaterialTextureCount> textures{};
+				textures[kBaseColorSlot] = mesh.base_color_texture;
+				textures[kNormalSlot] = mesh.normal_texture;
+				textures[kMaterialSlot] = mesh.material_texture;
+				textures[kEmissiveSlot] = mesh.emissive_texture;
+				textures[kOcclusionSlot] = mesh.occlusion_texture;
 				for (size_t slot = 0; slot < textures.size(); ++slot)
 				{
 					const auto [entry, inserted] = texture_indices.try_emplace(textures[slot], static_cast<uint32_t>(gbuffer_textures_.size()));
@@ -719,7 +695,7 @@ bool GpuMeshCullingPass::reserveInstances(size_t size)
 	}
 
 	const size_t capacity = instances_ ? std::max(size, instances_->getDesc().size * 2) : size;
-	auto replacement = resources.createUniqueBuffer({ capacity, 0, sizeof(Instance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess },
+	auto replacement = resources.createUniqueBuffer({ capacity, 0, sizeof(MeshInstance), EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess },
 		EGpuMemoryGroup::kCulling);
 	if (!replacement)
 	{
@@ -738,7 +714,7 @@ bool GpuMeshCullingPass::reserveInstances(size_t size)
 bool GpuMeshCullingPass::uploadInstances(ICommandList& commands, std::span<const StaticMeshDraw> opaque,
 	std::span<const StaticMeshDraw> translucent) const
 {
-	std::vector<Instance> instances;
+	std::vector<MeshInstance> instances;
 	instances.reserve(opaque.size() + translucent.size());
 	const auto append = [&instances](const StaticMeshDraw& draw)
 	{
@@ -753,7 +729,7 @@ bool GpuMeshCullingPass::uploadInstances(ICommandList& commands, std::span<const
 	{
 		append(draw);
 	}
-	return commands.uploadBuffer(*instances_, instances.data(), instances.size() * sizeof(Instance));
+	return commands.uploadBuffer(*instances_, instances.data(), instances.size() * sizeof(MeshInstance));
 }
 
 

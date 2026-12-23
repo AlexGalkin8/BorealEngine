@@ -1,3 +1,4 @@
+#include "shared/diffuse.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
 #include "common/normal_encoding.hlsli"
 #include "common/screenspace/screen_space_trace.hlsli"
@@ -9,17 +10,7 @@ Texture2D<float> gDepthPyramid : register(t2);
 RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(u1);
 
-cbuffer DiffuseScreenTraceConstants : register(b0)
-{
-    float4x4 gViewProjection;
-    uint2 gTraceSize;
-    uint gRayCount;
-    uint gFirstRay;
-    float gNear;
-    float gFar;
-    float gMaxDistance;
-    uint gPyramidMips;
-}
+ConstantBuffer<DiffuseScreenTraceConstants> gTrace : register(b0);
 
 // Use the same depth crossing and refinement criteria as the standalone SSGI pass.
 static const float kMinEdgeDistance = 0.02;
@@ -51,11 +42,11 @@ SoftwareGiScreenHit traceScreenRay(RayTracingRay ray, uint2 receiver, ScreenSpac
     {
         return miss;
     }
-    const float max_distance = min(gMaxDistance, ray.max_t);
-    if (gPyramidMips != 0)
+    const float max_distance = min(gTrace.max_distance, ray.max_t);
+    if (gTrace.pyramid_mips != 0)
     {
         ScreenSpaceHit hit;
-        if (traceFidelityFxSssr(gDepthPyramid, view, gPyramidMips, ray.origin, ray.direction, max_distance, hit))
+        if (traceFidelityFxSssr(gDepthPyramid, view, gTrace.pyramid_mips, ray.origin, ray.direction, max_distance, hit))
         {
             return resolveDiffuseHit(hit, receiver, ray.direction, full_size);
         }
@@ -90,16 +81,16 @@ SoftwareGiScreenHit traceScreenRay(RayTracingRay ray, uint2 receiver, ScreenSpac
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= gRayCount)
+    if (id.x >= gTrace.ray_count)
     {
         return;
     }
     uint2 full_size;
     gDepth.GetDimensions(full_size.x, full_size.y);
-    const uint pixel_index = (gFirstRay + id.x) % (gTraceSize.x * gTraceSize.y);
-    const uint2 trace_pixel = uint2(pixel_index % gTraceSize.x, pixel_index / gTraceSize.x);
-    const uint2 receiver = getTraceReceiverPixel(trace_pixel, gTraceSize, full_size);
-    const ScreenSpaceTraceView view = { gViewProjection, float2(full_size), gNear, gFar };
+    const uint pixel_index = (gTrace.first_ray + id.x) % (gTrace.width * gTrace.height);
+    const uint2 trace_pixel = uint2(pixel_index % gTrace.width, pixel_index / gTrace.width);
+    const uint2 receiver = getTraceReceiverPixel(trace_pixel, uint2(gTrace.width, gTrace.height), full_size);
+    const ScreenSpaceTraceView view = { gTrace.view_projection, float2(full_size), gTrace.near_plane, gTrace.far_plane };
     RayTracingRay ray = gRays[id.x];
     const SoftwareGiScreenHit hit = traceScreenRay(ray, receiver, view, full_size);
     gScreenHits[id.x] = hit;

@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/diffuse.hlsli"
+
 #include "adaptiveraysampling.hpp"
 
 #include "softwaregipass.hpp"
@@ -13,22 +15,7 @@
 
 namespace render {
 
-namespace {
-
-struct AdaptiveRayConstants
-{
-	uint32_t width;
-	uint32_t height;
-	uint32_t phase;
-	uint32_t use_ssr;
-	float near_plane;
-	float far_plane;
-	uint32_t ray_count;
-};
-
 static_assert(sizeof(AdaptiveRayConstants) == 7 * sizeof(uint32_t));
-
-}  // namespace
 
 
 std::unique_ptr<AdaptiveRaySampling> AdaptiveRaySampling::create(IRenderDevice& device, bool specular)

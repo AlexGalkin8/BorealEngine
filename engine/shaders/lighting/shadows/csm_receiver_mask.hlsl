@@ -26,20 +26,20 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID, uint group_index : SV_
     {
         const int3 pixel = int3(thread_id.xy, 0);
         const float depth = gSceneDepth.Load(pixel);
-        const float view_depth = linearizeDepth(depth, gDirectionalShadow.camera_near, gDirectionalShadow.camera_far);
-        if (depth < 1.0 && view_depth < gDirectionalShadow.split_depths_and_blend.z)
+        const float view_depth = linearizeDepth(depth, gResolve.sampling.camera_near, gResolve.sampling.camera_far);
+        if (depth < 1.0 && view_depth < gResolve.sampling.split_depths_and_blend.z)
         {
-            cascade = selectDirectionalShadowCascade(gDirectionalShadow, view_depth);
-            if (view_depth > getDirectionalShadowBlendStart(gDirectionalShadow, cascade))
+            cascade = selectDirectionalShadowCascade(gResolve.sampling, view_depth);
+            if (view_depth > getDirectionalShadowBlendStart(gResolve.sampling, cascade))
             {
                 blend_cascade = cascade + 1;
             }
-            const float3 world = reconstructWorldPosition(getPixelCenter(pixel.xy), depth, float2(width, height), gInverseViewProjection);
-            receiver = world + gWorldNormal.Load(pixel).xyz * gDirectionalShadow.depth_biases_and_normal_bias.w;
+            const float3 world = reconstructWorldPosition(getPixelCenter(pixel.xy), depth, float2(width, height), gResolve.inverse_view_projection);
+            receiver = world + gWorldNormal.Load(pixel).xyz * gResolve.sampling.depth_biases_and_normal_bias.w;
         }
     }
 
-    const float padding = getDirectionalShadowFilterFootprint(gDirectionalShadow) / CSM_CASCADE_SIZE;
+    const float padding = getDirectionalShadowFilterFootprint(gResolve.sampling) / CSM_CASCADE_SIZE;
     [unroll]
     for (uint i = 0; i < kCascadeCount; ++i)
     {
@@ -47,7 +47,7 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID, uint group_index : SV_
         uint2 last = 0;
         if (i == cascade || i == blend_cascade)
         {
-            const float3 ndc = projectDirectionalShadowReceiver(gDirectionalShadow, receiver, i);
+            const float3 ndc = projectDirectionalShadowReceiver(gResolve.sampling, receiver, i);
             const float2 uv = ndcToUv(ndc.xy);
             first = getReceiverTile(uv - padding);
             last = getReceiverTile(uv + padding);

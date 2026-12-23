@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/diffuse.hlsli"
+
 #include "indirectdiffuse.hpp"
 #include "diffuseskypass.hpp"
 #include "raytracedgi.hpp"
@@ -31,29 +33,6 @@ namespace render {
 namespace {
 constexpr uint32_t kSkyGroupSize = 8;
 using State = EResourceState;
-
-struct SkyBatch
-{
-	uint32_t width;
-	uint32_t height;
-	uint32_t rays_per_pixel;
-};
-
-struct SkyRayConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	SkyBatch batch;
-	float trace_distance;
-	uint32_t jitter_rays;
-	uint32_t sample_index;
-};
-
-struct SkyFilterConstants
-{
-	float near_plane;
-	float far_plane;
-};
-
 static_assert(sizeof(SkyBatch) == 3 * sizeof(uint32_t));
 static_assert(sizeof(SkyRayConstants) == 22 * sizeof(uint32_t));
 static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));

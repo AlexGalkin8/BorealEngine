@@ -1,3 +1,4 @@
+#include "shared/pixel_gi.hlsli"
 #include "lighting/diffuse/diffuse_sky_sampling.hlsli"
 #include "common/hemisphere_sampling.hlsli"
 
@@ -44,21 +45,7 @@ RWStructuredBuffer<float4> gCacheLighting : register(u1);
 #endif
 #endif
 
-cbuffer SoftwareGiSky : register(b0)
-{
-    uint gPixelCount;
-    uint gFirstHit;
-    uint gHitCount;
-    uint gPrimarySampleOffset;
-    uint gSkySampleCount;
-    float gTraceDistance;
-    uint gBounceIndex;
-    uint gCacheBatch;
-    uint gCacheMask;
-    uint gTerminalSky;
-    uint gSpecular;
-    float gSkyIntensity;
-}
+ConstantBuffer<SkyRayConstants> gSky : register(b0);
 
 #if defined(SOFTWARE_GI_GENERATE_SKY_RAYS) || defined(SOFTWARE_GI_CLAIM_SKY_CACHE) || defined(SOFTWARE_GI_SKY_CACHE)
 bool getSkyBounceSurface(uint hit_index, out RayTracingHit hit, out float3 position, out float3 normal)
@@ -72,7 +59,7 @@ bool getSkyBounceSurface(uint hit_index, out RayTracingHit hit, out float3 posit
 #ifdef SOFTWARE_GI_SKY_CACHE
 bool canReuseSkyCacheAtHit(uint hit_index, float3 position)
 {
-    if (gSpecular == 0)
+    if (gSky.specular == 0)
     {
         return true;
     }
@@ -107,11 +94,11 @@ void writeSkyLighting(uint hit_index, float3 radiance)
 #ifdef SOFTWARE_GI_TERMINAL_SKY
     // Preserve all lighting accumulated at earlier diffuse bounces.
     SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
-    if (gBounceIndex > 1)
+    if (gSky.bounce_index > 1)
     {
         path = gBouncePaths[hit_index];
     }
-    path.radiance += path.throughput * gSkyIntensity * radiance;
+    path.radiance += path.throughput * gSky.sky_intensity * radiance;
     gBouncePaths[hit_index] = path;
 #else
     gSkyIrradiance[hit_index] = float4(radiance, 0.0);
@@ -123,21 +110,21 @@ void writeSkyLighting(uint hit_index, float3 radiance)
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     const uint index = id.x;
-    if (index >= gHitCount)
+    if (index >= gSky.hit_count)
     {
         return;
     }
 
-    const uint hit_index = gFirstHit + index;
+    const uint hit_index = gSky.first_hit + index;
 #if defined(SOFTWARE_GI_CLAIM_SKY_CACHE)
     RayTracingHit hit;
     float3 position, normal;
     if (getSkyBounceSurface(hit_index, hit, position, normal) && canReuseSkyCacheAtHit(hit_index, position))
     {
         const SkyCacheKey key = makeSkyCacheKey(position, hit.primitive_index, hit_index);
-        const uint slot = getSkyCacheSlot(key, gCacheMask);
+        const uint slot = getSkyCacheSlot(key, gSky.cache_mask);
         uint previous_batch;
-        InterlockedCompareExchange(gCacheOwners[slot], 0, gCacheBatch, previous_batch);
+        InterlockedCompareExchange(gCacheOwners[slot], 0, gSky.cache_batch, previous_batch);
         if (previous_batch == 0)
         {
             gCacheKeys[slot] = key;
@@ -154,10 +141,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     if (trace && canReuseSkyCacheAtHit(hit_index, position))
     {
         const SkyCacheKey key = makeSkyCacheKey(position, hit.primitive_index, hit_index);
-        const uint slot = getSkyCacheSlot(key, gCacheMask);
+        const uint slot = getSkyCacheSlot(key, gSky.cache_mask);
         uint representative;
         const uint batch = findSkyCacheOwner(key, slot, representative);
-        if (batch == gCacheBatch)
+        if (batch == gSky.cache_batch)
         {
             trace = representative == hit_index;
         }
@@ -172,13 +159,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         shading_normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, normal);
     }
 
-    const uint pixel = hit_index % gPixelCount;
-    const uint primary_sample = gPrimarySampleOffset + hit_index / gPixelCount;
-    const uint hash_seed = gTerminalSky != 0
-        ? (pixel * 747796405u) ^ (primary_sample * 2891336453u + gBounceIndex * 277803737u)
-        : (pixel * 1597334677u) ^ (primary_sample * 3812015801u) ^ (gBounceIndex * 277803737u);
-    const float trace_distance = gTerminalSky != 0 ? gPrimaryRays[hit_index].max_t : gTraceDistance;
-    for (uint sample_index = 0; sample_index < gSkySampleCount; ++sample_index)
+    const uint pixel = hit_index % gSky.pixel_count;
+    const uint primary_sample = gSky.primary_sample_offset + hit_index / gSky.pixel_count;
+    const uint hash_seed = gSky.terminal_sky != 0
+        ? (pixel * 747796405u) ^ (primary_sample * 2891336453u + gSky.bounce_index * 277803737u)
+        : (pixel * 1597334677u) ^ (primary_sample * 3812015801u) ^ (gSky.bounce_index * 277803737u);
+    const float trace_distance = gSky.terminal_sky != 0 ? gPrimaryRays[hit_index].max_t : gSky.trace_distance;
+    for (uint sample_index = 0; sample_index < gSky.sky_sample_count; ++sample_index)
     {
         if (trace)
         {
@@ -187,11 +174,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             hash = (hash ^ (hash >> 16)) * 2246822519u;
             hash ^= hash >> 13;
             const float2 random = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
-            const float radius_squared = (float(sample_index) + random.x) / float(gSkySampleCount);
+            const float radius_squared = (float(sample_index) + random.x) / float(gSky.sky_sample_count);
             sky = generateDiffuseRay(position + normal * kRayOriginBias, shading_normal, normal,
                 float2(radius_squared, random.y), kRayOriginBias, trace_distance);
         }
-        gSkyRays[sample_index * gHitCount + index] = sky;
+        gSkyRays[sample_index * gSky.hit_count + index] = sky;
     }
 #else
     uint traced_index = index;
@@ -203,13 +190,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     if (getSkyBounceSurface(hit_index, hit, position, normal) && canReuseSkyCacheAtHit(hit_index, position))
     {
         const SkyCacheKey key = makeSkyCacheKey(position, hit.primitive_index, hit_index);
-        slot = getSkyCacheSlot(key, gCacheMask);
+        slot = getSkyCacheSlot(key, gSky.cache_mask);
         uint representative;
         const uint batch = findSkyCacheOwner(key, slot, representative);
-        if (batch == gCacheBatch)
+        if (batch == gSky.cache_batch)
         {
             // All matching hits can read the representative's traced rays after traversal.
-            traced_index = representative - gFirstHit;
+            traced_index = representative - gSky.first_hit;
             publish = representative == hit_index;
         }
         else if (batch != 0)
@@ -224,10 +211,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     }
 #endif
     float3 accumulated = 0.0;
-    for (uint sample_index = 0; sample_index < gSkySampleCount; ++sample_index)
+    for (uint sample_index = 0; sample_index < gSky.sky_sample_count; ++sample_index)
     {
-        const uint ray_index = sample_index * gHitCount + traced_index;
-        accumulated += sampleUnoccludedSky(gEnvironment, gSkyRays[ray_index], gSkyHits[ray_index]) / float(gSkySampleCount);
+        const uint ray_index = sample_index * gSky.hit_count + traced_index;
+        accumulated += sampleUnoccludedSky(gEnvironment, gSkyRays[ray_index], gSkyHits[ray_index]) / float(gSky.sky_sample_count);
     }
     writeSkyLighting(hit_index, accumulated);
 #ifdef SOFTWARE_GI_SKY_CACHE

@@ -1,3 +1,4 @@
+#include "shared/diffuse.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
 #include "common/normal_encoding.hlsli"
 #include "common/screenspace/screen_space_trace.hlsli"
@@ -9,20 +10,12 @@ StructuredBuffer<float3> gVertices : register(t3);
 RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(u1);
 
-cbuffer ReprojectionConstants : register(b0)
-{
-    float4x4 gViewProjection;
-    uint2 gTraceSize;
-    uint gRayCount;
-    uint gFirstRay;
-    float gNear;
-    float gFar;
-}
+ConstantBuffer<DiffuseScreenTraceConstants> gTrace : register(b0);
 
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= gRayCount) return;
+    if (id.x >= gTrace.ray_count) return;
     RayTracingRay ray = gRays[id.x];
     const RayTracingHit hit = gWorldHits[id.x];
     float3 position, normal;
@@ -32,13 +25,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     }
     uint2 full_size;
     gDepth.GetDimensions(full_size.x, full_size.y);
-    const ScreenSpaceTraceView view = { gViewProjection, float2(full_size), gNear, gFar };
+    const ScreenSpaceTraceView view = { gTrace.view_projection, float2(full_size), gTrace.near_plane, gTrace.far_plane };
     ScreenSpaceProbe probe;
     if (!sampleScreenSpaceDepth(gDepth, view, position, probe) || !probe.has_surface) return;
     if (screenEdgeDistance(probe.uv) < 0.02 || abs(probe.depth_delta) > 0.02) return;
     const uint2 pixel = uint2(probe.uv * full_size);
-    const uint index = (gFirstRay + id.x) % (gTraceSize.x * gTraceSize.y);
-    const uint2 receiver = getTraceReceiverPixel(uint2(index % gTraceSize.x, index / gTraceSize.x), gTraceSize, full_size);
+    const uint index = (gTrace.first_ray + id.x) % (gTrace.width * gTrace.height);
+    const uint2 receiver = getTraceReceiverPixel(uint2(index % gTrace.width, index / gTrace.width), uint2(gTrace.width, gTrace.height), full_size);
     if (all(pixel == receiver)) return;
     const float3 visible_normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(pixel, 0)));
     if (dot(visible_normal, normal) < 0.98) return;

@@ -1,3 +1,4 @@
+#include "shared/diffuse.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/hemisphere_sampling.hlsli"
 #include "common/normal_encoding.hlsli"
@@ -16,18 +17,7 @@ Texture2D<float4> gEmissive : register(t6);
 Texture2D<float4> gSpecular : register(t7);
 Texture2D<float> gDepthPyramid : register(t8);
 
-cbuffer GlobalIlluminationConstants : register(b0)
-{
-    float4x4 gInverseViewProjection;
-    float4x4 gViewProjection;
-    float gNearPlane;
-    float gFarPlane;
-    uint gNoisePattern;
-    uint gRayCount;
-    float gMaxTraceDistance;
-    uint gSequenceFrame;
-    uint gPyramidMips;
-}
+ConstantBuffer<GlobalIlluminationConstants> gSsgi : register(b0);
 
 static const float kOriginBias = 0.01;
 static const float kGoldenAngleFraction = 0.38196601125;
@@ -39,11 +29,11 @@ bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, 
 {
     hit_coordinates = 0;
     confidence = 0.0;
-    if (gPyramidMips != 0)
+    if (gSsgi.pyramid_mips != 0)
     {
         ScreenSpaceHit hit;
-        if (origin_in_front && traceFidelityFxSssr(gDepthPyramid, trace_view, gPyramidMips,
-            ray_origin, ray_direction, gMaxTraceDistance, hit) && hit.depth_delta <= kScreenHitThickness)
+        if (origin_in_front && traceFidelityFxSssr(gDepthPyramid, trace_view, gSsgi.pyramid_mips,
+            ray_origin, ray_direction, gSsgi.max_trace_distance, hit) && hit.depth_delta <= kScreenHitThickness)
         {
             const int2 hit_pixel = int2(hit.uv * trace_view.dimensions);
             const int3 coordinates = int3(hit_pixel, 0);
@@ -61,7 +51,7 @@ bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, 
     // Ищем переход от свободного пространства за видимую поверхность.
     for (uint step = 1; step <= probe_count; ++step)
     {
-        const float distance = min(float(step) * kDiffuseTraceStep, gMaxTraceDistance);
+        const float distance = min(float(step) * kDiffuseTraceStep, gSsgi.max_trace_distance);
         ScreenSpaceProbe probe;
         const bool valid = sampleScreenSpaceDepth(gDepth, trace_view, ray_origin + ray_direction * distance, probe) && probe.has_surface;
         if (valid && previous_in_front && probe.depth_delta >= 0.0)
@@ -141,12 +131,12 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
     uint width, height;
     gDepth.GetDimensions(width, height);
     const float2 dimensions = float2(width, height);
-    const float3 world_position = reconstructWorldPosition(position.xy, depth, dimensions, gInverseViewProjection);
+    const float3 world_position = reconstructWorldPosition(position.xy, depth, dimensions, gSsgi.inverse_view_projection);
     const float3 world_normal = normalize(normal);
     const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel));
     // Смещаем начало по геометрической нормали, чтобы первая проба вышла из поверхности.
     const float3 ray_origin = world_position + face_normal * kOriginBias;
-    const ScreenSpaceTraceView trace_view = { gViewProjection, dimensions, gNearPlane, gFarPlane };
+    const ScreenSpaceTraceView trace_view = { gSsgi.view_projection, dimensions, gSsgi.near_plane, gSsgi.far_plane };
     // All rays share the origin. It brackets near hits when the first marched probe is already behind a surface.
     ScreenSpaceProbe origin_probe;
     const bool origin_in_front = sampleScreenSpaceDepth(gDepth, trace_view, ray_origin, origin_probe) &&
@@ -155,16 +145,16 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
     float3 tangent, bitangent;
     buildOrthonormalBasis(world_normal, tangent, bitangent);
     // Rotate the pattern each frame so the temporal filter can integrate different directions.
-    const float rotation = sampleScreenSpaceNoise(pixel.xy, gNoisePattern) + frac(float(gSequenceFrame) * kGoldenAngleFraction);
+    const float rotation = sampleScreenSpaceNoise(pixel.xy, gSsgi.noise_pattern) + frac(float(gSsgi.sequence_frame) * kGoldenAngleFraction);
     // Shift within the elevation strata too so temporal accumulation fills the gaps between rings.
-    const float elevation_offset = frac(0.5 + float(gSequenceFrame) * kElevationSequenceStep);
-    const float inverse_ray_count = 1.0 / float(gRayCount);
+    const float elevation_offset = frac(0.5 + float(gSsgi.sequence_frame) * kElevationSequenceStep);
+    const float inverse_ray_count = 1.0 / float(gSsgi.ray_count);
     // Use complete steps so changing the range does not change the probe spacing.
-    const uint probe_count = uint(gMaxTraceDistance * (1.0 / kDiffuseTraceStep));
+    const uint probe_count = uint(gSsgi.max_trace_distance * (1.0 / kDiffuseTraceStep));
 
     float3 incoming_lighting = 0.0;
     float confidence_sum = 0.0;
-    for (uint ray_index = 0; ray_index < gRayCount; ++ray_index)
+    for (uint ray_index = 0; ray_index < gSsgi.ray_count; ++ray_index)
     {
         const float3 ray_direction = sampleSsgiDirection(ray_index, inverse_ray_count, rotation, elevation_offset, tangent, bitangent, world_normal);
         // Нормаль материала задаёт выборку, геометрическая нормаль отсекает лучи внутрь меша.

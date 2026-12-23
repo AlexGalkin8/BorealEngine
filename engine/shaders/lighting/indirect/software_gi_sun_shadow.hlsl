@@ -1,3 +1,4 @@
+#include "shared/pixel_gi.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
 
 #ifdef SOFTWARE_GI_MERGE_SUN_SHADOW
@@ -33,15 +34,7 @@ Buffer<uint> gReceiverRows : register(t4);
 RWStructuredBuffer<RayTracingRay> gShadowRays : register(u0);
 RWStructuredBuffer<uint> gCsmResults : register(u1);
 
-cbuffer SunShadow : register(b0)
-{
-    float3 gSunDirection;
-    uint gRayCount;
-    float gSunTraceDistance;
-    uint gDepthCoverageMask;
-    uint2 gPadding;
-    DirectionalShadowSamplingConstants gDirectionalShadow;
-}
+ConstantBuffer<SunShadowConstants> gSun : register(b0);
 
 bool hasReceiverCoverage(uint cascade, int2 first_texel, int2 last_texel, float2 tile_size)
 {
@@ -58,7 +51,7 @@ bool hasReceiverCoverage(uint cascade, int2 first_texel, int2 last_texel, float2
 
 uint sampleSunAtHit(float3 position, float3 geometric_normal)
 {
-    const float3 receiver = position + geometric_normal * gDirectionalShadow.depth_biases_and_normal_bias.w;
+    const float3 receiver = position + geometric_normal * gSun.sampling.depth_biases_and_normal_bias.w;
     uint atlas_width, atlas_height;
     gShadowDepth.GetDimensions(atlas_width, atlas_height);
     const uint2 tile_size = uint2(atlas_width, atlas_height) / 2;
@@ -67,10 +60,10 @@ uint sampleSunAtHit(float3 position, float3 geometric_normal)
     [loop]
     for (uint cascade = 0; cascade < kCascadeCount; ++cascade)
     {
-        if ((gDepthCoverageMask & (1u << cascade)) == 0)
+        if ((gSun.depth_coverage_mask & (1u << cascade)) == 0)
             continue;
 
-        const float3 ndc = projectDirectionalShadowReceiver(gDirectionalShadow, receiver, cascade);
+        const float3 ndc = projectDirectionalShadowReceiver(gSun.sampling, receiver, cascade);
         if (ndc.z <= 0.0 || ndc.z >= 1.0)
             continue;
         const float2 uv = ndcToUv(ndc.xy);
@@ -80,7 +73,7 @@ uint sampleSunAtHit(float3 position, float3 geometric_normal)
             continue;
 
         const int2 origin = int2(cascade % 2, cascade / 2) * int2(tile_size) + first;
-        const float comparison_depth = ndc.z - gDirectionalShadow.depth_biases_and_normal_bias[cascade];
+        const float comparison_depth = ndc.z - gSun.sampling.depth_biases_and_normal_bias[cascade];
         uint occluded = 0;
         [unroll]
         for (uint y = 0; y < 2; ++y)
@@ -103,7 +96,7 @@ uint sampleSunAtHit(float3 position, float3 geometric_normal)
 [numthreads(64, 1, 1)]
 void computeShader(uint index : SV_DispatchThreadID)
 {
-    if (index >= gRayCount)
+    if (index >= gSun.ray_count)
         return;
 
     RayTracingRay shadow = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
@@ -114,15 +107,15 @@ void computeShader(uint index : SV_DispatchThreadID)
     {
         float3 position, normal;
         getRayHitSurface(gVertices, hit, position, normal);
-        if (dot(normal, incoming.direction) < 0.0 && dot(normal, gSunDirection) > 0.0)
+        if (dot(normal, incoming.direction) < 0.0 && dot(normal, gSun.sun_direction) > 0.0)
         {
             result = sampleSunAtHit(position, normal);
             if (result == kSoftwareGiCsmFallback)
             {
                 shadow.origin = position + normal * kRayOriginBias;
-                shadow.direction = gSunDirection;
+                shadow.direction = gSun.sun_direction;
                 shadow.min_t = kRayOriginBias;
-                shadow.max_t = gSunTraceDistance;
+                shadow.max_t = gSun.sun_trace_distance;
             }
         }
     }

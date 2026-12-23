@@ -3,31 +3,31 @@
 
 void shadeBounce(uint index)
 {
-    if (index >= gRayCount)
+    if (index >= gHit.lighting.ray_count)
     {
         return;
     }
     SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
-    if (gBounceIndex > 1)
+    if (gHit.lighting.bounce_index > 1)
     {
         path = gBouncePaths[index];
     }
     const RayTracingRay ray = gRays[index];
-    if (gTerminalBounce != 0)
+    if (gHit.terminal_bounce != 0)
     {
         // The final segment uses an any-hit query, stored in the sun visibility buffer before it is reused for lighting.
         if (ray.max_t > 0.0 && gSunOccluded[index] == kRayTracingMiss)
         {
-            path.radiance += path.throughput * gSkyIntensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
+            path.radiance += path.throughput * gHit.sky_intensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
         }
         gBouncePaths[index] = path;
         return;
     }
     const RayTracingHit hit = gHits[index];
-    if (gMergeSky != 0 && ray.max_t > 0.0 && hit.instance == kRayTracingMiss)
+    if (gHit.merge_sky != 0 && ray.max_t > 0.0 && hit.instance == kRayTracingMiss)
     {
         // A cosine-weighted continuation samples the environment with the throughput of the preceding surfaces.
-        path.radiance += path.throughput * gSkyIntensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
+        path.radiance += path.throughput * gHit.sky_intensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
     }
     else if (ray.max_t > 0.0 && hit.instance != kRayTracingMiss)
     {
@@ -41,15 +41,15 @@ void shadeBounce(uint index)
             const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), kDiffuseMaterialConeSpread);
             path.throughput *= getHitDiffuseReflectance(gTriangles, hit, ab, ac, log_footprint);
             float3 incoming = 0.0;
-            if (dot(geometric_normal, gSunDirection) > 0.0 && (gSunShadows == 0 || gSunOccluded[index] == kRayTracingMiss))
+            if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 && (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
             {
-                const float cosine = saturate(dot(normal, gSunDirection));
-                incoming = gSunGain * (cosine / kPi);
+                const float cosine = saturate(dot(normal, gHit.lighting.lights.sun_direction));
+                incoming = gHit.lighting.lights.sun_gain * (cosine / kPi);
             }
-            if (gMergeSky == 0 && gSkyIntensity > 0.0)
+            if (gHit.merge_sky == 0 && gHit.sky_intensity > 0.0)
             {
                 // Sky rays already integrate irradiance divided by pi at this hit.
-                incoming += gSkyIntensity * gSkyIrradiance[index].rgb;
+                incoming += gHit.sky_intensity * gSkyIrradiance[index].rgb;
             }
             path.radiance += path.throughput * incoming;
         }

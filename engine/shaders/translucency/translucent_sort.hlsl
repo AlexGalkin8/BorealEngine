@@ -1,6 +1,6 @@
 #include "common/bitonic_sort.hlsli"
 #include "geometry/indexed_geometry_draw.hlsli"
-#include "geometry/mesh_instance.hlsli"
+#include "shared/culling.hlsli"
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t0);
 StructuredBuffer<uint> gVisibleInstances : register(t1);
@@ -32,7 +32,7 @@ void computeShader(uint lane : SV_GroupIndex)
         if (index < visible_count)
         {
             const uint instance_index = gVisibleInstances[gOpaqueCount + index];
-            const float depth = dot(gMeshInstances[instance_index].bounds_center, gViewForward);
+            const float depth = dot(gMeshInstances[instance_index].bounds.center, gViewForward);
             entry = uint2(getBackToFrontKey(depth), instance_index - gOpaqueCount);
         }
         gSortEntries[index] = entry;

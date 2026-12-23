@@ -32,6 +32,20 @@ next to the executable takes precedence over the development checkout.
 
 ### Shared shader code
 
+The [shared headers](../engine/shaders/shared/) define data read by both C++ and HLSL.
+Keep fields and bit packing in one declaration. Use the C++ branch for type aliases
+and layout assertions. For constant buffers, map contiguous CPU arrays to HLSL
+vectors with a 16-byte stride. Check offsets with DXC reflection when editing a layout.
+Rebuild the renderer after changes to the shared ABI. Shader reload alone only
+updates the GPU side.
+
+| Shared layout | Consumers |
+| --- | --- |
+| `geometry`, `material`, `culling` | Mesh transforms, GBuffer, indirect draws, motion history, LOD and GPU culling |
+| `lighting`, `point_light`, `shadows` | Direct lighting, point light sorting and culling, CSM and GI sun visibility |
+| `diffuse`, `gi_lighting`, `pixel_gi` | Sky, SSGI, screen tracing, ray generation, hit lighting and resolve |
+| `postprocess` | Histogram, exposure, TAA, FXAA and tone mapping |
+
 Keep entry points in HLSL files and include reusable functions through HLSLI
 headers. The pipeline descriptor determines the active bindings for each
 variant. The [hit lighting entry point](../engine/shaders/lighting/indirect/hit_lighting.hlsl)

@@ -15,8 +15,8 @@ float2 pixelShader(float4 position : SV_POSITION) : SV_Target
 
     uint width, height;
     gSceneDepth.GetDimensions(width, height);
-    const float3 world = reconstructWorldPosition(position.xy, depth, float2(width, height), gInverseViewProjection);
+    const float3 world = reconstructWorldPosition(position.xy, depth, float2(width, height), gResolve.inverse_view_projection);
     const float3 normal = gWorldNormal.Load(pixel).xyz;
-    const float view_depth = linearizeDepth(depth, gDirectionalShadow.camera_near, gDirectionalShadow.camera_far);
-    return float2(evaluateDirectionalShadow(gShadowDepth, gDirectionalShadow, world, normal, view_depth), 0.0);
+    const float view_depth = linearizeDepth(depth, gResolve.sampling.camera_near, gResolve.sampling.camera_far);
+    return float2(evaluateDirectionalShadow(gShadowDepth, gResolve.sampling, world, normal, view_depth), 0.0);
 }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../../shaders/shared/culling.hlsli"
+#include "../../../shaders/shared/geometry.hlsli"
+
 #include "resourcecache.hpp"
 
 #include <engine/math/matrix.h>
@@ -32,14 +35,6 @@ struct RenderMesh;
 struct TerrainMeshes;
 struct FoliageInstances;
 struct GpuMeshCullingOutput;
-
-
-struct MotionTransformConstants
-{
-	math::Matrix4x4 previous_world_view_projection{};
-	uint32_t has_history = 0;
-};
-
 static_assert(sizeof(MotionTransformConstants) == 17 * sizeof(uint32_t));
 
 
@@ -81,7 +76,6 @@ struct StaticMeshPipelines
 };
 
 
-
 struct MeshWorldTransform
 {
 	MeshHandle mesh;
@@ -108,12 +102,6 @@ struct MeshMotionFrame
 	uint32_t history_valid;
 };
 
-struct MeshLodView
-{
-	math::Vector4 depth_row;
-	float projection_scale;
-	float near_plane;
-};
 
 float getMeshErrorScale(const math::Matrix4x4& world);
 
@@ -128,7 +116,6 @@ bool updateStaticMeshTransforms(const scene::StaticMeshChanges& changes, uint64_
 	ActorWorldTransforms& transforms, StaticMeshDrawLists& draws, std::vector<StaticMeshTransformUpdate>& updates);
 void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor& model, RenderMeshCache& mesh_cache,
 	const FoliageInstances& instances, const MotionTransformConstants& motion);
-inline constexpr uint32_t kMeshMaterialTextureCount = 5;
 GraphicsPipelineDesc makeStaticMeshPipelineDesc(const char* shader_name);
 void configureGpuMeshConstants(GraphicsPipelineDesc& desc);
 void configureIndirectMeshDraw(GraphicsPipelineDesc& desc);

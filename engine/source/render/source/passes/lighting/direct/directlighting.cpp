@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/point_light.hlsli"
+
 #include "rendergraph/framegraph.hpp"
 #include "directlighting.hpp"
 
@@ -19,26 +21,12 @@
 
 namespace render {
 
-struct PointLightConstants
-{
-	float position[3];
-	float radius;
-	float light_gain[3];
-	uint32_t casts_shadows;
-};
-
 namespace {
 
-struct PointLightSortConstants
-{
-	math::Vector3 eye;
-	uint32_t count;
-};
 static_assert(sizeof(PointLightSortConstants) == 4 * sizeof(uint32_t));
 static_assert(scene::kMaxPointLights == 1024);
 
 constexpr uint32_t kMinTiledPointLights = 16;
-static_assert(sizeof(PointLightConstants) == 32);
 
 UniqueBuffer createStructuredUploadBuffer(GpuResourceManager& resources, size_t size, uint32_t stride)
 {
@@ -128,7 +116,7 @@ uint32_t DirectLighting::updateLights(std::span<const scene::PointLight> scene_l
 			if (shadow != shadows.end())
 			{
 				const uint32_t slot = static_cast<uint32_t>(shadow - shadows.begin());
-				const uint32_t shift = (light_index % kPointShadowSlotsPerWord) * kPointShadowSlotBits;
+				const uint32_t shift = pointShadowSlotShift(light_index);
 				const uint32_t packed_slot = slot + 1;
 				slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
 			}

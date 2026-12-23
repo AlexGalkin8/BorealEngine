@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../../../shaders/shared/gi_lighting.hlsli"
+
 #include "interface/gpuresourcemanager.h"
 #include "rendergraph/transientresourcepool.hpp"
 
@@ -56,20 +58,6 @@ struct SoftwareGiReceivers
 	bool ssr_hierarchical = false;
 };
 
-struct SoftwareGiLights
-{
-	math::Vector3 point_position{};
-	float point_radius = 0.0f;
-	math::Vector3 point_gain{};
-	uint32_t point_shadows = 0;
-	math::Vector3 sun_direction{};
-	uint32_t sun_shadows = 0;
-	math::Vector3 sun_gain{};
-	float sun_trace_distance = 0.0f;
-
-	bool active() const { return point_radius > 0.0f || sun_direction.lengthSq() > 0.0f; }
-	bool operator==(const SoftwareGiLights&) const = default;
-};
 
 struct SoftwareGiSky
 {
@@ -80,16 +68,6 @@ struct SoftwareGiSky
 	bool active() const { return environment && intensity > 0.0f; }
 	bool operator==(const SoftwareGiSky&) const = default;
 };
-
-struct SoftwareGiLightingConstants
-{
-	SoftwareGiLights lights;
-	uint32_t padding = 0;
-	uint32_t ray_count = 0;
-	uint32_t trace_sun = 0;
-	uint32_t bounce_index = 0;
-};
-
 static_assert(sizeof(SoftwareGiLights) == 16 * sizeof(uint32_t));
 static_assert(sizeof(SoftwareGiLightingConstants) == 20 * sizeof(uint32_t));
 

@@ -1,6 +1,7 @@
 #ifndef BOREAL_TAA_COMMON_HLSLI
 #define BOREAL_TAA_COMMON_HLSLI
 
+#include "shared/postprocess.hlsli"
 #include "postprocess/antialiasing/taa_history.hlsli"
 #include "common/static_samplers.hlsli"
 #include "common/space_transform.hlsli"
@@ -12,14 +13,7 @@ Texture2D<float2> gMotionVectors : register(t2);
 Texture2D<float4> gHistoryColor : register(t3);
 Texture2D<float> gHistoryDepth : register(t4);
 
-cbuffer TaaConstants : register(b0)
-{
-    float2 gCurrentJitterUv;
-    float2 gJitterDeltaUv;
-    uint gHistoryValid;
-    float gNearPlane;
-    float gFarPlane;
-}
+ConstantBuffer<TaaConstants> gPost : register(b0);
 
 static const float kMinHistoryDepthTolerance = 0.05;
 static const float kRelativeHistoryDepthTolerance = 0.002;
@@ -86,7 +80,7 @@ bool canReuseEdgeHistory(int2 pixel, int2 dimensions, float history_depth, float
             const int3 sample_coordinates = int3(sample_pixel, 0);
             const float sample_depth = gCurrentDepth.Load(sample_coordinates);
             const float2 sample_motion = gMotionVectors.Load(sample_coordinates);
-            const float2 motion_pixels = (sample_motion + gJitterDeltaUv) * float2(dimensions);
+            const float2 motion_pixels = (sample_motion + gPost.jitter_delta_uv) * float2(dimensions);
             // Coherent motion allows a slow camera pan while a velocity discontinuity can indicate disocclusion.
             const float2 motion_delta = motion_pixels - center_motion_pixels;
             if (sample_depth < 1.0 && dot(motion_delta, motion_delta) > kEdgeMotionTolerancePixels * kEdgeMotionTolerancePixels)
@@ -95,7 +89,7 @@ bool canReuseEdgeHistory(int2 pixel, int2 dimensions, float history_depth, float
             }
 
             // A nearby sample on the old surface can explain a coverage change caused by jitter.
-            const float sample_linear_depth = linearizeDepth(sample_depth, gNearPlane, gFarPlane);
+            const float sample_linear_depth = linearizeDepth(sample_depth, gPost.near_plane, gPost.far_plane);
             has_matching_depth = has_matching_depth || matchesHistoryDepth(sample_linear_depth, history_depth);
         }
     }
@@ -110,19 +104,19 @@ TaaResult resolveTaa(uint2 pixel)
     const float2 pixel_size = rcp(float2(width, height));
     const float2 current_uv = getPixelCenter(int2(pixel)) * pixel_size;
     // Map the stable output pixel center into the jittered source color.
-    const float2 current_sample_uv = current_uv + gCurrentJitterUv;
+    const float2 current_sample_uv = current_uv + gPost.current_jitter_uv;
 
     TaaResult result;
     result.color = gCurrentColor.SampleLevel(gLinearClampSampler, current_sample_uv, 0.0);
     result.color.a = kTaaNoHistory;
     result.depth = gCurrentDepth.Load(coordinates);
 
-    if (gHistoryValid == 0)
+    if (gPost.history_valid == 0)
     {
         return result;
     }
 
-    const float2 motion_uv = result.depth < 1.0 ? gMotionVectors.Load(coordinates) + gJitterDeltaUv : float2(0.0, 0.0);
+    const float2 motion_uv = result.depth < 1.0 ? gMotionVectors.Load(coordinates) + gPost.jitter_delta_uv : float2(0.0, 0.0);
     // History is stored on the output grid. Remove the projection jitter from the motion vector.
     const float2 history_uv = current_uv + motion_uv;
     if (!all(history_uv >= 0.0) || !all(history_uv < 1.0))
@@ -132,8 +126,8 @@ TaaResult resolveTaa(uint2 pixel)
     }
 
     const float history_depth = gHistoryDepth.SampleLevel(gPointClampSampler, history_uv, 0.0);
-    const float linear_current_depth = linearizeDepth(result.depth, gNearPlane, gFarPlane);
-    const float linear_history_depth = linearizeDepth(history_depth, gNearPlane, gFarPlane);
+    const float linear_current_depth = linearizeDepth(result.depth, gPost.near_plane, gPost.far_plane);
+    const float linear_history_depth = linearizeDepth(history_depth, gPost.near_plane, gPost.far_plane);
     float current_frame_weight = kCurrentFrameWeight;
     if (!matchesHistoryDepth(linear_current_depth, linear_history_depth))
     {

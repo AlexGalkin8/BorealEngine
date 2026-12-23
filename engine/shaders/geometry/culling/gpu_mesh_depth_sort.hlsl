@@ -1,5 +1,5 @@
+#include "shared/culling.hlsli"
 #include "geometry/culling/gpu_mesh_culling.hlsli"
-#include "geometry/mesh_instance.hlsli"
 
 struct DepthEntry
 {
@@ -14,14 +14,7 @@ Buffer<uint> gIndirectArguments : register(t3);
 RWStructuredBuffer<DepthEntry> gScratch : register(u0);
 RWStructuredBuffer<uint> gDepthInstances : register(u1);
 
-cbuffer DepthSortConstants : register(b0)
-{
-    float3 gViewForward;
-    uint gMergeWidth;
-    uint gSourceOffset;
-    uint gDestinationOffset;
-    uint gWorkOffset;
-}
+ConstantBuffer<DepthSortConstants> gCull : register(b0);
 
 static const uint kInstanceCountWord = 1;
 static const uint kInvalidInstance = 0xFFFFFFFFu;
@@ -50,7 +43,7 @@ void sortTile(uint lane, uint tile_start, uint tile_count, bool final_tile)
     {
         entry.instance_index = gVisibleInstances[tile_start + lane];
         // Camera translation adds the same constant to every view-space depth.
-        const float depth = dot(gMeshInstances[entry.instance_index].bounds_center, gViewForward);
+        const float depth = dot(gMeshInstances[entry.instance_index].bounds.center, gCull.view_forward);
         entry.depth = isnan(depth) ? asfloat(kPositiveInfinityBits) : depth;
     }
     gTile[lane] = entry;
@@ -93,13 +86,13 @@ void sortTile(uint lane, uint tile_start, uint tile_count, bool final_tile)
 
 void mergeRuns(uint batch_start, uint visible_count, uint index)
 {
-    const uint run_size = 2 * gMergeWidth;
+    const uint run_size = 2 * gCull.merge_width;
     const uint first = index & ~(run_size - 1);
-    const uint middle = min(first + gMergeWidth, visible_count);
+    const uint middle = min(first + gCull.merge_width, visible_count);
     const uint end = min(first + run_size, visible_count);
     const bool left = index < middle;
     const uint other_first = left ? middle : first;
-    const uint source = gSourceOffset + batch_start;
+    const uint source = gCull.source_offset + batch_start;
     const DepthEntry entry = gScratch[source + index];
 
     // Rank in the merged run is the sum of ranks in both inputs. Instance ID breaks depth ties.
@@ -125,14 +118,14 @@ void mergeRuns(uint batch_start, uint visible_count, uint index)
     }
     else
     {
-        gScratch[gDestinationOffset + destination] = entry;
+        gScratch[gCull.destination_offset + destination] = entry;
     }
 }
 
 [numthreads(kGroupSize, 1, 1)]
 void computeShader(uint3 group_id : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const BatchWork work = gBatchWork[gWorkOffset + group_id.x];
+    const BatchWork work = gBatchWork[gCull.work_offset + group_id.x];
     const uint visible_count = gIndirectArguments[work.batch_index * kArgumentWords + kInstanceCountWord];
     const uint tile_index = work.first_instance - work.batch_instance_offset;
     if (tile_index >= visible_count)
@@ -140,11 +133,11 @@ void computeShader(uint3 group_id : SV_GroupID, uint lane : SV_GroupIndex)
         return;
     }
 
-    if (gMergeWidth == 0)
+    if (gCull.merge_width == 0)
     {
         sortTile(lane, work.first_instance, min(kGroupSize, visible_count - tile_index), visible_count <= kGroupSize);
     }
-    else if (visible_count > gMergeWidth && tile_index + lane < visible_count)
+    else if (visible_count > gCull.merge_width && tile_index + lane < visible_count)
     {
         mergeRuns(work.batch_instance_offset, visible_count, tile_index + lane);
     }

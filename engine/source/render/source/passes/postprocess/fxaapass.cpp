@@ -1,5 +1,7 @@
 #include "fxaapass.hpp"
 
+#include "../../../../../shaders/shared/postprocess.hlsli"
+
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -16,7 +18,7 @@ std::unique_ptr<FxaaPass> FxaaPass::create(
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "postprocess/antialiasing/fxaa";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 1 } });
-	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(FxaaConstants) / sizeof(uint32_t));
 	desc.output_merger_state.addRenderTarget(kBackBufferFormat);
 	desc.output_merger_state.depth_stencil.depth_enable = false;
 	desc.output_merger_state.depth_stencil.depth_write = false;
@@ -38,7 +40,8 @@ void FxaaPass::record(ICommandList& commands, ITexture& input, ITexture& output,
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&input) });
-	commands.setGraphicsRoot32BitConstants(1, 1, &search_steps);
+	const FxaaConstants constants{ static_cast<int>(search_steps) };
+	commands.setGraphicsRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.draw(3, 0);
 }
 

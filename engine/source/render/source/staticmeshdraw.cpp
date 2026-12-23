@@ -1,3 +1,5 @@
+#include "../../../shaders/shared/geometry.hlsli"
+
 #include "staticmeshdraw.hpp"
 
 #include "deferredrenderformats.hpp"
@@ -20,22 +22,7 @@ namespace render {
 
 namespace {
 
-struct CameraObjectConstants
-{
-	math::Matrix4x4 world;
-	math::Matrix4x4 view_projection;
-};
-
-struct DrawConstants
-{
-	math::Matrix4x4 view_projection;
-	math::Matrix4x4 previous_view_projection;
-	uint32_t first_instance;
-	uint32_t frame_index;
-	uint32_t history_valid;
-};
-
-static_assert(sizeof(DrawConstants) == 35 * sizeof(uint32_t));
+static_assert(sizeof(MeshDrawConstants) == 35 * sizeof(uint32_t));
 static_assert(sizeof(CameraObjectConstants) == 32 * sizeof(uint32_t));
 constexpr uint32_t kFoliageInstanceRegister = 5;
 
@@ -299,14 +286,14 @@ GraphicsPipelineDesc makeStaticMeshPipelineDesc(const char* shader_name)
 void configureGpuMeshConstants(GraphicsPipelineDesc& desc)
 {
 	desc.shader_state.addDefine(L"BOREAL_GPU_MESH_INSTANCES", L"1");
-	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(DrawConstants) / sizeof(uint32_t));
+	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, sizeof(MeshDrawConstants) / sizeof(uint32_t));
 }
 
 
 void configureIndirectMeshDraw(GraphicsPipelineDesc& desc)
 {
 	desc.indirect_draw_index_root_parameter = 0;
-	desc.indirect_draw_index_root_offset = offsetof(DrawConstants, first_instance) / sizeof(uint32_t);
+	desc.indirect_draw_index_root_offset = offsetof(MeshDrawConstants, first_instance) / sizeof(uint32_t);
 }
 
 
@@ -500,7 +487,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	const DescriptorResource transforms = DescriptorResource::bufferSRV(&output.transforms);
 	const bool depth_only = masked_depth_pipelines != nullptr;
 	const DescriptorResource indices = DescriptorResource::bufferSRV(&output.sorted_opaque_indices);
-	const DrawConstants shared_constants{ view_projection, output.motion_frame.previous_view_projection, 0,
+	const MeshDrawConstants shared_constants{ view_projection, output.motion_frame.previous_view_projection, 0,
 		output.motion_frame.frame_index, output.motion_frame.history_valid };
 	const auto draw_batch = [&](const GpuMeshDrawRange& range)
 	{
@@ -523,7 +510,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			{
 				continue;
 			}
-			commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
+			commands.setGraphicsRoot32BitConstants(0, sizeof(MeshDrawConstants) / sizeof(uint32_t), &shared_constants);
 			draw_batch(range);
 			submitted_depth_variants |= 1u << variant;
 			submitted_depth_draw_count += range.draw_count;
@@ -548,7 +535,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			commands.setDescriptorSet(2, output.gbuffer_textures);
 			if (!commands.hasDescriptorBindingFailure())
 			{
-				commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &shared_constants);
+				commands.setGraphicsRoot32BitConstants(0, sizeof(MeshDrawConstants) / sizeof(uint32_t), &shared_constants);
 				draw_batch(range.commands);
 				i += range.commands.draw_count - 1;
 				continue;
@@ -569,9 +556,9 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 			current_pipeline = &pipeline;
 		}
 
-		DrawConstants constants = shared_constants;
+		MeshDrawConstants constants = shared_constants;
 		constants.first_instance = batch.first_instance;
-		commands.setGraphicsRoot32BitConstants(0, sizeof(DrawConstants) / sizeof(uint32_t), &constants);
+		commands.setGraphicsRoot32BitConstants(0, sizeof(MeshDrawConstants) / sizeof(uint32_t), &constants);
 		const DescriptorResource base_color = DescriptorResource::textureSRV(mesh.base_color_texture);
 		if (masked_depth)
 		{

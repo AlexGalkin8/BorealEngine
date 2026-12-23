@@ -1,9 +1,9 @@
 #ifndef BOREAL_CSM_RECEIVER_TILES_HLSLI
 #define BOREAL_CSM_RECEIVER_TILES_HLSLI
 
-// Each row stores one bit per column of a cascade's 32x32 light-space grid.
-static const uint kReceiverTiles = 32;
-static const uint kCascadeCount = 3;
+#include "shared/shadows.hlsli"
+
+static const uint kCascadeCount = kDirectionalShadowCascadeCount;
 
 uint2 getReceiverTile(float2 uv)
 {

@@ -82,8 +82,8 @@ float4 pixelShader(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Ta
     const float3 emissive_factor = material.emissive_factor;
     const bool unlit = isUnlitMaterial(material.flags);
 #else
-    const float4 base_color = sampleBaseColor(input.texcoord) * gBaseColorFactor * input.color;
-    const float3 emissive_factor = gEmissiveFactor;
+    const float4 base_color = sampleBaseColor(input.texcoord) * gMeshMaterial.base_color_factor * input.color;
+    const float3 emissive_factor = gMeshMaterial.emissive_factor;
     const bool unlit = isUnlitMaterial();
 #endif
     if (unlit)

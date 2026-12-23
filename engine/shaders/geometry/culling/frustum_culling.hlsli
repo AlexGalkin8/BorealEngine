@@ -1,11 +1,9 @@
 #ifndef BOREAL_FRUSTUM_CULLING_HLSLI
 #define BOREAL_FRUSTUM_CULLING_HLSLI
 
-struct CullingAABB
-{
-    float3 center;
-    float3 half_extents;
-};
+#include "shared/culling.hlsli"
+
+typedef GpuCullingAABB CullingAABB;
 
 bool isVisible(CullingAABB bounds, float4 frustum_planes[6])
 {

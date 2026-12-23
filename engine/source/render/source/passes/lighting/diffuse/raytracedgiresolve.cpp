@@ -56,10 +56,12 @@ bool RayTracedGi::Execution::filter(ICommandList& commands)
 
 bool RayTracedGi::Execution::accumulateHistory(ICommandList& commands)
 {
+	const auto& eye = camera.getPosition();
 	const FrameConstants frame{
-		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), owner.previous_view_projection_,
+		camera.buildInverseViewProjection(eye), camera.getViewProjectionMatrix(), owner.previous_view_projection_,
 		buffers.width, buffers.height, sample_offset, history_sample_limit,
-		geometry.distance, config.rays_per_pixel, camera.getPosition(), settings.indirect_specular.anti_aliasing ? 1u : 0u, use_ssr_fallback ? 1u : 0u
+		geometry.distance, config.rays_per_pixel, eye.x, eye.y, eye.z,
+		settings.indirect_specular.anti_aliasing ? 1u : 0u, use_ssr_fallback ? 1u : 0u
 	};
 	PROFILE_GPU(commands, "Temporal accumulation");
 	commands.setPipelineState(owner.history_);

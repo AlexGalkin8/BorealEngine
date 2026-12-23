@@ -1,16 +1,9 @@
+#include "shared/diffuse.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
 #include "geometry/gbuffer.hlsli"
 #include "common/space_transform.hlsli"
 
-cbuffer AdaptiveRayConstants : register(b0)
-{
-    uint2 gTraceSize;
-    uint gPhase;
-    uint gUseSsr;
-    float gNear;
-    float gFar;
-    uint gRayCount;
-}
+ConstantBuffer<AdaptiveRayConstants> gAdaptive : register(b0);
 
 #if defined(ADAPTIVE_CLASSIFY)
 Texture2D<float> gDepth : register(t0);
@@ -27,8 +20,8 @@ RWStructuredBuffer<uint> gRepresentative : register(u0);
 
 bool compatibleSurface(uint2 a, uint2 b, uint2 full_size, bool coarse)
 {
-    const int3 ta = int3(getTraceReceiverPixel(a, gTraceSize, full_size), 0);
-    const int3 tb = int3(getTraceReceiverPixel(b, gTraceSize, full_size), 0);
+    const int3 ta = int3(getTraceReceiverPixel(a, uint2(gAdaptive.width, gAdaptive.height), full_size), 0);
+    const int3 tb = int3(getTraceReceiverPixel(b, uint2(gAdaptive.width, gAdaptive.height), full_size), 0);
     const float da = gDepth.Load(ta);
     const float db = gDepth.Load(tb);
     const float3 na = gNormal.Load(ta).xyz;
@@ -37,8 +30,8 @@ bool compatibleSurface(uint2 a, uint2 b, uint2 full_size, bool coarse)
     {
         return false;
     }
-    const float za = linearizeDepth(da, gNear, gFar);
-    const float zb = linearizeDepth(db, gNear, gFar);
+    const float za = linearizeDepth(da, gAdaptive.near_plane, gAdaptive.far_plane);
+    const float zb = linearizeDepth(db, gAdaptive.near_plane, gAdaptive.far_plane);
     const float depth_tolerance = coarse ? max(0.015, min(za, zb) * 0.01) : max(0.02, min(za, zb) * 0.015);
     if (abs(za - zb) > depth_tolerance || dot(normalize(na), normalize(nb)) < (coarse ? 0.99 : 0.98) ||
         dot(decodeOctahedralNormal(gGeometricNormal.Load(ta)), decodeOctahedralNormal(gGeometricNormal.Load(tb))) < (coarse ? 0.995 : 0.99))
@@ -57,7 +50,7 @@ bool compatibleSurface(uint2 a, uint2 b, uint2 full_size, bool coarse)
     if (min(ma.x, mb.x) < (coarse ? 0.7 : 0.45) || any(abs(ma - mb) > tolerance) || ca.a <= 0.0 || cb.a <= 0.0 ||
         any(abs(ca - cb) > tolerance) || isGBufferUnlit(min(ao_a, ao_b)) || abs(ao_a - ao_b) > tolerance ||
         any(abs(gSpecular.Load(ta) - gSpecular.Load(tb)) > tolerance) ||
-        (gUseSsr != 0 && max(gSsrHits.Load(ta).a, gSsrHits.Load(tb).a) > 0.001))
+        (gAdaptive.use_ssr != 0 && max(gSsrHits.Load(ta).a, gSsrHits.Load(tb).a) > 0.001))
     {
         return false;
     }
@@ -68,11 +61,11 @@ bool compatibleSurface(uint2 a, uint2 b, uint2 full_size, bool coarse)
 void classifyQuad(uint2 block, uint2 full_size)
 {
     const uint2 origin = block * 2;
-    if (any(origin >= gTraceSize)) return;
+    if (any(origin >= uint2(gAdaptive.width, gAdaptive.height))) return;
     // Rotate the representative over frames, while preserving every pixel in a discontinuity block.
-    const uint phase = (gPhase + (block.x ^ block.y)) & 3u;
+    const uint phase = (gAdaptive.phase + (block.x ^ block.y)) & 3u;
     const uint2 representative = origin + uint2(phase & 1u, phase >> 1);
-    bool coherent = all(origin + 1 < gTraceSize);
+    bool coherent = all(origin + 1 < uint2(gAdaptive.width, gAdaptive.height));
     if (coherent)
     {
         [unroll]
@@ -81,14 +74,14 @@ void classifyQuad(uint2 block, uint2 full_size)
             coherent = coherent && compatibleSurface(representative, origin + uint2(i & 1u, i >> 1), full_size, false);
         }
     }
-    const uint representative_index = representative.y * gTraceSize.x + representative.x;
+    const uint representative_index = representative.y * gAdaptive.width + representative.x;
     [unroll]
     for (uint i = 0; i < 4; ++i)
     {
         const uint2 pixel = origin + uint2(i & 1u, i >> 1);
-        if (all(pixel < gTraceSize))
+        if (all(pixel < uint2(gAdaptive.width, gAdaptive.height)))
         {
-            const uint index = pixel.y * gTraceSize.x + pixel.x;
+            const uint index = pixel.y * gAdaptive.width + pixel.x;
             gRepresentative[index] = coherent ? representative_index : index;
         }
     }
@@ -98,8 +91,8 @@ void classifyQuad(uint2 block, uint2 full_size)
 bool tryClassifyLargeBlock(uint2 block, uint2 full_size)
 {
     const uint2 origin = block * 4;
-    if (any(origin + 3 >= gTraceSize)) return false;
-    const uint phase = (gPhase + (block.x ^ block.y)) & 15u;
+    if (any(origin + 3 >= uint2(gAdaptive.width, gAdaptive.height))) return false;
+    const uint phase = (gAdaptive.phase + (block.x ^ block.y)) & 15u;
     const uint2 representative = origin + uint2(phase & 3u, phase >> 2);
     // Compare every receiver to the same representative to limit accumulated surface variation.
     [loop]
@@ -108,12 +101,12 @@ bool tryClassifyLargeBlock(uint2 block, uint2 full_size)
         if (!compatibleSurface(representative, origin + uint2(i & 3u, i >> 2), full_size, true)) return false;
     }
 
-    const uint representative_index = representative.y * gTraceSize.x + representative.x;
+    const uint representative_index = representative.y * gAdaptive.width + representative.x;
     [unroll]
     for (uint i = 0; i < 16; ++i)
     {
         const uint2 pixel = origin + uint2(i & 3u, i >> 2);
-        gRepresentative[pixel.y * gTraceSize.x + pixel.x] = representative_index;
+        gRepresentative[pixel.y * gAdaptive.width + pixel.x] = representative_index;
     }
     return true;
 }
@@ -125,7 +118,7 @@ void computeShader(uint2 block : SV_DispatchThreadID)
     uint2 full_size;
     gDepth.GetDimensions(full_size.x, full_size.y);
 #ifdef ADAPTIVE_LARGE_BLOCKS
-    if (any(block * 4 >= gTraceSize) || tryClassifyLargeBlock(block, full_size)) return;
+    if (any(block * 4 >= uint2(gAdaptive.width, gAdaptive.height)) || tryClassifyLargeBlock(block, full_size)) return;
 
     // Split a discontinuous or partial 4x4 block into the existing 2x2 classifier.
     [unroll]
@@ -144,13 +137,13 @@ RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 [numthreads(64, 1, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
-    const uint pixel_count = gTraceSize.x * gTraceSize.y;
+    const uint pixel_count = gAdaptive.width * gAdaptive.height;
     const uint pixel_index = id.x;
     if (pixel_index >= pixel_count) return;
     if (gRepresentative[pixel_index] != pixel_index)
     {
         // Unused slots follow the same Radeon Rays contract as background pixels.
-        for (uint index = pixel_index; index < gRayCount; index += pixel_count)
+        for (uint index = pixel_index; index < gAdaptive.ray_count; index += pixel_count)
         {
             gRays[index].min_t = 0.0;
             gRays[index].max_t = 0.0;
@@ -163,7 +156,7 @@ RWStructuredBuffer<float4> gRadiance : register(u0);
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     const uint index = id.x;
-    if (index >= gTraceSize.x * gTraceSize.y) return;
+    if (index >= gAdaptive.width * gAdaptive.height) return;
     const uint representative = gRepresentative[index];
     // A representative is never overwritten by this dispatch.
     if (representative != index) gRadiance[index] = gRadiance[representative];

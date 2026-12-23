@@ -1,3 +1,4 @@
+#include "shared/diffuse.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/normal_encoding.hlsli"
 #include "common/screenspace/screen_space_filter.hlsli"
@@ -16,16 +17,15 @@ Texture2D<float4> gHistoryColor : register(t8);
 Texture2D<float4> gHistorySurface : register(t9);
 #endif
 
-cbuffer SsgiFilterConstants : register(b0)
+#ifdef SSGI_TEMPORAL
+ConstantBuffer<TemporalFilterConstants> gFilter : register(b0);
+static const float4x4 gInverseViewProjection = gFilter.inverse_view_projection;
+#else
+cbuffer SpatialFilter : register(b0)
 {
     float4x4 gInverseViewProjection;
-#ifdef SSGI_TEMPORAL
-    float4x4 gPreviousViewProjection;
-    float gNearPlane;
-    float gFarPlane;
-    uint gHistoryValid;
-#endif
 }
+#endif
 
 struct FilterOutput
 {
@@ -87,8 +87,8 @@ float4 sampleSsgiHistory(float2 history_uv, float expected_depth, float3 normal,
 float4 resolveSsgiHistory(float3 current, float3 min_color, float3 max_color, float2 pixel_center, int2 dimensions,
     float3 world_position, float3 normal, inout float confidence)
 {
-    const float4 previous_clip = mul(gPreviousViewProjection, float4(world_position, 1.0));
-    if (gHistoryValid == 0 || previous_clip.w <= 0.0)
+    const float4 previous_clip = mul(gFilter.previous_view_projection, float4(world_position, 1.0));
+    if (gFilter.history_valid == 0 || previous_clip.w <= 0.0)
     {
         return float4(current, 1.0);
     }
@@ -182,7 +182,7 @@ FilterOutput pixelShader(float4 position : SV_POSITION)
 #ifdef SSGI_TEMPORAL
     output.lighting = resolveSsgiHistory(current, min_lighting * diffuse_reflectance, max_lighting * diffuse_reflectance,
         position.xy, int2(dimensions), center_position, center_normal, confidence);
-    output.surface = float4(linearizeDepth(center_depth, gNearPlane, gFarPlane), encodeOctahedralNormal(center_normal), confidence);
+    output.surface = float4(linearizeDepth(center_depth, gFilter.near_plane, gFilter.far_plane), encodeOctahedralNormal(center_normal), confidence);
 #else
     output.lighting = float4(current, 1.0 + confidence);
 #endif

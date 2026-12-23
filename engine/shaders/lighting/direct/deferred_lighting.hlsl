@@ -1,3 +1,4 @@
+#include "shared/lighting.hlsli"
 #include "lighting/direct/light_response.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/space_transform.hlsli"
@@ -23,35 +24,12 @@ Texture2D<float4> gSpecular : register(t11);
 static const uint kMaxPointShadowMaps = POINT_SHADOW_MAP_COUNT;
 TextureCube<float> gPointShadowMaps[kMaxPointShadowMaps] : register(t15);
 
-StructuredBuffer<PointLight> gPointLights : register(t12);
+StructuredBuffer<PointLightConstants> gPointLights : register(t12);
 Buffer<uint> gPointLightTileMasks : register(t13);
 Buffer<uint> gPointLightIndices : register(t14);
 Texture2D<float4> gDiffuseSky : register(SKY_IRRADIANCE_REGISTER);
 
-cbuffer Lighting : register(b0)
-{
-    float3 gDirectionToLight;
-    uint gLightingModel;
-    float3 gLightGain;
-    uint gHasDirectionalLight;
-    float4x4 gInverseViewProjection;
-    uint gPointLightCount;
-    float3 gCameraPosition;
-    float4 gPointShadowNearPlanes[kMaxPointShadowMaps / 4];
-    uint4 gPointShadowSlots[POINT_SHADOW_SLOT_VECTORS];
-    float gDiffuseIblIntensity;
-    uint gSpecularMipCount;
-    uint gLightingFlags;
-    uint gPointTileColumns;
-    float4 gPointShadowSourceRadii[kMaxPointShadowMaps / 4];
-}
-
-// Match LightingConstants flags in deferredlightingpass.cpp.
-static const uint kSpecularAntiAliasing = 1u;
-static const uint kPointShadowStrengthShift = 8;
-static const uint kIsolateLighting = 2u;
-static const uint kUnfilteredPointShadows = 4u;
-static const uint kDiffuseSkyIrradiance = 16u;
+ConstantBuffer<LightingConstants> gLighting : register(b0);
 
 float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response,
     out float3 ssgi_source)
@@ -72,9 +50,9 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float4 emissive_and_occlusion = gEmissive.Load(pixel_position);
     if (isGBufferUnlit(emissive_and_occlusion.a))
     {
-        return (gLightingFlags & kIsolateLighting) != 0 ? float4(0.0, 0.0, 0.0, albedo.a) : albedo;
+        return (gLighting.flags & kIsolateLighting) != 0 ? float4(0.0, 0.0, 0.0, albedo.a) : albedo;
     }
-    const float3 emissive = (gLightingFlags & kIsolateLighting) != 0 ? 0.0 : emissive_and_occlusion.rgb;
+    const float3 emissive = (gLighting.flags & kIsolateLighting) != 0 ? 0.0 : emissive_and_occlusion.rgb;
     if (normal_length_squared <= 0.0)
     {
         ssgi_source = emissive;
@@ -86,12 +64,12 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     gDepth.GetDimensions(width, height);
     const float2 dimensions = float2(width, height);
     const float2 screen_uv = position.xy / dimensions;
-    const float3 world_position = reconstructWorldPosition(position.xy, gDepth.Load(pixel_position), dimensions, gInverseViewProjection);
-    const float3 to_camera = gCameraPosition - world_position;
+    const float3 world_position = reconstructWorldPosition(position.xy, gDepth.Load(pixel_position), dimensions, gLighting.inverse_view_projection);
+    const float3 to_camera = gLighting.camera_position - world_position;
     const float view_distance_squared = dot(to_camera, to_camera);
     const float3 view_dir = to_camera * rsqrt(max(view_distance_squared, kMinViewVectorLengthSquared));
     float2 material = lighting_model == kLightingPBR ? gMaterial.Load(pixel_position) : float2(0.0, 0.0);
-    if (lighting_model == kLightingPBR && (gLightingFlags & kSpecularAntiAliasing) != 0)
+    if (lighting_model == kLightingPBR && (gLighting.flags & kSpecularAntiAliasing) != 0)
     {
         // Use the same roughness for direct GGX, the specular BRDF LUT and the prefiltered environment.
         material.r = max(material.r, normal_data.w);
@@ -104,14 +82,14 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     const float3 diffuse_color = albedo.rgb * diffuse_weight;
 
     float3 lighting = 0.0;
-    if (lighting_model == kLightingPBR && gDiffuseIblIntensity > 0.0 && diffuse_weight > 0.0)
+    if (lighting_model == kLightingPBR && gLighting.diffuse_ibl_intensity > 0.0 && diffuse_weight > 0.0)
     {
         // The traced integral already includes geometric occlusion.
-        const float3 irradiance_over_pi = (gLightingFlags & kDiffuseSkyIrradiance) != 0
+        const float3 irradiance_over_pi = (gLighting.flags & kDiffuseSkyIrradiance) != 0
             ? gDiffuseSky.Load(pixel_position).rgb
             : gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0) * sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         const float ibl_diffuse_weight = indirectDiffuseWeight(diffuse_weight, specular);
-        lighting = gDiffuseIblIntensity * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
+        lighting = gLighting.diffuse_ibl_intensity * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }
     // Specular radiance evaluated for the camera does not describe what the SSGI ray sees at the hit.
     ssgi_source = lighting * emissive_and_occlusion.a;
@@ -119,7 +97,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
 #ifdef SSR_COMPOSITION
     if (lighting_model == kLightingPBR)
 #else
-    if (lighting_model == kLightingPBR && gSpecularMipCount > 0)
+    if (lighting_model == kLightingPBR && gLighting.specular_mip_count > 0)
 #endif
     {
         const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
@@ -130,9 +108,9 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
         const float3 response = calculateSpecularIBL(1.0, integrated_brdf, f0);
         specular_response = response * emissive_and_occlusion.a;
-        if (gSpecularMipCount > 0)
+        if (gLighting.specular_mip_count > 0)
         {
-            const float lod = material.r * (gSpecularMipCount - 1);
+            const float lod = material.r * (gLighting.specular_mip_count - 1);
             const float3 filtered_radiance = gPrefilteredSpecular.SampleLevel(gLinearClampSampler, reflection_dir, lod).rgb;
             const float3 environment_specular = filtered_radiance * response;
             lighting += environment_specular;
@@ -143,25 +121,25 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     // Material occlusion applies to indirect lighting only.
     lighting *= emissive_and_occlusion.a;
 
-    if (gHasDirectionalLight != 0)
+    if (gLighting.directional.has_directional_light != 0)
     {
         const float visibility = gShadowVisibility.SampleLevel(gPointClampSampler, screen_uv, 0.0);
         float3 diffuse;
-        lighting += visibility * evaluateLightResponse(lighting_model, unit_normal, view_dir, gDirectionToLight, albedo.rgb, diffuse_color,
-            material.r, f0, gLightGain, diffuse);
+        lighting += visibility * evaluateLightResponse(lighting_model, unit_normal, view_dir, gLighting.directional.direction_to_light,
+            albedo.rgb, diffuse_color, material.r, f0, gLighting.directional.light_gain, diffuse);
         ssgi_source += visibility * diffuse;
     }
 
-    const float unoccluded_fraction = 1.0 - float((gLightingFlags >> kPointShadowStrengthShift) & 0xffu) / 100.0;
+    const float unoccluded_fraction = 1.0 - float((gLighting.flags >> kPointShadowStrengthShift) & 0xffu) / 100.0;
     const uint2 tile = uint2(pixel_position.xy) / kPointLightTileSize;
-    const uint word_count = (gPointLightCount + kPointLightMaskBits - 1) / kPointLightMaskBits;
-    const uint first_word = (tile.y * gPointTileColumns + tile.x) * word_count;
+    const uint word_count = (gLighting.point_light_count + kPointLightMaskBits - 1) / kPointLightMaskBits;
+    const uint first_word = (tile.y * gLighting.point_tile_columns + tile.x) * word_count;
     for (uint word = 0; word < word_count; ++word)
     {
         const uint first_light = word * kPointLightMaskBits;
-        const uint remaining = min(gPointLightCount - first_light, kPointLightMaskBits);
+        const uint remaining = min(gLighting.point_light_count - first_light, kPointLightMaskBits);
         uint mask = 0xffffffffu >> (kPointLightMaskBits - remaining);
-        if (gPointTileColumns != 0)
+        if (gLighting.point_tile_columns != 0)
         {
             mask = gPointLightTileMasks[first_word + word];
         }
@@ -169,7 +147,7 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         {
             const uint index = gPointLightIndices[first_light + firstbitlow(mask)];
             mask &= mask - 1u;
-            const PointLight light = gPointLights[index];
+            const PointLightConstants light = gPointLights[index];
             const float3 to_light = light.position - world_position;
             const float distance_squared = dot(to_light, to_light);
             const float radius_squared = light.radius * light.radius;
@@ -181,21 +159,20 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
             const float3 light_dir = to_light * rsqrt(distance_squared);
             float visibility = 1.0;
             uint shadow_index = kMaxPointShadowMaps;
-            uint packed_slot = 0;
             if (light.casts_shadows != 0)
             {
-                const uint packed_slots = gPointShadowSlots[index / 16][(index / 4) % 4];
-                packed_slot = packed_slots >> ((index % 4) * 8);
-                shadow_index = packed_slot - 1u;
+                const uint word = index / kPointShadowSlotsPerWord;
+                const uint packed_slots = gLighting.point_shadow_slots[word / 4][word % 4];
+                shadow_index = unpackPointShadowSlot(packed_slots, index) - 1u;
             }
             if (shadow_index < kMaxPointShadowMaps)
             {
                 const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(pixel_position));
                 const uint resource_index = NonUniformResourceIndex(shadow_index);
-                const bool unfiltered = (gLightingFlags & kUnfilteredPointShadows) != 0;
+                const bool unfiltered = (gLighting.flags & kUnfilteredPointShadows) != 0;
                 visibility = calculatePointShadowVisibility(gPointShadowMaps[resource_index], -to_light, face_normal,
-                    dot(face_normal, light_dir), gPointShadowNearPlanes[shadow_index / 4][shadow_index % 4],
-                    light.radius, gPointShadowSourceRadii[shadow_index / 4][shadow_index % 4], unfiltered);
+                    dot(face_normal, light_dir), gLighting.point_shadow_near_planes[shadow_index / 4][shadow_index % 4],
+                    light.radius, gLighting.point_shadow_source_radii[shadow_index / 4][shadow_index % 4], unfiltered);
                 visibility += (1.0 - visibility) * unoccluded_fraction;
             }
 
@@ -235,7 +212,7 @@ LightingOutput pixelShader(float4 position : SV_POSITION)
 {
     float3 specular_ibl, specular_response, ssgi_source;
     LightingOutput output;
-    output.lighting = shadeDeferred(position, gLightingModel, specular_ibl, specular_response, ssgi_source);
+    output.lighting = shadeDeferred(position, gLighting.directional.lighting_model, specular_ibl, specular_response, ssgi_source);
 #ifdef SSR_COMPOSITION
     output.specular_ibl = float4(specular_ibl, 0.0);
     output.specular_response = float4(specular_response, 0.0);

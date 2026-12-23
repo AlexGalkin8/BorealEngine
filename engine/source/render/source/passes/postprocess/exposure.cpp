@@ -1,3 +1,5 @@
+#include "../../../../../shaders/shared/postprocess.hlsli"
+
 #include "rendergraph/framegraph.hpp"
 #include "exposure.hpp"
 
@@ -16,23 +18,7 @@
 
 namespace render {
 
-namespace {
-
-// Match the histogram dimensions in exposure_common.hlsli.
-constexpr uint32_t kExposureBins = 64;
-constexpr uint32_t kExposureGroups = 256;
-
-struct ExposureResolveConstants
-{
-	float delta_seconds;
-	float brighten_rate;
-	float darken_rate;
-	uint32_t has_previous_exposure;
-};
-
 static_assert(sizeof(ExposureResolveConstants) == 4 * sizeof(uint32_t));
-
-}  // namespace
 
 
 std::unique_ptr<Exposure> Exposure::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)

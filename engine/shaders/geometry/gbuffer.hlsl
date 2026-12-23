@@ -8,13 +8,13 @@ VS_OUTPUT vertexShader(VS_INPUT input, uint instance_id : SV_InstanceID)
 GBufferData pixelShader(VS_OUTPUT input)
 {
 #ifdef BOREAL_GPU_GBUFFER
-    const GBufferDraw draw = gGBufferDraws[gMeshDrawOffset];
+    const GBufferDraw draw = gGBufferDraws[gMeshDraw.first_instance];
     const MeshMaterial material = draw.material;
-    const Texture2D<float4> base_color_texture = gGBufferTextures[NonUniformResourceIndex(draw.base_color_texture)];
-    const Texture2D<float4> normal_texture = gGBufferTextures[NonUniformResourceIndex(draw.normal_texture)];
-    const Texture2D<float4> material_texture = gGBufferTextures[NonUniformResourceIndex(draw.material_texture)];
-    const Texture2D<float4> emissive_texture = gGBufferTextures[NonUniformResourceIndex(draw.emissive_texture)];
-    const Texture2D<float4> occlusion_texture = gGBufferTextures[NonUniformResourceIndex(draw.occlusion_texture)];
+    const Texture2D<float4> base_color_texture = gGBufferTextures[NonUniformResourceIndex(draw.textures[kBaseColorSlot])];
+    const Texture2D<float4> normal_texture = gGBufferTextures[NonUniformResourceIndex(draw.textures[kNormalSlot])];
+    const Texture2D<float4> material_texture = gGBufferTextures[NonUniformResourceIndex(draw.textures[kMaterialSlot])];
+    const Texture2D<float4> emissive_texture = gGBufferTextures[NonUniformResourceIndex(draw.textures[kEmissiveSlot])];
+    const Texture2D<float4> occlusion_texture = gGBufferTextures[NonUniformResourceIndex(draw.textures[kOcclusionSlot])];
 #else
     const MeshMaterial material = loadMeshMaterial();
     const Texture2D<float4> base_color_texture = gBaseColorTexture;

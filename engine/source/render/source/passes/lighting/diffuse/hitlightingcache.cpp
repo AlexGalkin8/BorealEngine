@@ -1,5 +1,7 @@
 #include "hitlightingcache.hpp"
 
+#include "../../../../../../shaders/shared/gi_lighting.hlsli"
+
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "pipelinestatemanager.hpp"
@@ -15,7 +17,7 @@ std::unique_ptr<HitLightingCache> HitLightingCache::create(IRenderDevice& device
 	desc.shader_state.shader_name = "lighting/indirect/hit_lighting_cache";
 	desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
-	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 2);
+	desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(HitLightingConstants) / sizeof(uint32_t));
 	IPipelineState* query = device.getPipelineStateManager().createPipelineState(desc);
 	if (!query)
 	{
@@ -61,8 +63,8 @@ bool HitLightingCache::query(ICommandList& commands, IBuffer& rays, IBuffer& hit
 		DescriptorResource::bufferSRV(&specular_weights, 0, ray_count),
 		DescriptorResource::bufferUAV(&rays, first_ray, ray_count),
 		DescriptorResource::bufferUAV(&results, 0, ray_count) });
-	const uint32_t constants[] = { ray_count, mask() };
-	commands.setComputeRoot32BitConstants(1, 2, constants);
+	const HitLightingConstants constants{ ray_count, mask() };
+	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	const bool success = !commands.hasDescriptorBindingFailure();
 	if (success)
 	{

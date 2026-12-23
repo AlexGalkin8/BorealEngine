@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../../shaders/shared/material.hlsli"
+#include "../../../shaders/shared/culling.hlsli"
+
 #include <engine/core/asset/gltfloader.h>
 #include <engine/core/asset/meshlod.h>
 #include <engine/render/interface/gpuresourcemanager.h>
@@ -29,43 +32,7 @@ namespace render {
 class ICommandList;
 class IRenderDevice;
 struct VideoMemorySegment;
-
-enum class EMaterialTextureType : uint32_t
-{
-	kNone = 0,
-	kMetallicRoughness = 1,
-	kSpecularGlossiness = 2,
-};
-
-
-inline constexpr uint32_t kMaterialFlagClampBaseColorU = 1u << 0;
-inline constexpr uint32_t kMaterialFlagUnlit = 1u << 1;
-inline constexpr uint32_t kMaterialFlagSpecularGlossiness = 1u << 2;
-inline constexpr uint32_t kMaterialFlagNormalXY = 1u << 3;
-inline constexpr uint32_t kMaterialSpecularFactorShift = 8;
-
-
-struct MaterialConstants
-{
-	float base_color_factor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	float emissive_factor[3] = {};
-	float normal_scale = 0.0f;
-	float roughness_factor = 1.0f;
-	float metallic_factor = 1.0f;
-	EMaterialTextureType material_texture_type = EMaterialTextureType::kNone;
-	float alpha_cutoff = -1.0f;
-	uint32_t flags = 0;
-	float occlusion_strength = 0.0f;
-};
-
 static_assert(sizeof(MaterialConstants) == 14 * sizeof(uint32_t));
-
-struct MeshLodRange
-{
-	uint32_t first_index = 0;
-	uint32_t index_count = 0;
-	float error = 0.0f;
-};
 
 struct RenderMesh
 {

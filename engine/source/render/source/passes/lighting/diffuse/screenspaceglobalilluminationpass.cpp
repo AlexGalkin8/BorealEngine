@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/diffuse.hlsli"
+
 #include "indirectdiffuse.hpp"
 #include "staticmeshdraw.hpp"
 #include "screenspaceglobalilluminationpass.hpp"
@@ -22,30 +24,7 @@ namespace render {
 
 namespace {
 
-struct GlobalIlluminationConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	math::Matrix4x4 view_projection;
-	float near_plane;
-	float far_plane;
-	EScreenSpaceNoisePattern noise_pattern;
-	uint32_t ray_count;
-	float max_trace_distance;
-	uint32_t sequence_frame;
-	uint32_t pyramid_mips;
-};
-
 static_assert(sizeof(GlobalIlluminationConstants) == 39 * sizeof(uint32_t));
-
-struct TemporalFilterConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	math::Matrix4x4 previous_view_projection;
-	float near_plane;
-	float far_plane;
-	uint32_t history_valid;
-};
-
 static_assert(sizeof(TemporalFilterConstants) == 35 * sizeof(uint32_t));
 
 constexpr uint32_t kFilterConstantCount = 16;

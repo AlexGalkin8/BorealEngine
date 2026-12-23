@@ -1,3 +1,4 @@
+#include "shared/pixel_gi.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
 #include "common/space_transform.hlsli"
 #include "common/hemisphere_sampling.hlsli"
@@ -28,22 +29,7 @@ RWTexture2D<float4> gLight : register(u0);
 RWTexture2D<float4> gSurface : register(u1);
 #endif
 
-cbuffer SoftwareGiPixelConstants : register(b0)
-{
-    float4x4 gInverseViewProjection;
-    float4x4 gCurrentViewProjection;
-    float4x4 gPreviousViewProjection;
-    uint2 gTraceSize;
-    uint gSampleOffset;
-    uint gHistorySampleLimit;
-    float gTraceDistance;
-    uint gSampleCount;
-    float gCameraX;
-    float gCameraY;
-    float gCameraZ;
-    uint gSpecularAntiAliasing;
-    uint gUseSsrFallback;
-}
+ConstantBuffer<FrameConstants> gFrame : register(b0);
 
 float2 sampleSequence(uint2 pixel, uint sample_index)
 {
@@ -76,14 +62,14 @@ float3 sampleVisibleGgxNormal(float3 view, float alpha, float2 random)
 [numthreads(8, 8, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
-    if (any(id.xy >= gTraceSize))
+    if (any(id.xy >= uint2(gFrame.width, gFrame.height)))
     {
         return;
     }
 
     uint width, height;
     gDepth.GetDimensions(width, height);
-    const uint2 pixel = getTraceReceiverPixel(id.xy, gTraceSize, uint2(width, height));
+    const uint2 pixel = getTraceReceiverPixel(id.xy, uint2(gFrame.width, gFrame.height), uint2(width, height));
     const float depth = gDepth.Load(int3(pixel, 0));
     const float4 normal_data = gNormal.Load(int3(pixel, 0));
     const float3 surface_normal = normal_data.xyz;
@@ -95,28 +81,28 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const float4 base_color = gBaseColor.Load(texel);
     valid = valid && !isGBufferUnlit(occlusion) && base_color.a > 0.0;
     // Confident SSR hits already have a reflection. Disabled rays skip BVH traversal and secondary ray generation.
-    if (gUseSsrFallback != 0 && gSsrHits.Load(texel).a >= kSoftwareSpecularSsrMinConfidence)
+    if (gFrame.use_ssr_fallback != 0 && gSsrHits.Load(texel).a >= kSoftwareSpecularSsrMinConfidence)
     {
         valid = false;
     }
 #endif
-    const uint index = id.x + id.y * gTraceSize.x;
+    const uint index = id.x + id.y * gFrame.width;
 #ifdef SOFTWARE_GI_GENERATE_RAYS
     // Keep neighboring pixels contiguous for each sample within a batch.
-    const uint pixel_count = gTraceSize.x * gTraceSize.y;
+    const uint pixel_count = gFrame.width * gFrame.height;
     RayTracingRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
     if (valid)
     {
-        const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gInverseViewProjection);
+        const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gFrame.inverse_view_projection);
         const float3 surface_unit = surface_normal * rsqrt(length_squared);
         const float3 face_normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(pixel, 0)));
 #ifdef SOFTWARE_GI_SPECULAR
-        const float3 view = normalize(float3(gCameraX, gCameraY, gCameraZ) - p);
+        const float3 view = normalize(float3(gFrame.camera_x, gFrame.camera_y, gFrame.camera_z) - p);
         const float3 normal = correctSpecularNormal(surface_unit, face_normal, view);
         const float2 material = gMaterial.Load(texel);
         const float4 specular = gSpecular.Load(texel);
         const float3 f0 = materialF0(base_color.rgb, material.g, specular);
-        const float roughness = max(kMinPbrRoughness, max(material.r, gSpecularAntiAliasing != 0 ? normal_data.w : 0.0));
+        const float roughness = max(kMinPbrRoughness, max(material.r, gFrame.specular_anti_aliasing != 0 ? normal_data.w : 0.0));
         const float alpha = roughness * roughness;
         float3 tangent, bitangent;
         buildOrthonormalBasis(normal, tangent, bitangent);
@@ -125,10 +111,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
         ray.origin = p + face_normal * kRayOriginBias;
         ray.min_t = kRayOriginBias;
-        ray.max_t = gTraceDistance;
-        for (uint sample_index = 0; sample_index < gSampleCount; ++sample_index)
+        ray.max_t = gFrame.distance;
+        for (uint sample_index = 0; sample_index < gFrame.sample_count; ++sample_index)
         {
-            const float2 xi = sampleSequence(id.xy, gSampleOffset + sample_index);
+            const float2 xi = sampleSequence(id.xy, gFrame.sample_offset + sample_index);
             const uint sample_address = index + sample_index * pixel_count;
 #ifdef SOFTWARE_GI_SPECULAR
             const float3 local_view = float3(dot(view, tangent), dot(view, bitangent), dot(view, normal));
@@ -137,20 +123,20 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             ray.direction = reflect(-view, half_dir);
             const float n_dot_l = dot(normal, ray.direction);
             const bool visible = n_dot_l > 0.0 && dot(face_normal, ray.direction) > 0.0 && local_view.z > 0.0;
-            ray.max_t = visible ? gTraceDistance : 0.0;
+            ray.max_t = visible ? gFrame.distance : 0.0;
             // Visible-normal PDF cancels GGX D, view masking, and the hemisphere cosine.
             const float3 weight = visible ? fresnelSchlick(f0, dot(view, half_dir)) * maskingSmithGGX(n_dot_l, alpha) * occlusion : 0.0;
             // Preserve material roughness for cache eligibility, independent of specular anti-aliasing.
             gSpecularWeights[sample_address] = float4(weight, saturate(material.r));
 #else
-            ray = generateDiffuseRay(ray.origin, normal, face_normal, xi, kRayOriginBias, gTraceDistance);
+            ray = generateDiffuseRay(ray.origin, normal, face_normal, xi, kRayOriginBias, gFrame.distance);
 #endif
             gRays[sample_address] = ray;
         }
     }
     else
     {
-        for (uint sample_index = 0; sample_index < gSampleCount; ++sample_index)
+        for (uint sample_index = 0; sample_index < gFrame.sample_count; ++sample_index)
         {
             gRays[index + sample_index * pixel_count] = ray;
 #ifdef SOFTWARE_GI_SPECULAR
@@ -163,24 +149,24 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     float4 surface = 0.0;
     if (valid)
     {
-        const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gInverseViewProjection);
+        const float3 p = reconstructWorldPosition(float2(pixel) + 0.5, depth, float2(width, height), gFrame.inverse_view_projection);
         const float3 normal = surface_normal * rsqrt(length_squared);
-        surface = float4(normal, mul(gCurrentViewProjection, float4(p, 1.0)).w);
-        const float current_samples = float(gSampleCount);
+        surface = float4(normal, mul(gFrame.view_projection, float4(p, 1.0)).w);
+        const float current_samples = float(gFrame.sample_count);
         light = float4(gRadiance[index].rgb / current_samples, current_samples);
-        if (gHistorySampleLimit != 0)
+        if (gFrame.history_sample_limit != 0)
         {
-            const float4 prev_clip = mul(gPreviousViewProjection, float4(p, 1.0));
+            const float4 prev_clip = mul(gFrame.previous_view_projection, float4(p, 1.0));
             const float2 uv = ndcToUv(prev_clip.xy / max(prev_clip.w, 1e-6));
             if (prev_clip.w > 0.0 && all(uv >= 0.0) && all(uv < 1.0))
             {
-                const int2 prev_pixel = int2(uv * float2(gTraceSize));
+                const int2 prev_pixel = int2(uv * float2(uint2(gFrame.width, gFrame.height)));
                 const float4 previous_surface = gPreviousSurface.Load(int3(prev_pixel, 0));
                 const float4 previous_light = gPreviousLight.Load(int3(prev_pixel, 0));
                 if (dot(previous_surface.xyz, normal) > 0.94 &&
                     abs(previous_surface.w - prev_clip.w) < max(0.025, 0.015 * prev_clip.w) && previous_light.a > 0.0)
                 {
-                    const float samples = min(previous_light.a + current_samples, max(current_samples, float(gHistorySampleLimit)));
+                    const float samples = min(previous_light.a + current_samples, max(current_samples, float(gFrame.history_sample_limit)));
                     light = float4(lerp(previous_light.rgb, light.rgb, current_samples / samples), samples);
                 }
             }

@@ -272,10 +272,11 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(resolution);
 	const bool classify_adaptive = allow_adaptive && adaptive_block_size > 1 && !output.adaptive_samples && adaptive_;
 	if (classify_adaptive) output.adaptive_samples = adaptive_.get();
+	const auto& eye = camera.getPosition();
 	const FrameConstants frame{
-		camera.buildInverseViewProjection(camera.getPosition()), camera.getViewProjectionMatrix(), previous_view_projection_,
-		buffers.width, buffers.height, sample_offset, 0, distance, sample_count, camera.getPosition(),
-			settings.indirect_specular.anti_aliasing ? 1u : 0u,
+		camera.buildInverseViewProjection(eye), camera.getViewProjectionMatrix(), previous_view_projection_,
+		buffers.width, buffers.height, sample_offset, 0, distance, sample_count, eye.x, eye.y, eye.z,
+		settings.indirect_specular.anti_aliasing ? 1u : 0u,
 		specular_ && receivers.ssr_hits ? 1u : 0u
 	};
 	commands.setPipelineState(generate_);

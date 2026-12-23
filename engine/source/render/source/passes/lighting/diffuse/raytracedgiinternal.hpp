@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../../../shaders/shared/pixel_gi.hlsli"
+
 #include "interface/gpuresourcemanager.h"
 #include "raytracedgi.hpp"
 #include "raytracing/raybatch.hpp"
@@ -16,98 +18,13 @@ namespace render {
 
 namespace pixelgi {
 
-struct FrameConstants
-{
-	math::Matrix4x4 inverse_view_projection;
-	math::Matrix4x4 view_projection;
-	math::Matrix4x4 previous_view_projection;
-	uint32_t width;
-	uint32_t height;
-	uint32_t sample_offset;
-	uint32_t history_sample_limit;
-	float distance;
-	uint32_t sample_count;
-	math::Vector3 camera_position;
-	uint32_t specular_anti_aliasing;
-	uint32_t use_ssr_fallback;
-};
-
 static_assert(sizeof(FrameConstants) == 59 * sizeof(uint32_t));
-
-struct PixelLightingConstants
-{
-	SoftwareGiLightingConstants lighting;
-	uint32_t pixel_count;
-	uint32_t accumulate;
-	uint32_t denoiser;
-	float view_depth_offset;
-	float view_depth_direction[3];
-	float sky_intensity;
-	uint32_t trace_width;
-	uint32_t trace_height;
-	uint32_t use_ssr_fallback;
-	uint32_t use_screen_hits;
-	uint32_t hit_cache_mask;
-};
-
 static_assert(sizeof(PixelLightingConstants) == 33 * sizeof(uint32_t));
-
-struct BounceLightingConstants
-{
-	SoftwareGiLightingConstants lighting;
-	float sky_intensity;
-	uint32_t merge_sky;
-	uint32_t terminal_bounce;
-};
-
 static_assert(sizeof(BounceLightingConstants) == 23 * sizeof(uint32_t));
-
-struct BounceRayConstants
-{
-	uint32_t pixel_count;
-	uint32_t ray_count;
-	uint32_t sample_offset;
-	uint32_t bounce_index;
-};
-
-struct SunShadowConstants
-{
-	math::Vector3 sun_direction;
-	uint32_t ray_count;
-	float sun_trace_distance;
-	uint32_t depth_coverage_mask;
-	uint32_t padding[2];
-	DirectionalShadowSamplingConstants sampling;
-};
-
 static_assert(sizeof(SunShadowConstants) == 55 * sizeof(uint32_t));
-
-struct SkyRayConstants
-{
-	uint32_t pixel_count;
-	uint32_t first_hit;
-	uint32_t hit_count;
-	uint32_t primary_sample_offset;
-	uint32_t sky_sample_count;
-	float trace_distance;
-	uint32_t bounce_index;
-	uint32_t cache_batch;
-	uint32_t cache_mask;
-	uint32_t terminal_sky;
-	uint32_t specular;
-	float sky_intensity;
-};
-
 static_assert(sizeof(SkyRayConstants) == 12 * sizeof(uint32_t));
 
 inline constexpr uint32_t kSkySamplesPerHit = 4;
-
-struct ResolveConstants
-{
-	float near_plane;
-	float far_plane;
-	uint32_t reblur;
-};
 
 using State = EResourceState;
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../../shaders/shared/postprocess.hlsli"
+
 #include "interface/gpuresourcemanager.h"
 
 #include <engine/math/vector.h>
@@ -36,16 +38,6 @@ struct TaaResolveInputs
 	const ITexture& history_color;
 	const ITexture& history_depth;
 };
-
-struct TaaConstants
-{
-	math::Vector2 current_jitter_uv;
-	math::Vector2 jitter_delta_uv;
-	uint32_t history_valid;
-	float near_plane;
-	float far_plane;
-};
-
 static_assert(sizeof(TaaConstants) == 7 * sizeof(uint32_t));
 
 

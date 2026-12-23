@@ -1,3 +1,5 @@
+#include "../../../../../../shaders/shared/culling.hlsli"
+
 #include "gpucullingpass.hpp"
 
 #include "interface/buffer.h"
@@ -16,13 +18,6 @@ namespace {
 
 constexpr uint32_t kGroupSize = 64; // Match numthreads in gpu_culling.hlsl.
 constexpr uint32_t kMaxGroups = 65535;
-
-struct GpuCullingConstants
-{
-	GpuCullingFrustum frustum;
-	uint32_t candidate_count;
-};
-
 static_assert(sizeof(GpuCullingAABB) == 6 * sizeof(float));
 static_assert(offsetof(GpuCullingAABB, half_extents) == 3 * sizeof(float));
 static_assert(sizeof(GpuCullingFrustum) == 24 * sizeof(float));

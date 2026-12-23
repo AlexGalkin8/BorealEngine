@@ -1,28 +1,29 @@
 #ifndef BOREAL_MESH_TRANSFORM_HLSLI
 #define BOREAL_MESH_TRANSFORM_HLSLI
 
+#include "shared/geometry.hlsli"
 #ifdef BOREAL_TERRAIN_GBUFFER
 static const float4x4 gWorld = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
 #endif
 
+#ifdef BOREAL_GPU_MESH_INSTANCES
+ConstantBuffer<MeshDrawConstants> gMeshDraw : register(b0);
+static const float4x4 gViewProjection = gMeshDraw.view_projection;
+#elif defined(BOREAL_TERRAIN_GBUFFER) || defined(BOREAL_GPU_TRANSLUCENCY) || defined(BOREAL_BATCHED_SHADOWS)
 cbuffer CameraCB : register(b0)
 {
-#if !defined(BOREAL_TERRAIN_GBUFFER) && !defined(BOREAL_GPU_MESH_INSTANCES) && !defined(BOREAL_GPU_TRANSLUCENCY) && \
-    !defined(BOREAL_BATCHED_SHADOWS)
-    float4x4 gWorld;
-#endif
     float4x4 gViewProjection;
-#ifdef BOREAL_GPU_MESH_INSTANCES
-    float4x4 gPreviousInstanceViewProjection;
-    uint gMeshDrawOffset;
-    uint gMeshFrameIndex;
-    uint gMeshHistoryValid;
-#elif defined(BOREAL_GPU_TRANSLUCENCY)
+#ifdef BOREAL_GPU_TRANSLUCENCY
     uint gTranslucentInstanceBegin;
 #elif defined(BOREAL_BATCHED_SHADOWS)
     uint gShadowDrawIndex;
 #endif
 }
+#else
+ConstantBuffer<CameraObjectConstants> gObject : register(b0);
+static const float4x4 gWorld = gObject.world;
+static const float4x4 gViewProjection = gObject.view_projection;
+#endif
 
 float4 projectMeshWorldPosition(float4 world_position)
 {
@@ -31,7 +32,7 @@ float4 projectMeshWorldPosition(float4 world_position)
 }
 
 #if defined(BOREAL_GPU_MESH_INSTANCES) || defined(BOREAL_GPU_TRANSLUCENCY)
-#include "geometry/mesh_instance.hlsli"
+#include "shared/culling.hlsli"
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t5);
 
@@ -41,9 +42,9 @@ StructuredBuffer<uint> gVisibleMeshInstances : register(t6);
 MeshInstance getMeshInstance(uint instance_id)
 {
 #ifdef BOREAL_GPU_GBUFFER
-    const uint first_visible_instance = gGBufferDraws[gMeshDrawOffset].first_visible_instance;
+    const uint first_visible_instance = gGBufferDraws[gMeshDraw.first_instance].first_visible_instance;
 #else
-    const uint first_visible_instance = gMeshDrawOffset;
+    const uint first_visible_instance = gMeshDraw.first_instance;
 #endif
     return gMeshInstances[gVisibleMeshInstances[first_visible_instance + instance_id]];
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../../../shaders/shared/shadows.hlsli"
+
 #include "interface/gpuresourcemanager.h"
 
 #include "shadowdrawbatch.hpp"
@@ -35,19 +37,6 @@ class IRenderDevice;
 class ITexture;
 struct ShadowResolveConstants;
 struct ShadowReceiverMaskInputs;
-
-
-inline constexpr uint32_t kDirectionalShadowCascadeCount = 3;
-
-struct DirectionalShadowSamplingConstants
-{
-	math::Vector4 light_projection_rows[kDirectionalShadowCascadeCount][3];
-	math::Vector4 split_depths_and_blend;
-	math::Vector4 depth_biases_and_normal_bias;
-	float camera_near;
-	float camera_far;
-	float light_angular_radius_tangent;
-};
 
 
 struct TranslucentShadowReceivers

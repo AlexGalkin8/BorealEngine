@@ -62,19 +62,19 @@ RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
 float3 evaluateHitIrradiance(uint index, float3 position, float3 normal, float3 geometric_normal)
 {
     float3 irradiance = 0.0;
-    if (gPointRadius > 0.0 && (gPointShadows == 0 || gPointOccluded[index] == kRayTracingMiss))
+    if (gHit.lighting.lights.point_radius > 0.0 && (gHit.lighting.lights.point_shadows == 0 || gPointOccluded[index] == kRayTracingMiss))
     {
-        const float3 to_light = gPointPosition - position;
+        const float3 to_light = gHit.lighting.lights.point_position - position;
         const float distance_squared = dot(to_light, to_light);
         const float cosine = dot(to_light, geometric_normal) > 0.0
             ? saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6))) : 0.0;
-        const float cutoff = pointLightCutoff(distance_squared, max(gPointRadius * gPointRadius, 1e-6));
+        const float cutoff = pointLightCutoff(distance_squared, max(gHit.lighting.lights.point_radius * gHit.lighting.lights.point_radius, 1e-6));
         const float attenuation = pointLightAttenuation(distance_squared, cutoff);
-        irradiance += gPointGain * (cosine * attenuation);
+        irradiance += gHit.lighting.lights.point_gain * (cosine * attenuation);
     }
-    if (dot(geometric_normal, gSunDirection) > 0.0 && (gSunShadows == 0 || gSunOccluded[index] == kRayTracingMiss))
+    if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 && (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
     {
-        irradiance += gSunGain * saturate(dot(normal, gSunDirection));
+        irradiance += gHit.lighting.lights.sun_gain * saturate(dot(normal, gHit.lighting.lights.sun_direction));
     }
     return irradiance;
 }

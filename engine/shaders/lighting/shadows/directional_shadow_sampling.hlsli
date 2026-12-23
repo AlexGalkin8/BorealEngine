@@ -1,19 +1,9 @@
 #ifndef BOREAL_DIRECTIONAL_SHADOW_SAMPLING_HLSLI
 #define BOREAL_DIRECTIONAL_SHADOW_SAMPLING_HLSLI
 
+#include "shared/shadows.hlsli"
 #include "common/space_transform.hlsli"
 #include "common/static_samplers.hlsli"
-
-struct DirectionalShadowSamplingConstants
-{
-    float4 light_projection_rows[9];
-    float4 split_depths_and_blend;
-    float4 depth_biases_and_normal_bias;
-    float camera_near;
-    float camera_far;
-    // Negative selects one depth comparison, zero selects PCF, and positive selects PCSS.
-    float light_angular_radius_tangent;
-};
 
 struct ShadowTile
 {

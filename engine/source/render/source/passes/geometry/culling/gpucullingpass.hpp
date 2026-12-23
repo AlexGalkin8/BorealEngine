@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../../../shaders/shared/culling.hlsli"
+
 #include <engine/math/matrix.h>
 
 #include <array>
@@ -14,15 +16,6 @@ class ICommandList;
 class IPipelineState;
 class IPipelineStateManager;
 
-
-// One world-space AABB per draw candidate. Half-extents are nonnegative.
-struct GpuCullingAABB
-{
-	math::Vector3 center{};
-	math::Vector3 half_extents{};
-};
-
-using GpuCullingFrustum = std::array<math::Vector4, 6>;
 
 GpuCullingFrustum extractCullingFrustum(const math::Matrix4x4& view_projection);
 GpuCullingAABB transformCullingBounds(const GpuCullingAABB& local_bounds, const math::Matrix4x4& world);

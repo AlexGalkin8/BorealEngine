@@ -1,3 +1,4 @@
+#include "shared/pixel_gi.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/space_transform.hlsli"
 #include "lighting/surface_material.hlsli"
@@ -15,12 +16,7 @@ Texture2D<float4> gSurface : register(t7);
 Texture2D<float4> gSpecularResponse : register(t8);
 #endif
 
-cbuffer SoftwareGiPixelResolve : register(b0)
-{
-    float gNear;
-    float gFar;
-    uint gReblur;
-}
+ConstantBuffer<ResolveConstants> gResolve : register(b0);
 
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 {
@@ -35,7 +31,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     }
 
     const float3 normal = normalize(n);
-    const float view_z = linearizeDepth(depth, gNear, gFar);
+    const float view_z = linearizeDepth(depth, gResolve.near_plane, gResolve.far_plane);
     uint width, height;
     gLight.GetDimensions(width, height);
     uint output_width, output_height;
@@ -78,7 +74,7 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
             weight_sum += weight;
         }
     }
-    if (gReblur != 0)
+    if (gResolve.reblur != 0)
     {
         const float luma_minus_cg = irradiance.x - irradiance.z;
         irradiance = max(float3(luma_minus_cg + irradiance.y, irradiance.x + irradiance.z, luma_minus_cg - irradiance.y), 0.0);

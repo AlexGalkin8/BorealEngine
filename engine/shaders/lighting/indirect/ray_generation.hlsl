@@ -15,13 +15,8 @@ RWStructuredBuffer<RayTracingRay> gShadowRays : register(u0);
 #endif
 
 #ifdef SOFTWARE_GI_BOUNCE_RAYS
-cbuffer SoftwareGiBounce : register(b0)
-{
-    uint gPixelCount;
-    uint gRayCount;
-    uint gSampleOffset;
-    uint gBounceIndex;
-}
+#include "shared/pixel_gi.hlsli"
+ConstantBuffer<BounceRayConstants> gHit : register(b0);
 #else
 #include "lighting/indirect/ray_lighting_constants.hlsli"
 #endif
@@ -31,7 +26,7 @@ cbuffer SoftwareGiBounce : register(b0)
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     const uint index = id.x;
-    if (index >= gRayCount)
+    if (index >= gHit.ray_count)
     {
         return;
     }
@@ -45,9 +40,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (dot(geometric_normal, incoming.direction) < 0.0)
         {
             // Use a separate sequence at each depth, indexed by the absolute sample number.
-            const uint pixel_index = index % gPixelCount;
-            const uint sample_index = gSampleOffset + index / gPixelCount;
-            uint hash = (pixel_index * 747796405u) ^ (sample_index * 2891336453u + gBounceIndex * 277803737u);
+            const uint pixel_index = index % gHit.pixel_count;
+            const uint sample_index = gHit.sample_offset + index / gHit.pixel_count;
+            uint hash = (pixel_index * 747796405u) ^ (sample_index * 2891336453u + gHit.bounce_index * 277803737u);
             hash = (hash ^ (hash >> 16)) * 2246822519u;
             hash ^= hash >> 13;
             const float2 xi = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
@@ -63,7 +58,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 void computeShader(uint3 id : SV_DispatchThreadID)
 {
     const uint index = id.x;
-    if (index >= gRayCount)
+    if (index >= gHit.ray_count)
     {
         return;
     }
@@ -76,21 +71,21 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (dot(normal, gRays[index].direction) < 0.0)
         {
             shadow.origin = position + normal * kRayOriginBias;
-            if (gTraceSun != 0)
+            if (gHit.trace_sun != 0)
             {
-                if (dot(normal, gSunDirection) > 0.0)
+                if (dot(normal, gHit.lights.sun_direction) > 0.0)
                 {
                     // The BVH bounds diagonal covers all possible blockers from a hit inside the scene.
                     shadow.min_t = kRayOriginBias;
-                    shadow.direction = gSunDirection;
-                    shadow.max_t = gSunTraceDistance;
+                    shadow.direction = gHit.lights.sun_direction;
+                    shadow.max_t = gHit.lights.sun_trace_distance;
                 }
             }
             else
             {
-                const float3 to_light = gPointPosition - shadow.origin;
+                const float3 to_light = gHit.lights.point_position - shadow.origin;
                 const float distance = length(to_light);
-                if (distance > 2.0 * kRayOriginBias && distance < gPointRadius && dot(normal, to_light) > 0.0)
+                if (distance > 2.0 * kRayOriginBias && distance < gHit.lights.point_radius && dot(normal, to_light) > 0.0)
                 {
                     shadow.min_t = kRayOriginBias;
                     shadow.direction = to_light / distance;

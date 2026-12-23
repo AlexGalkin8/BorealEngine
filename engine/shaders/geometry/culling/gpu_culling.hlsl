@@ -1,23 +1,20 @@
+#include "shared/culling.hlsli"
 #include "geometry/culling/frustum_culling.hlsli"
 
 StructuredBuffer<CullingAABB> gCandidateBounds : register(t0);
 RWStructuredBuffer<uint> gVisibleIndices : register(u0);
 RWBuffer<uint> gVisibleCount : register(u1);
 
-cbuffer GpuCullingConstants : register(b0)
-{
-    float4 gFrustumPlanes[6];
-    uint gCandidateCount;
-}
+ConstantBuffer<GpuCullingConstants> gCull : register(b0);
 
 [numthreads(64, 1, 1)]
 void computeShader(uint3 thread_id : SV_DispatchThreadID)
 {
     const uint candidate_index = thread_id.x;
     bool visible = false;
-    if (candidate_index < gCandidateCount)
+    if (candidate_index < gCull.candidate_count)
     {
-        visible = isVisible(gCandidateBounds[candidate_index], gFrustumPlanes);
+        visible = isVisible(gCandidateBounds[candidate_index], gCull.frustum);
     }
 
     const uint wave_count = WaveActiveCountBits(visible); // сколько активных потоков в текущем wave передали true

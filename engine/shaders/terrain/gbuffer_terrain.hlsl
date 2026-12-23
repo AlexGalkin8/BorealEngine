@@ -142,8 +142,8 @@ GBufferData pixelShader(VS_OUTPUT input)
     [branch] if (cover < 1.0)
     {
         surface = sampleTerrainSurface(projection, mesh_normal, gBaseColorTexture, gNormalTexture, gMaterialTexture, gEmissiveTexture,
-            gOcclusionTexture, gBaseColorFactor.rgb, gEmissiveFactor, gNormalScale, float2(gRoughnessFactor, gMetallicFactor),
-            gMaterialTextureType, gOcclusionStrength, gMaterialFlags);
+            gOcclusionTexture, gMeshMaterial.base_color_factor.rgb, gMeshMaterial.emissive_factor, gMeshMaterial.normal_scale, float2(gMeshMaterial.roughness_factor, gMeshMaterial.metallic_factor),
+            gMeshMaterial.material_texture_type, gMeshMaterial.occlusion_strength, gMeshMaterial.flags);
     }
     [branch] if (cover > 0.0)
     {

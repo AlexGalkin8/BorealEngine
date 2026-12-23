@@ -3,7 +3,8 @@
 #include "interface/gpuresourcemanager.h"
 #include "passes/lighting/shadows/pointshadowpass.hpp"
 
-#include <array>
+#include "../../../../../../shaders/shared/lighting.hlsli"
+
 #include <memory>
 #include <optional>
 #include <span>
@@ -14,22 +15,6 @@ namespace render {
 
 struct FrameGraph;
 class PointLightCullingPass;
-struct PointLightConstants;
-
-constexpr uint32_t kPointShadowSlotsPerWord = 4;
-constexpr uint32_t kPointShadowSlotBits = 8;
-constexpr uint32_t kPointShadowSlotWords = scene::kMaxPointLights / kPointShadowSlotsPerWord;
-using PointShadowSlots = std::array<uint32_t, kPointShadowSlotWords>;
-
-using PointShadowValues = std::array<float, scene::kMaxPointShadowMaps>;
-
-struct DirectionalLightConstants
-{
-	float direction_to_light[3];
-	ELightingModel lighting_model;
-	float light_gain[3];
-	uint32_t has_directional_light;
-};
 
 struct DirectLightingBindings
 {

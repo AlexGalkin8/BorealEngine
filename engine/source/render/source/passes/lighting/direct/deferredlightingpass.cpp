@@ -31,36 +31,10 @@ constexpr uint32_t kLightingTextureCount = 12;
 constexpr uint32_t kLightingBufferCount = 3;
 constexpr uint32_t kSkyIrradianceRegister = kLightingTextureCount + kLightingBufferCount + scene::kMaxPointShadowMaps;
 
-struct LightingConstants
-{
-	DirectionalLightConstants directional;
-	math::Matrix4x4 inverse_view_projection;
-	uint32_t point_light_count;
-	float camera_position[3];
-	PointShadowValues point_shadow_near_planes;
-	PointShadowSlots point_shadow_slots;
-	float diffuse_ibl_intensity;
-	uint32_t specular_mip_count;
-	uint32_t flags;
-	uint32_t point_tile_columns;
-	PointShadowValues point_shadow_source_radii;
-};
-
-constexpr uint32_t kSpecularAntiAliasing = 1u;
-constexpr uint32_t kIsolateLighting = 2u;
-constexpr uint32_t kUnfilteredPointShadows = 4u;
-constexpr uint32_t kDiffuseSkyIrradiance = 16u;
-constexpr uint32_t kPointShadowStrengthShift = 8;
 static_assert(kMaxPointShadowStrengthPercent <= 0xff);
 
 constexpr size_t kConstantBufferAlignment = 256;
 constexpr size_t kLightingBufferSize = (sizeof(LightingConstants) + kConstantBufferAlignment - 1) & ~(kConstantBufferAlignment - 1);
-static_assert(offsetof(LightingConstants, point_shadow_near_planes) == 112);
-static_assert(offsetof(LightingConstants, point_shadow_slots) == 112 + scene::kMaxPointShadowMaps * sizeof(float));
-static_assert(offsetof(LightingConstants, point_shadow_source_radii) ==
-	offsetof(LightingConstants, point_shadow_slots) + kPointShadowSlotWords * sizeof(uint32_t) + 16);
-static_assert(kPointShadowSlotWords % 4 == 0 && scene::kMaxPointLights % kPointShadowSlotsPerWord == 0);
-static_assert(scene::kMaxPointShadowMaps % 4 == 0 && scene::kMaxPointShadowMaps < (1u << kPointShadowSlotBits));
 
 }  // namespace
 

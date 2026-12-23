@@ -1,3 +1,5 @@
+#include "../../../../../shaders/shared/postprocess.hlsli"
+
 #include "tonemappingpass.hpp"
 
 #include "postprocessinputs.hpp"
@@ -12,19 +14,7 @@
 
 namespace render {
 
-namespace {
-
-struct ToneMappingConstants
-{
-	float exposure;
-	EDebugRenderView debug_view;
-	ETaaDebugView taa_debug_view;
-	uint32_t auto_exposure_enabled;
-};
-
 static_assert(sizeof(ToneMappingConstants) == 4 * sizeof(uint32_t));
-
-}  // namespace
 
 
 std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IPipelineStateManager& pipeline_state_manager)

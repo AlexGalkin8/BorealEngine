@@ -1,16 +1,11 @@
+#include "shared/postprocess.hlsli"
 #include "postprocess/exposure/exposure_common.hlsli"
 
 Texture2D<float> gHistogram : register(t0);
 Texture2D<float4> gPreviousExposure : register(t1);
 RWTexture2D<float4> gExposure : register(u0);
 
-cbuffer ExposureResolveConstants : register(b0)
-{
-    float gDeltaSeconds;
-    float gBrightenRate;
-    float gDarkenRate;
-    uint gHasPreviousExposure;
-}
+ConstantBuffer<ExposureResolveConstants> gPost : register(b0);
 
 groupshared uint gBins[kExposureBins];
 
@@ -33,7 +28,7 @@ void computeShader(uint lane : SV_GroupIndex)
 
     float4 previous_exposure = 0.0;
     [branch]
-    if (gHasPreviousExposure != 0)
+    if (gPost.has_previous_exposure != 0)
         previous_exposure = gPreviousExposure.Load(int3(0, 0, 0));
 
     if (total == 0)
@@ -63,8 +58,8 @@ void computeShader(uint lane : SV_GroupIndex)
     float current_ev = target_ev;
     if (previous_exposure.w > 0.0)
     {
-        const float rate = target_ev > previous_exposure.x ? gBrightenRate : gDarkenRate;
-        const float weight = 1.0 - exp(-rate * gDeltaSeconds);
+        const float rate = target_ev > previous_exposure.x ? gPost.brighten_rate : gPost.darken_rate;
+        const float weight = 1.0 - exp(-rate * gPost.delta_seconds);
         current_ev = lerp(previous_exposure.x, target_ev, weight);
     }
 

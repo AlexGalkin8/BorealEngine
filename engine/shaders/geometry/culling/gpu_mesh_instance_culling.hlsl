@@ -1,14 +1,6 @@
+#include "shared/culling.hlsli"
 #include "geometry/culling/frustum_culling.hlsli"
 #include "geometry/culling/gpu_mesh_culling.hlsli"
-#include "geometry/mesh_instance.hlsli"
-
-struct BatchLod
-{
-    uint first_index;
-    uint index_count;
-    float error;
-    uint first_visible_instance;
-};
 
 StructuredBuffer<MeshInstance> gMeshInstances : register(t0);
 StructuredBuffer<BatchWork> gBatchWork : register(t1);
@@ -17,27 +9,13 @@ Texture2D<float> gOcclusionDepth : register(t3);
 RWStructuredBuffer<uint> gVisibleInstances : register(u0);
 RWBuffer<uint> gIndirectArguments : register(u1);
 
-cbuffer CullingConstants : register(b0)
-{
-    float4 gFrustumPlanes[6];
-    float4x4 gViewProjection;
-    uint gOpaqueGroupCount;
-    uint gOpaqueCount;
-    uint gBatchCount;
-    uint gTranslucentCount;
-    float4 gViewDepthRow;
-    float gLodProjectionScale;
-    float gLodNearPlane;
-    uint gOcclusionWidth;
-    uint gOcclusionHeight;
-    uint gOcclusionMips;
-}
+ConstantBuffer<CullingConstants> gCull : register(b0);
 
 groupshared uint gVisibilityPrefix[kGroupSize];
 
 bool isOccluded(CullingAABB bounds)
 {
-    if (gOcclusionMips == 0)
+    if (gCull.occlusion_mips == 0)
     {
         return false;
     }
@@ -49,7 +27,7 @@ bool isOccluded(CullingAABB bounds)
     for (uint corner = 0; corner < 8; ++corner)
     {
         const float3 signs = float3((corner & 1u) ? 1.0 : -1.0, (corner & 2u) ? 1.0 : -1.0, (corner & 4u) ? 1.0 : -1.0);
-        const float4 clip = mul(gViewProjection, float4(bounds.center + bounds.half_extents * signs, 1.0));
+        const float4 clip = mul(gCull.view_projection, float4(bounds.center + bounds.half_extents * signs, 1.0));
         if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w)
         {
             return false;
@@ -64,12 +42,12 @@ bool isOccluded(CullingAABB bounds)
         maximum_uv = max(maximum_uv, uv);
         nearest_depth = min(nearest_depth, ndc.z);
     }
-    const uint2 full_size = uint2(gOcclusionWidth, gOcclusionHeight);
+    const uint2 full_size = uint2(gCull.occlusion_width, gCull.occlusion_height);
     // Include raster coverage uncertainty at the rectangle edges.
     minimum_uv = max(0.0, minimum_uv - rcp(float2(full_size)));
     maximum_uv = min(1.0, maximum_uv + rcp(float2(full_size)));
     const float2 extent = (maximum_uv - minimum_uv) * full_size;
-    const uint mip = min(gOcclusionMips - 1, uint(max(0.0, ceil(log2(max(1.0, max(extent.x, extent.y)))))));
+    const uint mip = min(gCull.occlusion_mips - 1, uint(max(0.0, ceil(log2(max(1.0, max(extent.x, extent.y)))))));
     const uint2 size = max(full_size >> mip, 1u);
     const uint2 first = min(uint2(minimum_uv * size), size - 1);
     const uint2 last = min(uint2(maximum_uv * size), size - 1);
@@ -87,16 +65,16 @@ bool isOccluded(CullingAABB bounds)
 bool isInstanceVisible(uint instance_index)
 {
     const MeshInstance instance = gMeshInstances[instance_index];
-    const CullingAABB bounds = { instance.bounds_center, instance.bounds_half_extents };
-    return isVisible(bounds, gFrustumPlanes);
+    const CullingAABB bounds = instance.bounds;
+    return isVisible(bounds, gCull.frustum);
 }
 
 uint chooseCameraLod(MeshInstance instance, const BatchWork work)
 {
     // Project the error using the nearest depth of the instance's world-space bounds.
-    const float near_depth = dot(gViewDepthRow.xyz, instance.bounds_center) + gViewDepthRow.w -
-        dot(abs(gViewDepthRow.xyz), instance.bounds_half_extents);
-    if (near_depth <= gLodNearPlane)
+    const float near_depth = dot(gCull.lod_view.depth_row.xyz, instance.bounds.center) + gCull.lod_view.depth_row.w -
+        dot(abs(gCull.lod_view.depth_row.xyz), instance.bounds.half_extents);
+    if (near_depth <= gCull.lod_view.near_plane)
     {
         return 0;
     }
@@ -106,10 +84,10 @@ uint chooseCameraLod(MeshInstance instance, const BatchWork work)
     const float yz = abs(dot(axes[1], axes[2]));
     // Bound the scale for nonuniform scaling and shear, as in the CPU draw path.
     const float3 row_sums = float3(dot(axes[0], axes[0]) + xy + xz, dot(axes[1], axes[1]) + xy + yz, dot(axes[2], axes[2]) + xz + yz);
-    const float scale = sqrt(max(row_sums.x, max(row_sums.y, row_sums.z))) * gLodProjectionScale;
+    const float scale = sqrt(max(row_sums.x, max(row_sums.y, row_sums.z))) * gCull.lod_view.projection_scale;
     for (uint lod = work.lod_count - 1; lod > 0; --lod)
     {
-        if (gBatchLods[work.batch_index + lod].error * scale <= near_depth)
+        if (gBatchLods[work.batch_index + lod].geometry.error * scale <= near_depth)
         {
             return lod;
         }
@@ -121,11 +99,11 @@ void compactTranslucency(uint lane)
 {
     // A single group compacts the translucent draws before depth sorting.
     uint visible_offset = 0;
-    for (uint first = 0; first < gTranslucentCount; first += kGroupSize)
+    for (uint first = 0; first < gCull.translucent_count; first += kGroupSize)
     {
         const uint draw_index = first + lane;
-        const uint instance_index = gOpaqueCount + draw_index;
-        const bool visible = draw_index < gTranslucentCount && isInstanceVisible(instance_index);
+        const uint instance_index = gCull.opaque_count + draw_index;
+        const bool visible = draw_index < gCull.translucent_count && isInstanceVisible(instance_index);
         gVisibilityPrefix[lane] = visible ? 1 : 0;
         GroupMemoryBarrierWithGroupSync();
 
@@ -139,7 +117,7 @@ void compactTranslucency(uint lane)
 
         if (visible)
         {
-            const uint compact_index = gOpaqueCount + visible_offset + gVisibilityPrefix[lane] - 1;
+            const uint compact_index = gCull.opaque_count + visible_offset + gVisibilityPrefix[lane] - 1;
             gVisibleInstances[compact_index] = instance_index;
         }
         visible_offset += gVisibilityPrefix[kGroupSize - 1];
@@ -147,15 +125,15 @@ void compactTranslucency(uint lane)
     }
     if (lane == 0)
     {
-        gVisibleInstances[gOpaqueCount + gTranslucentCount] = visible_offset;
-        gIndirectArguments[gBatchCount * kArgumentWords + 1] = visible_offset;
+        gVisibleInstances[gCull.opaque_count + gCull.translucent_count] = visible_offset;
+        gIndirectArguments[gCull.batch_count * kArgumentWords + 1] = visible_offset;
     }
 }
 
 [numthreads(kGroupSize, 1, 1)]
 void computeShader(uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex)
 {
-    if (group_id.x == gOpaqueGroupCount)
+    if (group_id.x == gCull.opaque_group_count)
     {
         compactTranslucency(group_index);
         return;
@@ -167,8 +145,8 @@ void computeShader(uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex
     {
         const uint batch_index = work.batch_index + group_index;
         const BatchLod lod = gBatchLods[batch_index];
-        gIndirectArguments[batch_index * kArgumentWords] = lod.index_count;
-        gIndirectArguments[batch_index * kArgumentWords + 2] = lod.first_index;
+        gIndirectArguments[batch_index * kArgumentWords] = lod.geometry.index_count;
+        gIndirectArguments[batch_index * kArgumentWords + 2] = lod.geometry.first_index;
     }
 
     const uint instance_index = work.first_instance + group_index;
@@ -177,8 +155,8 @@ void computeShader(uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex
     if (group_index < work.instance_count)
     {
         const MeshInstance instance = gMeshInstances[instance_index];
-        const CullingAABB bounds = { instance.bounds_center, instance.bounds_half_extents };
-        visible = isVisible(bounds, gFrustumPlanes) && !isOccluded(bounds);
+        const CullingAABB bounds = instance.bounds;
+        visible = isVisible(bounds, gCull.frustum) && !isOccluded(bounds);
         if (visible && work.lod_count > 1)
         {
             selected_lod = chooseCameraLod(instance, work);

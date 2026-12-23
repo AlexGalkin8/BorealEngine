@@ -77,7 +77,6 @@
     <File Path="shaders/geometry/gbuffer_material.hlsli" />
     <File Path="shaders/geometry/indexed_geometry_draw.hlsli" />
     <File Path="shaders/geometry/masked_mesh_depth.hlsli" />
-    <File Path="shaders/geometry/mesh_instance.hlsli" />
     <File Path="shaders/geometry/mesh_material.hlsli" />
     <File Path="shaders/geometry/mesh_motion.hlsli" />
     <File Path="shaders/geometry/mesh_transform.hlsli" />

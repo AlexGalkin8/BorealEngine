@@ -7,31 +7,14 @@
 #include <engine/core/utility/profiler.h>
 #include <engine/scene/camera.h>
 
+#include "../../../../../../shaders/shared/point_light.hlsli"
+
 #include <utility>
 
 
 namespace render {
 
-namespace {
-
-constexpr uint32_t kTileSize = 32;
-constexpr uint32_t kMaskBits = 32;
-
-struct PointLightCullingConstants
-{
-	math::Matrix4x4 view;
-	math::Vector3 camera_position;
-	float near_plane;
-	math::Vector4 projection_scale_offset;
-	uint32_t dimensions[2];
-	uint32_t tile_dimensions[2];
-	uint32_t light_count;
-	float far_plane;
-};
-
 static_assert(sizeof(PointLightCullingConstants) == 30 * sizeof(uint32_t));
-
-}  // namespace
 
 
 std::unique_ptr<PointLightCullingPass> PointLightCullingPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
@@ -51,9 +34,9 @@ std::unique_ptr<PointLightCullingPass> PointLightCullingPass::create(IRenderDevi
 
 IBuffer::Desc PointLightCullingPass::maskDesc(uint32_t light_count, uint32_t width, uint32_t height)
 {
-	const uint32_t columns = (width + kTileSize - 1) / kTileSize;
-	const uint32_t rows = (height + kTileSize - 1) / kTileSize;
-	const uint32_t words_per_tile = (light_count + kMaskBits - 1) / kMaskBits;
+	const uint32_t columns = (width + kPointLightTileSize - 1) / kPointLightTileSize;
+	const uint32_t rows = (height + kPointLightTileSize - 1) / kPointLightTileSize;
+	const uint32_t words_per_tile = (light_count + kPointLightMaskBits - 1) / kPointLightMaskBits;
 	size_t bytes = size_t(columns) * rows * words_per_tile * sizeof(uint32_t);
 #ifndef BOREAL_DEPLOY
 	bytes += sizeof(uint32_t);
@@ -66,8 +49,8 @@ PointLightCullingOutput PointLightCullingPass::record(ICommandList& commands, IB
 	const IBuffer& lights, const IBuffer& sorted_indices, uint32_t light_count, uint32_t width, uint32_t height, uint32_t slot)
 {
 	PROFILE_CPU("Point light culling");
-	const uint32_t columns = (width + kTileSize - 1) / kTileSize;
-	const uint32_t rows = (height + kTileSize - 1) / kTileSize;
+	const uint32_t columns = (width + kPointLightTileSize - 1) / kPointLightTileSize;
+	const uint32_t rows = (height + kPointLightTileSize - 1) / kPointLightTileSize;
 #ifndef BOREAL_DEPLOY
 	GpuResourceManager& resources = render_device_.getResourceManager();
 	collectStats();

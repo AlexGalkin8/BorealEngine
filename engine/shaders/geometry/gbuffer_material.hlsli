@@ -64,15 +64,15 @@ float2 calculateMaterial(float2 texcoord, MeshMaterial factors, Texture2D<float4
         const uint3 shifts = kMaterialSpecularFactorShift + uint3(0, 8, 16);
         specular = float4(float3((factors.flags >> shifts) & 255u) / 255.0, 1.0);
     }
-    if (factors.texture_type != 0)
+    if (factors.material_texture_type != 0)
     {
         const float4 surface = material_texture.Sample(gLinearWrapSampler, texcoord);
-        if (factors.texture_type == kMetallicRoughnessTexture)
+        if (factors.material_texture_type == kMetallicRoughnessTexture)
         {
             // glTF packs roughness into G and metallic into B. Each channel scales its material factor.
             material *= surface.gb;
         }
-        else if (factors.texture_type == kSpecularGlossinessTexture)
+        else if (factors.material_texture_type == kSpecularGlossinessTexture)
         {
             // The factor is stored as roughness, so convert it to glossiness before applying the alpha channel.
             material.r = 1.0 - surface.a * (1.0 - factors.roughness_factor);

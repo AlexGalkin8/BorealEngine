@@ -4,17 +4,6 @@
 #include "geometry/mesh_material.hlsli"
 
 #ifdef BOREAL_GPU_GBUFFER
-struct GBufferDraw
-{
-    MeshMaterial material;
-    uint first_visible_instance;
-    uint base_color_texture;
-    uint normal_texture;
-    uint material_texture;
-    uint emissive_texture;
-    uint occlusion_texture;
-};
-
 StructuredBuffer<GBufferDraw> gGBufferDraws : register(t7);
 Texture2D<float4> gGBufferTextures[] : register(t8);
 #else
