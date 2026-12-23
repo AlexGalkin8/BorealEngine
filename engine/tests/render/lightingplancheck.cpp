@@ -33,8 +33,11 @@ int main()
 	{
 		return 1;
 	}
-	auto without_reflections = full;
-	without_reflections.disableReflections();
+	passes.indirect_specular.ssr = false;
+	passes.indirect_specular.software_specular = false;
+	const auto without_reflections = resolve(View::kFinal);
+	passes.indirect_specular.ssr = true;
+	passes.indirect_specular.software_specular = true;
 	if (without_reflections.output_reflection_inputs || without_reflections.trace_software_specular || without_reflections.trace_reflections ||
 		without_reflections.hybrid_specular || without_reflections.ssr_hierarchy || without_reflections.pair_primary_rays ||
 		!without_reflections.output_ssgi_source || !without_reflections.hybrid_diffuse || !without_reflections.share_primary_rays)

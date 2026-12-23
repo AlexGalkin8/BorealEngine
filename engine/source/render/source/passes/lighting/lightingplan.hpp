@@ -65,7 +65,6 @@ struct LightingPaths
 	bool pair_primary_rays;
 
 	// Preserve independent software diffuse and sky paths on target allocation failure.
-	void disableReflections();
 	void disableScreenDiffuse();
 };
 

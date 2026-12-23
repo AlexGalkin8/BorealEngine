@@ -42,17 +42,6 @@ LightingPlan planLighting(const RenderPassSettings& passes, EDebugRenderView out
 }
 
 
-void LightingPaths::disableReflections()
-{
-	output_reflection_inputs = false;
-	trace_software_specular = false;
-	trace_reflections = false;
-	hybrid_specular = false;
-	ssr_hierarchy = false;
-	pair_primary_rays = false;
-}
-
-
 void LightingPaths::disableScreenDiffuse()
 {
 	output_ssgi_source = false;
