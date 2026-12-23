@@ -13,6 +13,12 @@ Status: planned. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
    Compare fixed reference frames at each step. Exercise pass toggles, history,
    resize, debug views and scene transitions before retiring redundant paths.
 
+## Engine logo
+
+- Design and approve the Boreal Engine logo. Keep an editable vector master.
+- Check readability on dark and light backgrounds and at small icon sizes.
+- Export application icons for Editor and Showcase and use the approved mark in Debug Menu.
+
 ## Versioning after renderer cleanup
 
 - Define the engine version once using semantic versioning, starting at 0.1.0.

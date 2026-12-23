@@ -11,7 +11,8 @@ checks in [task 083](tasks/083-engine-release.md).
 - [x] Migrate the direct-queue passes and [check frame outputs](../docs/rendering.md#frame-graph-validation) across scene changes and resize.
 - [x] Implement [frame threading and queue scheduling](tasks/088-render-thread.md), including the optional GPU Submission Thread.
 - [ ] Run final submission and queue comparisons after feature work and select release defaults.
-- [x] Refresh [Debug Menu, CPU Map and GPU diagnostics](../docs/tools.md#frame-inspection) for the resulting execution model.
+- [x] Refresh [Debug Menu, Render Graph and GPU diagnostics](../docs/tools.md#frame-inspection) for the resulting execution model.
+- [ ] Design the Boreal Engine logo and prepare application icons for v0.1.0.
 - [ ] Version the engine, builds and file formats. Establish project and scene compatibility.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
