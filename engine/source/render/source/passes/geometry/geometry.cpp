@@ -12,12 +12,44 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <utility>
 
 
 namespace render {
 
 namespace {
+
+size_t recordingLists(const GpuMeshCullingOutput* gpu, size_t direct_count, bool depth)
+{
+	// Estimate CPU submissions, not instances. A packed range costs one
+	// ExecuteIndirect even when it contains thousands of visible meshes.
+	size_t draws = direct_count;
+	if (gpu)
+	{
+		draws = gpu->batches.size();
+		if (depth && gpu->draw_commands)
+		{
+			for (const auto& range : gpu->depth_ranges)
+				if (range.draw_count) draws -= range.draw_count - 1;
+		}
+		else if (!depth && gpu->gbuffer_materials) draws = gpu->gbuffer_draw_calls;
+	}
+	char mode[8]{};
+	size_t size = 0;
+	if (getenv_s(&size, mode, sizeof(mode), "BOREAL_GEOMETRY_RECORDING") == 0)
+	{
+		if (std::string_view(mode) == "off") return 1;
+		if (std::string_view(mode) == "2") return 2;
+		if (std::string_view(mode) == "4") return 4;
+	}
+	// On the measured direct path, a second list paid off on Sponza.
+	// More lists increased recording latency. Keep wider splits opt-in.
+	constexpr size_t kMinParallelDraws = 256;
+	return draws >= kMinParallelDraws ? 2 : 1;
+}
+
 
 MeshLodView makeLodView(const FrameContext& inputs)
 {
@@ -102,10 +134,12 @@ bool Geometry::addPasses(FrameGraph& frame_graph, const FrameContext& inputs, Ge
 	if (settings.depth_prepass && !frame_graph.graph.addPass("Depth prepass", [&](RenderGraphBuilder& builder)
 	{
 		if (frame.use_gpu_culling) frame_graph.readDraws(builder);
+		builder.splitRaster([&frame, camera_draws] { return recordingLists(frame.gpuMeshes(), camera_draws().size(), true); });
 		builder.write(frame_graph.depth, EResourceState::kDepthWrite);
 	}, [&, this, camera_draws, view_projection](RenderGraphContext& context)
 	{
-		depth_->record(context.commands, context.getTexture(frame_graph.depth), camera_draws(), view_projection, frame.gpuMeshes(), frame.lod_view);
+		depth_->record({ context.list_index, context.list_count }, context.commands,
+			context.getTexture(frame_graph.depth), camera_draws(), view_projection, frame.gpuMeshes(), frame.lod_view);
 	})) return false;
 
 	if (frame.use_gpu_culling && settings.depth_prepass && settings.gbuffer && settings.gpu_occlusion_culling)
@@ -117,12 +151,15 @@ bool Geometry::addPasses(FrameGraph& frame_graph, const FrameContext& inputs, Ge
 	return frame_graph.graph.addPass(settings.gbuffer ? "G-buffer" : "Clear G-buffer", [&](RenderGraphBuilder& builder)
 	{
 		if (frame.use_gpu_culling) frame_graph.readDraws(builder);
+		if (settings.gbuffer)
+			builder.splitRaster([&frame, camera_draws] { return recordingLists(frame.gpuMeshes(), camera_draws().size(), false); });
 		if (settings.depth_prepass) builder.read(frame_graph.depth);
 		builder.write(frame_graph.depth, EResourceState::kDepthWrite);
 		for (auto color : frame_graph.colors) builder.write(color, EResourceState::kRenderTarget);
 	}, [&, this, camera_draws, view_projection](RenderGraphContext& context)
 	{
-		gbuffer_->record(context.commands, inputs.resources.getGBuffer(), camera_draws(), prepared.terrain, view_projection,
+		gbuffer_->record({ context.list_index, context.list_count }, context.commands, inputs.resources.getGBuffer(),
+			camera_draws(), prepared.terrain, view_projection,
 			frame.gpuMeshes(), prepared.motion, frame.lod_view, settings);
 	});
 }

@@ -14,7 +14,7 @@
 
 namespace render {
 
-// Render thread, direct queue only. Each recording batch ends with its final
+// Render thread. Join secondary queues on Direct before recording the final
 // submission fence. Discard a batch only if none of its commands can execute.
 class TransientResourcePool final
 {
@@ -56,7 +56,9 @@ public:
 	[[nodiscard]] bool allocate(const CompiledRenderGraph& graph)
 	{
 		if (active_build_ || textures_.busy() || buffers_.busy()) return false;
-		if (!bind(textures_, graph.texture_slots_) || !bind(buffers_, graph.buffer_slots_))
+		// The previous Direct join orders subsequent Direct work, even in mixed graphs.
+		const bool ordered = reuse_ == Reuse::kDirectQueue;
+		if (!bind(textures_, graph.texture_slots_, ordered) || !bind(buffers_, graph.buffer_slots_, ordered))
 		{
 			discardRecording();
 			return false;
@@ -160,7 +162,7 @@ private:
 	}
 
 	template<class Owner>
-	bool bind(Storage<Owner>& storage, const CompiledRenderGraph::AllocationPlan<typename Owner::element_type>& plan)
+	bool bind(Storage<Owner>& storage, const CompiledRenderGraph::AllocationPlan<typename Owner::element_type>& plan, bool ordered)
 	{
 		using Resource = typename Owner::element_type;
 		// Acquire once per physical slot. Multiple logical indices may refer to the same object.
@@ -169,7 +171,7 @@ private:
 		{
 			const auto& slot = plan.slots[slots.size()];
 			Resource* resource = acquire(storage, slot.desc,
-				reuse_ == Reuse::kDirectQueue && CompiledRenderGraph::canReuse(slot.desc), slot.group);
+				ordered && slot.direct_only && CompiledRenderGraph::canReuse(slot.desc), slot.group);
 			if (!resource) return false;
 			slots.push_back(resource);
 		}

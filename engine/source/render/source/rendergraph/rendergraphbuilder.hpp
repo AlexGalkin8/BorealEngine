@@ -35,6 +35,9 @@ public:
 		assign(use.final_state, state);
 	}
 
+	// Non-graphics queues are opt-in. The callback must use commands legal on that queue.
+	void setQueue(ECommandListType queue) { pass_.queue = queue; }
+
 	// Keep observable work outside the declared resources, such as timestamp queries.
 	void setSideEffect() { pass_.has_side_effects = true; }
 
@@ -42,10 +45,24 @@ public:
 	// can order its writes at the next boundary instead of after every dispatch.
 	void singleDispatch() { pass_.single_dispatch = true; }
 
+	// Opt in only if captured CPU state and private resources are independent of
+	// other passes except for declared dependencies. Never submit or wait in the callback.
+	void allowParallelRecording() { pass_.parallel_recording = true; }
+
+	// CPU groups are scheduling boundaries unless independent async work can bypass them.
+	void allowAsyncCrossing() { pass_.allow_async_crossing = true; }
+
+	// Opt in only when CPU captures and the condition can run before the target writer.
+	void overlapWithWriter(GraphTextureHandle target) { pass_.overlap_target = target; }
+
+	// Split one raster pass into ordered draw ranges. All lists bind the same
+	// attachments, only the first clears them. No UAVs or exit transitions.
+	void splitRaster(std::function<size_t()> lists) { pass_.raster_lists = std::move(lists); }
+
 	// Skip commands only. The consumer must handle the missing output.
 	void when(std::function<bool()> condition) { pass_.condition = std::move(condition); }
 
-	// An explicit state requests an RHI transition before recording the pass.
+	// An explicit state requests a resource transition before recording the pass.
 	template<class Handle>
 	void read(Handle handle, EResourceState state)
 	{

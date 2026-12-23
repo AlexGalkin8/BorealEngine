@@ -1,6 +1,10 @@
 #pragma once
 
+#ifdef BOREAL_PROFILING
+#include "debug/gpucommandlistprofiler.hpp"
+#endif
 #include "interface/texture.h"
+#include <engine/core/utility/profiler.h>
 #include "interface/buffer.h"
 
 #include <engine/render/passmapresources.h>
@@ -24,6 +28,10 @@ public:
 
 	explicit FrameProgram(GraphRecording& graph) : graph_(graph)
 	{
+		graph.list_timings.reset();
+#ifdef BOREAL_PROFILING
+		if (core::GpuTimingFrameScope::getCurrent()) graph.list_timings = std::make_shared<GraphRecording::ListTimings>();
+#endif
 		graph.nodes.clear();
 		graph.resources.clear();
 		graph.issues.clear();
@@ -72,13 +80,35 @@ public:
 		}
 	}
 
-	size_t begin(const std::string& name, bool group, size_t position, size_t access_count)
+	size_t begin(const std::string& name, bool group, size_t position, size_t access_count, ECommandListType queue = ECommandListType::kDirect)
 	{
 		position_ = position;
 		const size_t index = graph_.nodes.size();
-		graph_.nodes.push_back({ name, {}, group });
+		graph_.nodes.push_back({ name, {}, group, queue });
+		graph_.nodes.back().schedule_position = position;
 		graph_.nodes.back().accesses.reserve(access_count);
 		return index;
+	}
+
+	CommandRecording& addRecording(size_t index) { return graph_.nodes[index].recordings.emplace_back(); }
+
+	void trackList(size_t index, ICommandList& commands, const std::array<size_t, 3>& waits, bool signal)
+	{
+#ifdef BOREAL_PROFILING
+		graph_.nodes[index].waits = waits;
+		graph_.nodes[index].signal = signal;
+		if (!graph_.list_timings) return;
+		const auto& node = graph_.nodes[index];
+		auto& sample = graph_.list_timings->emplace_back(index, node.name, node.queue);
+		GpuCommandListProfiler::trackGraphList(commands, { graph_.list_timings, &sample });
+#endif
+	}
+
+	void rasterTiming(size_t lists, Clock::time_point begin)
+	{
+		auto& node = graph_.nodes.back();
+		node.recording_ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+		node.command_lists = lists;
 	}
 
 	void culled(size_t count) { graph_.culled += count; }
@@ -110,14 +140,24 @@ public:
 			if constexpr (requires { resource.getWidth(); })
 			{
 				info.width = resource.getWidth();
+				info.bytes = resource.defaultHeapBytes();
 				info.height = resource.getHeight();
+				info.depth = resource.getDesc().depth;
+				info.cube = resource.getDesc().cube;
+				info.format = resource.getDesc().format;
+				info.mips = resource.getDesc().mipCount;
 			}
-			else info.bytes = resource.getDesc().size;
+			else
+			{
+				info.bytes = resource.getDesc().size;
+				info.stride = resource.getDesc().stride;
+				info.usage = resource.getDesc().usage;
+			}
 		}
 		return entry->second.index;
 	}
 
-	void access(size_t node, size_t resource, bool read, bool write)
+	void access(size_t node, size_t resource, bool read, bool write, std::optional<EResourceState> state = {})
 	{
 		graph_.resources[resource].last = node;
 		auto& uses = graph_.nodes[node].accesses;
@@ -126,15 +166,16 @@ public:
 			if (use.resource != resource) continue;
 			use.read |= read;
 			use.write |= write;
+			if (state) use.state = state;
 			return;
 		}
-		uses.push_back({ resource, read, write });
+		uses.push_back({ resource, read, write, state });
 	}
 
 	// Check the original declaration before enriching diagnostics with private
 	// history, material and SDK resources outside the transient allocator.
 	template<class Resource>
-	void binding(size_t node, Resource& resource, bool writable)
+	void binding(size_t node, Resource& resource, bool writable, std::optional<EResourceState> state = {})
 	{
 		const auto entry = resources_.find(&resource);
 		const auto known = known_.find(&resource);
@@ -148,19 +189,20 @@ public:
 		if (outside) issue("Outside compiled lifetime");
 		if (entry != resources_.end())
 		{
-			for (const auto& use : graph_.nodes[node].accesses)
+			for (auto& use : graph_.nodes[node].accesses)
 			{
 				if (use.resource != entry->second.index) continue;
+				if (state) use.state = state;
 				if (writable && !use.write && known != known_.end()) issue("Write declared read-only");
 				return;
 			}
 		}
 		if (!outside && known != known_.end()) issue(writable ? "Undeclared write" : "Undeclared read");
-		if (entry != resources_.end()) access(node, entry->second.index, true, writable);
+		if (entry != resources_.end()) access(node, entry->second.index, true, writable, state);
 		else if (writable || known != known_.end())
 		{
 			const auto id = bind(resource, resource.getName(), nullptr, true);
-			access(node, id, true, writable);
+			access(node, id, true, writable, state);
 		}
 	}
 

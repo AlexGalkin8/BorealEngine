@@ -99,7 +99,8 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 }
 
 
-void GBufferPass::record(ICommandList& commands, const GBufferTargets& targets, std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
+void GBufferPass::record(MeshDrawSlice slice, ICommandList& commands, const GBufferTargets& targets,
+	std::span<const StaticMeshDraw> draws, const TerrainMeshes& terrain,
 	const math::Matrix4x4& view_projection, const GpuMeshCullingOutput* gpu_meshes, const MeshMotionFrame& motion_frame,
 	const MeshLodView& lod_view, const GeometrySettings& geometry)
 {
@@ -108,13 +109,11 @@ void GBufferPass::record(ICommandList& commands, const GBufferTargets& targets, 
 	const auto colors = { &targets.base_color, &targets.normal, &targets.material, &targets.motion,
 		&targets.geometric_normal, &targets.emissive, &targets.specular };
 	commands.setRenderTargets(colors, &targets.depth);
-	for (ITexture* color : colors)
+	if (slice.index == 0)
 	{
-		commands.clearRenderTarget(*color, 0.0f, 0.0f, 0.0f, 0.0f);
-	}
-	if (!geometry.depth_prepass)
-	{
-		commands.clearDepthStencil(targets.depth);
+		for (ITexture* color : colors)
+			commands.clearRenderTarget(*color, 0.0f, 0.0f, 0.0f, 0.0f);
+		if (!geometry.depth_prepass) commands.clearDepthStencil(targets.depth);
 	}
 	if (geometry.gbuffer)
 	{
@@ -122,12 +121,14 @@ void GBufferPass::record(ICommandList& commands, const GBufferTargets& targets, 
 		commands.setFullscreenViewport(targets.depth);
 		if (gpu_meshes)
 		{
-			drawGpuMeshInstances(commands, *gpu_meshes, view_projection, pipelines.gpu_meshes, nullptr, batching_ ? &pipelines.batched : nullptr);
+			drawGpuMeshInstances(commands, slice, *gpu_meshes, view_projection, pipelines.gpu_meshes, nullptr, batching_ ? &pipelines.batched : nullptr);
 		}
+		if (gpu_meshes && slice.index + 1 != slice.count) return;
 		const size_t terrain_count = terrain.meshes.size();
-		drawStaticMeshGBuffer(commands, draws.first(draws.size() - terrain_count), view_projection, pipelines.meshes, pipelines.foliage,
+		const auto meshes = draws.first(draws.size() - terrain_count);
+		drawStaticMeshGBuffer(commands, gpu_meshes ? meshes : slice.select(meshes), view_projection, pipelines.meshes, pipelines.foliage,
 			motion_frame, &lod_view);
-		drawTerrainGBuffer(commands, draws.last(terrain_count), view_projection, pipelines.terrain, terrain);
+		if (slice.index + 1 == slice.count) drawTerrainGBuffer(commands, draws.last(terrain_count), view_projection, pipelines.terrain, terrain);
 	}
 }
 

@@ -479,7 +479,14 @@ void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDra
 }
 
 
-void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
+std::span<const StaticMeshDraw> MeshDrawSlice::select(std::span<const StaticMeshDraw> draws) const
+{
+	const size_t first = begin(draws.size());
+	return draws.subspan(first, end(draws.size()) - first);
+}
+
+
+void drawGpuMeshInstances(ICommandList& commands, MeshDrawSlice slice, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines,
 	const StaticMeshPipelines* batched_gbuffer_pipelines)
 {
@@ -494,7 +501,7 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	};
 	uint32_t submitted_depth_variants = 0;
 	size_t submitted_depth_draw_count = 0;
-	if (depth_only && output.draw_commands)
+	if (depth_only && output.draw_commands && slice.index == 0)
 	{
 		for (size_t variant = 0; variant < output.depth_ranges.size(); ++variant)
 		{
@@ -522,8 +529,27 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 	IPipelineState* current_pipeline = nullptr;
 	const auto gbuffer_ranges = batched_gbuffer_pipelines && output.gbuffer_materials ? output.gbuffer_ranges
 		: std::span<const GpuGBufferDrawRange>{};
-	size_t range_index = 0;
-	for (size_t i = 0; i < output.batches.size(); ++i)
+	// Never cut through an ExecuteIndirect range. The list owning its first
+	// batch also owns the entire fallback if the descriptor table cannot bind.
+	const auto boundary = [&](size_t index)
+	{
+		const auto next = std::ranges::lower_bound(gbuffer_ranges, index, {}, &GpuGBufferDrawRange::first_batch);
+		if (next == gbuffer_ranges.begin()) return index;
+		const auto& previous = *std::prev(next);
+		return std::max(index, size_t(previous.first_batch) + previous.commands.draw_count);
+	};
+	const size_t first = boundary(slice.begin(output.batches.size()));
+	const size_t last = boundary(slice.end(output.batches.size()));
+	size_t range_index = std::ranges::lower_bound(gbuffer_ranges, first, {}, &GpuGBufferDrawRange::first_batch) - gbuffer_ranges.begin();
+	// If a packed depth draw failed, the owner must also cover its fallback
+	// batches outside its own slice. Workers only process unpacked batches.
+	bool fallback = false;
+	if (depth_only && output.draw_commands && slice.index == 0 && slice.count > 1)
+	{
+		for (size_t v = 0; v < output.depth_ranges.size(); ++v)
+			if (output.depth_ranges[v].draw_count && !(submitted_depth_variants & (1u << v))) fallback = true;
+	}
+	for (size_t i = first; i < (fallback ? output.batches.size() : last); ++i)
 	{
 		if (range_index < gbuffer_ranges.size() && gbuffer_ranges[range_index].first_batch == i)
 		{
@@ -544,10 +570,9 @@ void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& ou
 		const RenderMesh& mesh = *batch.mesh;
 		const bool masked_depth = depth_only && mesh.material.alpha_cutoff >= 0.0f;
 		const size_t variant = batch.getPipelineVariant();
-		if (!masked_depth && (submitted_depth_variants & (1u << variant)) != 0)
-		{
-			continue;
-		}
+		const bool packed = depth_only && !masked_depth && output.draw_commands && output.depth_ranges[variant].draw_count;
+		if (packed && (slice.index || (submitted_depth_variants & (1u << variant)))) continue;
+		if (!packed && i >= last) continue;
 		IPipelineState& pipeline = *(masked_depth ? *masked_depth_pipelines : pipelines).variants[variant];
 		if (current_pipeline != &pipeline)
 		{

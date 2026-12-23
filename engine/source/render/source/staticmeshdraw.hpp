@@ -38,6 +38,23 @@ struct GpuMeshCullingOutput;
 static_assert(sizeof(MotionTransformConstants) == 17 * sizeof(uint32_t));
 
 
+struct StaticMeshDraw;
+
+
+// A contiguous slice of the original draw order. All slices share the
+// same attachments. Only slice zero owns clears and the packed depth prefix.
+struct MeshDrawSlice
+{
+	size_t index;
+	size_t count;
+
+	size_t begin(size_t size) const { return size * index / count; }
+	size_t end(size_t size) const { return size * (index + 1) / count; }
+
+	std::span<const StaticMeshDraw> select(std::span<const StaticMeshDraw> draws) const;
+};
+
+
 struct StaticMeshDraw
 {
 	const RenderMesh& mesh;
@@ -134,7 +151,7 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame,
 	const MeshLodView* lod_view = nullptr);
-void drawGpuMeshInstances(ICommandList& commands, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
+void drawGpuMeshInstances(ICommandList& commands, MeshDrawSlice slice, const GpuMeshCullingOutput& output, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines* masked_depth_pipelines,
 	const StaticMeshPipelines* batched_gbuffer_pipelines = nullptr);
 void drawTerrainGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,

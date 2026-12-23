@@ -6,6 +6,7 @@
 #include "../../source/render/source/resourcecache.hpp"
 #include "../../source/render/source/rendermeshcache.hpp"
 
+#include <engine/core/jobs/jobmanager.h>
 #include <engine/core/utility/debugstats.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/interface/commandlist.h>
@@ -22,6 +23,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -51,7 +53,7 @@ bool checkBudgetPressure(render::IRenderDevice& device)
 	}
 	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Budget pressure test");
 	device.submitCommandList(commands);
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
 	owner.reset();
@@ -311,7 +313,7 @@ bool checkGraphGroups(render::IRenderDevice& device, render::ITexture& output)
 	}, [&](RenderGraphContext& context) { order = order == 2 && &context.getTexture(target) == &output ? 3 : -1; })) return false;
 	const auto plan = graph.compile();
 	if (plan.schedule() != std::vector<size_t>{ 0, 2, 3, 4 } || !graph.execute(plan, pool)) return false;
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	pool.recordSubmission(fence);
 	if (fence) device.waitForDirectQueue(fence);
 	graph.reset();
@@ -513,7 +515,7 @@ bool checkGraphDirectReuse(render::IRenderDevice& device)
 	for (int i = 0; i < 2; ++i)
 	{
 		if (!graph.execute(plan, pool)) return false;
-		fence = device.executeCommandLists(ECommandListType::kDirect);
+		fence = device.executeDirectCommandLists();
 		if (!fence) return false;
 		pool.recordSubmission(fence);
 	}
@@ -553,7 +555,7 @@ bool checkFrameRetry(render::IRenderDevice& device)
 	// Force failure after binding the texture. The retry must reuse that exact slot.
 	if (attempt(true) || ran || device.getGpuAllocatorStatistics().gpu.allocation_count != before + 1) return false;
 	if (!attempt(false) || !ran || device.getGpuAllocatorStatistics().gpu.allocation_count != before + 1) return false;
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	pool.recordSubmission(fence);
 	if (fence) device.waitForDirectQueue(fence);
 	return true;
@@ -661,7 +663,7 @@ bool checkFrameProgram(render::IRenderDevice& device)
 	if (!parent.executeFrame(recording) || entered_dead_pass || parent.passes().size() != 12) return false;
 	// Shared, one reused scratch slot and two distinct exports.
 	if (device.getGpuAllocatorStatistics().gpu.allocation_count != before + 4) return false;
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	pool.recordSubmission(fence);
 	device.waitForDirectQueue(fence);
@@ -718,7 +720,7 @@ bool checkGraphPhysicalTextures(render::IRenderDevice& device)
 	const auto before = device.getGpuAllocatorStatistics().gpu;
 	if (!graph.execute(plan, pool)) return false;
 	const auto live = device.getGpuAllocatorStatistics().gpu;
-	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	pool.recordSubmission(fence);
 	device.waitForDirectQueue(fence);
@@ -754,6 +756,270 @@ bool checkGraphPhysicalTextures(render::IRenderDevice& device)
 	std::printf("Graph pinned A: %u allocations, delta %llu bytes, after trim %u\n",
 		pinned.allocation_count, pinned.allocation_bytes - before.allocation_bytes, after.allocation_count);
 	return after.allocation_count == before.allocation_count && after.allocation_bytes == before.allocation_bytes;
+}
+
+
+bool checkAsyncPlacement(bool conflict)
+{
+	using namespace render;
+	RenderGraph graph;
+	const auto depth = graph.createTexture("Depth", {});
+	const auto atlas = graph.createTexture("Atlas", {});
+	const auto resolved = graph.createTexture("Resolved", {});
+	const auto hierarchy = graph.createTexture("Hierarchy", {});
+	const auto hits = graph.createBuffer("Hits", {});
+	const auto receivers = graph.createValue("Receivers");
+	const auto noop = [](RenderGraphContext&) {};
+	if (!graph.addPass("Depth", [&](RenderGraphBuilder& pass) { pass.write(depth); }, noop)) return false;
+	if (!graph.addPass("Shadow draw", [&](RenderGraphBuilder& pass) { pass.write(atlas); }, noop)) return false;
+	if (!graph.addPass("Resolve", [&](RenderGraphBuilder& pass)
+	{
+		pass.read(atlas);
+		if (conflict) pass.write(depth);
+		pass.read(depth);
+		pass.write(resolved);
+	}, noop)) return false;
+	if (!graph.addGroup("Receivers", [&](RenderGraphBuilder& pass)
+	{
+		pass.allowAsyncCrossing();
+		pass.read(resolved);
+		pass.write(receivers);
+	}, [] {})) return false;
+	if (!graph.addPass("Hierarchy", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(ECommandListType::kCompute);
+		pass.allowParallelRecording();
+		pass.overlapWithWriter(atlas);
+		pass.read(depth);
+		pass.write(hierarchy);
+	}, noop)) return false;
+	if (!graph.addPass("Closest hits", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(ECommandListType::kCompute);
+		pass.allowParallelRecording();
+		pass.overlapWithWriter(atlas);
+		pass.when([] { return true; });
+		pass.read(hierarchy);
+		pass.write(hits);
+	}, noop)) return false;
+	if (!graph.addPass("Shade", [&](RenderGraphBuilder& pass)
+	{
+		pass.read(hits);
+		pass.read(receivers);
+		pass.setSideEffect();
+	}, noop)) return false;
+	const auto plan = graph.compile();
+	if (conflict) return plan.schedule() == std::vector<size_t>{ 0, 1, 2, 3, 4, 5, 6 };
+	return plan.schedule() == std::vector<size_t>{ 0, 4, 5, 1, 2, 3, 6 } && !plan.endsBatch(1) &&
+		plan.endsBatch(3) && !plan.queueSteps()[3].hasWaits() && plan.queueSteps()[6].waits[1] == 3;
+}
+
+
+bool checkGraphQueuePlan()
+{
+	using namespace render;
+	using Queue = ECommandListType;
+	using State = EResourceState;
+	RenderGraph graph;
+	ITexture::Desc desc{};
+	desc.width = desc.height = 8;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	const IBuffer::Desc storage{ 16, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess };
+	const auto color = graph.createTexture("Color", desc);
+	const auto data = graph.createBuffer("Data", storage);
+	const auto a = graph.createValue("Compute done");
+	const auto b = graph.createValue("Copy done");
+	const auto noop = [](RenderGraphContext&) {};
+	if (graph.addPass("Invalid Copy", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCopy);
+		pass.write(data, State::kUnorderedAccess);
+	}, noop)) return false;
+	if (graph.addPass("Invalid Compute", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCompute);
+		pass.write(color, State::kRenderTarget);
+	}, noop)) return false;
+	if (!graph.addPass("Produce", [&](RenderGraphBuilder& pass)
+	{
+		pass.write(color, State::kRenderTarget);
+		pass.write(data, State::kUnorderedAccess);
+	}, noop)) return false;
+	if (!graph.addPass("Compute reader", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCompute);
+		pass.read(color, State::kShaderResource);
+		pass.read(data, State::kShaderResource);
+		pass.write(a);
+	}, noop)) return false;
+	if (!graph.addPass("Copy reader", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCopy);
+		pass.read(color, State::kCopySrc);
+		pass.read(data, State::kCopySrc);
+		pass.write(b);
+	}, noop)) return false;
+
+	// The last reader in declaration order is Copy. Joining it alone does not retire Compute.
+	const auto busy_color = graph.createTexture("Overlap", desc);
+	const auto busy_data = graph.createBuffer("Overlap", storage);
+	const auto next_color = graph.createTexture("Reuse", desc);
+	const auto next_data = graph.createBuffer("Reuse", storage);
+	if (!graph.addPass("Join Copy", [&](RenderGraphBuilder& pass)
+	{
+		pass.read(b);
+		pass.write(busy_color);
+		pass.write(busy_data);
+		pass.setSideEffect();
+	}, noop)) return false;
+	if (!graph.addPass("Join Compute", [&](RenderGraphBuilder& pass)
+	{
+		pass.read(a);
+		pass.write(next_color);
+		pass.write(next_data);
+		pass.setSideEffect();
+	}, noop)) return false;
+	const auto plan = graph.compile();
+	const auto steps = plan.queueSteps();
+	if (!plan.multiQueue() || steps.size() != 5 || !steps[0].signal || steps[1].waits != GraphQueueClock{ 1, 0, 0 } ||
+		steps[2].waits != GraphQueueClock{ 1, 0, 0 } || steps[3].waits != GraphQueueClock{ 0, 0, 3 } ||
+		steps[4].waits != GraphQueueClock{ 0, 2, 0 }) return false;
+	if (plan.textureSlots().size() != 2 || plan.bufferSlots().size() != 2 ||
+		plan.slot(color) == plan.slot(busy_color) || plan.slot(data) == plan.slot(busy_data) ||
+		plan.slot(color) != plan.slot(next_color) || plan.slot(data) != plan.slot(next_data)) return false;
+
+	// A Direct alias must not erase earlier Compute or Copy access to its physical slot.
+	if (!plan.slot(color) || !plan.slot(data) || !plan.slot(busy_color) || !plan.slot(busy_data) ||
+		plan.textureSlots()[*plan.slot(color)].direct_only || plan.bufferSlots()[*plan.slot(data)].direct_only ||
+		!plan.textureSlots()[*plan.slot(busy_color)].direct_only || !plan.bufferSlots()[*plan.slot(busy_data)].direct_only) return false;
+
+	// A dead overwrite hides the earlier reader in the unculled dependency list.
+	graph.reset();
+	const auto buffer = graph.createBuffer("Overwrite", storage);
+	if (!graph.addPass("Initial", [&](RenderGraphBuilder& pass) { pass.write(buffer); }, noop)) return false;
+	if (!graph.addPass("Read", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCompute);
+		pass.read(buffer);
+		pass.setSideEffect();
+	}, noop)) return false;
+	if (!graph.addPass("Dead", [&](RenderGraphBuilder& pass) { pass.write(buffer); }, noop)) return false;
+	if (!graph.addPass("Replace", [&](RenderGraphBuilder& pass)
+	{
+		pass.write(buffer);
+		pass.setSideEffect();
+	}, noop)) return false;
+	const auto culled = graph.compile();
+	return culled.schedule() == std::vector<size_t>{ 0, 1, 3 } && culled.queueSteps()[2].waits == GraphQueueClock{ 0, 2, 0 };
+}
+
+
+bool checkMultiQueueGraph(render::IRenderDevice& device)
+{
+	using namespace render;
+	using Queue = ECommandListType;
+	using State = EResourceState;
+	if (!checkGraphQueuePlan() || !checkAsyncPlacement(false) || !checkAsyncPlacement(true)) return false;
+	TransientResourcePool pool(device, EGpuMemoryGroup::kFrame, TransientResourcePool::Reuse::kDirectQueue);
+	RenderGraph graph;
+	const auto data = graph.createBuffer("Graph data", { 16, 0, 0, EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess });
+	auto readback = device.getResourceManager().createUniqueBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
+	if (!readback) return false;
+	const auto output = graph.importBuffer("Result", *readback);
+	ITexture::Desc desc{};
+	desc.width = desc.height = 4;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	const auto color = graph.createTexture("Graph target", desc);
+	constexpr uint32_t value = 0xabcd1234;
+	bool cleared = false;
+	bool skipped = true;
+#ifdef BOREAL_PROFILING
+	bool copy_timestamps = false;
+#endif
+	if (!graph.addPass("Direct producer", [&](RenderGraphBuilder& pass)
+	{
+		pass.write(color, State::kRenderTarget);
+		pass.write(data, State::kUnorderedAccess);
+		pass.setSideEffect();
+	}, [&](RenderGraphContext& ctx)
+	{
+		ctx.commands.clearRenderTarget(ctx.getTexture(color), 0, 0, 0, 0);
+		cleared = ctx.commands.clearBufferUavUint(ctx.getBuffer(data), 0);
+	})) return false;
+	if (!graph.addPass("Compute producer", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCompute);
+		pass.read(color, State::kShaderResource);
+		pass.write(data, State::kUnorderedAccess);
+	}, [&](RenderGraphContext& ctx)
+	{
+		cleared = cleared && ctx.commands.clearBufferUavUint(ctx.getBuffer(data), value);
+	})) return false;
+	if (!graph.addPass("Skipped overwrite", [&](RenderGraphBuilder& pass)
+	{
+		pass.when([] { return false; });
+		pass.write(data, State::kUnorderedAccess);
+	}, [&](RenderGraphContext&) { skipped = false; })) return false;
+	if (!graph.addPass("Copy result", [&](RenderGraphBuilder& pass)
+	{
+		pass.setQueue(Queue::kCopy);
+		pass.read(data, State::kCopySrc);
+		pass.write(output);
+	}, [&](RenderGraphContext& ctx)
+	{
+#ifdef BOREAL_PROFILING
+		const auto probe = ctx.commands.beginTimeQuery();
+		copy_timestamps = probe.isValid();
+		if (copy_timestamps) ctx.commands.endTimeQuery(probe);
+#endif
+		ctx.commands.copyBufferToReadback(ctx.getBuffer(data), ctx.getBuffer(output), 16);
+	})) return false;
+	const auto plan = graph.compile();
+	if (plan.schedule().size() != 4 || plan.queueSteps()[2].waits[1] != 2 || plan.queueSteps()[3].waits[0] != 3 ||
+		plan.bufferBarriers(1).front().action != EGraphBarrier::kRequire) return false;
+#ifdef BOREAL_PROFILING
+	const bool was_enabled = core::Profiler::isLocalTimingEnabled();
+	core::Profiler::setLocalTimingEnabled(true);
+	const core::GpuTimingFrameScope timing;
+#endif
+	GraphRecording diagnostics;
+	FrameRecording recording(pool, &diagnostics);
+	recording.beginDeclaration();
+	if (!graph.executeFrame(recording)) return false;
+	const auto fence = device.executeDirectCommandLists();
+	pool.recordSubmission(fence);
+	if (!fence || !device.waitForFence({ Queue::kDirect, fence })) return false;
+	if (diagnostics.nodes.size() != 3) return false;
+#ifdef BOREAL_PROFILING
+	device.collectGpuTimings();
+	core::Profiler::setLocalTimingEnabled(was_enabled);
+	const auto frame = core::GpuTimingFrameScope::getCurrent();
+	if (!frame->tryRead() || !diagnostics.list_timings || diagnostics.list_timings->size() != 3) return false;
+	constexpr std::array queues{ Queue::kDirect, Queue::kCompute, Queue::kCopy };
+	for (size_t i = 0; i < queues.size(); ++i)
+	{
+		const auto& node = diagnostics.nodes[i];
+		const size_t slot = i == 2 ? 3 : i; // The disabled overwrite still occupies a compiled slot.
+		if (node.schedule_position != slot || node.waits != plan.queueSteps()[slot].waits ||
+			node.signal != plan.queueSteps()[slot].signal || node.recordings.size() != 1) return false;
+		const auto& lane = node.recordings.front();
+		if (lane.thread.empty() || lane.end < lane.begin) return false;
+		const auto& sample = (*diagnostics.list_timings)[i];
+		const bool supported = queues[i] != Queue::kCopy || copy_timestamps;
+		if (sample.node != i || sample.queue != queues[i] || sample.name != diagnostics.nodes[i].name ||
+			(sample.milliseconds >= 0) != supported) return false;
+		if (supported)
+		{
+			const auto& zone = frame->tryRead()->gpu.at("Deferred renderer/" + sample.name);
+			if (zone.gpu_frame != frame->getId() || zone.statistics.getLatest() != static_cast<float>(sample.milliseconds)) return false;
+		}
+	}
+	std::printf("PASS: graph timestamps Direct, Compute, Copy (%s)\n", copy_timestamps ? "supported" : "unavailable");
+#endif
+	std::array<uint32_t, 4> actual{};
+	return skipped && cleared && readback->read(actual.data(), sizeof(actual)) && actual == std::array{ value, value, value, value };
 }
 
 
@@ -821,7 +1087,7 @@ bool checkGraphBufferCommands(render::IRenderDevice& device)
 		context.commands.copyBufferToReadback(context.getBuffer(data), context.getBuffer(result), 16);
 	})) return false;
 	if (!graph.execute(graph.compile(), pool)) return false;
-	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	pool.recordSubmission(fence);
 	device.waitForDirectQueue(fence);
@@ -861,7 +1127,7 @@ bool checkTransientTextures(render::IRenderDevice& device)
 	auto* concurrent = pool.acquireTexture(desc);
 	const bool isolated = concurrent && concurrent->getID() != id;
 	pool.discardRecording();
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	device.waitForDirectQueue(fence);
 	if (!isolated || fence != next) return false;
 
@@ -889,11 +1155,11 @@ bool checkDeferredRelease(render::IRenderDevice& device)
 	{
 		ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Deferred release test");
 		device.submitCommandList(commands);
-		return device.executeCommandLists(ECommandListType::kDirect);
+		return device.executeDirectCommandLists();
 	};
 
 	const FenceValue start = submit();
-	if (!start || device.executeCommandLists(ECommandListType::kDirect) || releases.lastSubmission() != start)
+	if (!start || device.executeDirectCommandLists() || releases.lastSubmission() != start)
 	{
 		return false;
 	}
@@ -1048,7 +1314,7 @@ bool checkEviction(render::ResourceCache& cache, render::IRenderDevice& device, 
 	}
 	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Model retirement");
 	device.submitCommandList(commands);
-	const FenceValue next = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue next = device.executeDirectCommandLists();
 	if (next <= fence)
 	{
 		return false;
@@ -1082,7 +1348,7 @@ bool checkResourceCache(render::IRenderDevice& device)
 	second_mips.pixels.back() = 43;
 	TextureHandle changed = cache.getOrCreateTexture(manager, texture, second_mips, true, commands);
 	device.submitCommandList(commands);
-	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence)
 	{
 		return false;
@@ -1114,7 +1380,7 @@ int64_t barrierCounter(const std::vector<core::DebugStatSample>& stats, const ch
 {
 	for (const auto& stat : stats)
 	{
-		if (stat.group == "RHI" && stat.name == name) return stat.value;
+		if (stat.group == "Render Device" && stat.name == name) return stat.value;
 	}
 	return -1;
 }
@@ -1128,7 +1394,7 @@ bool checkTerrainBuffers(render::IRenderDevice& device, render::ITexture& white)
 	{
 		auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Terrain lifetime");
 		device.submitCommandList(commands);
-		return device.executeCommandLists(ECommandListType::kDirect);
+		return device.executeDirectCommandLists();
 	};
 
 	const FenceValue start = submit();
@@ -1171,6 +1437,152 @@ bool checkTerrainBuffers(render::IRenderDevice& device, render::ITexture& white)
 }
 
 
+bool checkQueueFences(render::IRenderDevice& device)
+{
+	using namespace render;
+	using Queue = ECommandListType;
+	constexpr std::array queues{ Queue::kDirect, Queue::kCompute, Queue::kCopy };
+	auto& resources = device.getResourceManager();
+	auto& releases = resources.deferredReleases();
+	for (const auto producer : queues)
+	{
+		const auto empty = device.executeCommandLists(producer);
+		if (empty.queue != producer || !empty.empty() || !device.waitForFence(empty) || !device.isFenceComplete(empty)) return false;
+		const auto signal = device.signalQueue(producer);
+		if (!signal.valid() || signal.queue != producer) return false;
+		for (const auto consumer : queues)
+		{
+			const auto before = releases.lastSubmission();
+			const auto skipped = device.waitQueue(consumer, empty);
+			if (!skipped.empty() || skipped.queue != consumer) return false;
+			for (const auto value : { signal.value + 1, kInvalidFenceValue })
+			{
+				const QueueFence invalid{ producer, value };
+				if (device.waitForFence(invalid) || device.isFenceComplete(invalid)) return false;
+				if (device.waitQueue(consumer, invalid).value != kInvalidFenceValue) return false;
+			}
+			if (releases.lastSubmission() != before) return false;
+			const auto joined = device.waitQueue(consumer, signal);
+			if (!joined.valid() || joined.queue != consumer) return false;
+			if (consumer == producer && joined.value != signal.value) return false;
+			if (releases.lastSubmission() != (consumer == Queue::kDirect ? joined.value : before)) return false;
+			if (!device.waitForFence(joined) || !device.isFenceComplete(signal) || !device.isFenceComplete(joined)) return false;
+		}
+	}
+
+	// Wrap the submission FIFO several times without a CPU wait between packets.
+	auto tail = device.signalQueue(Queue::kDirect);
+	if (!tail.valid()) return false;
+	for (size_t i = 0; i < 96; ++i)
+	{
+		const auto previous = tail;
+		const auto consumer = queues[(i + 1) % queues.size()];
+		tail = device.waitQueue(consumer, previous);
+		if (!tail.valid() || tail.queue != consumer) return false;
+	}
+	if (!device.waitForFence(tail) || !device.isFenceComplete(tail)) return false;
+
+	// Copy writes a default-heap buffer. Compute reads it into staging. The
+	// only CPU wait is on Direct, after it joins the compute timeline.
+	constexpr uint32_t expected = 0x1234abcd;
+	auto buffer = resources.createUniqueBuffer({ sizeof(expected), 0, sizeof(expected), EBufferUsage::kStructured });
+	auto result = resources.createUniqueBuffer({ sizeof(expected), 0, 0, EBufferUsage::kCpuRead });
+	if (!buffer || !result) return false;
+	const auto previous = releases.lastSubmission();
+	auto& copy = device.acquireCommandList(Queue::kCopy, "Queue fence upload");
+	if (!copy.uploadBuffer(*buffer, &expected, sizeof(expected))) return false;
+	device.submitCommandList(copy);
+	const auto uploaded = device.executeCommandLists(Queue::kCopy);
+	if (!uploaded.valid() || !device.waitQueue(Queue::kCompute, uploaded).valid()) return false;
+	auto& compute = device.acquireCommandList(Queue::kCompute, "Queue fence readback");
+	compute.copyBufferToReadback(*buffer, *result, sizeof(expected));
+	device.submitCommandList(compute);
+	const auto copied = device.executeCommandLists(Queue::kCompute);
+	if (!copied.valid() || releases.lastSubmission() != previous) return false;
+	const auto done = device.waitQueue(Queue::kDirect, copied);
+	if (!done.valid() || releases.lastSubmission() != done.value || !device.waitForFence(done)) return false;
+	uint32_t actual = 0;
+	return device.isFenceComplete(uploaded) && device.isFenceComplete(copied) && result->read(&actual, sizeof(actual)) && actual == expected;
+}
+
+
+bool checkMultiQueueStates(render::IRenderDevice& device)
+{
+	using namespace render;
+	using Queue = ECommandListType;
+	using State = EResourceState;
+	auto& resources = device.getResourceManager();
+	constexpr auto usage = EBufferUsage::kTypedUint32 | EBufferUsage::kUnorderedAccess;
+	auto buffer = resources.createUniqueBuffer({ 16, 0, 0, usage });
+	auto result = resources.createUniqueBuffer({ 16, 0, 0, EBufferUsage::kCpuRead });
+	ITexture::Desc desc{};
+	desc.width = desc.height = 1;
+	desc.format = ETextureFormat::kRGBA8_Unorm;
+	desc.render_target = true;
+	auto texture = resources.createUniqueTexture(desc);
+	if (!texture || !buffer || !result) return false;
+	auto pixels = device.createTextureReadback(*texture);
+	if (!pixels) return false;
+
+	// Queue the consumers first. Execution order alone must establish dependencies.
+	auto& copy = device.acquireCommandList(Queue::kCopy, "Tracked Copy readback");
+	copy.requireTextureState(*texture, State::kCopySrc);
+	copy.requireBufferState(*buffer, State::kCopySrc);
+	device.copyTextureToReadback(copy, *texture, *pixels);
+	copy.copyBufferToReadback(*buffer, *result, 16);
+	device.submitCommandList(copy);
+
+	auto& compute = device.acquireCommandList(Queue::kCompute, "Tracked Compute clear");
+	compute.requireTextureState(*texture, State::kShaderResource);
+	compute.requireBufferState(*buffer, State::kUnorderedAccess);
+	constexpr uint32_t value = 0xcafebabe;
+	if (!compute.clearBufferUavUint(*buffer, value)) return false;
+	device.submitCommandList(compute);
+
+	auto& direct = device.acquireCommandList(Queue::kDirect, "Tracked Direct clear");
+	direct.requireTextureState(*texture, State::kRenderTarget);
+	direct.clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
+	direct.requireBufferState(*buffer, State::kUnorderedAccess);
+	if (!direct.clearBufferUavUint(*buffer, 0)) return false;
+	device.submitCommandList(direct);
+	const auto drawn = device.executeCommandLists(Queue::kDirect);
+
+	// This pending list must survive both Direct handoff prologues.
+	auto& tail = device.acquireCommandList(Queue::kDirect, "Reacquire after Copy decay");
+	tail.requireTextureState(*texture, State::kShaderResource);
+	tail.requireBufferState(*buffer, State::kShaderResource);
+	device.submitCommandList(tail);
+	const auto cleared = device.executeCommandLists(Queue::kCompute);
+	const auto copied = device.executeCommandLists(Queue::kCopy);
+	const auto done = device.executeCommandLists(Queue::kDirect);
+	if (!drawn.valid() || !cleared.valid() || !copied.valid() || !done.valid() || !device.waitForFence(done)) return false;
+	if (!device.isFenceComplete(cleared) || !device.isFenceComplete(copied)) return false;
+
+	std::array<uint32_t, 4> data{};
+	if (!result->read(data.data(), sizeof(data)) || data != std::array{ value, value, value, value }) return false;
+	const auto mapping = pixels->map();
+	if (!mapping.data) return false;
+	const unsigned char expected[] = { 0, 0, 0, 0 };
+	const bool matches = std::memcmp(mapping.data, expected, sizeof(expected)) == 0;
+	pixels->unmap();
+	if (!matches) return false;
+
+	// A buffer-only dependency cannot piggyback on the texture handoff.
+	constexpr std::array upload{ 7u, 11u, 13u, 17u };
+	auto& write = device.acquireCommandList(Queue::kCopy, "Buffer-only producer");
+	if (!write.uploadBuffer(*buffer, upload.data(), sizeof(upload))) return false;
+	device.submitCommandList(write);
+	const auto written = device.executeCommandLists(Queue::kCopy);
+	auto& read = device.acquireCommandList(Queue::kCompute, "Buffer-only consumer");
+	read.requireBufferState(*buffer, State::kCopySrc);
+	read.copyBufferToReadback(*buffer, *result, sizeof(upload));
+	device.submitCommandList(read);
+	const auto consumed = device.executeCommandLists(Queue::kCompute);
+	if (!written.valid() || !consumed.valid() || !device.waitForFence(consumed)) return false;
+	return device.isFenceComplete(written) && result->read(data.data(), sizeof(data)) && data == upload;
+}
+
+
 bool checkCommandQueues(render::IRenderDevice& device)
 {
 	using namespace render;
@@ -1184,7 +1596,7 @@ bool checkCommandQueues(render::IRenderDevice& device)
 		FenceValue previous = 0;
 		for (uint32_t round = 0; round < 3; ++round)
 		{
-			if (device.executeCommandLists(type) != 0) return false;
+			if (!device.executeCommandLists(type).empty()) return false;
 			const uint32_t base = 100 * (1 + static_cast<uint32_t>(type)) + 10 * round;
 			for (uint32_t index = 0; index < readbacks.size(); ++index)
 			{
@@ -1197,18 +1609,10 @@ bool checkCommandQueues(render::IRenderDevice& device)
 				device.submitCommandList(list);
 			}
 
-			const FenceValue fence = device.executeCommandLists(type);
-			if (fence <= previous || fence == UINT64_MAX) return false;
-			previous = fence;
-			if (type == ECommandListType::kDirect)
-			{
-				device.waitForDirectQueue(fence);
-				if (!device.isDirectQueueComplete(fence)) return false;
-			}
-			else
-			{
-				device.waitGpuIdle();
-			}
+			const QueueFence fence = device.executeCommandLists(type);
+			if (fence.queue != type || !fence.valid() || fence.value <= previous) return false;
+			previous = fence.value;
+			if (!device.waitForFence(fence) || !device.isFenceComplete(fence)) return false;
 			for (uint32_t index = 0; index < readbacks.size(); ++index)
 			{
 				uint32_t actual = 0;
@@ -1239,7 +1643,7 @@ bool checkDescriptorTables(render::IRenderDevice& device)
 		commands.bufferUavBarrier(*buffer);
 		if (!commands.clearBufferUavUint(*buffer, index + 1) || used() != baseline + 1) return false;
 		device.submitCommandList(commands);
-		const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+		const auto fence = device.executeDirectCommandLists();
 		if (!fence) return false;
 		device.waitForDirectQueue(fence);
 	}
@@ -1282,7 +1686,7 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	auto& tail = device.acquireCommandList(ECommandListType::kDirect, "Pending buffer state");
 	tail.requireBufferState(*buffer, EResourceState::kCopySrc);
 	device.submitCommandList(tail);
-	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
 	core::DebugStats::endFrame();
@@ -1301,7 +1705,7 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	next.requireBufferState(*buffer, EResourceState::kCopySrc);
 	next.copyBufferToReadback(*buffer, *readback, 16);
 	device.submitCommandList(next);
-	const auto next_fence = device.executeCommandLists(ECommandListType::kDirect);
+	const auto next_fence = device.executeDirectCommandLists();
 	if (!next_fence) return false;
 	device.waitForDirectQueue(next_fence);
 	core::DebugStats::endFrame();
@@ -1353,7 +1757,7 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 	}
 	device.submitCommandList(writer);
 	device.submitCommandList(reader);
-	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
 
@@ -1522,7 +1926,7 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 	std::thread other_thread(record_upload, size_t{ 1 });
 	record_upload(0);
 	other_thread.join();
-	const FenceValue fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue fence = device.executeDirectCommandLists();
 	if (fence == 0)
 	{
 		return false;
@@ -1553,7 +1957,7 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 		reused.copyBufferToReadback(destination, *readbacks[0], sizeof(expected));
 	}
 	device.submitCommandList(reused);
-	const FenceValue reuse_fence = device.executeCommandLists(ECommandListType::kDirect);
+	const FenceValue reuse_fence = device.executeDirectCommandLists();
 	if (!uploaded || reuse_fence == 0)
 	{
 		return false;
@@ -1566,11 +1970,83 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 }  // namespace
 
 
+#ifdef BOREAL_PROFILING
+static int checkFrameDiagnostics()
+{
+	// Stop CPU capture for one iteration and finish the earlier GPU queries out of order.
+	render::CommandRecording owner;
+	render::CommandRecording nested;
+	auto shader = std::make_shared<render::ShaderDiagnostics>();
+	shader->bytecode_id = 42;
+	{
+		const render::CommandRecordingScope active(&owner);
+		render::CommandRecordingScope::pushZone("Raster");
+		render::CommandRecordingScope::bind({ shader, shader });
+		{
+			const render::CommandRecordingScope other(&nested);
+			render::CommandRecordingScope::bind({ shader });
+		}
+		render::CommandRecordingScope::popZone();
+		render::CommandRecordingScope::bind({ shader });
+	}
+	if (owner.shaders.size() != 2 || owner.shaders[0].zone != "Raster" || !owner.shaders[1].zone.empty() ||
+		nested.shaders.size() != 1 || !nested.shaders[0].zone.empty()) return 109;
+
+	auto jobs = core::JobManager::create(1);
+	std::promise<void> start;
+	auto gate = start.get_future();
+	core::JobHandle worker;
+	std::shared_ptr<core::GpuFrameDiagnostics> delayed;
+	{
+		const core::FrameDiagnostics frame;
+		worker = jobs->schedule("Delayed recording", [&]
+		{
+			gate.wait();
+			const core::GpuTimingFrameScope timing_scope;
+			delayed = core::GpuTimingFrameScope::getCurrent();
+			delayed->submitList();
+			delayed->submitList();
+		});
+		if (!worker) return 101;
+	}
+	const bool restored = !core::FrameDiagnostics::current() && !core::GpuTimingFrameScope::getCurrent();
+	{
+		const core::FrameDiagnostics frame;
+		core::CpuTimelineFrameScope timeline(true);
+		const core::GpuTimingFrameScope timing_scope;
+		const auto current = core::GpuTimingFrameScope::getCurrent();
+		start.set_value();
+		worker.wait();
+		if (!restored) return 102;
+		if (!delayed || delayed->tryRead() || current->getId() != delayed->getId() + 1) return 103;
+		current->submitList();
+		current->record("Test pass", 9.0, 3);
+		current->completeList();
+		delayed->record("Test pass", 3.0, 2);
+		delayed->completeList();
+		if (delayed->tryRead()) return 104;
+		delayed->record("Test pass", 2.0, 1);
+		delayed->completeList();
+		if (!delayed->tryRead() || !current->tryRead()) return 105;
+		const auto& sample = delayed->tryRead()->gpu.at("Test pass");
+		if (sample.statistics.getLatest() != 5.f || sample.gpu_frame != delayed->getId() || sample.order != 1) return 106;
+		if (current->tryRead()->gpu.at("Test pass").statistics.getLatest() != 9.f) return 107;
+		timeline.complete();
+	}
+	jobs.reset();
+	const auto captured = core::CpuTimeline::getLatestFrame();
+	if (!captured || captured->number != delayed->getId() + 1) return 108;
+	return 0;
+}
+#endif
+
+
 int main(int argc, char** argv)
 {
 #ifdef BOREAL_PROFILING
 	const bool enabled = core::Profiler::isLocalTimingEnabled();
 	core::Profiler::setLocalTimingEnabled(true);
+	if (const int error = checkFrameDiagnostics()) return error;
 	core::Profiler::recordGpu("Repeated zone", 2.0, 1, 1);
 	core::Profiler::recordGpu("Repeated zone", 3.0, 2, 1);
 	const auto sample = core::Profiler::getSnapshot().gpu.at("Repeated zone");
@@ -1635,6 +2111,9 @@ int main(int argc, char** argv)
 		if (!checkBufferTransitions(*device)) return 12;
 		if (!checkDescriptorTables(*device)) return 14;
 		if (!checkCommandQueues(*device)) return 15;
+		if (!checkQueueFences(*device)) return 53;
+		if (!checkMultiQueueStates(*device)) return 54;
+		if (!checkMultiQueueGraph(*device)) return 55;
 		if (!checkTerrainBuffers(*device, *first_texture)) return 16;
 		// Leave manager-owned objects queued to exercise the device shutdown drain.
 		const auto pending = manager.deferredReleases().lastSubmission() + 1;

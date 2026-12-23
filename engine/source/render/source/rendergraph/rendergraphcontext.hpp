@@ -30,8 +30,42 @@ struct GraphCommandScratch
 
 	std::vector<Binding<ITexture>> texture_states;
 	std::vector<Binding<IBuffer>> buffer_states;
-	std::vector<uint8_t> textures;
-	std::vector<uint8_t> buffers;
+	// Concurrent lists own disjoint state chains in the same frame.
+	std::span<uint8_t> textures;
+	std::span<uint8_t> buffers;
+};
+
+
+// Workers cannot mutate FrameProgram. Replay observed accesses in schedule order
+// so that lifetime validation and diagnostics see the correct logical aliases.
+struct GraphRecordingLog
+{
+	CommandRecording recording;
+	struct Access
+	{
+		ITexture* texture;
+		IBuffer* buffer;
+		bool writable;
+		EResourceState state;
+	};
+
+	void replay(FrameProgram& program, size_t node)
+	{
+		if (!recording.thread.empty()) program.addRecording(node) = std::exchange(recording, CommandRecording{});
+		for (const auto& access : accesses)
+		{
+			if (access.texture) program.binding(node, *access.texture, access.writable, access.state);
+			else program.binding(node, *access.buffer, access.writable, access.state);
+		}
+		program.stats().state_requests += stats.state_requests;
+		program.stats().uav_barriers += stats.uav_barriers;
+		program.stats().reused_states += stats.reused_states;
+		accesses.clear();
+		stats = {};
+	}
+
+	GraphRecording::Statistics stats{};
+	std::vector<Access> accesses;
 };
 
 
@@ -60,13 +94,17 @@ public:
 
 public:
 	ICommandList& commands;
+	size_t list_index = 0;
+	size_t list_count = 1;
 
 private:
 	RenderGraphContext(ICommandList& list, const RenderGraphPass& pass, const TransientResourcePool& pool,
-		FrameProgram* program, size_t node, GraphCommandScratch& scratch)
+		FrameProgram* program, size_t node, GraphCommandScratch& scratch, GraphRecordingLog* log = nullptr)
 		: commands(list)
 		, scratch_(scratch)
 		, program_(program)
+		, log_(log)
+		, stats_(program ? &program->stats() : log ? &log->stats : nullptr)
 		, node_(node)
 		, pass_(pass)
 		, pool_(pool)
@@ -102,7 +140,9 @@ private:
 	void texture(ITexture& resource, EResourceState state, bool clear_depth = false) override
 	{
 		const bool uav = state == EResourceState::kUnorderedAccess;
-		if (program_) program_->binding(node_, resource, clear_depth || uav || state == EResourceState::kRenderTarget || state == EResourceState::kCopyDest);
+		const bool writable = clear_depth || uav || state == EResourceState::kRenderTarget || state == EResourceState::kCopyDest;
+		if (program_) program_->binding(node_, resource, writable, state);
+		else if (log_) log_->accesses.push_back({ &resource, nullptr, writable, state });
 		if (setState(resource, state, scratch_.texture_states)) request(resource, state);
 	}
 
@@ -111,7 +151,9 @@ private:
 		constexpr auto fixed = EBufferUsage::kCpuWrite | EBufferUsage::kCpuRead | EBufferUsage::kConstant |
 			EBufferUsage::kCopyUpload | EBufferUsage::kIndex | EBufferUsage::kVertex;
 		if ((resource.getDesc().usage & fixed) != EBufferUsage(0)) return;
-		if (program_) program_->binding(node_, resource, !read_only_uav && (state == EResourceState::kUnorderedAccess || state == EResourceState::kCopyDest));
+		const bool writable = !read_only_uav && (state == EResourceState::kUnorderedAccess || state == EResourceState::kCopyDest);
+		if (program_) program_->binding(node_, resource, writable, state);
+		else if (log_) log_->accesses.push_back({ nullptr, &resource, writable, state });
 		if (setState(resource, state, scratch_.buffer_states)) request(resource, state);
 	}
 
@@ -146,7 +188,7 @@ private:
 	template<class Resource>
 	void request(Resource& resource, EResourceState state)
 	{
-		if (program_) ++program_->stats().state_requests;
+		if (stats_) ++stats_->state_requests;
 		if constexpr (std::is_same_v<Resource, ITexture>) commands.requireTextureState(resource, state);
 		else commands.requireBufferState(resource, state);
 	}
@@ -154,13 +196,13 @@ private:
 	template<class Resource>
 	void order(Resource& resource)
 	{
-		if (program_) ++program_->stats().uav_barriers;
+		if (stats_) ++stats_->uav_barriers;
 		if constexpr (std::is_same_v<Resource, ITexture>) commands.textureUavBarrier(resource);
 		else commands.bufferUavBarrier(resource);
 	}
 
 	template<class Resource>
-	void apply(std::span<const GraphBarrier<Resource>> batch, States<Resource>& states, std::vector<uint8_t>& confirmed)
+	void apply(std::span<const GraphBarrier<Resource>> batch, States<Resource>& states, std::span<uint8_t> confirmed)
 	{
 		for (const auto& step : batch)
 		{
@@ -168,7 +210,7 @@ private:
 			auto& resource = resolve(step.handle);
 			if (step.action == EGraphBarrier::kRequire || !confirmed[step.chain])
 				request(resource, *step.entry);
-			else if (program_) ++program_->stats().reused_states;
+			else if (stats_) ++stats_->reused_states;
 			if (step.action == EGraphBarrier::kOrderUav) order(resource);
 			const bool managed = pass_.single_dispatch && step.entry == EResourceState::kUnorderedAccess;
 			states.push_back({ &resource, *step.entry, false, managed });
@@ -179,7 +221,7 @@ private:
 	IBuffer& resolve(GraphBufferHandle handle) const { return *pool_.getBuffer(handle); }
 
 	template<class Resource>
-	void complete(std::span<const GraphBarrier<Resource>> batch, const States<Resource>& states, std::vector<uint8_t>& confirmed)
+	void complete(std::span<const GraphBarrier<Resource>> batch, const States<Resource>& states, std::span<uint8_t> confirmed)
 	{
 		for (const auto& step : batch)
 		{
@@ -228,6 +270,8 @@ private:
 	GraphCommandScratch& scratch_;
 	uint32_t dispatch_count_ = 0;
 	FrameProgram* program_;
+	GraphRecordingLog* log_;
+	GraphRecording::Statistics* stats_;
 	size_t node_;
 	const RenderGraphPass& pass_;
 	const TransientResourcePool& pool_;

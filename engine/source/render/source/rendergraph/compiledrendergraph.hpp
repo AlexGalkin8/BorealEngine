@@ -5,6 +5,7 @@
 #include "interface/buffer.h"
 #include "interface/texture.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -25,7 +26,23 @@ struct GraphResourceLifetime
 };
 
 
-// One physical RHI object per slot in a serial execution schedule.
+// One-based schedule positions per queue. Zero means no dependency.
+// These are compile-time ordering proofs, never native fence values.
+using GraphQueueClock = std::array<size_t, 3>;
+
+struct GraphQueueStep
+{
+	ECommandListType queue = ECommandListType::kDirect;
+	GraphQueueClock waits{};
+	// Known predecessors before this pass, including transitive waits.
+	GraphQueueClock completed{};
+	bool signal = false;
+
+	bool hasWaits() const { return waits != GraphQueueClock{}; }
+};
+
+
+// One physical GPU resource per slot. Every previous user must precede reuse.
 template<class Resource>
 struct GraphResourceSlot
 {
@@ -33,11 +50,14 @@ struct GraphResourceSlot
 	size_t reserved_through;
 	std::optional<EGpuMemoryGroup> group;
 	bool exported = false;
+	GraphQueueClock last_users{};
+	// Accumulate across aliases. The final logical resource may only use Direct.
+	bool direct_only = true;
 };
 
 
 // State requests are grouped by scheduled pass and resolved against physical
-// slots. The direct queue still owns the actual entry state of imported resources.
+// slots. The render device resolves actual entry states at queue submission.
 enum class EGraphBarrier { kRequire, kReuse, kOrderUav };
 
 template<class Resource>
@@ -79,6 +99,15 @@ public:
 	const std::vector<size_t>& schedule() const & { return schedule_; }
 	std::vector<size_t> schedule() && { return std::move(schedule_); }
 
+	bool multiQueue() const { return multi_queue_; }
+	std::span<const GraphQueueStep> queueSteps() const { return steps_; }
+
+	bool endsBatch(size_t position) const
+	{
+		const auto& step = steps_[position];
+		return step.signal || position + 1 == steps_.size() || steps_[position + 1].queue != step.queue || steps_[position + 1].hasWaits();
+	}
+
 	// No interval for unused resources or handles outside this snapshot.
 	std::optional<GraphResourceLifetime> lifetime(GraphTextureHandle handle) const { return lookup(textures_, handle); }
 	std::optional<GraphResourceLifetime> lifetime(GraphBufferHandle handle) const { return lookup(buffers_, handle); }
@@ -105,6 +134,7 @@ private:
 			: indices(count)
 		{}
 
+		std::vector<GraphQueueClock> users;
 		std::vector<std::optional<size_t>> indices;
 		std::vector<GraphResourceSlot<Resource>> slots;
 		std::vector<std::pair<size_t, Resource*>> imports;
@@ -152,31 +182,46 @@ private:
 	}
 
 	template<class Resource>
-	static void assignSlot(AllocationPlan<Resource>& plan, size_t index, const typename Resource::Desc& desc,
+	void assignSlot(AllocationPlan<Resource>& plan, size_t index, const typename Resource::Desc& desc,
 		size_t first_use, size_t reserved_through, std::optional<EGpuMemoryGroup> group, bool exported)
 	{
+		const auto users = multi_queue_ ? plan.users[index] : GraphQueueClock{};
+		const bool direct_only = !users[static_cast<size_t>(ECommandListType::kCompute)] &&
+			!users[static_cast<size_t>(ECommandListType::kCopy)];
+		const auto ordered = [&](const GraphQueueClock& last)
+		{
+			if (!multi_queue_) return true;
+			for (size_t q = 0; q < last.size(); ++q)
+				if (last[q] > steps_[first_use].completed[q]) return false;
+			return true;
+		};
 		if (canReuse(desc))
 		{
 			for (size_t i = 0; i < plan.slots.size(); ++i)
 			{
 				auto& slot = plan.slots[i];
-				if (!slot.exported && slot.reserved_through < first_use && slot.desc == desc && slot.group == group)
+				if (!slot.exported && slot.reserved_through < first_use && slot.desc == desc && slot.group == group &&
+					ordered(slot.last_users))
 				{
 					slot.reserved_through = reserved_through;
 					slot.exported = exported;
+					slot.last_users = users;
+					slot.direct_only &= direct_only;
 					plan.indices[index] = i;
 					return;
 				}
 			}
 		}
 		plan.indices[index] = plan.slots.size();
-		plan.slots.push_back({ desc, reserved_through, group, exported });
+		plan.slots.push_back({ desc, reserved_through, group, exported, users, direct_only });
 	}
 
 private:
 	uint64_t build_;
 	uint64_t revision_ = 0;
 	std::vector<size_t> schedule_;
+	bool multi_queue_ = false;
+	std::vector<GraphQueueStep> steps_;
 	Lifetimes textures_;
 	Lifetimes buffers_;
 	AllocationPlan<ITexture> texture_slots_;

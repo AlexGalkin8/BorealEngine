@@ -12,7 +12,7 @@ class RenderGraph;
 class TransientResourcePool;
 
 
-// Identifies a logical resource in one build of a graph. Never owns an RHI object.
+// Identifies a logical resource in one build of a graph. Never owns a GPU resource.
 template<class Resource>
 class GraphResourceHandle final
 {

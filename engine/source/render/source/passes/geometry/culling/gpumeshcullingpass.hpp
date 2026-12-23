@@ -75,6 +75,7 @@ struct GpuMeshCullingOutput
 	std::span<const DescriptorResource> gbuffer_textures;
 	MeshMotionFrame motion_frame;
 	uint32_t opaque_count;
+	size_t gbuffer_draw_calls;
 #ifndef BOREAL_DEPLOY
 	bool depth_sort_requested;
 #endif
@@ -169,6 +170,7 @@ private:
 	std::vector<IndexedGeometryDraw> draw_templates_;
 	std::array<GpuMeshDrawRange, 4> depth_ranges_{};
 	std::vector<GpuGBufferDrawRange> gbuffer_ranges_;
+	size_t gbuffer_draw_calls_ = 0;
 	std::vector<GBufferDraw> gbuffer_materials_;
 	std::vector<DescriptorResource> gbuffer_textures_;
 	uint64_t draw_template_version_ = 0;

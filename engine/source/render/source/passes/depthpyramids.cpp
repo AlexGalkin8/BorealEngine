@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <utility>
 
 
@@ -93,6 +94,20 @@ bool DepthPyramids::addPass(FrameGraph& targets, Chain& chain, const char* name)
 	(occlusion ? targets.occlusion_pyramid : targets.screen_pyramid) = pyramid;
 	return graph.addPass(name, [&](RenderGraphBuilder& builder)
 	{
+		if (!occlusion)
+		{
+			builder.allowParallelRecording();
+			// The screen hierarchy and the sun atlas have independent outputs.
+			// Occlusion culling, in contrast, consumes its hierarchy immediately.
+			char mode[8]{};
+			size_t size = 0;
+			if (targets.shadow_atlas && getenv_s(&size, mode, sizeof(mode), "BOREAL_ASYNC_DEPTH_PYRAMID") == 0 &&
+				std::string_view(mode) == "1")
+			{
+				builder.setQueue(ECommandListType::kCompute);
+				builder.overlapWithWriter(*targets.shadow_atlas);
+			}
+		}
 		builder.read(targets.depth, EResourceState::kShaderResource);
 		builder.write(pyramid, EResourceState::kUnorderedAccess);
 	}, [this, &chain, &targets, pyramid, occlusion](RenderGraphContext& context)

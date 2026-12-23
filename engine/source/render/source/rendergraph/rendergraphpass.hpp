@@ -31,6 +31,7 @@ struct RenderGraphPass
 	using Execute = std::function<void(RenderGraphContext&)>;
 
 	std::string name;
+	ECommandListType queue = ECommandListType::kDirect;
 	std::vector<GraphAccess<GraphTextureHandle>> textures;
 	std::vector<GraphAccess<GraphBufferHandle>> buffers;
 	// Indices of earlier passes that must finish before this pass can run.
@@ -39,6 +40,10 @@ struct RenderGraphPass
 	std::function<void()> group;
 	bool has_side_effects = false;
 	bool single_dispatch = false;
+	bool parallel_recording = false;
+	bool allow_async_crossing = false;
+	std::optional<GraphTextureHandle> overlap_target;
+	std::function<size_t()> raster_lists;
 	std::function<bool()> condition;
 	Execute execute;
 };

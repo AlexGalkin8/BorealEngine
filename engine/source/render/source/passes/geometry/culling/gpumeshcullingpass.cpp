@@ -347,7 +347,7 @@ bool GpuMeshCullingPass::addPasses(FrameGraph& targets, std::optional<GpuMeshCul
 		output.emplace(GpuMeshCullingOutput{ *instances_, *frame.indices, *sorted_opaque_indices, *frame.arguments, batches_,
 			frame.has_draw_commands ? frame.draw_commands : nullptr, depth_ranges_,
 			frame.has_draw_commands && !gbuffer_ranges_.empty() ? frame.gbuffer_materials.get() : nullptr, gbuffer_ranges_, gbuffer_textures_, motion_frame,
-			static_cast<uint32_t>(opaque.size())
+			static_cast<uint32_t>(opaque.size()), gbuffer_draw_calls_
 #ifndef BOREAL_DEPLOY
 			, depth_sort_requested
 #endif
@@ -557,6 +557,7 @@ void GpuMeshCullingPass::rebuildDrawTemplates(bool batch_depth, bool batch_gbuff
 	draw_templates_.clear();
 	depth_ranges_ = {};
 	gbuffer_ranges_.clear();
+	gbuffer_draw_calls_ = batches_.size();
 	gbuffer_materials_.clear();
 	gbuffer_textures_.clear();
 	if (batch_depth)
@@ -643,6 +644,7 @@ void GpuMeshCullingPass::appendGBufferDrawTemplates()
 				}
 			}
 			gbuffer_ranges_.push_back({ range, first, variant });
+			gbuffer_draw_calls_ -= range.draw_count - 1;
 		}
 		first = end;
 	}

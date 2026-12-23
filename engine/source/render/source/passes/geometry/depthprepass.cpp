@@ -34,18 +34,21 @@ std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device,
 }
 
 
-void DepthPrepass::record(ICommandList& command_list, ITexture& depth, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
+void DepthPrepass::record(MeshDrawSlice slice, ICommandList& command_list, ITexture& depth,
+	std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const GpuMeshCullingOutput* gpu_meshes, const MeshLodView& lod_view)
 {
 	PROFILE_CPU("Depth prepass");
 	command_list.setDepthStencil(depth);
-	command_list.clearDepthStencil(depth);
+	if (slice.index == 0) command_list.clearDepthStencil(depth);
 	command_list.setFullscreenViewport(depth);
 	if (gpu_meshes)
 	{
-		drawGpuMeshInstances(command_list, *gpu_meshes, view_projection, gpu_opaque_, &gpu_masked_);
+		drawGpuMeshInstances(command_list, slice, *gpu_meshes, view_projection, gpu_opaque_, &gpu_masked_);
 	}
-	drawStaticMeshDepth(command_list, draws, view_projection, opaque_, masked_, foliage_, 0, &lod_view);
+	// Preserve the direct suffix after every GPU batch.
+	if (gpu_meshes && slice.index + 1 != slice.count) return;
+	drawStaticMeshDepth(command_list, gpu_meshes ? draws : slice.select(draws), view_projection, opaque_, masked_, foliage_, 0, &lod_view);
 }
 
 }  // namespace render

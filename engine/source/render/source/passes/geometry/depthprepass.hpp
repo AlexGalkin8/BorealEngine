@@ -14,7 +14,8 @@ public:
 	static std::unique_ptr<DepthPrepass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
 
 	bool supportsGpuInstances() const { return gpu_instances_; }
-	void record(ICommandList& command_list, ITexture& depth, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
+	void record(MeshDrawSlice slice, ICommandList& command_list, ITexture& depth,
+		std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 		const GpuMeshCullingOutput* gpu_meshes, const MeshLodView& lod_view);
 
 private:
