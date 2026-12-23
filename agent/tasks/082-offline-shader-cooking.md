@@ -32,6 +32,10 @@ Hot Reload. Some optional SDK pipelines supply compiled shader bytecode.
    third-party dependencies separately. Keep source compilation and
    Hot Reload available in developer configurations, with optional cooked
    mode for parity checks.
+5. Use the complete supported-variant cook as the comparison baseline for
+   [087](087-shader-permutation-stripping.md). Include the portable Recorder
+   manifest from [086](086-pso-recorder.md) when precaching is enabled and verify
+   all references resolve to cooked artifacts.
 
 ## Acceptance criteria
 
@@ -51,3 +55,4 @@ Hot Reload. Some optional SDK pipelines supply compiled shader bytecode.
 
 - [Wicked Engine offline shader compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/offlineshadercompiler.cpp)
 - [Unreal Engine shader and PSO preparation](https://dev.epicgames.com/documentation/en-us/unreal-engine/optimizing-rendering-with-pso-caches-in-unreal-engine)
+- [Unity shader compilation](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-compilation.html) and [Godot shader baking and pipeline compilation](https://docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html).

@@ -1,7 +1,8 @@
 # 081 — Background shader compilation, Hot Reload and PSO precaching
 
-Status: planned. Priority: P2. Depends on [079](079-shader-bytecode-cache.md)
-and [080](080-pso-cache.md). Use the measured bottlenecks to choose the first slice.
+Status: planned. Priority: P2. Depends on [079](079-shader-bytecode-cache.md),
+[080](080-pso-cache.md)'s caching comparison and [086](086-pso-recorder.md)'s
+initial replay. Use the measured bottlenecks to choose the first slice.
 
 ## Starting point
 
@@ -26,11 +27,11 @@ PSOs on demand.
    stale results when a newer edit arrives. Retire old native objects using
    completion of their actual queue usage. Measure before removing the
    current GPU-idle synchronization.
-4. Record requested/used PSO descriptors and warm up a bounded set of likely
-   pipelines at startup or during the relevant level loading step. Compare
-   recorded lists and explicit required variants. Use a correct fallback
-   or loading state for a new unavailable variant. Report missed prewarming
-   requests and avoid uncontrolled growth of resident PSOs.
+4. Extend 086's loading-time replay with bounded asynchronous precaching and
+   prediction from scene resources and renderer settings. Prioritize critical
+   pipelines, track missed and late requests, and use a correct fallback or
+   loading state for a new unavailable variant. Compare with the initial replay
+   and avoid uncontrolled growth of resident PSOs.
 
 ## Acceptance criteria
 
@@ -44,4 +45,8 @@ PSOs on demand.
 - Check cold and warm launches, scene switches, cancellation or shutdown
   during queued work, and bounded CPU and GPU memory.
 
-Reference: [Unreal Engine PSO precaching](https://dev.epicgames.com/documentation/unreal-engine/pso-precaching-for-unreal-engine).
+## References
+
+- [Unreal Engine PSO precaching](https://dev.epicgames.com/documentation/unreal-engine/pso-precaching-for-unreal-engine).
+- [Godot pipeline compilation](https://docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html) for precompilation, ubershaders and specialization.
+- [Wicked Engine graphics in 2024](https://wickedengine.net/category/devblog/2024/12/10/wicked-engines-graphics-in-2024/index.html) for low-priority pipeline warm-up.

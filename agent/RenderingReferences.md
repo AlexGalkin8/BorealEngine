@@ -57,6 +57,27 @@ scene rendering.
 | [Decima Engine — Visibility in Horizon Zero Dawn (2017)](https://www.guerrilla-games.com/read/decima-engine-visibility-in-horizon-zero-dawn) | Compute visibility queries and instanced submission for dense terrain and vegetation. Compare with current GPU culling and [046](tasks/046-hiz-occlusion-culling.md). |
 | [Decima Engine — Advances in Lighting and AA (SIGGRAPH 2017)](https://www.guerrilla-games.com/read/decima-engine-advances-in-lighting-and-aa) | Area-light approximation, atmospheric scattering, height fog and temporal AA. Relevant to outdoor lighting and motion tests. |
 
+## Wind and scalable vegetation
+
+| Reference | Relevance to BorealEngine |
+|---|---|
+| [NVIDIA DX12 Forest sample (HPG 2026)](https://github.com/nvpro-samples/dx12_forest_ray_tracing) · [implementation notes](https://github.com/nvpro-samples/dx12_forest_ray_tracing/blob/main/IMPLEMENTATION_NOTES.md) | GPU wind grid, local emitters, plant deflection, hierarchical animation and LOD. Study the portable wind and raster concepts in [084](tasks/084-shared-wind.md) and [085](tasks/085-scalable-vegetation.md). For later RT research, compare CLAS, PTLAS and OMM with standard acceleration structures. |
+| [NVIDIA — D3D12 clusters and partitioned TLAS](https://github.com/NVIDIA-RTX/Whitepapers/blob/main/dx_clusters_and_ptlas/README.md) | API details and feature requirements for the animated forest RT experiment. |
+| [AMD — Real-Time GPU Tree Generation (HPG 2025)](https://gpuopen.com/download/Real-Time_GPU_Tree_Generation.pdf) · [Mesh Nodes introduction](https://gpuopen.com/learn/work_graphs_mesh_nodes/work_graphs_mesh_nodes-intro/) | Parametric branch and leaf generation, GPU work scheduling and mesh output. Compare with imported tree geometry after checking Work Graphs and Mesh Nodes support. |
+| [AMD — Procedural grass rendering](https://gpuopen.com/learn/mesh_shaders/mesh_shaders-procedural_grass_rendering/) | Curve-based grass generation, wind and patch-level LOD. Start with the indexed-instancing reference and compare matched grass coverage. |
+| [Epic — Nanite Foliage](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-foliage) | Reusable geometric parts, voxel representation for aggregate silhouettes, skeletal animation and dynamic wind. An experimental UE feature and a reference for [085](tasks/085-scalable-vegetation.md). |
+| [Epic — Procedural Vegetation Editor](https://dev.epicgames.com/documentation/en-us/unreal-engine/procedural-vegetation-editor-in-unreal-engine) | Parameterized growth, procedural shaping, leaf distribution and reusable vegetation assets. Relevant to future vegetation authoring after [069](tasks/069-editor-terrain-layers.md). |
+
+## Shader compilation and pipeline caching
+
+| Reference | Relevance to BorealEngine |
+|---|---|
+| [Wicked Engine shader compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiShaderCompiler.cpp), [offline compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/offlineshadercompiler.cpp) and [2024 graphics devblog](https://wickedengine.net/category/devblog/2024/12/10/wicked-engines-graphics-in-2024/index.html) | Compile inputs, dependency metadata, explicit variant enumeration and low-priority PSO warm-up using driver caching. |
+| [Unreal shader development](https://dev.epicgames.com/documentation/en-us/unreal-engine/shader-development-in-unreal-engine), [DDC](https://dev.epicgames.com/documentation/unreal-engine/using-derived-data-cache-in-unreal-engine) and [PSO precaching](https://dev.epicgames.com/documentation/unreal-engine/pso-precaching-for-unreal-engine) | Shader artifact reuse, typed combinations, asynchronous warm-up and missed/late requests. |
+| [Unreal bundled PSO caches](https://dev.epicgames.com/documentation/en-us/unreal-engine/manually-creating-bundled-pso-caches-in-unreal-engine) and [Unity GraphicsStateCollection](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Experimental.Rendering.GraphicsStateCollection.html) | Portable pipeline identity, observed PSO collection and replay in [086](tasks/086-pso-recorder.md). |
+| [Unity shader compilation](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-compilation.html) and [variant stripping](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-variant-stripping.html) | Compile cache and filtering of cooked shader variants while preserving runtime-selectable features in [087](tasks/087-shader-permutation-stripping.md). |
+| [Godot pipeline compilation](https://docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html) | Precompilation, ubershaders and background specialization as references for avoiding first-use hitches. |
+
 ## Applying the references
 
 - Search relevant source code and public technical presentations when planning

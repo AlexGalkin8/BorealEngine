@@ -45,3 +45,9 @@ artifacts across different PSOs and application launches is missing.
   successful recovery, deterministic logical keys and no stale artifact use.
 - Report cold and warm startup and compile counts for BorealShowcase and
   Editor, including cache I/O overhead. Compare output with caching disabled.
+
+## References
+
+- [Unreal Engine shader development](https://dev.epicgames.com/documentation/en-us/unreal-engine/shader-development-in-unreal-engine) and [Derived Data Cache](https://dev.epicgames.com/documentation/unreal-engine/using-derived-data-cache-in-unreal-engine) for derived artifacts and compiler workflows.
+- [Unity shader compilation](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-compilation.html) for local shader caching and compiler-process workflows.
+- [Wicked Engine shader compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiShaderCompiler.cpp) for compiled outputs and source dependency metadata.

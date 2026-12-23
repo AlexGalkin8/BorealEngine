@@ -24,7 +24,13 @@ model with cover-aware density, random yaw and variable scale.
 4. Support several foliage models with per-layer density, slope and elevation
    filters, scale and rotation ranges. Erase only the active layer by default.
    Use the existing [road spline plan](039-level-population-tools.md#3-roads)
-   for a projected road crossing painted terrain.
+   for a projected road crossing painted terrain. Use this multi-layer terrain
+   data model and the existing brush as inputs to [090 Foliage Editor](090-foliage-editor.md)
+   for area fill, exclusions, manual instance edits and regeneration.
+5. Reference the reusable species data of [091 Vegetation Asset Editor](091-vegetation-asset-editor.md)
+   with explicit per-layer placement and wind-response overrides as supported
+   by [084](084-shared-wind.md). Preserve the current terrain grounding behavior
+   and compatibility during migration.
 
 ## Acceptance criteria
 

@@ -17,7 +17,8 @@ for the basic workflow.
 | Editing | [Outliner and viewport](../editor/source/editorworkspace.cpp), folders, imported nodes, search, picking, isolation, transform gizmos, translation snap and edit history | Selection is singular. Some light, exposure, fog and folder changes bypass undo. |
 | Content | [Level storage](../editor/source/levelstorage.cpp) retains instance transforms and node overrides. Import supports GLB, glTF, OBJ and FBX. | External paths can be machine-specific. [Selected-level staging](../engine/deploy/stage_scene.ps1) supports GLB, glTF and OBJ. Mesh material overrides need an authoring path. |
 | Rendering | [Viewport debug views](../engine/include/engine/render/renderer.h), light and camera guides, shadow coverage and [shader hot reload](../docs/tools.md#shader-hot-reload) | Full [pass controls and profiling](../engine/source/engine/source/debugmenu.cpp) live in the standalone host. Area lights and fog have saved properties with rendering pending. |
-| Terrain | [033](tasks/033-heightmap-terrain.md) provides terrain authoring. [039](tasks/039-level-population-tools.md) provides terrain placement and a grass brush. | Cover assignment, placement on meshes, multiple layers and road authoring remain open. |
+| Terrain | [033](tasks/033-heightmap-terrain.md) provides terrain authoring. [039](tasks/039-level-population-tools.md) provides terrain placement and a separate paint/erase foliage mode with a single grass model, density and scale variation. | Cover assignment, placement on meshes, multiple material and foliage layers, species assets, area fill and road authoring remain open. |
+| Environment | [HDR environment selection](../editor/source/editorworkspace.cpp), directional light and fog settings are available in the workspace and persisted through [level storage](../editor/source/levelstorage.cpp). | A reusable Environment Asset, common environment window, daily timeline, weather presets, spatial maps and controls for future atmosphere/cloud/wind systems are planned. |
 
 ## What to start next
 
@@ -51,9 +52,30 @@ tasks constrain the order of implementation.
 | E5. Rendering tools | P1 · [061 Settings and profiling](tasks/061-editor-render-settings.md), [062 Output Log](tasks/062-editor-diagnostics.md) | Match the active rendering path in Showcase and diagnose a shader reload failure from the editor. |
 | E6. Rendering research | P1 · [063 Bookmarks](tasks/063-editor-camera-bookmarks.md), [064 Comparison](tasks/064-editor-render-comparison.md), [065 Pixel Inspector](tasks/065-editor-pixel-inspector.md), [066 Debug views](tasks/066-editor-debug-views.md) | Repeat a 1080p comparison, inspect a suspect pixel and export images and timings with their settings. |
 | E7. Level design | P1 · [067 Blockout and placement](tasks/067-editor-blockout.md), [068 Light tools](tasks/068-editor-lighting.md) | Build a room from primitives, measure it, place a prop on a table and place lights from the viewport. |
-| E8. Environment | P1 · [068 Environment presets](tasks/068-editor-lighting.md), [069 Terrain layers](tasks/069-editor-terrain-layers.md), [039 road splines](tasks/039-level-population-tools.md#3-roads) | Reopen a lit terrain with painted cover, multiple foliage layers and a road across a chunk seam. |
+| E8. Environment and vegetation | P1 · [068 Lighting](tasks/068-editor-lighting.md), [069 Terrain layers](tasks/069-editor-terrain-layers.md), [088 Environment Editor](tasks/088-environment-editor.md), [090 Foliage Editor](tasks/090-foliage-editor.md), [091 Vegetation Assets](tasks/091-vegetation-asset-editor.md), [039 road splines](tasks/039-level-population-tools.md#3-roads). P2 · [089 Weather Map Editor](tasks/089-weather-editor.md), [092 Biome Editor](tasks/092-biome-editor.md) | Reopen a terrain using a reusable environment profile and multiple vegetation species. Verify viewport/Play parity, wind and time-of-day controls for supported systems, placement filters, region regeneration and manual edits. |
 | E9. Animation | P2 · [070 Sequencer](tasks/070-editor-sequencer.md) | Replay the same camera, occluder and emission changes at matching frame indices. |
 | E10. Advanced authoring | P2 · [071 Play](tasks/071-editor-play-controls.md), [072 Workspace](tasks/072-editor-workspace.md), [073 Prefabs](tasks/073-editor-prefabs.md), [074 Material graph](tasks/074-editor-material-graph.md), [075 Audit](tasks/075-editor-asset-audit.md), [076 Settings and console](tasks/076-editor-project-settings.md), [038 RmlUi Designer](tasks/038-rmlui-designer.md) | Validate each tool independently on a real project. Keep editor state separate from packaged game data. |
+
+## Environment and vegetation authoring (E8)
+
+Develop the two P1 workflows in parallel as their dependencies become available.
+Start with existing HDR lighting, terrain and instanced vegetation so the tools
+are usable before the full outdoor rendering track is implemented.
+
+| Tool | First usable increment | Later increments |
+|---|---|---|
+| [Environment Editor](tasks/088-environment-editor.md) | Reusable Environment Assets, live lighting and Time of Day controls, then Atmosphere, Clouds and Wind tabs as the runtime systems become available. | 24-hour timeline and curves, sun/moon paths, coherent cloud shadows and IBL updates. |
+| [Weather Editor](tasks/089-weather-editor.md) | Named weather presets and configurable transitions in the Environment Editor. | Paint world-space weather maps and regions with cloud, fog and precipitation previews. |
+| [Foliage Editor](tasks/090-foliage-editor.md) | Extend the existing brush with multiple species/layers, filters, placement preview and counts. | Region fill, exclusions near roads/buildings and persistent per-instance manual edits. |
+| [Vegetation Asset Editor](tasks/091-vegetation-asset-editor.md) | Reusable species assets, imported mesh/material selection and isolated plant preview. | Wind response, LOD, culling/shadow and collision settings as supported; later parametric tree generation. |
+| [Biome Editor](tasks/092-biome-editor.md) | Seeded distribution of several species in a bounded region using the Foliage Editor's placement rules. | Paint blended biome regions, regenerate affected areas and preserve manual additions, removals and transforms. |
+
+Use versioned portable Environment, Weather, Vegetation and Biome Assets, with
+explicit level-local overrides and validation through 057/058. Reuse the history
+model from 053 for authoring gestures and [061](tasks/061-editor-render-settings.md),
+[066](tasks/066-editor-debug-views.md) and [075](tasks/075-editor-asset-audit.md)
+for weather and vegetation diagnostics. Keep temporary viewport previews distinct
+from saved assets. Environment tabs should reflect actual runtime functionality.
 
 ## Dependencies and handoff
 
@@ -76,9 +98,11 @@ tasks constrain the order of implementation.
   Check emitted surface color and its contribution to GI independently.
 - **Terrain.** The cover picker in 069 can proceed with the existing two
   materials. Keep tests at 64 × 64 m and 128 × 128 m. Use 039 for roads.
-  Future water placement, dynamic sky and wind controls follow the
-  [natural environment candidates](tasks/Backlog.md#natural-environments-and-weather).
-  Larger worlds remain deferred.
+  Extend the current brush through 090 and use 091 species assets before 092
+  biome generation. Preserve terrain grounding and authored instance overrides
+  after sculpting or regenerating regions. Environment Editor tabs connect to
+  the [natural environment candidates](tasks/Backlog.md#natural-environments-and-weather),
+  including [084 shared wind](tasks/084-shared-wind.md). Larger worlds remain deferred.
 
 For each delivered increment, record the revision, checks, remaining limits
 and next step in its task. Update the [task index](tasks/README.md) and

@@ -18,12 +18,16 @@ Fog and area light rendering are pending.
 2. Add colour temperature, copy and paste of compatible light properties,
    [multi-light editing](056-editor-multi-selection.md) and named light presets.
    Preserve transforms by default. Make each batch one [undoable edit](053-editor-edit-history.md).
-3. **E8.** Group HDR preview, sky intensity, diffuse IBL, exposure, point shadow
-   map budget, sun direction and colour, and fog in an environment panel.
-   Save named presets and allow time of day to drive an editable sun path.
+3. **E8.** Supply the HDR preview, sky intensity, diffuse IBL, exposure, point
+   shadow map budget, sun direction and colour, and fog controls to the dedicated
+   [Environment Editor](088-environment-editor.md). Use its reusable asset,
+   preset and time-of-day workflow.
 4. Add HDR rotation with matching sky, IBL and reflection directions. Track
    renderer support for these controls. Keep the existing pending indicators
    for fog and area lights until each effect has verified rendering.
+5. Keep directional lighting and environment profiles consistent with the sun
+   path, wind and weather controls in [088](088-environment-editor.md) and
+   [089](089-weather-editor.md). The Environment Editor owns their authoring.
 
 ## Acceptance criteria
 

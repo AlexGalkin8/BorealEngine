@@ -24,3 +24,6 @@ Status: Planned. Depends on [forward translucency](022-forward-translucency.md).
 
 Add depth fading for soft particles once billboard rendering is stable.
 Evaluate GPU simulation and indirect draws against the CPU baseline.
+After [shared wind](084-shared-wind.md), sample the local air velocity and
+apply per-emitter drag during particle simulation. Test smoke, dust and leaves
+with calm, directional wind and local gust conditions at different time steps.

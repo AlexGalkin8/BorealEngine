@@ -1,4 +1,4 @@
-# 080 — Pipeline state keys and persistent D3D12 PSO cache
+# 080 — Pipeline state keys and D3D12 PSO caching evaluation
 
 Status: planned. Priority: P1. Depends on [078](078-shader-permutations.md)
 and [079](079-shader-bytecode-cache.md).
@@ -24,26 +24,46 @@ and a canonical key covering actual compiled artifacts remain open.
 2. Preserve stable engine pipeline handles when Hot Reload replaces a native
    pipeline. Keep logical pipeline identity separate from the version-specific
    native PSO key so a changed shader cannot select an old native PSO.
-3. Measure CPU time for root-signature and PSO creation. Prototype persistent
-   graphics and compute PSO data using D3D12 cached blobs or Pipeline Library.
-   Compare both approaches where supported, query shader-cache capabilities,
-   and select one persistent strategy for the first integration.
-4. Partition the native cache by compatible adapter, driver/runtime, schema
-   and pipeline inputs. Validate persisted data, recover from unsupported,
-   corrupt and incompatible data by creating the normal PSO, and atomically
-   save new entries. Preserve the existing in-memory ownership.
-5. Expose PSO creation/cache metrics separately from DXC compilation. Keep
-   future mesh-shader and DXR state-object support as separate extensions.
+3. Instrument PSO and root-signature creation separately from DXC, including
+   in-process hits, native creation calls and first-use latency. Complete
+   these initial steps before [086 — PSO Recorder](086-pso-recorder.md).
+4. First measure driver-managed caching with normal D3D12 creation and with
+   086's loading-time replay. Then prototype explicit native storage with
+   `GetCachedBlob` / `CachedPSO` or `ID3D12PipelineLibrary`. Query shader-cache
+   capabilities and compare both approaches where supported.
+
+   | Creation policy | Driver cache only | Driver plus engine disk cache |
+   |---|---|---|
+   | On demand | Normal creation at first request | Load compatible native data at first request |
+   | Precache | Replay the selected list at startup/level loading | Replay the same list using compatible native data |
+
+   Keep shaders, settings, requests and in-process reuse identical. Compare
+   repeated cold and warm launches, including a cold engine cache with a
+   warm driver cache. Use isolated driver-cache conditions where possible;
+   record uncontrolled conditions when isolation is unavailable.
+5. Retain an explicit disk cache only if it improves measured loading or
+   first-use latency beyond variation compared with driver precaching at
+   comparable coverage. Partition it by compatible adapter, driver/runtime,
+   schema and actual pipeline inputs. Validate stored data, recover from
+   unsupported, corrupt and incompatible data with normal PSO creation, and
+   atomically save entries. Preserve in-memory ownership.
+6. Record the decision and costs. Apply the chosen policy in [081](081-shader-compilation-scheduling.md).
+   Future mesh-shader and DXR state objects remain separate extensions.
 
 ## Acceptance criteria
 
 - Distinct PSO states create distinct native cache keys. Cover graphics
   render target formats, independent blend, depth, raster, root layouts
   and compute bytecode. Equivalent descriptions reuse the in-memory PSO.
-- Compare empty and populated disk caches on two startups. Record DXC
-  work, PSO creation time, native hit/miss/fallback counts and disk size.
-  Record driver-cache conditions separately from the engine's cache state.
-  Reject incompatible or malformed blobs and preserve rendering output.
+- Report all four modes for repeated startups and first-use sequences with
+  optional effect toggles. Record DXC work separately, time to first viewable
+  and playable frame, native creation duration and counts, precache hits,
+  misses and late requests, median/p95/p99 and worst frame times, frames above
+  16.67 ms, peak and resident CPU/GPU memory, disk size and I/O. Record driver
+  and engine cache conditions separately and compare output at matched settings.
+- Document whether driver caching plus precaching is sufficient. If retaining
+  native engine storage, verify invalidated, incompatible and malformed blobs
+  fall back correctly and preserve rendering output.
 - A shader Hot Reload changes the affected native key and replaces the
   active state without invalidating unrelated engine handles. Confirm
   resource and command-signature compatibility with D3D12 validation.
@@ -52,3 +72,6 @@ and a canonical key covering actual compiled artifacts remain open.
 
 - [D3D12 cached pipeline state](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_cached_pipeline_state)
 - [D3D12 Pipeline Library](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device1-createpipelinelibrary)
+- [Unreal Engine PSO precaching](https://dev.epicgames.com/documentation/unreal-engine/pso-precaching-for-unreal-engine) and [shader stutter discussion](https://www.unrealengine.com/tech-blog/game-engines-and-shader-stuttering-unreal-engines-solution-to-the-problem).
+- [Wicked Engine graphics in 2024](https://wickedengine.net/category/devblog/2024/12/10/wicked-engines-graphics-in-2024/index.html) for PSO warm-up and driver caching.
+- [Godot pipeline compilation](https://docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html) and [D3D12 backend](https://github.com/godotengine/godot/blob/master/drivers/d3d12/rendering_device_driver_d3d12.cpp).

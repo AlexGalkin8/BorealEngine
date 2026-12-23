@@ -83,9 +83,19 @@ revisions tested there. For current commands and controls, see the
 | [077 — Shader source layout and path resolution](077-shader-source-paths.md) | Planned. P1. Explicit shader roots, includes and portable dependency identity. |
 | [078 — Shader registration and permutations](078-shader-permutations.md) | Planned. P1. Per-stage requests and typed permutation dimensions. |
 | [079 — Persistent shader bytecode and artifact cache](079-shader-bytecode-cache.md) | Planned. P1. Share validated DXIL artifacts in memory and across launches. |
-| [080 — Pipeline state keys and persistent D3D12 PSO cache](080-pso-cache.md) | Planned. P1. Audit descriptor keys and cache compatible native pipeline data. |
+| [080 — Pipeline state keys and D3D12 PSO caching evaluation](080-pso-cache.md) | Planned. P1. Compare driver caching and precaching with explicit native disk storage. |
 | [081 — Background compilation, Hot Reload and PSO precaching](081-shader-compilation-scheduling.md) | Planned. P2. Measure latency, then evaluate worker compilation and warm-up. |
 | [082 — Offline shader compilation and Deploy packages](082-offline-shader-cooking.md) | Planned. P1 for M6. Cook required variants and package DXIL using the shared compiler. |
+| [083 — Boreal Engine v0.1.0](083-engine-release.md) | Planned. P0 for M6. Finish the renderer refactor, establish versioning and verify the first release. |
+| [084 — Shared wind for natural environments](084-shared-wind.md) | Planned. P1 for M7. Animate existing foliage through one wind field, then connect particles and clouds. |
+| [085 — Scalable animated vegetation and forest rendering](085-scalable-vegetation.md) | Planned research. P2. Compare hierarchical animation and LOD, then evaluate procedural generation and forest RT techniques. |
+| [086 — PSO Recorder and loading-time replay](086-pso-recorder.md) | Planned. P1. Record portable pipeline descriptions and prewarm a reproducible working set for 080. |
+| [087 — Shader permutation stripping](087-shader-permutation-stripping.md) | Planned. P1 for M6. Reduce cooked variant count while retaining all supported runtime paths. |
+| [088 — Environment Editor and Environment Assets](088-environment-editor.md) | Planned. P1 · E8/M7. Reusable profiles, live environment tabs and daily timeline. |
+| [089 — Weather Presets and Weather Map Editor](089-weather-editor.md) | Planned. P2 · E8/M7. Preview preset transitions and paint regional weather maps. |
+| [090 — Foliage Editor](090-foliage-editor.md) | Planned. P1 · E8/M7. Extend current brush with multi-species placement, filters, region fill and manual overrides. |
+| [091 — Vegetation Asset Editor](091-vegetation-asset-editor.md) | Planned. P1 · E8/M7 for species assets; P2 for procedural generation. Reusable plant settings and preview. |
+| [092 — Biome Editor and seeded distribution](092-biome-editor.md) | Planned. P2 · E8/M7. Generate mixed-species regions while preserving manual edits. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

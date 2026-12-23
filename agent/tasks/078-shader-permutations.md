@@ -41,3 +41,9 @@ Compute pipelines can also consume SDK-supplied bytecode, including NRD.
 - Verify the existing G-buffer and GI modes against the baseline images.
   Select a supported alternative profile in a fixture, and retain the
   SM 6.6 path when a higher profile is unavailable. Preserve NRD bytecode use.
+
+## References
+
+- [Unreal Engine TShaderPermutationDomain](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/RenderCore/TShaderPermutationDomain) and [global shaders](https://dev.epicgames.com/documentation/en-us/unreal-engine/adding-global-shaders-to-unreal-engine) for typed dimensions and compile rules.
+- [Wicked Engine offline shader compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/offlineshadercompiler.cpp) for explicit supported combinations.
+- [Unity shader variant stripping](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-variant-stripping.html) informs the build rules in [087](087-shader-permutation-stripping.md).

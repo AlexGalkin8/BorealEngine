@@ -43,4 +43,5 @@ is coupled to the executable layout and a single global shader root.
 ## References
 
 - [Wicked Engine shader compiler](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiShaderCompiler.cpp)
+- [Unreal Engine RenderCore](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/RenderCore) for virtual shader source directory mappings.
 - [DXC API](https://github.com/microsoft/DirectXShaderCompiler/blob/main/include/dxc/dxcapi.h)

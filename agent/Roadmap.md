@@ -1,5 +1,18 @@
 # BorealEngine roadmap
 
+## Boreal Engine v0.1.0
+
+The first release follows the renderer refactor. Track the work and release
+checks in [task 083](tasks/083-engine-release.md).
+
+- [x] Establish RAII ownership, separate frame stages in DeferredRenderer and
+  complete the [GPU resource lifetime audit](../docs/gpu-resources.md#resource-lifetime-audit-2026-12-22).
+- [x] Introduce a transient resource pool and build the [Render Graph](../docs/rendering.md#frame-graph).
+- [x] Migrate the direct-queue passes and [check frame outputs](../docs/rendering.md#frame-graph-validation) across scene changes and resize.
+- [ ] Version the engine, builds and file formats. Establish project and scene compatibility.
+- [ ] Verify clean builds, scene regressions and packaged startup.
+- [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
+
 ## Current implementation snapshot
 
 This table compares the source at `1204218` with the
@@ -37,6 +50,18 @@ so each can progress independently.
 | P0 · E1–E4 | Reliable editing, recovery, object identity, portable assets and per-instance materials | [Undo an exposure change](tasks/053-editor-edit-history.md), [repair a missing model](tasks/057-editor-asset-validation.md) and [edit one material instance](tasks/059-editor-materials.md). |
 | P1 · E5–E8 | Shared render diagnostics, repeatable measurements and level design tools | Combine [render presets](tasks/061-editor-render-settings.md) and [fixed views](tasks/063-editor-camera-bookmarks.md) for a [Cornell Box comparison](tasks/064-editor-render-comparison.md). Extend placement and terrain editing. |
 | P2 · E4, E9–E10 | Asset viewers, animation, reusable content and project tools | Start [Sequencer Lite](tasks/070-editor-sequencer.md) when [LedGiShow](tasks/052-led-gi-showcase-scene.md) needs repeatable motion. Keep the remaining tools independently scheduled. |
+
+## Natural environments (M7)
+
+Extend the current terrain and foliage paths with [shared wind (084)](tasks/084-shared-wind.md)
+and the [environment backlog](tasks/Backlog.md#natural-environments-and-weather).
+Develop the supporting [E8 authoring tools](EditorRoadmap.md#environment-and-vegetation-authoring-e8)
+in parallel, starting with Environment Assets, Foliage Editor and Vegetation
+Assets, then weather maps and biome distribution.
+Apply the same wind to grass, trees, particles and clouds as their systems
+become available. Use the measured outdoor baseline to schedule
+[scalable animated vegetation (085)](tasks/085-scalable-vegetation.md),
+including animation LOD, procedural generation and conditional forest RT research.
 
 ## Historical milestone plan
 
