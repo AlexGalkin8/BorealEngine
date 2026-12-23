@@ -109,6 +109,11 @@ public:
 		std::error_code error;
 		if (!std::filesystem::is_regular_file(path, error) && filename.is_relative())
 		{
+			// A new local include can fix a failed reload or take precedence over the staged fallback.
+			if (dependencies_)
+			{
+				dependencies_->push_back(path);
+			}
 			const auto include = (std::filesystem::path(utility::getExecutableDirectory()) / L"shader-includes" / filename)
 				.lexically_normal();
 			if (!loadShaderSourceFromFile(include, shader_source, dependencies_))

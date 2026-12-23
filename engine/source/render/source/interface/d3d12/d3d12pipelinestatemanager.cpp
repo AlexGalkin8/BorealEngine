@@ -67,13 +67,6 @@ static std::filesystem::file_time_type readShaderTimestamp(const std::filesystem
 
 void D3D12PipelineStateManager::reloadChangedShaders()
 {
-	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-	if (now < next_shader_poll_)
-	{
-		return;
-	}
-	next_shader_poll_ = now + std::chrono::milliseconds(250);
-
 	std::unordered_set<std::filesystem::path> changed_files;
 	for (auto& [path, timestamp] : shader_timestamps_)
 	{
@@ -86,6 +79,7 @@ void D3D12PipelineStateManager::reloadChangedShaders()
 	}
 	if (changed_files.empty())
 	{
+		LOG_INFO("ShaderReload", "No shader source changes detected.");
 		return;
 	}
 

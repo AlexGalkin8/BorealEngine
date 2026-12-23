@@ -132,6 +132,7 @@ private:
 #ifdef BOREAL_PROFILING
 	std::unique_ptr<engine::EngineProfiler> profiler_;
 #endif
+	bool shader_reload_requested_ = false;
 	engine::IViewportHost* viewport_host_ = nullptr;
 	render::UniqueTexture viewport_texture_;
 	std::unique_ptr<scene::FpsCamera> viewport_camera_;

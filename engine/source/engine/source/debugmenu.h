@@ -73,13 +73,14 @@ public:
 
 	void recordCpuTimes(const CpuFrameTimes& times);
 
-	struct SceneRequest
+	struct MenuRequest
 	{
 		std::string scene_name;
 		bool restart_level = false;
+		bool reload_shaders = false;
 	};
 
-	SceneRequest draw(scene::Scene& scene, render::IRenderer& renderer);
+	MenuRequest draw(scene::Scene& scene, render::IRenderer& renderer);
 	void handleLightGuideClick(scene::Scene& scene);
 	void drawLightGuides(const scene::Scene& scene) const;
 	~DebugMenu();
@@ -107,7 +108,7 @@ private:
 #ifdef BOREAL_PROFILING
 	bool hasVisiblePassProfile() const;
 #endif
-	float drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, SceneRequest& scene_request);
+	float drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, MenuRequest& request);
 
 private:
 	render::IRenderDevice& render_device_;

@@ -65,6 +65,7 @@ public:
 		std::string startup_scene_name;
 		bool refresh_levels = false;
 		EPlayRequest play_request = EPlayRequest::kNone;
+		bool reload_shaders = false;
 	};
 
 	virtual ~IViewportHost() = default;

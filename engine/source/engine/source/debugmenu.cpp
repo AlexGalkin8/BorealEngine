@@ -87,13 +87,13 @@ bool DebugMenu::shouldCaptureCpuMap() const
 #endif
 
 
-DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
+DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& renderer)
 {
 #ifdef BOREAL_PROFILING
 	timing_trees_visible_ = false;
 #endif
-	SceneRequest scene_request;
-	const float menu_height = visible_ ? drawMenuBar(scene, renderer, scene_request) : 0.0f;
+	MenuRequest request;
+	const float menu_height = visible_ ? drawMenuBar(scene, renderer, request) : 0.0f;
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
 	drawLightControls(scene);
 	DebugFrameTimings frame;
@@ -170,7 +170,7 @@ DebugMenu::SceneRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& 
 		}
 		imgui_metrics_.pinned &= imgui_metrics_.open;
 	}
-	return scene_request;
+	return request;
 }
 
 
@@ -189,7 +189,7 @@ bool DebugMenu::hasVisiblePassProfile() const
 #endif
 
 
-float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, SceneRequest& scene_request)
+float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, MenuRequest& request)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, 5.0f));
@@ -210,7 +210,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 		}
 		if (ImGui::BeginMenu("Scene", !active_scene_name_.empty() || !scene_names_.empty()))
 		{
-			scene_request.restart_level = ImGui::MenuItem("Restart Level", nullptr, false, !active_scene_name_.empty());
+			request.restart_level = ImGui::MenuItem("Restart Level", nullptr, false, !active_scene_name_.empty());
 			if (!scene_names_.empty())
 			{
 				ImGui::Separator();
@@ -220,7 +220,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 				const bool active = scene_name == active_scene_name_;
 				if (ImGui::MenuItem(scene_name.c_str(), nullptr, active) && !active)
 				{
-					scene_request.scene_name = scene_name;
+					request.scene_name = scene_name;
 				}
 			}
 			ImGui::EndMenu();
@@ -344,6 +344,8 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, S
 			}
 			ImGui::EndMenu();
 		}
+		request.reload_shaders = ImGui::Button("Reload Shaders");
+		ImGui::SetItemTooltip("Recompile shaders with changed source files or includes. Check Output for diagnostics.");
 		ImGui::EndMainMenuBar();
 	}
 	ImGui::PopStyleColor(3);

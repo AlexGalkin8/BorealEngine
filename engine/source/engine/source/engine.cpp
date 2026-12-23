@@ -727,7 +727,12 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		return;
 	}
 #ifndef BOREAL_DEPLOY
-	render_device_->reloadChangedShaders();
+	// Apply UI requests between submissions, before recording any work for this frame.
+	if (shader_reload_requested_)
+	{
+		shader_reload_requested_ = false;
+		render_device_->reloadChangedShaders();
+	}
 	if (debug_menu_)
 	{
 		debug_menu_->recordFrameInterval(static_cast<float>(time_.getUnclampedDeltaSeconds()), cpu_frame_start);
@@ -791,7 +796,8 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		{
 			if (debug_menu_->hasVisibleInterface())
 			{
-				const engine::DebugMenu::SceneRequest request = debug_menu_->draw(*current_scene_, *renderer_);
+				const engine::DebugMenu::MenuRequest request = debug_menu_->draw(*current_scene_, *renderer_);
+				shader_reload_requested_ = request.reload_shaders;
 				if (request.restart_level)
 				{
 					requestLevelReset();
@@ -820,6 +826,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 				scene_change_result_.status == ESceneChangeStatus::kPending ? transition : std::string_view{},
 				scene_change_result_.status == ESceneChangeStatus::kLoadFailed ? transition : std::string_view{}
 			}, *current_scene_);
+		shader_reload_requested_ = viewport_frame.reload_shaders;
 		if (!viewport_frame.startup_scene_name.empty())
 		{
 			settings_->engine_settings.default_scene_name = viewport_frame.startup_scene_name;

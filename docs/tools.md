@@ -15,18 +15,19 @@ for the working directory and runtime dependencies.
 
 ## Shader Hot Reload
 
-With Showcase or Boreal Editor running in Debug or Release, save an HLSL file
-under `engine/shaders`. The engine checks the source files and the includes
-used by active graphics and compute pipelines at most once every 250 ms. If the
-executable has a sibling `shaders` directory, edit the files there instead.
+In a Debug or Release build, save your HLSL changes and click **Reload Shaders**
+on the menu bar. Press **F1** in Showcase to show the Debug Menu. Boreal Editor
+has the same button on its own menu bar. Edit files under the executable's
+sibling shader directory if present, otherwise use the engine shader tree.
 
-The engine builds replacements using the existing pipeline layouts and shader
-defines. A successful update waits for outstanding GPU work and makes the new
-pipelines visible to the next frame. This can briefly pause rendering. On a
-compile or PSO error, the existing pipelines keep running and the Output window
-shows the diagnostics. Save a correction to retry. Changes that require new C++
-bindings or pipeline layout changes still require an application rebuild.
-Deploy excludes Hot Reload.
+The button requests a single check at the beginning of the next frame. There is
+no background polling. The engine checks timestamps for sources and includes
+used by active graphics and compute pipelines. It recompiles affected pipelines
+with their existing layouts and defines. Successful replacement waits for GPU
+work to finish and can briefly pause rendering. On failure the previous pipelines
+stay active. Check **Output**, correct the files and click **Reload Shaders**
+again. Creating a missing include also counts as a change. Rebuild the application
+for changes to C++ bindings or pipeline layouts. Deploy excludes Hot Reload.
 
 ## Profiling builds
 

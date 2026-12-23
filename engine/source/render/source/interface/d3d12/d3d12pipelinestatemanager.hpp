@@ -5,7 +5,6 @@
 #include <memory>
 
 #ifndef BOREAL_DEPLOY
-#include <chrono>
 #include <filesystem>
 #include <variant>
 #endif
@@ -56,7 +55,6 @@ private:
 private:
 	std::vector<ReloadablePipeline> reloadable_pipelines_;
 	std::unordered_map<std::filesystem::path, std::filesystem::file_time_type> shader_timestamps_;
-	std::chrono::steady_clock::time_point next_shader_poll_;
 #endif
 };
 

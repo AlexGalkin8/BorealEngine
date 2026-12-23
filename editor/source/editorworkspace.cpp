@@ -1197,6 +1197,8 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 		}
 		ImGui::EndMenu();
 	}
+	frame.reload_shaders = ImGui::Button("Reload Shaders");
+	ImGui::SetItemTooltip("Recompile shaders with changed source files or includes. Check Output for diagnostics.");
 	ImGui::EndMenuBar();
 	if (save_requested)
 	{
