@@ -38,7 +38,15 @@ struct ForwardTranslucencyInputs
 class ForwardTranslucencyPass
 {
 public:
-	static std::unique_ptr<ForwardTranslucencyPass> create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager);
+	struct Pipelines
+	{
+		StaticMeshPipelines mesh;
+		IPipelineState* indirect = nullptr;
+		IPipelineState* sort = nullptr;
+	};
+
+	static bool preparePipelines(IRenderDevice& device, IPipelineStateManager& manager, Pipelines& pipelines);
+	static std::unique_ptr<ForwardTranslucencyPass> create(IRenderDevice& device, const Pipelines& pipelines);
 
 	void record(ICommandList& commands, const FrameContext& frame, const GeometryFrame& geometry, const LightingResult& lighting);
 	void recordSubmission(FenceValue fence);

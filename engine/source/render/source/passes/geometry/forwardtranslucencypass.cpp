@@ -51,7 +51,7 @@ static_assert(sizeof(ForwardLightingConstants) <= kLightingBufferSize);
 }  // namespace
 
 
-std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
+bool ForwardTranslucencyPass::preparePipelines(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, Pipelines& pipelines)
 {
 	GraphicsPipelineDesc desc = {};
 	desc.shader_state.shader_name = "translucency/forward_translucency";
@@ -74,12 +74,10 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 	desc.output_merger_state.depth_stencil.format = kSceneDepthFormat;
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	desc.output_merger_state.depth_stencil.depth_func = EDepthFunc::kLessEqual;
-	StaticMeshPipelines pipelines;
-	if (!createStaticMeshPipelines(pipeline_state_manager, desc, pipelines))
+	if (!createStaticMeshPipelines(pipeline_state_manager, desc, pipelines.mesh))
 	{
-		return nullptr;
+		return false;
 	}
-	std::unique_ptr<ForwardTranslucencyPass> pass(new ForwardTranslucencyPass(render_device, pipelines));
 	if (render_device.getInfo().supports_unbounded_srv_tables)
 	{
 		desc.shader_state.addDefine(L"BOREAL_GPU_TRANSLUCENCY", L"1");
@@ -92,16 +90,25 @@ std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRender
 		desc.resource_layout_state[3] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
 		desc.resource_layout_state[kDrawIndexRootParameter] = RootParameter::makeConstants32Bits(3, 1);
 		desc.indirect_draw_index_root_parameter = kDrawIndexRootParameter;
-		pass->indirect_pipeline_ = pipeline_state_manager.createPipelineState(desc);
+		pipelines.indirect = pipeline_state_manager.createPipelineState(desc);
 
 		ComputePipelineDesc sort_desc = {};
 		sort_desc.shader_state.shader_name = "translucency/translucent_sort";
 		sort_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 			DescriptorRange{ DescriptorType::kSRV, 0, 3 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 		sort_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(TranslucentSortConstants) / sizeof(uint32_t));
-		pass->sort_pipeline_ = pipeline_state_manager.createPipelineState(sort_desc);
+		pipelines.sort = pipeline_state_manager.createPipelineState(sort_desc);
 	}
 
+	return true;
+}
+
+
+std::unique_ptr<ForwardTranslucencyPass> ForwardTranslucencyPass::create(IRenderDevice& render_device, const Pipelines& pipelines)
+{
+	std::unique_ptr<ForwardTranslucencyPass> pass(new ForwardTranslucencyPass(render_device, pipelines.mesh));
+	pass->indirect_pipeline_ = pipelines.indirect;
+	pass->sort_pipeline_ = pipelines.sort;
 	IBuffer::Desc lighting_desc = {};
 	lighting_desc.size = kLightingBufferSize;
 	lighting_desc.usage = EBufferUsage::kConstant;

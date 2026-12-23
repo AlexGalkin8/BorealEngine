@@ -1,4 +1,5 @@
 #include "lighting.hpp"
+#include "pipelinejobs.hpp"
 
 #include "diffuse/indirectdiffuse.hpp"
 #include "direct/deferredlightingpass.hpp"
@@ -54,38 +55,18 @@ Lighting::~Lighting() = default;
 std::unique_ptr<Lighting> Lighting::create(IRenderDevice& device, IPipelineStateManager& pipelines, const RenderSettings& settings)
 {
 	std::unique_ptr<Lighting> lighting(new Lighting(device));
+	PipelineJobs jobs(device.getPipelineJobs());
+	jobs.schedule("Shadow pipelines", [&] { lighting->shadows_ = Shadows::create(device, pipelines); });
+	jobs.schedule("Sky pipelines", [&] { lighting->sky_ = ISkyPass::create(pipelines); });
+
 	lighting->ao_ = AmbientOcclusion::create(device, pipelines, settings.ambient_occlusion);
-	if (!lighting->ao_)
-	{
-		return nullptr;
-	}
 	lighting->direct_ = DirectLighting::create(device, pipelines);
-	if (!lighting->direct_)
-	{
-		return nullptr;
-	}
 	lighting->deferred_ = DeferredLightingPass::create(device, pipelines);
-	if (!lighting->deferred_)
-	{
-		return nullptr;
-	}
 	lighting->diffuse_ = IndirectDiffuse::create(device, pipelines);
-	if (!lighting->diffuse_)
-	{
-		return nullptr;
-	}
-	lighting->sky_ = ISkyPass::create(pipelines);
-	if (!lighting->sky_)
-	{
-		return nullptr;
-	}
 	lighting->specular_ = IndirectSpecular::create(device, pipelines);
-	if (!lighting->specular_)
-	{
-		return nullptr;
-	}
-	lighting->shadows_ = Shadows::create(device, pipelines);
-	if (!lighting->shadows_)
+	jobs.wait();
+	if (!lighting->ao_ || !lighting->direct_ || !lighting->deferred_ || !lighting->diffuse_ ||
+		!lighting->sky_ || !lighting->specular_ || !lighting->shadows_)
 	{
 		return nullptr;
 	}

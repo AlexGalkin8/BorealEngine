@@ -1,6 +1,9 @@
 #include "deferredpasses.hpp"
 
 #include "frametargetresize.hpp"
+#include "pipelinejobs.hpp"
+#include <engine/core/utility/log.h>
+#include <chrono>
 #include "interface/renderdevice.h"
 #include "passes/geometry/forwardtranslucencypass.hpp"
 #include "passes/geometry/geometry.hpp"
@@ -22,24 +25,32 @@ DeferredPasses::~DeferredPasses() = default;
 
 bool DeferredPasses::initialize(IRenderDevice& device, IPipelineStateManager& pipeline_state_manager, const RenderSettings& settings)
 {
-	geometry = Geometry::create(device, pipeline_state_manager);
-	if (!geometry)
+	const auto start = std::chrono::steady_clock::now();
+	ForwardTranslucencyPass::Pipelines forward{};
+	bool forward_ready = false;
+	PipelineJobs jobs(device.getPipelineJobs());
+	jobs.schedule("Geometry pipelines", [&] { geometry = Geometry::create(device, pipeline_state_manager); });
+	jobs.schedule("Translucency pipelines", [&]
 	{
-		return false;
-	}
+		forward_ready = ForwardTranslucencyPass::preparePipelines(device, pipeline_state_manager, forward);
+	});
 
+	// Lighting and post-processing also allocate frame resources on the render owner.
 	lighting = Lighting::create(device, pipeline_state_manager, settings);
-	if (!lighting)
+	postprocess = PostprocessPass::create(device, pipeline_state_manager, settings.taa_implementation);
+	jobs.wait();
+	if (!geometry || !lighting || !forward_ready || !postprocess)
 	{
 		return false;
 	}
-	translucency = ForwardTranslucencyPass::create(device, pipeline_state_manager);
+	translucency = ForwardTranslucencyPass::create(device, forward);
 	if (!translucency)
 	{
 		return false;
 	}
-	postprocess = PostprocessPass::create(device, pipeline_state_manager, settings.taa_implementation);
-	return postprocess != nullptr;
+	const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+	LOG_INFO("PSO", "Deferred passes ready in {:.2f} ms", elapsed.count());
+	return true;
 }
 
 
