@@ -10,6 +10,47 @@ See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
 
+## Render thread handoff
+
+Verify simultaneous work, snapshot isolation, early joins, error propagation
+and worker reuse without a GPU. Run from the repository root.
+
+~~~powershell
+New-Item -ItemType Directory -Force engine/build/checks | Out-Null
+cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /DBOREAL_RELEASE /DBOREAL_DEPLOY `
+  /Iengine/include /Iengine/include/engine/render engine/tests/render/renderthreadcheck.cpp `
+  /Fo:engine/build/checks/renderthreadcheck.obj /Fe:engine/build/checks/renderthreadcheck.exe
+if ($LASTEXITCODE -eq 0) { & ./engine/build/checks/renderthreadcheck.exe }
+~~~
+
+For integrated checks, pin CPU Map and close the interactive Debug Menu.
+Compare the Main Thread Game update zone inside Prepare next simulation
+with Render scene on Render Thread via CpuTimeline::getLatestFrame().
+Check the same transition with a frame-bound overlay and verify that no
+update is duplicated. See [task 088](../../../agent/tasks/088-render-thread.md).
+
+## Parallel command recording
+
+Run [rendergraphrecordingcheck.cpp](rendergraphrecordingcheck.cpp) with Release
+x64 libraries. The check records four independent targets, then makes the
+last pass depend on each of its predecessors in turn. It verifies worker
+assignment, diagnostic order, barrier requests and the pair and serial limits.
+A second case binds one shared render target on one, two and four command
+lists and checks that all slices belong to a single logical raster node.
+
+~~~powershell
+New-Item -ItemType Directory -Force engine/build/checks | Out-Null
+$release = Resolve-Path samples/borealshowcase/build/bin/x64/Release
+$env:PATH = "$release;$env:PATH"
+cl /nologo /std:c++20 /EHsc /O2 /MD /DBOREAL_RELEASE /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNDEBUG /DNOMINMAX `
+  /Iengine/include /Iengine/include/engine/render /Iengine/source/render/source `
+  engine/tests/render/rendergraphrecordingcheck.cpp /Fo:engine/build/checks/rendergraphrecordingcheck.obj `
+  /Fe:engine/build/checks/rendergraphrecordingcheck.exe /link /LTCG /LIBPATH:engine/build/lib/engine/x64/Release `
+  /LIBPATH:engine/packages/WinPixEventRuntime.1.0.240308001/bin/x64 engine.lib `
+  engine/build/assimp/install/release/lib/Assimp.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib shell32.lib WinPixEventRuntime.lib
+if ($LASTEXITCODE -eq 0) { & ./engine/build/checks/rendergraphrecordingcheck.exe }
+~~~
+
 ## Shared shader headers
 
 Compile the same translation unit as C++ and HLSL to catch name collisions
@@ -70,6 +111,11 @@ $env:PATH = "$debugOutput;$env:PATH"
 .\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/data/environments/studio_sky.hdr
 ```
 
+The check exercises all six directed queue waits, same-queue ordering,
+empty and invalid fences and a Copy to Compute to Direct readback. It waits
+on the CPU only at the end of the readback chain. The retirement checks
+ensure that only signals on Direct advance the frame lifetime counter.
+
 The optional HDR path enables an environment cache check. It verifies that
 a cache hit reuses all four textures and cache destruction restores the
 original GPU allocation count and byte total. Omit the argument when running
@@ -102,6 +148,13 @@ native batch boundary. It records a reader before a writer, submits the
 writer first, then reads back the last texture. It checks 85 transitions in
 nine native calls, including 17 first-use transitions, 17 corrections
 and 35 skipped requests.
+The multi-queue graph check fans out to Compute and Copy readers. Reuse of
+both a texture and a buffer must wait for both branches. It also checks a
+culled overwrite, invalid queue states and an empty guarded batch between
+a Compute UAV clear and Copy readback. Only the final Direct fence is waited on.
+The state tracking check queues consumers first, then executes Direct, Compute,
+Copy and Direct again without explicit waits. It checks UAV clear data, texture
+readback, Copy decay and preservation of pending graphics work during handoffs.
 The queue check submits two lists per batch on direct, compute and copy queues.
 It checks empty batches, monotonic per-queue fences and readback contents over three rounds.
 The descriptor check reuses a typed UAV table for two clears and verifies reclamation across three recordings.

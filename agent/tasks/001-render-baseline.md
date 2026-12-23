@@ -9,7 +9,7 @@ implementing the engine fixes.
 ## Outcome and scope
 
 Reproducible builds and a textured model with correct resize and resource lifetime.
-PBR, a new editor, Vulkan and a complete RHI rewrite are outside this task.
+PBR, a new editor, Vulkan and a complete Render Device rewrite are outside this task.
 
 ## Findings to recheck
 

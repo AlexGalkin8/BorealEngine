@@ -39,8 +39,9 @@ these steps.
    scene. A missing model goes through the regular importer.
 2. For models missing from the GPU cache, worker jobs prepare mesh levels of
    detail and material textures, including mip chains.
-3. The main thread creates resources and submits pending model uploads as a
-   batch on the direct queue. This work can still cause frame-time spikes.
+3. The main thread creates resources and submits static geometry to Copy
+   and material textures to Direct. A GPU wait on Direct joins geometry before
+   activation. Resource creation and CPU staging can still cause spikes.
 4. When the batch returns a nonzero fence, the engine polls it before activation.
 5. Activation applies the destination's exposure and resets motion and exposure
    history. Only the latest accepted destination can activate. Superseded work

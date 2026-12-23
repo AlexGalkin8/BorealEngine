@@ -85,10 +85,22 @@ are reported separately. DXGI usage also includes memory outside D3D12MA.
    pending batch. Resources are still in use at this point.
 3. Call `executeCommandLists(type)` to submit the pending batch and signal
    the [queue fence](../engine/source/render/source/interface/d3d12/d3d12commandqueue.cpp).
-   An empty batch returns zero. Save the returned fence with the queue
-   that produced it. Fence values from different queues are independent.
-4. For direct work, poll `isDirectQueueComplete(value)` or call
-   `waitForDirectQueue(value)`. Before release, account for every queue
+   Keep the returned `QueueFence` with its queue identity. A zero value
+   means no work and `kInvalidFenceValue` indicates failure. Call `valid()`
+   when a submitted batch is required. Values on different queues are unrelated.
+4. Use `waitQueue(consumer, producerFence)` before executing dependent lists.
+   It enqueues a GPU wait and signals the consumer under its submission lock.
+   This returns a consumer fence covering the dependency. An empty producer
+   returns an empty point. A same-queue wait returns its input. A future or
+   failed producer returns failure. Only use points from the same device.
+   `signalQueue(type)` inserts a signal without submitting pending lists.
+   Queue waits also leave pending lists untouched. A wait orders work but
+   does not transition resources between states.
+5. Poll `isFenceComplete(point)` or call `waitForFence(point)` for a CPU wait.
+   Empty points complete immediately. For Direct-only frame ownership,
+   `executeDirectCommandLists()` returns a scalar for the existing retirement
+   API. Cross-queue uploads join Direct before returning a retirement value.
+   Before release, account for every queue
    that used the resource and every recorded list that still references it.
    `waitGpuIdle()` waits for submitted direct, compute and copy work.
    Pending lists still need to be executed or discarded safely.
@@ -107,13 +119,24 @@ owned by their list and reset on the next recording.
 Each D3D12 command list owns a
 [resource state tracker](../engine/source/render/source/interface/d3d12/d3d12resourcestatetracker.cpp).
 It batches barriers and tracks local states while the list records.
-Under the direct queue submission lock, the tracker compares the recorded
-entry states with the latest submitted states and publishes the final states.
-If initialization or corrections are needed, the queue inserts a prologue
-immediately before the list. The prologue tracker initializes placed targets
-before applying state corrections. Both lists retire on the same fence.
+Each queue merges lists into its own pending batch. A correction prologue
+before a list fixes stale entry assumptions within that batch. Only
+executeCommandLists publishes the final states. Execute producers before
+consumers, even when lists are recorded or queued in the opposite order.
 
-On direct command lists use `requireTextureState(texture, state)` or
+The device serializes the dependency check, GPU submission and publication.
+Each tracked resource has one last-use fence. The consumer waits on the
+largest required value per foreign queue, including read/read dependencies.
+Disjoint batches do not require a GPU wait. This conservative whole-resource
+policy leaves concurrent readers and subresource tracking for later.
+A separate Direct prologue initializes placed targets and reconciles stale
+texture entries for Compute or Copy without flushing pending graphics work.
+Compute maps shader reads to NON_PIXEL_SHADER_RESOURCE. Copy acquires textures
+in COMMON and they decay to COMMON after execution. Join outstanding work on
+Direct before frame retirement. Native accesses without a declared use still
+need explicit synchronization.
+
+On Direct, Compute and Copy lists use `requireTextureState(texture, state)` or
 `requireTextureStates(textures, state)` before the first access and whenever
 the required state changes. The request covers all subresources. Equal
 states emit no transition. Keep explicit UAV barriers for ordering UAV
@@ -121,13 +144,13 @@ accesses. Passes that sample depth leave it shader-readable. Each pass
 that binds a writable depth stencil requests depth write before binding
 or clearing it, including sky, translucency and editor overlays.
 
-Use `requireBufferState(buffer, state)` on direct lists for DEFAULT buffers.
+Use `requireBufferState(buffer, state)` for DEFAULT buffers on all queues.
 UPLOAD and READBACK buffers have fixed states. The queue remembers buffer
 states across lists in one pending batch and forgets them at
 `ExecuteCommandLists` because buffers decay to COMMON between executions.
 The first tracked request takes a snapshot under the queue lock. Declare
-the first use before any implicit promotion. The upload helper assumes
-COMMON and records the resulting read bindings in the local tracker.
+the first use before any implicit promotion. The upload helper requests COPY_DEST
+and records the resulting Direct read bindings in the local tracker.
 
 Texture and buffer transitions share an ordered batch with UAV barriers.
 A batch flushes at 16 barriers, before another barrier on the same
@@ -135,7 +158,7 @@ resource, and before consuming commands, timestamps or closing the list.
 Native interop must reacquire `getD3D12CommandList()` or call
 `flushBarriers()` before issuing native work through a cached pointer.
 
-Profile Stats > Advanced > Counters > Engine counters > RHI reports
+Profile Stats > Advanced > Counters > Engine counters > Render Device reports
 per-frame totals from executed command lists.
 
 - Texture and buffer transitions include explicit transitions and
@@ -144,7 +167,7 @@ per-frame totals from executed command lists.
 - UAV barriers counts individual ordering barriers.
 - State corrections counts transitions inserted for stale initial states.
 
-Native barriers recorded outside the RHI are excluded.
+Native barriers recorded outside the render device are excluded.
 
 The D3D12 texture owns the state at the queue tail, initialized from the
 native creation state or PRESENT for a swap-chain buffer. Each recording
@@ -157,7 +180,7 @@ nothing about completion or resource lifetime.
 
 Explicit buffer and texture transitions on direct lists update local state too.
 When the first transition is explicit the caller owns its before-state
-and any earlier accesses. Native barriers outside the RHI bypass tracking.
+and any earlier accesses. Native barriers outside the render device bypass tracking.
 Use explicit transitions and synchronization for individual subresources
 and other queues. Restore the expected direct state before
 handing a texture back from another queue.
@@ -251,7 +274,10 @@ hit. Evicting a model releases only textures with no remaining handles.
 ## Uploads and level changes
 
 [RenderMeshCache::prepareModels](../engine/source/render/source/rendermeshcache.cpp)
-batches pending geometry and material uploads on a direct command list.
+records new static vertex and index buffers on Copy and material textures on
+Direct. Direct waits on the Copy fence on the GPU and signals its own fence.
+Copy destinations start in Common, decay to Common after execution and
+promote on first read. A direct retry still uses explicit buffer transitions.
 It returns an upload fence, or zero when there is no batch to wait for.
 The [level transition](level-transitions.md#preparation-and-activation)
 can keep the old scene active while the upload is in flight.

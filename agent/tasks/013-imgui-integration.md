@@ -4,7 +4,7 @@ Dear ImGui core sources are vendored at [v1.91.9b](https://github.com/ocornut/im
 under `engine/third_party/imgui`, with the upstream license.
 
 BorealEngine feeds ImGui through `IInput` and renders its draw lists through
-the RHI. The backend creates the font atlas through `GpuResourceManager`.
+the render device. The backend creates the font atlas through `GpuResourceManager`.
 It records a named `ImGuiPass` after scene rendering and before presentation,
 using alpha blending, per-draw scissors and indexed draws. Dynamic buffers
 are reused only after the direct queue has completed their last submission.

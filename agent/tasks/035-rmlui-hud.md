@@ -6,7 +6,7 @@ Status: In progress. The Showcase level-transition overlay is the first RmlUi do
 
 - Pin a release and record its license and required build dependencies before
   integrating it into the Visual Studio solution.
-- Implement the RmlUi render interface through the engine RHI. Cover indexed
+- Implement the RmlUi render interface through the render device. Cover indexed
   geometry, texture creation and release, scissor clipping and alpha blending
   for the prototype. Use the resource manager and respect GPU completion before
   reclaiming resources.

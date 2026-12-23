@@ -88,7 +88,7 @@ Start with [agent/README.md](README.md).
   Import changes must account for winding, normals, tangents and node transforms.
 - Account for formats, linear/sRGB, resource states, synchronization, resize and lifetime.
 - Fence values from different queues are not a shared timeline.
-- Extend the RHI for concrete requirements; justify large subsystems and dependencies
+- Extend the render device for concrete requirements; justify large subsystems and dependencies
   through the current task.
 
 ## Indentation and line length

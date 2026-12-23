@@ -1,7 +1,7 @@
 # Rendering a frame
 
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
-standalone sample, press **F1** and open **Render → Pass Map** to see which
+standalone sample, press **F1** and open **Render → Render Graph** to see which
 passes ran, why others were skipped, and which textures they produced.
 
 ## Shader sources
@@ -256,7 +256,22 @@ When changing these headers, exercise both closest-hit and any-hit queries.
 
 ## From the scene to the screen
 
-1. `Engine::frame` obtains the swap-chain back buffer. A game frame targets
+1. `Engine::frame` obtains the swap-chain back buffer. Main prepares the
+   view and scene, then sends a recording callback to the
+   [Render Thread](../engine/source/engine/source/renderthread.hpp).
+   The callback sees render-owned data only. Its executor joins before
+   returning, so the next simulation can mutate actors while recording,
+   but the renderer cannot recycle its frame storage during that window.
+   Direct callers without an executor still record inline.
+
+   Standalone games without overlays can prepare one simulation tick ahead.
+   The default overlay mode keeps update and draw paired. Showcase uses
+   `EOverlayTiming::kLatest` for an interactive HUD over the preceding scene
+   image. A late overlay must tolerate the newer input and game state.
+   Use `Engine::getRenderDevice()` on Main to join before device work.
+   Do not use retained device references to submit work from GameUpdate
+   during overlap. Scene activation, resize, interactive debug UI and editor
+   picking remain synchronized. A game frame targets
    that buffer directly. A visible editor viewport calls `renderViewport`,
    which applies the viewport settings and calls the same `render` function
    with a texture target.
@@ -277,8 +292,10 @@ When changing these headers, exercise both closest-hit and any-hit queries.
    the cached opaque range and are removed after frame submission.
    [FrameContext](../engine/source/render/source/framecontext.hpp) borrows
    the prepared scene, view, settings and shared resources for one frame.
+   RenderScene copies the directional light, point lights, shadow budget
+   and sky controls into render-owned storage before declaring passes.
    Geometry and lighting read the same context. Their results stay separate
-   and remain available through Pass Map recording.
+   and remain available through Render Graph recording.
    [Geometry](../engine/source/render/source/passes/geometry/geometry.cpp)
    selects LODs, prepares sorted indirect draws, and runs the depth prepass
    and G-buffer. When both passes run, optional Hi-Z culling filters the
@@ -290,7 +307,7 @@ When changing these headers, exercise both closest-hit and any-hit queries.
    indirect diffuse lighting, draws the sky, and composites reflections.
    Some ray and screen-space traces start ahead of deferred lighting.
    The lighting result exposes HDR color, shadow bindings for translucent
-   draws, and the textures selected for postprocessing and Pass Map.
+   draws, and the textures selected for postprocessing and Render Graph.
    Per-frame ray data stays inside the lighting subsystem.
 4. Forward translucency blends sorted draws into the HDR scene color.
    Postprocessing leaves the back buffer in `kPresent` or the viewport
@@ -303,7 +320,7 @@ Follow the calls in [Engine::frame](../engine/source/engine/source/engine.cpp)
 and [DeferredRenderer::render](../engine/source/render/source/deferredrenderer.cpp).
 After scene preparation, `DeferredRenderer::recordFrame` builds a single
 [FrameGraph](../engine/source/render/source/rendergraph/framegraph.hpp)
-for the viewport or back buffer. Pass Map records diagnostics at the end of
+for the viewport or back buffer. Render Graph records diagnostics at the end of
 the graph in development builds. Scene loading, UI and presentation stay outside it.
 
 ## Frame graph
@@ -315,6 +332,42 @@ the compiler to drop an earlier overwrite. Imported outputs and side effects
 such as picking keep the work that produces them alive.
 
 - `addPass` supplies a direct command list and applies declared entry states.
+- `builder.allowParallelRecording()` opts a callback into recording on either
+  the owner or a JobManager worker. Declare CPU dependencies with graph values.
+  Captures and private resources must be immutable or exclusive to the callback.
+  Use only the supplied list. Do not submit, wait or depend on thread-local state.
+  After culling, build contiguous batches of up to four lists. Check each
+  candidate against every earlier member for dependencies and overlapping
+  physical bindings, including aliased transient slots. The first conflict,
+  group, guard or side effect ends the batch. Each list has its own allocator
+  and recording state. Workers log bindings locally while the owner records
+  the first list. The owner joins, merges Render Graph diagnostics and submits
+  lists in schedule order. Worker callers and devices without jobs record
+  serially. For A/B runs set `BOREAL_PARALLEL_RECORDING` before launch to
+  `off` (serial) or `2` (pairs). Neither changes graph declarations.
+  CPU Map shows `Record graph owner` and `Record graph worker`.
+- `builder.splitRaster(...)` records one logical raster pass in ordered
+  command lists. Choose the list count after the culling output is available.
+  Every callback binds its own attachments, viewport, pipelines and descriptors.
+  Only slice zero clears and owns the compiled state chain. Other lists use
+  local resource state tracking. The renderer submits slices in draw order and
+  combines their observations into one node. The callback must keep identical
+  attachment states and avoid UAVs, exit transitions and shared CPU writes.
+  Per-node `recording_ms` includes scheduling, joins and submission for these
+  passes. `command_lists` counts the actual recorded slices.
+- Depth prepass and G-buffer keep indirect groups intact. Packed depth commands
+  form a prefix on list zero. G-buffer partitions advance a cut inside an
+  indirect group to its end. Direct draws following GPU batches and terrain
+  stay at the end. Use `BOREAL_GEOMETRY_RECORDING=off`, `2` or `4` to compare
+  list counts independently of shadows. The global recording limit still applies.
+  The default requests two lists at 256 estimated CPU draw submissions and
+  one below that threshold. Four-way splitting is opt-in. See the
+  [geometry measurements](../agent/tasks/088-render-thread.md#geometry-recording).
+- Point shadows partition the ordered light list into up to four independent
+  ranges with at least eight cubes per range when split. Each cube stays on
+  one command list. All ranges use the same GPU timing path so their durations
+  accumulate in one frame sample. Compare CPU latency using the recording
+  statistic in Render Graph, which includes scheduling, joins and submission.
 - `addGroup` schedules CPU work. It cannot append passes while recording,
   request entry or exit transitions or write unbound transient slots.
 - `createValue` carries CPU results such as a draw list or a selected output.
@@ -326,7 +379,7 @@ such as picking keep the work that produces them alive.
 - Only surviving passes contribute lifetimes and physical slots. Only live
   groups run their CPU callbacks. Declare dependencies between groups on the
   parent graph, including values selected dynamically by a producer. Observed
-  bindings enrich Pass Map diagnostics and do not affect liveness.
+  bindings enrich Render Graph diagnostics and do not affect liveness.
 - GPU mesh culling, both depth pyramids, indirect draw arguments, shadows,
   the tile mask and light sort, deferred MRTs, screen reflections, temporal AA,
   metering, picking and preview are declared on the frame before compilation.
@@ -347,15 +400,15 @@ Depth, G-buffer attachments and HDR are logical frame textures. The graph
 binds their borrowed pointers in `FrameResources` after successful allocation.
 AO, reflection targets, depth pyramids, exposure
 histograms, mesh culling outputs and light tile masks are allocated as needed.
-TAA and exposure import their previous and next histories. Pass Map's **Render
-Graph** tab shows the surviving node order and culled pass and group count, declared accesses, producers, use
+TAA and exposure import their previous and next histories. The **Execution**
+tab of the Render Graph window shows the surviving node order and culled
+pass and group count, declared accesses, producers, use
 intervals and physical IDs, including branches selected while recording.
 The tab separates compile-time culling from skipped guards. CPU durations cover
 declaration, compilation, physical binding and recording (including diagnostics).
 Transient savings compare the sum of live logical DEFAULT resource sizes to
 unique physical slots. They exclude imports, CPU-visible buffers, unused pool
-capacity and heap fragmentation. Memory in the resource table reflects live
-allocations. Repeated IDs should only be counted once.
+capacity and heap fragmentation. The resource table shows live allocation sizes until Freeze Frame captures them. Repeated IDs should only be counted once.
 
 ### Barrier plan and validation
 
@@ -389,10 +442,92 @@ buffer handles up to the last declared consumer. Compatible scratch slots
 can then be reused. Temporal history, acceleration structures, lighting caches
 and denoiser internals retain their cross-frame owners.
 
-All graphs record on the same direct queue. Ordered pools can reuse GPU-only
-slots across consecutive submissions without waiting on the CPU. CPU-visible
-buffers still require fence completion. The final frame fence protects
-in-flight allocations across frames and viewport resizes.
+### Multi-queue execution
+
+Passes default to Direct. Use `builder.setQueue(ECommandListType::kCompute)`
+or `builder.setQueue(ECommandListType::kCopy)` in setup to opt in. CPU groups
+and split raster passes require Direct. Declare every shared resource and any
+ordering token, including native or dynamically selected inputs. A callback
+may only issue commands valid for its queue. A GPU wait cannot synchronize
+host reads. Map readbacks after completion of the final Direct fence.
+
+After culling, the compiler reconstructs read-after-write, write-after-read
+and write-after-write hazards for live textures, buffers and graph values.
+`queueSteps()` exposes one entry per scheduled pass. A wait token is the
+producer's schedule position plus one, zero means no dependency. Per-queue
+clocks carry transitive dependencies. A physical slot is eligible for reuse
+only if every queue's last use of its old contents precedes the new first
+use. A later schedule index alone cannot establish this across queues.
+
+A queue switch, a producer signal or an incoming wait splits a batch.
+Parallel CPU recording stays inside a batch. State reuse stops at the split.
+Guarded batches forward waits even when all callbacks skip. Secondary queues
+join Direct before the caller submits the final tail and records its fence.
+The graph owns submission during execution. Submit external producers first.
+The render device can add further waits for tracked resources, including shared readers.
+
+Direct-only graphs keep the existing deferred submission and ordered reuse
+of GPU-only slots. In a mixed graph, the previous Direct join also orders
+GPU-only slots used exclusively on Direct. Any Compute or Copy use across
+the aliases of a slot requires completion before borrowing it from an older
+frame. Within a graph both paths can reuse slots proven safe by the plan.
+
+### GPU Submission Thread
+
+Set `BOREAL_GPU_SUBMISSION_THREAD=1` to move native D3D12 submissions to
+a dedicated CPU worker. Leave it unset for inline execution. This switch
+is independent of parallel recording and Async Compute. GI retains its
+Direct queue default. See [frame threading](../agent/tasks/088-render-thread.md#gpu-submission-thread)
+for ordering and lifetime rules.
+
+### Async point light experiment
+
+Set `BOREAL_ASYNC_POINT_LIGHTS=1` to schedule tiled point light culling
+and its optional GPU sort on Compute before the first PointShadow draw.
+This requires tiled lighting, at least 16 active lights and a point shadow
+target. The tile masks depend on the camera and light data. Deferred lighting
+resolves shadow slots once the cube maps are available. GI stays on Direct
+by default.
+
+### Async depth hierarchy experiment
+
+Set `BOREAL_ASYNC_DEPTH_PYRAMID=1` before launch to try the screen-space
+hierarchy on Compute. Select FidelityFX SSSR tracing for SSR or SSGI and
+enable directional shadows. Linear tracing alone has no hierarchy to move.
+The occlusion pyramid stays on Direct because the next culling pass needs it.
+
+`overlapWithWriter(atlas)` lets an independent Compute callback run before
+the atlas writer. Compilation respects live resource hazards, CPU groups
+and side effects. The writer closes its own batch so that Shadow resolve's
+depth acquisition cannot stall the shadow draw. The opt-in requires CPU
+captures safe for early execution and complete graph declarations.
+
+Two Release PIX Timing Captures per mode on Intel Sponza at 1280 x 720
+covered 145 complete frames per mode. The hierarchy overlapped the sun draw
+in 144 Async frames. Median time from G-buffer end to SSR end increased from
+1.589 to 1.646 ms. Full GPU span (mesh culling through FXAA) changed in
+opposite directions across the two pairs. Keep Direct as the default.
+
+### Async primary GI experiment
+
+Set `BOREAL_ASYNC_GI=1` to schedule diffuse primary ray generation and
+closest-hit traversal on Compute alongside the directional shadow atlas.
+Use the shared compressed scene, separate diffuse and specular rays and
+a diffuse path without a screen hierarchy. The primary passes consume
+scene preparation, depth and normals directly. The lighting receivers CPU
+group explicitly allows independent work to cross it. Guard predicates
+must be safe to evaluate at the new position. Sky resolve, shadow lookups,
+shading and secondary rays stay on Direct.
+
+Release x64, Intel Sponza at 1280 x 720, FidelityFX SSSR reflections,
+`BOREAL_ASYNC_DEPTH_PYRAMID=0`, four PIX Timing Captures after 60 warmup
+frames, Async / Direct / Direct / Async. Median GPU span from mesh culling
+through FXAA was 28.097 vs 27.848 ms in the first pair and 26.801 vs
+26.793 ms in the second (Async vs Direct). The two primary events together
+overlapped 93.8% of the directional shadow interval at the median. Across
+140 Direct and 142 Async frames, the G-buffer end to Sky misses end span
+was 7.709 vs 7.742 ms. PIX intervals include scheduling stalls and may
+overlap. Keep Direct by default.
 
 ### Frame graph validation
 
@@ -422,7 +557,7 @@ For preview regression checks, use Intel Sponza and Many Lights. Select
 point shadow depth, specular IBL, specular response, temporal color,
 automatic exposure, tone-mapped color, raw SSGI and SSGI source. Enable the
 corresponding producer for each check. Use TAA for temporal color and FXAA
-for the intermediate tone-mapped color. Inspect the Render Graph tab for
+for the intermediate tone-mapped color. Inspect the Execution tab for
 access issues, including on the first frame after switching. A preview
 without an available producer leaves the output unchanged.
 
@@ -625,15 +760,16 @@ For the exact pass conditions see the
 [tone mapping pass](../engine/source/render/source/passes/postprocess/tonemappingpass.cpp)
 and [output shader](../engine/shaders/postprocess/postprocess.hlsl).
 
-[Pass Map diagnostics](../engine/source/render/source/debug/passmapdiagnostics.cpp)
+[Render Graph diagnostics](../engine/source/render/source/debug/passmapdiagnostics.cpp)
 uses the current frame outputs to report postprocessing stages and their dependencies.
 The [resource preview](../engine/source/render/source/debug/passresourcepreview.cpp)
-draws the selected texture after postprocessing. Pass Map declares the
+draws the selected texture after postprocessing. Render Graph declares the
 selected input before compilation to preserve it through preview. Both are
-excluded from Deploy. The Render Graph tab persists alongside Frame and
+excluded from Deploy. The Execution tab persists alongside Frame and
 Postprocess. Its table uses the recorded schedule. The canvas tabs summarize
 logical stages. Repeated GPU zones with the same path contribute to one
-frame total before smoothing. Freeze shows the latest measured frame.
+frame total before smoothing. Freeze holds the selected graph and waits for
+GPU results carrying its frame ID.
 
 ## Ray-tracing hierarchies
 

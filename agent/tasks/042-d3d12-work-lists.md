@@ -28,7 +28,7 @@ shadow map capture are separate follow-up candidates.
    Record actual PSO ranges, API submissions, nonempty draws, and CPU and GPU
    time for command generation and rendering. Prioritize the first prototype
    by measured submission cost. Start with G-buffer in `intel_sponza`.
-2. **Validate the platform and add the RHI path.** Check the released headers,
+2. **Validate the platform and add the render device path.** Check the released headers,
    runtime, driver, adapter capability and debugging tools when a usable SDK
    becomes available. Add Tier 1 capability reporting, program state objects,
    program and work list signatures, program tables, and `DispatchList`

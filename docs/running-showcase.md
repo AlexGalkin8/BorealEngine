@@ -45,7 +45,7 @@ For level discovery and asset paths, see [Scenes](scenes.md).
 
 ## Tools
 
-In Debug or Release, press **F1** and choose **Render > Pass Map** to inspect
+In Debug or Release, press **F1** and choose **Render > Render Graph** to inspect
 pass status and resources. Use **Render > Passes** to open individual pass
 controls, **Render > Debug view** to inspect intermediate results, and
 **Scene > Restart Level** to reload the current level.

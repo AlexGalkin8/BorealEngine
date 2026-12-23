@@ -24,7 +24,7 @@ revisions tested there. For current commands and controls, see the
 | [010 — refactor capture-tool startup](010-capture-tool-refactor.md) | Partially implemented. [PIX and RenderDoc](../../docs/gpu-capture-tools.md) share capture logic. The parser still copies its state. |
 | [011 — opaque G-buffer pass](011-gbuffer-pass.md) | Implemented. Capture and GPU readback verified. |
 | [012 — deferred directional lighting](012-deferred-directional-lighting.md) | Implemented. Directional and point light readbacks passed. The light count and controls are historical. The task's performance baseline remains open. |
-| [013 — Dear ImGui integration](013-imgui-integration.md) | Implemented. RHI overlay, resize and input routing verified. |
+| [013 — Dear ImGui integration](013-imgui-integration.md) | Implemented. Render device overlay, resize and input routing verified. |
 | [014 — Refactor the ImGui integration](014-imgui-refactor.md) | Planned. |
 | [016 — Postprocess and debug render views](016-postprocess-and-debug-views.md) | Implemented. |
 | [017 — Standardize CRLF line endings](017-crlf-line-endings.md) | Planned. |

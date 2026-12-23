@@ -45,11 +45,43 @@ remain available in Debug and Release when profiling is disabled.
 
 ## Frame inspection
 
-Open **F1 → Render → Pass Map** in Showcase. Use the mouse wheel to zoom,
-drag with the middle mouse button to pan, and select **Fit to View** to
-recenter. Filter by **Executed** or **Skipped** to see which stages ran.
-**Freeze Frame** holds the pass states, connections, resource parameters, and
-GPU timings. A resource preview still shows live rendering.
+Open **F1 → Render → Render Graph** in Showcase. The single Frame canvas
+groups recorded GPU passes by stage. CPU-only groups and culled or guarded
+passes have no cards. Each card shows execution order, actual GPU queue,
+CPU recording thread or thread count, and times in milliseconds. The graph
+node named Postprocess appears as Tone mapping. Exposure histogram,
+Exposure, TAA and FXAA get their own cards when recorded.
+
+- Zoom with the wheel, pan with the middle button and recenter with **Fit to View**.
+- Hover to see direct inputs (blue) and consumers (green). Right-click a
+  card to lock or release focus. Click empty space to clear focus.
+- **All links** expands the reduced set of resource edges. Dashed **Sync**
+  edges indicate explicit waits between queues, not measured stall time.
+- Click a card to inspect its **Settings**, **Shaders**, **Timings** and
+  **Resources**. Settings modify the live subsystem, even when inspecting
+  a frozen frame. Use **Render > Passes** to re-enable disabled passes.
+  Shader details come from engine PSOs. Native SDK bindings may be absent.
+
+Enable **Engine > Collect detailed timings** for GPU data. Live mode uses up
+to 16 completed samples matching the current node order and queues. **Freeze
+Frame** selects a single frame shared with CPU Map and Profile Stats. Incomplete
+or uncalibrated multi-queue timings display as unavailable.
+
+GPU frame time spans the first to last timestamp of recorded graph command
+lists, including gaps. Work outside these lists is excluded. Direct, Compute
+and Copy timestamps are mapped onto the same CPU clock. A stage counts the
+union of its intervals, so concurrent work within a stage counts once.
+Different stages can overlap, so their percentages can sum to more than 100%.
+The bar shows the share of elapsed graph time. Color stays blue through 15%,
+blends to amber at 35% and reaches red at 55%. CPU recording time includes
+worker joins for partitioned raster passes.
+
+Use **Copy DXIL ID** on an expanded shader. **Paste GPU metrics** reads one
+tab-separated row with six fields in order. Supply the ID, GPU name,
+capture source, occupancy percentage, registers per thread and latency in
+cycles. Use numeric values without units. These external samples are
+session-local and tied to exact bytecode. Hardware counters require manual
+input from an external profiler.
 
 Open **F1 → Render → Passes** to adjust individual stages. In a profiling
 build, use a pass's **Profile** tab to inspect GPU timings. For Radeon Rays,
@@ -64,9 +96,17 @@ engine-owned scene traversal. Turn it off for GPU timing comparisons.
 See [BVH modes and settings](rendering.md#uncommitted-ray-tracing-changes).
 
 In a profiling build, enable **F1 → Engine → Collect detailed timings** and
-open **Engine → CPU Map** to see main-thread stages and worker jobs. Use
-**Freeze Frame** to inspect a frame and **Pin as A** to compare it with
-another frame. **Resume Live** resumes collection while keeping the baseline.
+open **Engine → CPU Map** to see main-thread stages, Render Thread,
+GPU Submission Thread and worker jobs when active. Thread rows measure
+the union of recorded intervals, including waits. Hover for zone names.
+
+**Render Graph**, **CPU Map** and **Profile Stats > Advanced > Inspection**
+share a 32-frame history. Select a frame or click the CPU history to
+freeze it. **Set A** retains a baseline. **Resume all** follows live frames.
+The comparison uses the newest completed GPU frame when live and the
+selected frame when frozen. The five-second performance graph and memory
+baseline stay independent. Historical resources retain IDs and uses.
+The Resources tab lists dimensions or buffer bytes, lifetimes and physical IDs.
 
 See the [debug menu](../engine/source/engine/source/debugmenu.cpp) and
 [CPU Map](../engine/source/engine/source/profiling/cpumap.cpp) for the
@@ -118,7 +158,7 @@ second, including while the five-second graph is frozen.
   against zero, and unavailable readings show a dash.
 - **Counters** shows descriptor heap usage, the largest contiguous free
   shader-visible range, and engine counters. **Reset Peaks** sets each
-  heap's **Peak used** to its current usage. The **RHI** group tracks draws,
+  heap's **Peak used** to its current usage. The **Render Device** group tracks draws,
   submitted triangles, compute dispatches, and accumulated shader-visible
   allocation failures. Direct triangle-list draws include instance counts.
   Indirect draws contribute to the draw counter only. For indirect batches
@@ -131,9 +171,10 @@ second, including while the five-second graph is frozen.
   each group of active sibling zones.
 
 With **Engine → Collect detailed timings** checked, Release collects local
-timing zones while **Pass Map**, **Timing Trees**, or a pass profile is
+timing zones while **Render Graph**, **CPU Map**, **Inspection**,
+**Timing Trees**, or a pass profile is
 visible, including pinned windows. Debug also collects these zones with
-the windows closed. The CPU Map captures frames while visible and live.
+the windows closed. Inspection history pauses while a shared frame is selected.
 Frame summaries and Tracy operate independently of the detailed timings switch.
 
 CPU and GPU usage describe the Showcase
@@ -155,7 +196,7 @@ For the built-in ImGui Metrics window, use **Tools → Pin ImGui Metrics**.
 ## Tracy
 
 Use [Tracy 0.14.1](https://github.com/wolfpld/tracy/releases/tag/v0.14.1) to capture
-the engine's CPU zones, GPU command lists, frame markers, and RHI counter plots.
+the engine's CPU zones, GPU command lists, frame markers, and Render Device counter plots.
 From Developer PowerShell at the repository root, build the optimized sample with
 symbols and the Tracy client enabled.
 
@@ -166,7 +207,7 @@ msbuild samples/borealshowcase/BorealShowcase.slnx /m /p:Configuration=Release /
 Run the Release sample from `samples/borealshowcase` and connect the matching Tracy
 viewer to `127.0.0.1:8086`. Capture starts when the viewer connects. Switch to
 `village_street` from **F1 → Scene** to see the scene transition on the CPU timeline.
-The `RHI/` plots show draw calls, submitted triangles, compute dispatches, and
+The `Render Device/` plots show draw calls, submitted triangles, compute dispatches, and
 the running total of shader-visible descriptor allocation failures.
 
 Named command lists appear on the `D3D12 Direct` and `D3D12 Compute` timelines.
@@ -244,12 +285,12 @@ pressure during a scene transition.
 `IProfiler` is the shared entry point for CPU zones, GPU timings, memory events,
 frame markers, plots, messages, and images. `PROFILE_CPU` and the engine both
 select the active profiler through `IProfiler::get()`. The engine supplies that
-same instance to the render device. The RHI records GPU timestamps and publishes
+same instance to the render device. The render device records GPU timestamps and publishes
 completed samples with queue calibration after the submission fence. The Tracy
 implementation in `core` translates CPU, GPU, and memory events into the same capture.
 
 The engine profiler owns `FramePreview`. It records the downsample and texture
-readback through the RHI and sends the completed pixels to `IProfiler`. The
+readback through the render device and sends the completed pixels to `IProfiler`. The
 texture readback API is also available to clients that do not use a profiler.
 
 Use `IProfiler::configurePlot` before publishing samples to set a plot's
