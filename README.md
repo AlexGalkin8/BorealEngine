@@ -1,10 +1,23 @@
-# BorealEngine
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/boreal-engine-inverse.svg">
+    <img src="branding/boreal-engine.svg" width="208" alt="Boreal Engine">
+  </picture>
+</p>
 
-BorealEngine is a personal C++20 game engine for Windows and DirectX 12.
-Use the editor to build a level, explore lighting in BorealShowcase, or
-deform a heightfield at runtime in BorealTerrain.
+<p align="center">
+  A personal C++20 game engine for Windows and DirectX 12.<br>
+  Build levels in the editor, explore lighting in BorealShowcase, or deform terrain at runtime in BorealTerrain.
+</p>
 
-[Build](#build) · [Run the editor](#run-the-editor) · [Run the sample](#run-the-sample-in-debug-or-release) · [Documentation](docs/README.md) · [GPU capture](docs/gpu-capture-tools.md) · [Development updates](https://x.com/alexandgalkin)
+<p align="center">
+  <a href="#build">Build</a> ·
+  <a href="#run-the-editor">Run the editor</a> ·
+  <a href="#run-the-sample-in-debug-or-release">Run the sample</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/gpu-capture-tools.md">GPU capture</a> ·
+  <a href="https://x.com/alexandgalkin">Development updates</a>
+</p>
 
 ![BorealEngine editor with viewport, Outliner, transform gizmo and object properties](docs/images/editor-workspace.png)
 

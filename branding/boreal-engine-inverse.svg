@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 560" width="512" height="560">
+  <title>Boreal Engine — Khibiny</title>
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="58" y1="24" x2="141" y2="123">
+      <stop stop-color="#24ddb0"/>
+      <stop offset=".54" stop-color="#0b4b50"/>
+      <stop offset="1" stop-color="#041d2c"/>
+    </linearGradient>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="33" y1="48" x2="96" y2="183">
+      <stop stop-color="#25d9a8"/>
+      <stop offset="1" stop-color="#2cf5d4"/>
+    </linearGradient>
+    <linearGradient id="snow" gradientUnits="userSpaceOnUse" x1="160" y1="190" x2="160" y2="320">
+      <stop stop-color="#e8f7ff"/>
+      <stop offset="1" stop-color="#f8fcff"/>
+    </linearGradient>
+  </defs>
+  <g id="khibiny" transform="translate(96 36)">
+    <circle id="polar-night" cx="160" cy="160" r="160" fill="url(#sky)"/>
+    <path id="aurora" fill="url(#light)" d="M0 160 A160 160 0 0 1 32 64
+      C92 50 134 91 204 126 C248 148 288 158 318.19 136
+      A160 160 0 0 1 319.89 166
+      C281 201 219 183 148 149 C86 119 33 119 0 160Z"/>
+    <path id="polaris" fill="#effaff" d="M228 46 L234 65 L253 71 L234 77 L228 96 L222 77 L203 71 L222 65Z"/>
+    <path id="plateau" fill="url(#snow)" fill-rule="evenodd" d="M11.68 220 L48 190 L138 190 L154 209 L171 223 L211 235 L233 253
+      L257 242 Q274 237 300.8 236 A160 160 0 0 1 11.68 220Z M118 203 L133 203 L158 232 L130 216Z"/>
+    <circle id="rim" cx="160" cy="160" r="159" fill="none" stroke="#0c3549" stroke-width="2" stroke-opacity=".18"/>
+  </g>
+  <g id="boreal" fill="#f5fbff" fill-rule="evenodd" transform="translate(56 402)">
+    <path d="M0 0H34Q56 0 56 16Q56 24 48 28Q59 31 59 42Q59 60 36 60H0Z
+      M17 12V23H33Q39 23 39 17.5Q39 12 33 12Z M17 35V48H34Q42 48 42 41.5Q42 35 34 35Z"/>
+    <path d="M102 -1C123 -1 136 12 136 30S123 61 102 61S68 48 68 30S81 -1 102 -1Z
+      M102 13C92 13 85 20 85 30S92 47 102 47S119 40 119 30S112 13 102 13Z"/>
+    <path d="M147 0H181Q205 0 205 21Q205 35 192 40L208 60H188L175 42H164V60H147Z
+      M164 13V29H180Q188 29 188 21Q188 13 180 13Z"/>
+    <path d="M217 0H269V13H234V23H266V36H234V47H270V60H217Z"/>
+    <path d="M276 60L303 0H323L350 60H332L327 49H298L293 60Z M303 36H322L312.5 14Z"/>
+    <path d="M358 0H375V46H404V60H358Z"/>
+  </g>
+  <g id="engine" fill="#b6d4e6" transform="translate(102 487)">
+    <path d="M0 0H20V5H6V10H19V15H6V21H20V26H0Z"/>
+    <path d="M56 0H62L74 16V0H80V26H74L62 10V26H56Z"/>
+    <path d="M140 4L136 8C130 2 121 5 121 13C121 20 128 24 135 20V16H129V11H141V23C130 31 115 26 115 13C115 0 130 -5 140 4Z"/>
+    <path d="M177 0H183V26H177Z"/>
+    <path d="M221 0H227L239 16V0H245V26H239L227 10V26H221Z"/>
+    <path d="M282 0H302V5H288V10H301V15H288V21H302V26H282Z"/>
+  </g>
+</svg>
