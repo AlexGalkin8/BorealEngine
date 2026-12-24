@@ -26,6 +26,7 @@ checks in [task 083](tasks/083-engine-release.md).
 - [x] Validate prepared texture and LOD payloads and serialize publication of identical cache keys.
 - [x] Protect incompatible [terrain checkpoints](../docs/file-formats.md#player-checkpoints) and newer terrain schemas from overwrite.
 - [x] Verify BBTS v1, project and scene compatibility and recovery of BC, LOD, DXIL and PSO caches.
+- [x] Automate [Radeon Rays preparation and staging](../docs/build.md#optional-ray-tracing-and-denoising) and verify a clean Showcase Release x64 build.
 - [ ] Freeze final project and scene files from the release candidate.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
@@ -54,8 +55,7 @@ for workflows. Earlier task reports cover the revisions they tested.
 | M6. Integrated demo | [Showcase](../docs/running-showcase.md), [level transitions](../docs/level-transitions.md) and [Deploy packaging](tasks/037-deploy-build.md) are available. | The integrated performance run remains open. Capture an editor-authored level and record frame times and limitations using the measurement criteria below. |
 | M7. Terrain extension | [BorealTerrain](../samples/borealterrain/README.md) supports heightfield editing, cover painting, runtime deformation and checkpoints. | [033](tasks/033-heightmap-terrain.md) covers 64 m and 128 m terrain. Check a reference slope and measure GPU cost before extending culling or LOD. |
 
-**Uncommitted changes** include [ray-tracing hierarchy selection and diagnostics](../docs/rendering.md#uncommitted-ray-tracing-changes)
-and [Radeon Rays staging in Deploy](../docs/build.md#optional-ray-tracing-and-denoising).
+**Uncommitted changes** include [ray-tracing hierarchy selection and diagnostics](../docs/rendering.md#uncommitted-ray-tracing-changes).
 The local [editor roadmap](EditorRoadmap.md) and [LedGiShow task](tasks/052-led-gi-showcase-scene.md)
 are uncommitted plans. The [backlog](tasks/Backlog.md) tracks priorities, and
 the [technology roadmap](TechnologyRoadmap.md) lists research candidates.

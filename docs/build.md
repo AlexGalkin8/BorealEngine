@@ -13,7 +13,7 @@ and share engine build outputs. Build one solution at a time.
   `dxcapi.h`, `dxcompiler.dll` and `dxil.dll`.
 - CMake 4.2 or newer on `PATH` for the Visual Studio 18 2026 generator.
 - Git, Git LFS and access to the dependency downloads on the first build.
-  PowerShell 7 runs the optional Radeon Rays command below.
+  MSBuild uses Windows PowerShell to prepare Radeon Rays.
 
 ## Get the sources
 
@@ -72,27 +72,26 @@ or `-Configuration Release`.
 
 ### Optional ray tracing and denoising
 
-For software ray tracing, install Radeon Rays before building the application.
-Both dependency scripts verify pinned downloads with SHA-256.
+On x64, MSBuild prepares both dependencies before compiling Render. The
+scripts verify pinned downloads with SHA-256. The first build needs network
+access unless the archives are already cached.
 
-```powershell
-pwsh -NoProfile -File .\engine\third_party\radeonrays\build.ps1
-```
-
-- [Radeon Rays 4.1](../engine/third_party/radeonrays/build.ps1) stages its
-  DLL and kernels into Showcase Release by default. Later Debug and Release
-  builds copy them from `engine/build/radeonrays` if the DLL exists.
+- [Radeon Rays 4.1](../engine/radeonrays.props) builds once in
+  `engine/build/radeonrays`. MSBuild rebuilds it when a required file is missing
+  or the integration scripts change. The [runtime target](../engine/applicationruntime.targets)
+  copies the DLL, 19 HLSL kernels and both licenses next to each application,
+  including Showcase Deploy.
+  Use `/p:BorealRadeonRaysBuild=C:\path\to\cache` to supply an existing build
+  with the same DLL and SDK directory layout. MSBuild validates this directory
+  without modifying it. Use `/p:BorealUseRadeonRays=false` to skip preparation
+  and copying. This leaves previously staged files in place.
+  To prepare the cache manually, run
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\engine\third_party\radeonrays\build.ps1 -BuildOnly`.
+  Omitting `-BuildOnly` also stages the runtime into Showcase Release by default.
 - [NRD 4.18.0](../engine/third_party/nrd/build.ps1) builds a Release DLL with
-  embedded DXIL. By default, x64 builds automatically prepare missing NRD
-  files before compiling Render and copy the DLL and license to each application.
-  The first build needs network access unless the archives are cached.
+  embedded DXIL. Each application receives the DLL and license.
   A custom `BorealNrdRoot` must contain the headers, Release DLL and license.
   Use `/p:BorealUseNrd=false` to build without NRD.
-
-**Uncommitted working tree at `1204218`.** The local
-[runtime staging target](../engine/applicationruntime.targets) also copies
-Radeon Rays into x64 Deploy when available. A checkout of the commit alone
-stages it for development configurations only.
 
 ## Build a Deploy package
 

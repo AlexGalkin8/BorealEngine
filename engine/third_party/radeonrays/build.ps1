@@ -1,18 +1,29 @@
 param(
     [string]$RuntimeDirectory = "$PSScriptRoot/../../../samples/borealshowcase/build/bin/x64/Release",
-    [string]$ArchiveDirectory
+    [string]$ArchiveDirectory,
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $engine = (Resolve-Path "$PSScriptRoot/../..").Path
 $build = Join-Path $engine 'build/radeonrays'
-New-Item -ItemType Directory -Path $build, $RuntimeDirectory -Force | Out-Null
-$RuntimeDirectory = (Resolve-Path $RuntimeDirectory).Path
+New-Item -ItemType Directory -Path $build -Force | Out-Null
 if (!$ArchiveDirectory) { $ArchiveDirectory = $build }
 
 function Expand-Dependency($name, $url, $sha256) {
     $archive = Join-Path $ArchiveDirectory "$name.zip"
-    if (!(Test-Path -LiteralPath $archive)) { Invoke-WebRequest -Uri $url -OutFile $archive }
+    if (!(Test-Path -LiteralPath $archive)) {
+        $temporary = "$archive.$PID.tmp"
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temporary
+            if ((Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash -ne $sha256) {
+                throw "Unexpected SHA-256 for $name"
+            }
+            Move-Item -LiteralPath $temporary -Destination $archive
+        } finally {
+            if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+        }
+    }
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
         throw "Unexpected SHA-256 for $archive"
     }
@@ -81,6 +92,10 @@ try {
 } finally {
     Pop-Location
 }
+if ($BuildOnly) { return }
+
+New-Item -ItemType Directory -Path $RuntimeDirectory -Force | Out-Null
+$RuntimeDirectory = (Resolve-Path $RuntimeDirectory).Path
 Copy-Item -LiteralPath "$build/boreal-radeonrays.dll" -Destination $RuntimeDirectory -Force
 $kernels = Join-Path $RuntimeDirectory 'radeonrays-kernels'
 New-Item -ItemType Directory -Path $kernels -Force | Out-Null

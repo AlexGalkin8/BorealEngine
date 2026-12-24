@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <BorealUseRadeonRays Condition="'$(BorealUseRadeonRays)' == '' And '$(Platform)' == 'x64'">true</BorealUseRadeonRays>
+    <BorealRadeonRaysDefaultBuild>$(MSBuildThisFileDirectory)build\radeonrays</BorealRadeonRaysDefaultBuild>
+    <BorealRadeonRaysBuild Condition="'$(BorealRadeonRaysBuild)' == ''">$(BorealRadeonRaysDefaultBuild)</BorealRadeonRaysBuild>
+    <BorealRadeonRaysRuntime>$(BorealRadeonRaysBuild)\boreal-radeonrays.dll</BorealRadeonRaysRuntime>
+    <BorealRadeonRaysScripts>$(MSBuildThisFileDirectory)third_party\radeonrays</BorealRadeonRaysScripts>
+    <RadeonRaysSdk>$(BorealRadeonRaysBuild)\RadeonRays_SDK-4.1</RadeonRaysSdk>
+  </PropertyGroup>
+
+  <!-- Explicit names let a missing kernel trigger repair even on a warm build. -->
+  <ItemGroup Condition="'$(BorealUseRadeonRays)' == 'true'">
+    <_RrCore Include="aabb;build_hlbvh_constants;build_hlbvh_fallback;bvh2il;intersect_structures;intersector_common;intersector_constants" />
+    <_RrCore Include="intersector;math;restructure_bvh_constants;restructure_bvh;top_level_intersector;transform;triangle_mesh" />
+    <_RrAlgorithm Include="bit_histogram;block_reduce_part;block_scan;compress_triangles;scatter" />
+    <RadeonRaysKernel Include="@(_RrCore->'$(RadeonRaysSdk)\src\core\src\dx\kernels\%(Identity).hlsl')" />
+    <RadeonRaysKernel Include="@(_RrAlgorithm->'$(RadeonRaysSdk)\src\core\src\dx\algorithm\kernels\%(Identity).hlsl')" />
+    <_RrLicenses Include="$(RadeonRaysSdk)\LICENSE;$(BorealRadeonRaysBuild)\spdlog-1.15.3\LICENSE" />
+    <_RrRequired Include="$(BorealRadeonRaysRuntime);@(RadeonRaysKernel);@(_RrLicenses)" />
+  </ItemGroup>
+
+  <Target Name="CheckRadeonRaysFiles">
+    <ItemGroup>
+      <_RrMissing Include="@(_RrRequired)" Condition="!Exists('%(_RrRequired.Identity)')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="BuildRadeonRaysRuntime" DependsOnTargets="CheckRadeonRaysFiles"
+          Condition="'$(BorealRadeonRaysBuild)' == '$(BorealRadeonRaysDefaultBuild)'"
+          Inputs="$(BorealRadeonRaysScripts)\build.ps1;$(BorealRadeonRaysScripts)\patch_kernels.ps1;$(BorealRadeonRaysScripts)\patch_scenes.ps1"
+          Outputs="$(BorealRadeonRaysRuntime);@(_RrMissing)">
+    <Message Importance="high" Text="Building Radeon Rays for x64..." />
+    <Exec EnvironmentVariables="PSModulePath=$(SystemRoot)\System32\WindowsPowerShell\v1.0\Modules"
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(BorealRadeonRaysScripts)\build.ps1&quot; -BuildOnly" />
+  </Target>
+
+  <Target Name="EnsureRadeonRaysRuntime" DependsOnTargets="BuildRadeonRaysRuntime"
+          Condition="'$(BorealUseRadeonRays)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('%(_RrRequired.Identity)')"
+           Text="Missing Radeon Rays file '%(_RrRequired.Identity)'. Check BorealRadeonRaysBuild or disable staging with /p:BorealUseRadeonRays=false." />
+  </Target>
+</Project>
