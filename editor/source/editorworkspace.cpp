@@ -2,6 +2,7 @@
 #include "gridmovement.h"
 #include "levelstorage.h"
 
+#include <engine/about.h>
 #include <engine/core/asset/hdrimageloader.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
@@ -615,11 +616,11 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	const bool placement_mode = !playing && place_objects_active_;
 	const bool foliage_mode = !playing && foliage_editor_active_;
 	const bool edit_objects = !playing && !terrain_mode && !placement_mode && !foliage_mode;
-	if (placement_mode && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+	if (placement_mode && !about_visible_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
 	{
 		place_objects_active_ = false;
 	}
-	if (foliage_mode && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+	if (foliage_mode && !about_visible_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
 	{
 		if (foliage_stroke_)
 		{
@@ -1028,7 +1029,7 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 	remove_requested_ = false;
 	const bool dragging_gizmo = ImGuizmo::IsUsingAny() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || dragging_gizmo;
-	const bool can_edit = !playing && levels.loading.empty() && !ImGui::IsPopupOpen(kLevelLoadingPopup);
+	const bool can_edit = !playing && !about_visible_ && levels.loading.empty() && !ImGui::IsPopupOpen(kLevelLoadingPopup);
 	undo_requested_ = can_edit && !editing_text && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal);
 	redo_requested_ = can_edit && !editing_text && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal) ||
 		ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal));
@@ -1197,9 +1198,16 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 		}
 		ImGui::EndMenu();
 	}
+	bool open_about = false;
+	if (ImGui::BeginMenu("Help", !playing))
+	{
+		open_about = ImGui::MenuItem("About Boreal Engine");
+		ImGui::EndMenu();
+	}
 	frame.reload_shaders = ImGui::Button("Reload Shaders");
 	ImGui::SetItemTooltip("Recompile shaders with changed source files or includes. Check Output for diagnostics.");
 	ImGui::EndMenuBar();
+	about_visible_ = engine::drawAboutDialog(open_about);
 	if (save_requested)
 	{
 		saveActiveLevel(scene);

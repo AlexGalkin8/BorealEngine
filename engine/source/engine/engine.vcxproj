@@ -96,6 +96,7 @@
     </Lib>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\about.h" />
     <ClInclude Include="..\..\include\engine\engine.h" />
     <ClInclude Include="source\renderthread.hpp" />
     <ClInclude Include="..\..\include\engine\viewporthost.h" />
@@ -124,6 +125,7 @@
     <ClCompile Include="source\debug\graphinspection.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\passsettings.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\profilestats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
+    <ClCompile Include="source\debug\about.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\debug\widgets.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\profiling\engineprofiler.cpp">
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>

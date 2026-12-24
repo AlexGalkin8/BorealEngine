@@ -120,6 +120,7 @@ private:
 	RenderQualityPreferences quality_preferences_;
 	std::map<std::string, std::string, std::less<>> render_options_;
 	EReset reset_request_ = EReset::kNone;
+	bool about_visible_ = false;
 	render::RenderSettings initial_settings_;
 
 	bool pause_on_focus_lost_ = false;

@@ -4,6 +4,7 @@
 #include "debug/passprofile.hpp"
 #include "debug/passsettings.hpp"
 #include "debug/widgets.hpp"
+#include <engine/about.h>
 #include <engine/render/imguibackend.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/scene/scene.h>
@@ -108,7 +109,7 @@ bool DebugMenu::hasVisibleInterface() const
 
 void DebugMenu::toggle()
 {
-	if (reset_request_ != EReset::kNone) return;
+	if (reset_request_ != EReset::kNone || about_visible_) return;
 	visible_ = !visible_;
 	if (!hasVisibleInterface()) clearTimingHistory();
 }
@@ -195,48 +196,6 @@ constexpr ImU32 kMenuMuted = IM_COL32(161, 183, 202, 255);
 
 
 enum class EMenuIcon { kGraph, kPasses, kView, kQuality, kEdges, kLights, kEnvironment, kModel };
-
-
-// Compact version of media/boreal.svg. Draw it in the menu's existing ImGui batch.
-void drawBorealMark()
-{
-	ImDrawList& draw = *ImGui::GetWindowDrawList();
-	const float size = std::round(ImGui::GetFontSize() * 1.18f);
-	const ImVec2 origin = ImGui::GetCursorScreenPos();
-	const ImVec2 center(origin.x + size / 2.f, origin.y + ImGui::GetFrameHeight() / 2.f);
-	const float radius = size / 2.f;
-	const auto point = [&](float x, float y)
-	{
-		return ImVec2(center.x + (x - 160.f) * size / 320.f, center.y + (y - 160.f) * size / 320.f);
-	};
-
-	const int first = draw.VtxBuffer.Size;
-	draw.AddCircleFilled(center, radius, IM_COL32_WHITE);
-	ImGui::ShadeVertsLinearColorGradientKeepAlpha(&draw, first, draw.VtxBuffer.Size, point(50, 16), point(122, 104),
-		IM_COL32(36, 221, 176, 255), IM_COL32(4, 29, 44, 255));
-
-	draw.PathArcTo(center, radius, IM_PI + 0.161f, IM_PI + 0.644f, 3);
-	draw.PathBezierCubicCurveTo(point(92, 50), point(134, 91), point(204, 126));
-	draw.PathBezierCubicCurveTo(point(248, 148), point(288, 158), point(318, 136));
-	draw.PathLineTo(point(320, 166));
-	draw.PathBezierCubicCurveTo(point(281, 201), point(219, 183), point(148, 149));
-	draw.PathBezierCubicCurveTo(point(86, 119), point(33, 119), point(0, 160));
-	draw.PathFillConcave(IM_COL32(42, 239, 200, 255));
-
-	constexpr ImU32 snow = IM_COL32(240, 250, 255, 255);
-	const ImVec2 star[] = {
-		point(222, 33), point(233, 59), point(259, 70), point(233, 81),
-		point(222, 107), point(211, 81), point(185, 70), point(211, 59)
-	};
-	draw.AddConcavePolyFilled(star, IM_ARRAYSIZE(star), snow);
-	draw.PathLineTo(point(48, 190));
-	draw.PathLineTo(point(138, 190));
-	draw.PathLineTo(point(175, 224));
-	draw.PathLineTo(point(233, 253));
-	draw.PathArcTo(center, radius, 0.495f, 2.757f, 14);
-	draw.PathFillConcave(snow);
-	ImGui::Dummy({ size, ImGui::GetFrameHeight() });
-}
 
 
 void drawMenuIcon(ImDrawList& draw, ImVec2 origin, EMenuIcon icon)
@@ -465,12 +424,13 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 	ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(48, 86, 118, 255));
 	ImGui::PushStyleColor(ImGuiCol_CheckMark, kMenuMint);
 	float menu_height = ImGui::GetFrameHeight();
+	bool open_about = false;
 	if (ImGui::BeginMainMenuBar())
 	{
 		menu_height = ImGui::GetWindowHeight();
 		if (logical_width >= 520.f)
 		{
-			drawBorealMark();
+			drawBorealMark(std::round(ImGui::GetFontSize() * 1.18f));
 			if (logical_width >= 725.f)
 			{
 				ImGui::SameLine(0.f, ImGui::GetFontSize() * .35f);
@@ -614,6 +574,8 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 				pause_on_focus_lost_ = !pause_on_focus_lost_;
 				ImGui::MarkIniSettingsDirty();
 			}
+			ImGui::Separator();
+			open_about = ImGui::MenuItem("About Boreal Engine");
 			endCategory();
 		}
 		if (beginCategory("Tools", menu_item_font_))
@@ -639,6 +601,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 	ImGui::PopStyleVar(4);
 	ImGui::PopFont();
 	ImGui::PopStyleColor(9);
+	about_visible_ = drawAboutDialog(open_about);
 	return menu_height;
 }
 

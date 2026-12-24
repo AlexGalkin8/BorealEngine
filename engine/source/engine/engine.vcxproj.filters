@@ -48,6 +48,9 @@
     <ClInclude Include="source\profiling\engineprofiler.hpp">
       <Filter>source\profiling</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\about.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\engine.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -93,6 +96,9 @@
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\profilestats.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\about.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\widgets.cpp">

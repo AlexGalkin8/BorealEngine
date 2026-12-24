@@ -186,6 +186,7 @@ private:
 	std::vector<std::string> package_levels_;
 	bool packaging_project_ = false;
 	bool package_status_visible_ = false;
+	bool about_visible_ = false;
 	std::filesystem::path active_level_path_;
 	std::filesystem::path data_root_;
 	std::weak_ptr<scene::StaticMeshActor> selection_;

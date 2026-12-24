@@ -52,6 +52,12 @@ With detailed timings enabled, opening the menu collects frame diagnostics
 and displays CPU and GPU durations for the same frame as the graph. Missing
 measurements appear as dashes. Compact windows hide timings first.
 
+Open **Engine → About Boreal Engine** in Debug Menu or **Help → About Boreal Engine**
+in the editor workspace. The dialog shows the version, build number, configuration,
+platform and Git revision. Hover over the revision to see the full hash or use
+**Copy build info** to include the complete build description in a bug report.
+Press **Esc** or **Close** to return to the workspace.
+
 Open **Render → Render Graph**. The single Frame canvas
 groups recorded GPU passes by stage. CPU-only groups and culled or guarded
 passes have no cards. Each card shows execution order, actual GPU queue,
@@ -318,9 +324,12 @@ with no explicit configuration display plain numbers.
 
 ### Capture metadata and CPU zone annotations
 
-Open **Trace info** in Tracy to see the engine name and build configuration.
-To include a release label or revision, build with
-`/p:BorealEngineVersion=your-version`.
+Open **Trace info** in Tracy to see the engine version, build number,
+configuration, platform and Git revision. The engine supplies these fields
+automatically from [BuildInfo](../engine/include/engine/core/utility/buildinfo.h).
+The same line appears in the startup log and in the Windows **Details** tab
+under **Comments**. The product version includes the prerelease label.
+The file version ends with the build number.
 
 Within the innermost active `PROFILE_CPU` scope, use `PROFILE_CPU_TEXT(text)`,
 `PROFILE_CPU_VALUE(value)`, or `PROFILE_CPU_COLOR(rgb)` to attach a string,
