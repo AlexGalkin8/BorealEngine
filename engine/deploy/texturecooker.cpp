@@ -1,6 +1,7 @@
 #include <engine/core/asset/meshlod.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/jobs/jobmanager.h>
+#include <engine/core/utility/buildinfo.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
 #include <engine/scene/resourcemanager.h>
@@ -88,6 +89,7 @@ static bool cookScene(core::JobManager& jobs, const std::filesystem::path& packa
 
 int wmain(int argc, wchar_t* argv[])
 {
+	core::logBuildInfo();
 	if (argc < 3)
 	{
 		LOG_ERROR("Texture cooker", "Usage: BorealTextureCooker <staged-data-root> <level> [level ...]");

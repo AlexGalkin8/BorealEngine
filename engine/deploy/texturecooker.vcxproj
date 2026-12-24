@@ -45,6 +45,7 @@
     <ClCompile Include="texturecooker.cpp" />
   </ItemGroup>
   <Import Project="..\buildconfiguration.props" />
+  <Import Project="..\version.props" />
   <Import Project="..\deploy.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CopyCookerAssimpRuntime" AfterTargets="Build" Condition="'$(BorealUseAssimp)' == 'true'">

@@ -142,6 +142,7 @@
     <None Include="data\ui\fonts\LICENSE-source-sans.md" />
   </ItemGroup>
   <Import Project="..\..\engine\buildconfiguration.props" />
+  <Import Project="..\..\engine\version.props" />
   <Import Project="..\..\engine\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <PropertyGroup>
     <BorealStageDefaultScene>false</BorealStageDefaultScene>

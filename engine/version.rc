@@ -1,0 +1,41 @@
+#include <winver.h>
+#include "borealversion.generated.h"
+
+#define STRINGIFY_NAME(name) #name
+#define TARGET_NAME(name) STRINGIFY_NAME(name)
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION BOREAL_FILE_VERSION
+ PRODUCTVERSION BOREAL_PRODUCT_VERSION
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS BOREAL_FILE_FLAGS
+ FILEOS VOS_NT_WINDOWS32
+#ifdef BOREAL_DLL
+ FILETYPE VFT_DLL
+#else
+ FILETYPE VFT_APP
+#endif
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", TARGET_NAME(BOREAL_TARGET)
+            VALUE "FileVersion", BOREAL_FILE_TEXT
+            VALUE "InternalName", TARGET_NAME(BOREAL_TARGET)
+#ifdef BOREAL_DLL
+            VALUE "OriginalFilename", TARGET_NAME(BOREAL_TARGET) ".dll"
+#else
+            VALUE "OriginalFilename", TARGET_NAME(BOREAL_TARGET) ".exe"
+#endif
+            VALUE "ProductName", "Boreal Engine"
+            VALUE "ProductVersion", BOREAL_PRODUCT_TEXT
+            VALUE "Comments", BOREAL_BUILD_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

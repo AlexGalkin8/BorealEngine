@@ -28,11 +28,6 @@
       <PreprocessorDefinitions>BOREAL_PROFILING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(BorealProfilingEnabled)' == 'true' And '$(MSBuildProjectName)' == 'engine' And '$(BorealEngineVersion)' != ''">
-    <ClCompile>
-      <PreprocessorDefinitions>BOREAL_ENGINE_VERSION=&quot;$(BorealEngineVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(BorealTracyEnabled)' == 'true' And '$(MSBuildProjectName)' == 'core'">
     <ClCompile>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)third_party\tracy\public;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

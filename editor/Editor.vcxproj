@@ -148,6 +148,7 @@
     <None Include="data\scenes\empty\empty.json" />
   </ItemGroup>
   <Import Project="..\engine\buildconfiguration.props" />
+  <Import Project="..\engine\version.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\engine\applicationruntime.targets" />
   <Target Name="StageEditorData" AfterTargets="Build">

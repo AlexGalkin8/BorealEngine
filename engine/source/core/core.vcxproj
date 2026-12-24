@@ -19,6 +19,8 @@
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{882bc60e-11db-4124-8e4a-dc803009814c}</ProjectGuid>
     <RootNamespace>core</RootNamespace>
+    <!-- A checkout can change HEAD without touching any C++ inputs. -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -99,6 +101,7 @@
     <ClInclude Include="..\..\include\engine\core\time\time.h" />
     <ClInclude Include="..\..\include\engine\core\jobs\jobmanager.h" />
     <ClInclude Include="..\..\include\engine\core\utility\assert.h" />
+    <ClInclude Include="..\..\include\engine\core\utility\buildinfo.h" />
     <ClInclude Include="..\..\include\engine\core\utility\debugstats.h" />
     <ClInclude Include="..\..\include\engine\core\utility\cputimeline.h" />
     <ClInclude Include="..\..\include\engine\core\utility\framediagnostics.h" />
@@ -119,6 +122,9 @@
     <ClInclude Include="..\..\third_party\meshoptimizer\meshoptimizer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\buildinfo.cpp">
+      <AdditionalIncludeDirectories>$(IntDir)generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="source\debugstats.cpp" Condition="'$(Configuration)' != 'Deploy'" />
     <ClCompile Include="source\cputimeline.cpp">
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
@@ -158,6 +164,14 @@
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="GenerateBorealBuildInfo" BeforeTargets="ClCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(IntDir)generated;$(OutDir)" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(ProjectDir)..\..\..\scripts\generate_buildinfo.ps1&quot; -OutputFile &quot;$(IntDir)generated\buildinfo.generated.hpp&quot; -ResourceHeader &quot;$(OutDir)borealversion.generated.h&quot; -Configuration $(Configuration) -Platform $(Platform)" />
+    <ItemGroup>
+      <FileWrites Include="$(IntDir)generated\buildinfo.generated.hpp" />
+      <FileWrites Include="$(OutDir)borealversion.generated.h" />
+    </ItemGroup>
+  </Target>
   <Target Name="EnsureAssimpDependency" BeforeTargets="PrepareForBuild"
           Condition="'$(BorealUseAssimp)' == 'true' And '$(DesignTimeBuild)' != 'true'">
     <Exec Condition="'$(BorealAssimpRoot)' == '$(BorealBundledAssimpRoot)' And

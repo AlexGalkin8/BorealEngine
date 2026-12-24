@@ -101,6 +101,9 @@
     <ClInclude Include="..\..\include\engine\core\utility\enum.h">
       <Filter>include\utility</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\core\utility\buildinfo.h">
+      <Filter>include\utility</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\core\utility\log.h">
       <Filter>include\utility</Filter>
     </ClInclude>
@@ -176,6 +179,9 @@
       <Filter>source\asset</Filter>
     </ClCompile>
     <ClCompile Include="source\enum.cpp">
+      <Filter>source\utility</Filter>
+    </ClCompile>
+    <ClCompile Include="source\buildinfo.cpp">
       <Filter>source\utility</Filter>
     </ClCompile>
     <ClCompile Include="source\log.cpp">

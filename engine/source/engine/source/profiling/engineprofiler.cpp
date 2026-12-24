@@ -2,6 +2,7 @@
 
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/buildinfo.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/core/utility/profilerinterface.h>
@@ -248,14 +249,7 @@ void EngineProfiler::prepareRun()
 	static std::once_flag registered;
 	std::call_once(registered, [this]()
 	{
-#ifdef BOREAL_DEBUG
-		profiler_.recordApplicationInfo("BorealEngine | Debug");
-#else
-		profiler_.recordApplicationInfo("BorealEngine | Release");
-#endif
-#ifdef BOREAL_ENGINE_VERSION
-		profiler_.recordApplicationInfo("Engine version: " BOREAL_ENGINE_VERSION);
-#endif
+		profiler_.recordApplicationInfo(core::getBuildInfo().description);
 		profiler_.registerParameters({
 			{ kDisableSsr, "Disable SSR" }, { kEnableSsr, "Enable SSR" },
 			{ kDisableFrameImages, "Disable Frame Images" }, { kEnableFrameImages, "Enable Frame Images" },

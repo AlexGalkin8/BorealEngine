@@ -72,6 +72,7 @@
     <None Include="data\**\*.json" />
   </ItemGroup>
   <Import Project="$(BorealEngineDirectory)\buildconfiguration.props" />
+  <Import Project="$(BorealEngineDirectory)\version.props" />
   <Import Project="$(BorealEngineDirectory)\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
   <Import Project="$(BorealEngineDirectory)\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -15,6 +15,7 @@
 #endif
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/buildinfo.h>
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 
@@ -100,6 +101,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	const render::FrameCaptureSettings& frame_capture, engine::IViewportHost* viewport_host)
 #endif
 {
+	core::logBuildInfo();
 	std::unique_ptr<Engine> engine = std::unique_ptr<Engine>(new Engine());
 
 #ifdef BOREAL_DEPLOY
