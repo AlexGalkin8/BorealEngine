@@ -14,6 +14,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <utility>
@@ -109,17 +110,19 @@ bool writeValues(std::ostream& output, std::span<T, Extent> values)
 }
 
 
-std::shared_ptr<const scene::Terrain> readTerrain(std::istream& input, const scene::Terrain& current)
+struct Checkpoint
 {
-	const uint32_t samples_per_axis = current.getSamplesPerAxis();
-	const uint32_t sample_count = samples_per_axis * samples_per_axis;
-	std::vector<float> heights(sample_count);
-	std::vector<uint8_t> exposure(sample_count);
-	if (!readValues(input, std::span(heights)) || !readValues(input, std::span(exposure)) ||
-		input.peek() != std::char_traits<char>::eof() || input.bad())
-	{
-		return {};
-	}
+	CameraPose pose{};
+	std::vector<float> heights;
+	std::vector<uint8_t> exposure;
+};
+
+
+std::shared_ptr<const scene::Terrain> restoreTerrain(const Checkpoint& checkpoint, const scene::Terrain& current)
+{
+	const auto& heights = checkpoint.heights;
+	const auto& exposure = checkpoint.exposure;
+	const auto sample_count = heights.size();
 
 	std::vector<scene::Terrain::HeightSample> height_samples;
 	std::vector<scene::Terrain::ExposureSample> exposure_samples;
@@ -137,6 +140,29 @@ std::shared_ptr<const scene::Terrain> readTerrain(std::istream& input, const sce
 	using ESize = scene::Terrain::ESize;
 	const ESize size = current.getChunksPerAxis() == scene::Terrain::kLargeChunksPerAxis ? ESize::k128Meters : ESize::k64Meters;
 	return scene::Terrain::createFromSamples(height_samples, exposure_samples, size);
+}
+
+// F5 and F9 must agree on compatibility, including the complete payload.
+bool readCheckpoint(const std::filesystem::path& path, std::string_view level_name,
+	const scene::Terrain& current, const scene::Camera& camera, Checkpoint& checkpoint)
+{
+	std::ifstream input(path, std::ios::binary);
+	SaveHeader header{};
+	std::string saved_name(level_name.size(), '\0');
+	if (!readValues(input, std::span(header)) || header != makeSaveHeader(level_name, current, camera) ||
+		!readValues(input, std::span(saved_name)) || saved_name != level_name ||
+		!readValues(input, std::span(checkpoint.pose)) || !isValidCameraPose(checkpoint.pose))
+	{
+		return false;
+	}
+
+	// Derive allocation sizes only from the active level, never from untrusted file fields.
+	const size_t side = current.getSamplesPerAxis();
+	checkpoint.heights.resize(side * side);
+	checkpoint.exposure.resize(side * side);
+	return readValues(input, std::span(checkpoint.heights)) && readValues(input, std::span(checkpoint.exposure)) &&
+		input.peek() == std::char_traits<char>::eof() && !input.bad() &&
+		std::ranges::all_of(checkpoint.heights, [](float height) { return std::isfinite(height); });
 }
 
 }  // namespace
@@ -171,6 +197,19 @@ bool saveLevelState(std::string_view level_name, const scene::Scene& scene)
 		return false;
 	}
 
+	// The temporary path is shared by all saves of this level within the process.
+	static std::mutex save_mutex;
+	const std::lock_guard lock(save_mutex);
+	const auto status = std::filesystem::symlink_status(path, error);
+	const bool first_save = status.type() == std::filesystem::file_type::not_found;
+	Checkpoint previous;
+	if (!first_save && (error || !std::filesystem::is_regular_file(status) || !readCheckpoint(path, level_name, *terrain, camera, previous)))
+	{
+		LOG_WARNING("Level Save", "Preserving unreadable or incompatible checkpoint '{}'. Move it aside before saving.",
+			utility::translateWStringToString(path.wstring()));
+		return false;
+	}
+
 	std::filesystem::path temporary = path;
 	temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId());
 	std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
@@ -178,7 +217,9 @@ bool saveLevelState(std::string_view level_name, const scene::Scene& scene)
 	const bool written = writeValues(output, std::span(header)) && writeValues(output, std::span(level_name)) &&
 		writeValues(output, std::span(pose)) && writeValues(output, terrain->getHeights()) && writeValues(output, terrain->getExposure());
 	output.close();
-	if (written && output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+	// A checkpoint created by another process during the first save was never validated.
+	const DWORD flags = MOVEFILE_WRITE_THROUGH | (first_save ? 0 : MOVEFILE_REPLACE_EXISTING);
+	if (written && output && MoveFileExW(temporary.c_str(), path.c_str(), flags))
 	{
 		LOG_INFO("Level Save", "Saved level '{}'.", level_name);
 		return true;
@@ -200,32 +241,16 @@ bool loadLevelState(std::string_view level_name, scene::Scene& scene)
 		return false;
 	}
 
-	std::ifstream input(path, std::ios::binary);
-	if (!input)
-	{
-		LOG_WARNING("Level Save", "No readable save for level '{}'.", level_name);
-		return false;
-	}
-
 	scene::Camera& camera = scene.getCamera();
-	SaveHeader header{};
-	CameraPose pose{};
-	std::string saved_name(level_name.size(), '\0');
-	if (!readValues(input, std::span(header)) || header != makeSaveHeader(level_name, *current, camera) ||
-		!readValues(input, std::span(saved_name)) || saved_name != level_name ||
-		!readValues(input, std::span(pose)) || !isValidCameraPose(pose))
-	{
-		LOG_WARNING("Level Save", "Invalid or incompatible save for level '{}'.", level_name);
-		return false;
-	}
-
-	std::shared_ptr<const scene::Terrain> restored = readTerrain(input, *current);
+	Checkpoint checkpoint;
+	auto restored = readCheckpoint(path, level_name, *current, camera, checkpoint) ? restoreTerrain(checkpoint, *current) : nullptr;
 	if (!restored)
 	{
-		LOG_WARNING("Level Save", "Invalid terrain data in save for level '{}'.", level_name);
+		LOG_WARNING("Level Save", "Missing, invalid or incompatible save for level '{}'.", level_name);
 		return false;
 	}
 
+	const auto& pose = checkpoint.pose;
 	scene.setTerrain(std::move(restored));
 	camera.setLookAt({ pose[0], pose[1], pose[2] }, { pose[3], pose[4], pose[5] }, { pose[6], pose[7], pose[8] });
 	if (camera.getType() == scene::ECameraType::kFps)

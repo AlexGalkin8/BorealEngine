@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/utility/buildinfo.h>
+#include <engine/scene/terrain.h>
 
 #include <cstdint>
 #include <format>
@@ -19,6 +20,18 @@ std::string getSceneFormatError(const Json& document)
 	if (!document.is_object())
 	{
 		return "Expected a scene JSON object.";
+	}
+
+	// Terrain has its own schema, including in scenes that predate format_version.
+	const auto terrain = document.find("terrain");
+	if (terrain != document.end())
+	{
+		const auto schema = terrain->find("version");
+		if (schema == terrain->end() || !schema->is_number_unsigned() ||
+			(*schema != Terrain::kFlatFileVersion && *schema != Terrain::kFileVersion && *schema != Terrain::kCoverageFileVersion))
+		{
+			return "Missing, invalid or unsupported terrain version.";
+		}
 	}
 
 	const auto version = document.find("format_version");

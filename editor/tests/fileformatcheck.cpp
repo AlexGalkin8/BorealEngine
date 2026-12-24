@@ -4,6 +4,7 @@
 #include <engine/core/utility/buildinfo.h>
 #include <engine/scene/scene.h>
 #include <engine/scene/sceneloader.h>
+#include <engine/scene/terrain.h>
 
 #define JSON_NOEXCEPTION
 #include <json.hpp>
@@ -93,6 +94,43 @@ void checkScene()
 	write(path, saved.dump());
 	auto reopened = load();
 	require(reopened && reopened->getExposureEv() == -2.f, "load by schema regardless of writer version");
+
+	// Fixed samples for the first three nested terrain formats, independent of the current writer.
+	for (unsigned version : { 1u, 2u, 3u })
+	{
+		auto fixture = nlohmann::json::parse(kLegacy);
+		auto& terrain = fixture["terrain"];
+		terrain = { { "version", version }, { "chunks_per_axis", 4 }, { "cells_per_chunk", 64 }, { "cell_size", 0.25 } };
+		if (version >= 2)
+		{
+			terrain["samples"] = { { 1, 1.5f } };
+		}
+		if (version == 3)
+		{
+			terrain["exposure"] = { { 2, 128 } };
+		}
+		write(path, fixture.dump());
+		auto original = load();
+		require(original && original->getTerrain(), "load legacy terrain");
+		auto original_layout = editor::loadOutlinerLayout(path, *original);
+		require(editor::saveLevel(path, *original, original_layout, error), "save terrain");
+		require(nlohmann::json::parse(read(path)).at("terrain") == terrain, "preserve terrain schema and samples");
+		auto restored = load();
+		require(restored && restored->getTerrain() && restored->getTerrain()->getHeights()[1] == (version >= 2 ? 1.5f : 0.f) &&
+			restored->getTerrain()->getExposure()[2] == (version == 3 ? 128 : 0), "recover heights and exposure");
+	}
+
+	for (const auto* value : { "4", "4294967297", "1.0", "true", "null", "\"1\"" })
+	{
+		for (const auto* prefix : { "{", "{\"format_version\":1," })
+		{
+			const auto invalid = std::string(prefix) + "\"models\":[],\"terrain\":{\"version\":" + value + "}}";
+			write(path, invalid);
+			require(!load(), "reject unsupported terrain schema");
+			require(!editor::saveLevel(path, *level, layout, error) && !error.empty() && read(path) == invalid,
+				"keep externally replaced terrain intact");
+		}
+	}
 
 	for (const auto* value : { "2", "4294967297", "0", "-1", "1.0", "true", "null", "\"1\"" })
 	{
