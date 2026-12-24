@@ -1,4 +1,6 @@
 {
+  "format_version": 1,
+  "engine_version": "0.1.0-dev",
   "name": "directional_shadows",
   "scene_path": "directional_shadows",
   "models": [

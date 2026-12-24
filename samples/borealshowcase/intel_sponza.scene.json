@@ -1,4 +1,6 @@
 {
+  "format_version": 1,
+  "engine_version": "0.1.0-dev",
   "name": "intel_sponza",
   "scene_path": "intel_sponza",
   "environment": "scenes/intel_sponza/environment/kloppenheim_05_sky_only_4k.hdr",

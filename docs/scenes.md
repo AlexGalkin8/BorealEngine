@@ -23,13 +23,19 @@ the editor for a persistent change.
 
 ## Find the settings and data
 
-The editor reads a two-line descriptor such as
+The editor reads a project descriptor such as
 [BorealShowcase.borealproject](../samples/borealshowcase/BorealShowcase.borealproject).
 
 ```text
 BorealProject 1
 data/settings.json
+engine_version 0.1.0-dev
 ```
+
+The third line is optional. New scenes include `"format_version": 1` and
+`"engine_version": "0.1.0-dev"` at the root. The editor adds these fields to
+legacy scenes on explicit save. See [file compatibility](file-formats.md)
+for the rules used by the editor, runtime and Deploy.
 
 Standalone games default to `data/settings.json`. The
 [`--settings` option](command-line.md) changes the settings file only.

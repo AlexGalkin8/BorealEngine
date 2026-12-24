@@ -122,6 +122,7 @@
     <ClCompile Include="..\samples\borealshowcase\source\ui\loadingscreen.cpp" />
     <ClInclude Include="..\samples\borealshowcase\source\ui\loadingscreen.h" />
     <ClCompile Include="source\projectbrowser.cpp" />
+    <ClCompile Include="source\projectdescriptor.cpp" />
     <ClCompile Include="source\projectgenerator.cpp" />
     <ClCompile Include="source\win32handle.cpp" />
   </ItemGroup>
@@ -133,6 +134,7 @@
     <ClInclude Include="source\levelstorage.h" />
     <ClInclude Include="third_party\imguizmo\ImGuizmo.h" />
     <ClInclude Include="source\projectbrowser.h" />
+    <ClInclude Include="source\projectdescriptor.h" />
     <ClInclude Include="source\projectgenerator.h" />
     <ClInclude Include="source\win32handle.hpp" />
     <None Include="templates\game.slnx.in" />

@@ -1,4 +1,6 @@
 {
+  "format_version": 1,
+  "engine_version": "0.1.0-dev",
   "name": "many_lights",
   "scene_path": "many_lights",
   "environment": "environments/cornell_black.hdr",

@@ -1,4 +1,6 @@
 {
+  "format_version": 1,
+  "engine_version": "0.1.0-dev",
   "name": "test_pbr_material",
   "scene_path": "test_pbr_material",
   "environment": "environments/ue_test_pbr_atmosphere.hdr",

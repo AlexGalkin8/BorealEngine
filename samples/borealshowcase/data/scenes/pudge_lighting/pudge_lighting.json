@@ -1,4 +1,6 @@
 {
+  "format_version": 1,
+  "engine_version": "0.1.0-dev",
   "name": "pudge_lighting",
   "scene_path": "pudge_lighting",
   "environment": "environments/village_sky.hdr",

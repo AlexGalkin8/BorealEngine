@@ -1,0 +1,117 @@
+#include "../source/levelstorage.h"
+#include "../source/projectdescriptor.h"
+
+#include <engine/core/utility/buildinfo.h>
+#include <engine/scene/scene.h>
+#include <engine/scene/sceneloader.h>
+
+#define JSON_NOEXCEPTION
+#include <json.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+
+namespace {
+
+namespace fs = std::filesystem;
+
+
+void require(bool result, const char* message)
+{
+	if (!result)
+	{
+		std::fprintf(stderr, "FAILED: %s\n", message);
+		std::exit(EXIT_FAILURE);
+	}
+}
+
+
+std::string read(const fs::path& path)
+{
+	std::ifstream input(path, std::ios::binary);
+	require(input.good(), "open fixture");
+	return { std::istreambuf_iterator<char>(input), {} };
+}
+
+
+void write(const fs::path& path, std::string_view text)
+{
+	std::ofstream output(path, std::ios::binary);
+	output << text;
+	output.close();
+	require(output.good(), "write fixture");
+}
+
+
+void checkProject()
+{
+	const fs::path project = "test.borealproject";
+	fs::path settings;
+	write("data/settings.json", "{}");
+	require(editor::writeNewProjectDescriptor(project), "create descriptor");
+	require(editor::readProjectSettings(project, settings).empty() && settings == "data/settings.json", "resolve settings");
+	require(read(project).find(core::getEngineVersion().text) != std::string::npos, "record engine version");
+	constexpr auto kLegacy = "BorealProject 1\ndata/settings.json\n";
+	write(project, kLegacy);
+	require(editor::readProjectSettings(project, settings).empty() && read(project) == kLegacy, "read legacy descriptor without edits");
+	for (const auto* header : { "BorealProject 2", "BorealProject 1x", "BorealProject 0", "Other 1" })
+	{
+		const std::string invalid = std::string(header) + "\ndata/settings.json\n";
+		write(project, invalid);
+		require(!editor::readProjectSettings(project, settings).empty() && settings.empty(), "reject unsupported descriptor");
+		require(!editor::writeNewProjectDescriptor(project) && read(project) == invalid, "keep descriptor intact");
+	}
+}
+
+
+void checkScene()
+{
+	const fs::path path = "data/scenes/box/box.json";
+	require(editor::createLevelFile(path, "box"), "create scene");
+	const std::string writer(core::getEngineVersion().text);
+	const auto created = nlohmann::json::parse(read(path));
+	require(created.at("format_version") == 1 && created.at("engine_version") == writer, "stamp new scene");
+	constexpr auto kLegacy = R"({"name":"box","models":[],"camera":null,"directional_light":null,"exposure_ev":1.5,"custom":{"id":7}})";
+	write(path, kLegacy);
+	const auto load = []() { return scene::SceneLoader::loadFromFile("box", "data"); };
+	auto level = load();
+	require(level && level->getExposureEv() == 1.5f && read(path) == kLegacy, "read legacy scene without edits");
+	level->setExposureEv(-2.f);
+	std::string error;
+	require(editor::saveLevel(path, *level, {}, error), "upgrade on explicit save");
+	auto saved = nlohmann::json::parse(read(path));
+	require(saved.at("format_version") == 1 && saved.at("engine_version") == writer, "stamp saved scene");
+	require(saved.at("custom").at("id") == 7, "preserve unknown root fields");
+	saved["engine_version"] = "99.0.0";
+	write(path, saved.dump());
+	auto reopened = load();
+	require(reopened && reopened->getExposureEv() == -2.f, "load by schema regardless of writer version");
+
+	for (const auto* value : { "2", "4294967297", "0", "-1", "1.0", "true", "null", "\"1\"" })
+	{
+		const std::string invalid = std::string("{\"models\":[],\"format_version\":") + value + "}";
+		write(path, invalid);
+		require(!load(), "reject unsupported or malformed scene version");
+		require(!editor::saveLevel(path, *level, {}, error) && !error.empty(), "reject external format change before save");
+		require(read(path) == invalid, "keep unsupported scene intact");
+	}
+}
+
+}  // namespace
+
+
+int main(int argc, char** argv)
+{
+	require(argc == 2 && std::filesystem::create_directory(argv[1]), "pass a new, unused scratch directory");
+	std::filesystem::current_path(argv[1]);
+	std::filesystem::create_directory("data");
+	checkProject();
+	checkScene();
+	std::puts("Project and scene format checks passed.");
+}

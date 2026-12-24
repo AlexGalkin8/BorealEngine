@@ -1,4 +1,5 @@
 #include "projectgenerator.h"
+#include "projectdescriptor.h"
 
 #include <engine/core/utility/utility.h>
 
@@ -181,10 +182,7 @@ std::wstring_view generateProject(const fs::path& project, const fs::path& edito
 	if (!error && writeProjectFiles(staging, editor_directory / L"templates", project.stem(), values))
 	{
 		failure = L"Could not write the project descriptor.";
-		std::ofstream descriptor(staging / project.filename());
-		descriptor << "BorealProject 1\n" << "data/settings.json\n";
-		descriptor.close();
-		if (descriptor)
+		if (writeNewProjectDescriptor(staging / project.filename()))
 		{
 			failure = L"Could not move the completed project to its final location.";
 			fs::rename(staging, directory, error);

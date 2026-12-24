@@ -133,6 +133,26 @@ function Get-LevelForPackage([string]$SceneName) {
     $scene_path = Join-Path $source_data "$scene_folder/$SceneName.json"
     Require-File $scene_path 'level file'
     $scene = Read-JsonFile $scene_path
+    # Validate before rewriting paths or letting ConvertTo-Json normalize numeric types.
+    # Keep this input contract in sync with scene/sceneformat.h.
+    $format = $scene.PSObject.Properties['format_version']
+    $writer = $scene.PSObject.Properties['engine_version']
+    if ($format) {
+        if (($format.Value -isnot [int] -and $format.Value -isnot [long]) -or $format.Value -ne 1) {
+            throw "Unsupported scene format '$($format.Value)' in '$scene_path'. Expected format 1."
+        }
+        if ($writer -and ($writer.Value -isnot [string] -or !$writer.Value.Length)) {
+            throw "Invalid engine_version in '$scene_path'."
+        }
+    } elseif ($writer) {
+        throw "Missing format_version in '$scene_path'."
+    } else {
+        $scene | Add-Member -NotePropertyName format_version -NotePropertyValue 1
+        $engineVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($TextureCooker).ProductVersion
+        if ($engineVersion) {
+            $scene | Add-Member -NotePropertyName engine_version -NotePropertyValue $engineVersion
+        }
+    }
     $model_names = @{}
 
     $source_models = Join-Path $source_data 'scenes'

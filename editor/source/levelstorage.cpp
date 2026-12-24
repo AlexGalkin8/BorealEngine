@@ -3,6 +3,7 @@
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
 #include <engine/scene/scene.h>
+#include <engine/scene/sceneformat.h>
 #include <engine/scene/camera.h>
 #include <engine/scene/foliage.h>
 #include <engine/scene/fpscamera.h>
@@ -119,11 +120,34 @@ math::Vector3 translateRotationToEulerDegrees(const math::Matrix4x4& matrix)
 	};
 }
 
+bool createLevelFile(const std::filesystem::path& path, const std::string& name)
+{
+	std::error_code error;
+	if (!std::filesystem::create_directories(path.parent_path(), error))
+	{
+		return false;
+	}
+
+	Json document = Json::object();
+	scene::stampSceneVersion(document);
+	document["name"] = name;
+	document["models"] = Json::array();
+	document["camera"] = nullptr;
+	document["directional_light"] = nullptr;
+	if (replaceJson(path, document))
+	{
+		return true;
+	}
+	std::filesystem::remove(path.parent_path(), error);
+	return false;
+}
+
+
 OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene::Scene& scene)
 {
 	OutlinerLayout layout;
 	const Json document = readJson(path);
-	if (!document.is_object())
+	if (!scene::getSceneFormatError(document).empty())
 	{
 		return layout;
 	}
@@ -166,13 +190,16 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 }
 
 
-bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, const OutlinerLayout& outliner)
+bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, const OutlinerLayout& outliner, std::string& error_message)
 {
+	// The file may have been replaced by a newer editor since the level was opened.
 	Json document = readJson(path);
-	if (!document.is_object() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
+	error_message = scene::getSceneFormatError(document);
+	if (!error_message.empty() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
 	{
 		return false;
 	}
+	scene::stampSceneVersion(document);
 
 	Json models = Json::array();
 	for (const std::shared_ptr<scene::StaticMeshActor>& actor : scene.getStaticMeshActors())

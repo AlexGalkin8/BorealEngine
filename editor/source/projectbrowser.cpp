@@ -1,6 +1,7 @@
 #include "projectbrowser.h"
 
 #include "editorworkspace.h"
+#include "projectdescriptor.h"
 #include "projectgenerator.h"
 #include "win32handle.hpp"
 #include "../../samples/borealshowcase/source/ui/loadingscreen.h"
@@ -37,7 +38,6 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr char kProjectHeader[] = "BorealProject 1";
 constexpr std::wstring_view kOpenProjectHelper = L"--open-project-dialog ";
 constexpr size_t kProjectPathCapacity = 32768;
 constexpr int kOpenProject = 100;
@@ -595,27 +595,6 @@ fs::path selectProject(const fs::path& showcase, const std::vector<fs::path>& re
 }
 
 
-fs::path readProjectSettings(const fs::path& project)
-{
-	std::ifstream descriptor(project);
-	std::string header;
-	std::string settings;
-	if (!std::getline(descriptor, header) || header != kProjectHeader || !std::getline(descriptor, settings) || settings.empty())
-	{
-		return {};
-	}
-
-	const fs::path relative_path(utility::translateStringToWString(settings));
-	if (relative_path.has_root_path())
-	{
-		return {};
-	}
-
-	const fs::path path = project.parent_path() / relative_path;
-	std::error_code error;
-	return fs::is_regular_file(path, error) ? path : fs::path{};
-}
-
 } // namespace
 
 
@@ -644,10 +623,11 @@ int runProjectBrowser(std::wstring_view command_line)
 			return EXIT_SUCCESS;
 		}
 
-		const fs::path settings = readProjectSettings(project);
-		if (settings.empty())
+		fs::path settings;
+		const std::wstring project_error = readProjectSettings(project, settings);
+		if (!project_error.empty())
 		{
-			showProjectError(L"The project descriptor is invalid or its settings file is missing.");
+			showProjectError(project_error.c_str());
 			continue;
 		}
 

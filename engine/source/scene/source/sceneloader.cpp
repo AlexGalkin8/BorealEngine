@@ -1,4 +1,5 @@
 #include "engine/scene/sceneloader.h"
+#include "engine/scene/sceneformat.h"
 #include "engine/scene/resourcemanager.h"
 #include "engine/scene/common.h"
 #include "engine/scene/scene.h"
@@ -1117,9 +1118,10 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 	}
 
 	const nlohmann::json document = nlohmann::json::parse(json_text, nullptr, false);
-	if (!document.is_object())
+	const std::string format_error = getSceneFormatError(document);
+	if (!format_error.empty())
 	{
-		LOG_ERROR("Scene", "Scene file '{}' must contain a valid JSON object.", scene_file_path);
+		LOG_ERROR("Scene", "Cannot load '{}'. {}", scene_file_path, format_error);
 		return nullptr;
 	}
 

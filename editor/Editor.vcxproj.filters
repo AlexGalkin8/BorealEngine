@@ -66,6 +66,9 @@
     <ClCompile Include="source\projectbrowser.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\projectdescriptor.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\projectgenerator.cpp">
       <Filter>source</Filter>
     </ClCompile>
@@ -91,6 +94,9 @@
       <Filter>third_party\imguizmo</Filter>
     </ClInclude>
     <ClInclude Include="source\projectbrowser.h">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\projectdescriptor.h">
       <Filter>source</Filter>
     </ClInclude>
     <ClInclude Include="source\projectgenerator.h">

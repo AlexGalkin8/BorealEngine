@@ -104,6 +104,7 @@
     <ClInclude Include="..\..\include\engine\scene\foliage.h" />
     <ClInclude Include="..\..\include\engine\scene\terrain.h" />
     <ClInclude Include="..\..\include\engine\scene\terrainwalk.h" />
+    <ClInclude Include="..\..\include\engine\scene\sceneformat.h" />
     <ClInclude Include="..\..\include\engine\scene\sceneloader.h" />
     <ClInclude Include="..\..\include\engine\scene\resourcemanager.h" />
     <ClInclude Include="source\actor.hpp" />

@@ -324,29 +324,6 @@ std::filesystem::path getLevelPath(std::string_view data_root, const std::string
 }
 
 
-bool createLevelFile(const std::filesystem::path& path, const std::string& name)
-{
-	std::error_code error;
-	if (!std::filesystem::create_directories(path.parent_path(), error))
-	{
-		return false;
-	}
-
-	std::ofstream file(path);
-	file << "{\n  \"name\": \"" << name << "\",\n  \"models\": [],\n"
-		"  \"camera\": null,\n  \"directional_light\": null\n}\n";
-	file.close();
-	if (file)
-	{
-		return true;
-	}
-
-	std::filesystem::remove(path, error);
-	std::filesystem::remove(path.parent_path(), error);
-	return false;
-}
-
-
 bool drawTransformRow(const char* label, float (&values)[3], const char* format)
 {
 	ImGui::TableNextRow();
@@ -1544,9 +1521,11 @@ void EditorWorkspace::startPackaging(const std::string& startup_level, std::span
 
 bool EditorWorkspace::saveActiveLevel(const scene::Scene& scene)
 {
-	if (!saveLevel(active_level_path_, scene, outliner_))
+	std::string error_message;
+	if (!saveLevel(active_level_path_, scene, outliner_, error_message))
 	{
-		MessageBoxW(GetActiveWindow(), L"Could not save the current level.", L"Boreal Editor", MB_OK | MB_ICONERROR);
+		const std::wstring reason = error_message.empty() ? L"Could not save the current level." : utility::translateStringToWString(error_message);
+		MessageBoxW(GetActiveWindow(), reason.c_str(), L"Boreal Editor", MB_OK | MB_ICONERROR);
 		return false;
 	}
 	scene_modified_ = false;

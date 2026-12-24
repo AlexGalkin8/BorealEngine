@@ -13,7 +13,11 @@ checks in [task 083](tasks/083-engine-release.md).
 - [ ] Run final submission and queue comparisons after feature work and select release defaults.
 - [x] Refresh [Debug Menu, Render Graph and GPU diagnostics](../docs/tools.md#frame-inspection) for the resulting execution model.
 - [x] Design the Boreal Engine logo and prepare application icons for v0.1.0.
-- [ ] Version the engine, builds and file formats. Establish project and scene compatibility.
+- [x] Define the engine version and generate build metadata in core.
+- [x] Expose build metadata in Windows resources, startup logs and Tracy.
+- [x] Show version and build details in Debug Menu and Editor.
+- [x] [Audit persisted formats](../docs/file-formats.md) and version projects and scenes.
+- [ ] Freeze release fixtures and verify binary save and derived cache compatibility.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
 

@@ -1,6 +1,6 @@
 # 083 — Boreal Engine v0.1.0
 
-Status: planned. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
+Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
 
 ## Renderer prerequisites
 
@@ -25,18 +25,32 @@ Status: planned. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
 
 ## Versioning after renderer cleanup
 
-- Define the engine version once using semantic versioning, starting at 0.1.0.
-  Generate the build number, Git revision and configuration at build time.
-  Show consistent metadata in startup logs, Debug Menu, Editor and Windows
-  version resources for engine-owned executables and DLLs.
-- Inventory project, scene, material, terrain, foliage, mesh cache, texture cache
-  and shader cache formats. Preserve existing version numbers. Start new schemas
-  at 1 and identify legacy files explicitly. Track format revisions independently
-  from engine releases. For binary files, define a header with magic, format
-  version, engine version and flags where applicable.
-- Establish v0.1.0 project and scene fixtures for future compatibility tests.
-  Migrate supported older authored files without losing edits. Report unsupported
-  newer versions without overwriting files. Rebuild incompatible derived caches.
+- [Engine version](../../engine/version.json) is the single source for the release
+  number. Use an empty prerelease string for a final release. Each numeric component
+  fits in a 16-bit Windows version field.
+- Include `<engine/core/utility/buildinfo.h>` and use `core::getEngineVersion().text`
+  for the version label or `core::getBuildInfo()` for all fields. MSBuild runs
+  [the generator](../../scripts/generate_buildinfo.ps1) before compiling core.
+  Only `buildinfo.cpp` includes the generated header in the intermediate directory.
+  The build number counts commits reachable from the recorded Git revision.
+  Branches may share a count. Use the full revision to identify the commit.
+  Uncommitted edits do not change either field. Shallow clones report zero for
+  the count. Without Git metadata the revision is `unknown` and the count is zero.
+- Editor, Showcase, Terrain and Texture Cooker import [version.props](../../engine/version.props).
+  Import it in new engine-owned EXE or DLL projects that build after core.
+  Keep the generated resource header next to the matching core library. The
+  fourth numeric file version field saturates at 65535. The file version
+  string, startup log and Tracy application info retain the full count.
+  Third-party runtimes and user projects keep their own version resources.
+- Debug Menu and Editor share the [About dialog](../../engine/source/engine/source/debug/about.cpp).
+  Its copy action uses the same build description as the startup log and Tracy.
+- [File inventory and compatibility](../../docs/file-formats.md) covers project
+  and scene format 1, embedded terrain, checkpoints and derived data.
+  [File format checks](../../editor/tests/fileformatcheck.cpp) cover legacy
+  reads, save and reopen, and refusal to overwrite unsupported formats.
+- Freeze v0.1.0 project and scene fixtures at release. Review binary headers
+  for magic, format version, engine version and flags where applicable.
+  Verify that stale derived caches rebuild and packaged assets remain usable.
 
 ## Release checks
 

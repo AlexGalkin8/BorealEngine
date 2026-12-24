@@ -53,6 +53,9 @@
     <ClInclude Include="..\..\include\engine\scene\terrainwalk.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\scene\sceneformat.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\scene\sceneloader.h">
       <Filter>include</Filter>
     </ClInclude>
