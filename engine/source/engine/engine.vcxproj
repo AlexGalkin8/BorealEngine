@@ -70,8 +70,8 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Lib>
-      <AdditionalDependencies>core.lib;platform.lib;render.lib;scene.lib</AdditionalDependencies>
-      <AdditionalLibraryDirectories>..\..\build\lib\core\x64\Debug;..\..\build\lib\platform\x64\Debug;..\..\build\lib\render\x64\Debug;..\..\build\lib\scene\x64\Debug</AdditionalLibraryDirectories>
+      <AdditionalDependencies>asset.lib;core.lib;platform.lib;render.lib;scene.lib</AdditionalDependencies>
+      <AdditionalLibraryDirectories>..\..\build\lib\asset\$(Platform)\$(Configuration);..\..\build\lib\core\x64\Debug;..\..\build\lib\platform\x64\Debug;..\..\build\lib\render\x64\Debug;..\..\build\lib\scene\x64\Debug</AdditionalLibraryDirectories>
     </Lib>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Deploy|x64'">
@@ -91,8 +91,8 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Lib>
-      <AdditionalDependencies>core.lib;platform.lib;render.lib;scene.lib</AdditionalDependencies>
-      <AdditionalLibraryDirectories>..\..\build\lib\render\$(Platform)\$(Configuration);..\..\build\lib\platform\$(Platform)\$(Configuration);..\..\build\lib\core\$(Platform)\$(Configuration);..\..\build\lib\scene\$(Platform)\$(Configuration)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>asset.lib;core.lib;platform.lib;render.lib;scene.lib</AdditionalDependencies>
+      <AdditionalLibraryDirectories>..\..\build\lib\asset\$(Platform)\$(Configuration);..\..\build\lib\render\$(Platform)\$(Configuration);..\..\build\lib\platform\$(Platform)\$(Configuration);..\..\build\lib\core\$(Platform)\$(Configuration);..\..\build\lib\scene\$(Platform)\$(Configuration)</AdditionalLibraryDirectories>
     </Lib>
   </ItemDefinitionGroup>
   <ItemGroup>
