@@ -115,6 +115,7 @@
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
     <ClCompile Include="source\levelpackager.cpp" />
+    <ClCompile Include="source\assetbrowser.cpp" />
     <ClCompile Include="source\levelstorage.cpp" />
     <ClCompile Include="source\editorworkspace.cpp" />
     <ClCompile Include="source\foliagebrush.cpp" />

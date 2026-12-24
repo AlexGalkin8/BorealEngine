@@ -45,6 +45,9 @@
     <ClCompile Include="source\levelpackager.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClCompile Include="source\assetbrowser.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\levelstorage.cpp">
       <Filter>source</Filter>
     </ClCompile>

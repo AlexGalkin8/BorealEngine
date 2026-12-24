@@ -9,7 +9,10 @@
 #include <engine/math/quaternion.h>
 #include <engine/render/renderer.h>
 
+#include <engine/asset/assetregistry.h>
+
 #include <array>
+#include <future>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -142,6 +145,7 @@ private:
 	bool hasSceneObject(const scene::Scene& scene, ESceneSelection kind) const;
 	bool chooseSkyEnvironment(scene::Scene& scene);
 	void drawObjectSidebar(scene::Scene& scene, bool playing);
+	void drawAssetBrowser(scene::Scene& scene);
 	void drawPlacementSidebar(scene::Scene& scene);
 	bool loadPlacementModel(scene::Scene& scene, const std::filesystem::path& path);
 	void updateObjectPlacement(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
@@ -220,6 +224,14 @@ private:
 	Size viewport_size_;
 	bool fullscreen_viewport_ = false;
 	bool terrain_editor_active_ = false;
+	bool asset_browser_visible_ = false;
+	bool asset_refresh_pending_ = true;
+	std::string asset_scan_error_;
+	std::optional<asset::AssetRegistry> asset_registry_;
+	std::future<asset::AssetRegistry> asset_scan_;
+	asset::Guid asset_selection_;
+	std::array<char, 192> asset_filter_{};
+
 	bool place_objects_active_ = false;
 	bool placement_preview_visible_ = false;
 	bool placement_waiting_for_cursor_move_ = false;

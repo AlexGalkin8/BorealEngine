@@ -8,6 +8,7 @@
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
+#include <engine/math/ray.h>
 #include <engine/platform/window.h>
 #include <engine/render/debug/viewportguides.h>
 #include <engine/render/renderer.h>
@@ -68,17 +69,51 @@ void drawTerrainDimensions(uint32_t chunks)
 }
 
 
-std::optional<math::Vector3> hitViewportTerrain(const scene::Terrain& terrain, const scene::Camera& camera,
-	const ImVec2& minimum, const ImVec2& maximum)
+math::Ray viewportRay(const scene::Camera& camera, const ImVec2& minimum, const ImVec2& maximum)
 {
 	const ImVec2 mouse = ImGui::GetMousePos();
 	const float ndc_x = 2.0f * (mouse.x - minimum.x) / (maximum.x - minimum.x) - 1.0f;
 	const float ndc_y = 1.0f - 2.0f * (mouse.y - minimum.y) / (maximum.y - minimum.y);
 	const math::Vector4 near_point = camera.buildInverseViewProjection(camera.getPosition()) * math::Vector4(ndc_x, ndc_y, 0.0f, 1.0f);
 	const math::Vector3 origin = math::Vector3(near_point.x, near_point.y, near_point.z) / near_point.w;
-	const std::optional<math::Vector3> hit = terrain.raycast(origin, origin - camera.getPosition());
+	return { origin, math::normalize(origin - camera.getPosition()) };
+}
+
+
+std::optional<math::Vector3> hitViewportTerrain(const scene::Terrain& terrain, const scene::Camera& camera,
+	const ImVec2& minimum, const ImVec2& maximum)
+{
+	const math::Ray ray = viewportRay(camera, minimum, maximum);
+	const std::optional<math::Vector3> hit = terrain.raycast(ray.origin, ray.direction);
 	ImVec2 projected;
 	return hit && projectViewportPosition(camera.getViewProjectionMatrix(), *hit, minimum, maximum, projected) ? hit : std::nullopt;
+}
+
+
+std::optional<math::Vector3> hitPlacementSurface(const scene::Scene& scene, const scene::Camera& camera,
+	const ImVec2& minimum, const ImVec2& maximum)
+{
+	if (const auto* terrain = scene.getTerrain())
+	{
+		return hitViewportTerrain(*terrain, camera, minimum, maximum);
+	}
+	const math::Ray ray = viewportRay(camera, minimum, maximum);
+	scene::StaticMeshRayHit hit{};
+	if (scene.raycastClosest(ray, 0.f, camera.getFarPlane(), hit))
+	{
+		return ray.origin + ray.direction * static_cast<float>(hit.t);
+	}
+
+	// Empty levels can use the world grid before the first mesh exists.
+	if (std::abs(ray.direction.y) > 1e-6f)
+	{
+		const float t = -ray.origin.y / ray.direction.y;
+		if (t > 0.f && t <= camera.getFarPlane())
+		{
+			return ray.origin + ray.direction * t;
+		}
+	}
+	return std::nullopt;
 }
 
 
@@ -784,6 +819,10 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		gesture_open_ = false;
 	}
 	ImGui::End();
+	if (!playing)
+	{
+		drawAssetBrowser(scene);
+	}
 	return playing ? play_input_active : camera_active_;
 }
 
@@ -1123,6 +1162,7 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 	}
 	if (ImGui::BeginMenu("Tools", can_edit))
 	{
+		ImGui::MenuItem("Asset Browser", nullptr, &asset_browser_visible_);
 		if (ImGui::MenuItem("Terrain Editor", nullptr, &terrain_editor_active_))
 		{
 			place_objects_active_ = false;
@@ -1528,6 +1568,7 @@ bool EditorWorkspace::saveActiveLevel(const scene::Scene& scene)
 		MessageBoxW(GetActiveWindow(), reason.c_str(), L"Boreal Editor", MB_OK | MB_ICONERROR);
 		return false;
 	}
+	asset_refresh_pending_ = true;
 	scene_modified_ = false;
 	saved_edit_revision_ = getEditRevision();
 	gesture_open_ = false;
@@ -1933,13 +1974,10 @@ void EditorWorkspace::drawPlacementSidebar(scene::Scene& scene)
 	{
 		ImGui::TextWrapped("%s", placement_error_.c_str());
 	}
-	if (!scene.getTerrain())
+	if (placement_model_ && debug_view_ == render::EDebugRenderView::kFinal)
 	{
-		ImGui::TextWrapped("Create terrain to place objects in this level.");
-	}
-	else if (placement_model_ && debug_view_ == render::EDebugRenderView::kFinal)
-	{
-		ImGui::TextWrapped("Click terrain to place the model. Press Esc to finish.");
+		ImGui::TextWrapped("%s", scene.getTerrain() ? "Click terrain to place the model. Press Esc to finish." :
+			"Click a mesh or the ground plane to place the model pivot. Press Esc to finish.");
 	}
 	else if (placement_model_)
 	{
@@ -1969,15 +2007,20 @@ bool EditorWorkspace::loadPlacementModel(scene::Scene& scene, const std::filesys
 void EditorWorkspace::updateObjectPlacement(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered)
 {
 	placement_preview_visible_ = false;
-	const scene::Terrain* terrain = scene.getTerrain();
-	if (!placement_model_ || !terrain || !viewport_hovered || camera_active_ || ImGui::IsMouseDown(ImGuiMouseButton_Right))
+	if (!placement_model_ || !viewport_hovered || camera_active_ || ImGui::IsMouseDown(ImGuiMouseButton_Right))
 	{
 		return;
 	}
 	const ImVec2 minimum(viewport_min_.x, viewport_min_.y);
 	const ImVec2 maximum(viewport_max_.x, viewport_max_.y);
-	const std::optional<math::Vector3> hit = hitViewportTerrain(*terrain, camera, minimum, maximum);
-	if (!hit || (placement_waiting_for_cursor_move_ && *hit == placement_model_->getTransform().position))
+	// Placing a mesh changes the next hit even if the cursor has not moved.
+	const ImVec2 delta = ImGui::GetIO().MouseDelta;
+	if (placement_waiting_for_cursor_move_ && delta.x == 0.f && delta.y == 0.f)
+	{
+		return;
+	}
+	const std::optional<math::Vector3> hit = hitPlacementSurface(scene, camera, minimum, maximum);
+	if (!hit)
 	{
 		return;
 	}

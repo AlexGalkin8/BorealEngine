@@ -32,6 +32,18 @@ viewport picking and object placement. **View > Isolate Selected Mesh** limits
 the preview to your selection. **Camera Guide**, **Light Guides** and
 **Shadow Coverage** help position the camera and lights.
 
+## Browse project assets
+
+Choose **Tools > Asset Browser** to index the current data directory in the
+background. The first scan writes missing `.meta` files. Keep them alongside
+the sources in version control. Search by name, type or GUID, inspect
+dependencies and choose **Place model** to start viewport placement.
+On levels with terrain, click the terrain to place the model. Otherwise the
+pivot follows the nearest opaque mesh under the cursor or the ground plane
+when the ray misses. Press **Esc** to finish. Saving updates the browser index.
+Use **Refresh** after changing files outside the editor.
+See [project assets](assets.md) before moving existing content.
+
 ## Author a level
 
 1. Choose **Scene > New Level...** or **Scene > Open Level**. The current level
