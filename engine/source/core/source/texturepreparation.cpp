@@ -1,3 +1,5 @@
+#include "deriveddata.hpp"
+
 #include <engine/core/asset/texturemips.h>
 
 #include <engine/core/asset/modelloader.h>
@@ -10,12 +12,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -29,7 +29,7 @@ constexpr uint32_t kBlockWidth = 4;
 constexpr uint32_t kRgbaBytes = 4;
 constexpr int32_t kMaxTextureDimension = 16384;
 // Bump the cache version when mip generation or compression changes.
-constexpr std::string_view kTextureCacheVersion = "bc-directxtex-v1";
+constexpr std::string_view kTextureCacheVersion = "bc-directxtex-v2";
 
 
 struct FreeString
@@ -126,14 +126,13 @@ size_t getCompressedSize(uint32_t width, uint32_t height, DXGI_FORMAT format)
 
 TexturePixels readCachedTexture(const std::filesystem::path& path, size_t size)
 {
-	std::ifstream file(path, std::ios::binary | std::ios::ate);
-	if (file.tellg() != static_cast<std::streamoff>(size))
+	derived::Reader reader(path);
+	if (!reader.expects(size))
 	{
 		return {};
 	}
 	TexturePixels bytes(size);
-	file.seekg(0);
-	if (!file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)))
+	if (!reader.read(std::as_writable_bytes(std::span(bytes))) || !reader.complete())
 	{
 		return {};
 	}
@@ -143,24 +142,8 @@ TexturePixels readCachedTexture(const std::filesystem::path& path, size_t size)
 
 bool writeCachedTexture(const std::filesystem::path& path, const TexturePixels& bytes)
 {
-	static std::atomic<uint64_t> next_file{ 0 };
-	std::filesystem::path temporary = path;
-	temporary += std::format(".{}.{}.tmp", GetCurrentProcessId(), next_file.fetch_add(1, std::memory_order_relaxed));
-	std::ofstream file(temporary, std::ios::binary);
-	file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	file.close();
-	std::error_code error;
-	if (file)
-	{
-		std::filesystem::rename(temporary, path, error);
-		if (!error)
-		{
-			return true;
-		}
-	}
-	std::filesystem::remove(temporary, error);
-	// Another texture job can write the same content-addressed block chain.
-	return std::filesystem::file_size(path, error) == bytes.size() && !error;
+	const derived::Block blocks[] = { std::as_bytes(std::span(bytes)) };
+	return derived::write(path, blocks) || readCachedTexture(path, bytes.size()) == bytes;
 }
 
 
@@ -371,6 +354,7 @@ bool prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usa
 		need_srgb &= compress_srgb;
 		need_linear &= compress_linear;
 	}
+	std::unique_lock<std::mutex> cache_lock;
 	std::filesystem::path srgb_cache;
 	std::filesystem::path linear_cache;
 	if ((need_srgb && compress_srgb) || (need_linear && compress_linear))
@@ -390,6 +374,7 @@ bool prepareMaterialTexture(LoadedTextureData& texture, MaterialTextureUsage usa
 			const bool encoded = !texture.encoded_data.empty();
 			const TexturePixels& source = encoded ? texture.encoded_data : texture.pixel_data;
 			const std::string key = std::format("{:016x}-{}x{}-{}-{}", hashTextureBytes(source), width, height, encoded, texture.component_count);
+			cache_lock = derived::lockKey(directory / key);
 			if (need_srgb && compress_srgb)
 			{
 				srgb_cache = loadCachedMips(texture.srgb_mips, directory, key, width, height, srgb_compression, true);

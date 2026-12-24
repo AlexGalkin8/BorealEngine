@@ -136,6 +136,7 @@
     <ClCompile Include="source\gltfloader.cpp" />
     <ClCompile Include="source\texturemips.cpp" />
     <ClCompile Include="source\texturepreparation.cpp" />
+    <ClInclude Include="source\deriveddata.hpp" />
     <ClCompile Include="source\meshlod.cpp" />
     <ClCompile Include="..\..\third_party\meshoptimizer\allocator.cpp" />
     <ClCompile Include="..\..\third_party\meshoptimizer\simplifier.cpp" />

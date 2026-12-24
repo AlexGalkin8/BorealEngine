@@ -130,6 +130,9 @@
     <ClCompile Include="source\texturemips.cpp">
       <Filter>source\asset</Filter>
     </ClCompile>
+    <ClInclude Include="source\deriveddata.hpp">
+      <Filter>source\asset</Filter>
+    </ClInclude>
     <ClCompile Include="source\meshlod.cpp">
       <Filter>source\asset</Filter>
     </ClCompile>

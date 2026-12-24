@@ -1,3 +1,5 @@
+#include "deriveddata.hpp"
+
 #include <engine/core/asset/meshlod.h>
 
 #include <engine/core/asset/modelloader.h>
@@ -6,12 +8,10 @@
 #include <Windows.h>
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <format>
-#include <fstream>
 #include <memory>
 #include <span>
 #include <utility>
@@ -22,7 +22,7 @@ namespace asset {
 namespace {
 
 // Bump when the file layout or simplification settings change.
-constexpr auto kCacheVersion = "v2";
+constexpr auto kCacheVersion = "v3";
 constexpr size_t kMinTriangleCount = 512;
 constexpr float kRelativeErrorLimit = 0.02f;
 constexpr std::array<size_t, kMeshLodCount> kTriangleDivisors{ 2, 4 };
@@ -98,9 +98,19 @@ std::filesystem::path getCacheFile(const LoadedMeshData& mesh, const std::filesy
 
 bool readCache(const std::filesystem::path& path, const LoadedMeshData& mesh, MeshLods& lods)
 {
-	std::ifstream file(path, std::ios::binary);
+	derived::Reader file(path);
 	std::array<LodHeader, kMeshLodCount> headers{};
-	if (!file.read(reinterpret_cast<char*>(headers.data()), sizeof(headers)))
+	if (!file.read(std::as_writable_bytes(std::span(headers))))
+	{
+		return false;
+	}
+	// Check the complete payload before using cached counts to allocate index buffers.
+	size_t payload_size = sizeof(headers);
+	for (const LodHeader& header : headers)
+	{
+		payload_size += header.index_count * sizeof(uint32_t);
+	}
+	if (!file.expects(payload_size))
 	{
 		return false;
 	}
@@ -121,7 +131,7 @@ bool readCache(const std::filesystem::path& path, const LoadedMeshData& mesh, Me
 		MeshLod& lod = loaded[level];
 		lod.error = error;
 		lod.indices.resize(count);
-		if (!file.read(reinterpret_cast<char*>(lod.indices.data()), count * sizeof(uint32_t)) ||
+		if (!file.read(std::as_writable_bytes(std::span(lod.indices))) ||
 			std::ranges::any_of(lod.indices, [&mesh](uint32_t index) { return index >= mesh.vertices.size(); }))
 		{
 			return false;
@@ -129,7 +139,7 @@ bool readCache(const std::filesystem::path& path, const LoadedMeshData& mesh, Me
 		previous_count = count;
 		previous_error = error;
 	}
-	if (file.peek() != std::char_traits<char>::eof() || file.bad())
+	if (!file.complete())
 	{
 		return false;
 	}
@@ -139,36 +149,15 @@ bool readCache(const std::filesystem::path& path, const LoadedMeshData& mesh, Me
 
 bool writeCache(const std::filesystem::path& path, const MeshLods& lods)
 {
-	std::error_code error;
-	std::filesystem::create_directories(path.parent_path(), error);
-	if (error)
-	{
-		return false;
-	}
-	static std::atomic<uint32_t> next_file{ 0 };
-	auto temporary = path;
-	temporary += std::format(".{}.{}.tmp", GetCurrentProcessId(), next_file.fetch_add(1, std::memory_order_relaxed));
 	std::array<LodHeader, kMeshLodCount> headers{};
+	std::array<derived::Block, kMeshLodCount + 1> blocks{};
 	for (size_t level = 0; level < lods.size(); ++level)
 	{
 		headers[level] = { static_cast<uint32_t>(lods[level].indices.size()), lods[level].error };
+		blocks[level + 1] = std::as_bytes(std::span(lods[level].indices));
 	}
-	std::ofstream file(temporary, std::ios::binary);
-	file.write(reinterpret_cast<const char*>(headers.data()), sizeof(headers));
-	for (const MeshLod& lod : lods)
-	{
-		if (!lod.indices.empty())
-		{
-			file.write(reinterpret_cast<const char*>(lod.indices.data()), lod.indices.size() * sizeof(uint32_t));
-		}
-	}
-	file.close();
-	if (file && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-	{
-		return true;
-	}
-	std::filesystem::remove(temporary, error);
-	return false;
+	blocks[0] = std::as_bytes(std::span(headers));
+	return derived::write(path, blocks);
 }
 
 void generateLods(const LoadedMeshData& mesh, MeshLods& lods)
@@ -240,6 +229,7 @@ bool prepareMeshLods(const LoadedMeshData& mesh, MeshLods& lods, const std::file
 		return false;
 	}
 	const std::filesystem::path path = getCacheFile(mesh, packaged ? package_root : getCacheRoot());
+	const auto cache_lock = derived::lockKey(path);
 	if (!path.empty() && readCache(path, mesh, lods))
 	{
 		return true;
