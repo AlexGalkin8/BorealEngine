@@ -1,5 +1,6 @@
 #include "levelstorage.h"
 
+#include <engine/asset/scenereferences.h>
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
 #include <engine/scene/scene.h>
@@ -84,11 +85,51 @@ std::optional<std::string> getDataRelativePath(const std::filesystem::path& leve
 }
 
 
+bool stampReference(Json& entry, const char* key, const std::filesystem::path& source, asset::EAssetType type, std::string& error)
+{
+	const auto metadata = asset::getOrCreateAssetMetadata(source, type, error);
+	if (!metadata)
+	{
+		error = asset::assetPathText(source) + ": " + error;
+		return false;
+	}
+	entry[key] = metadata->guid.toString();
+	return true;
+}
+
+
+void rememberReferences(OutlinerLayout& layout, const scene::Scene& scene, const Json& document)
+{
+	const auto remember = [&](const Json& entry, const char* field, const char* slot, const std::string& path)
+	{
+		const auto id = entry.find(field);
+		if (!path.empty() && id != entry.end() && id->is_string())
+		{
+			layout.asset_ids[{ slot, path }] = id->get<std::string>();
+		}
+	};
+	remember(document, "environment_id", "environment", scene.getEnvironmentPath());
+	if (document.contains("terrain_material"))
+	{
+		remember(document["terrain_material"], "asset_id", "terrain_material", scene.getTerrainMaterial().asset_path);
+	}
+	if (document.contains("terrain_cover"))
+	{
+		remember(document["terrain_cover"], "asset_id", "terrain_cover", scene.getTerrainCover().asset_path);
+	}
+	if (document.contains("foliage") && scene.getFoliage())
+	{
+		remember(document["foliage"], "asset_id", "foliage", scene.getFoliage()->model_path);
+	}
+}
+
+
 bool writeEnvironment(Json& document, const std::filesystem::path& level_path, const std::string& environment_path)
 {
 	if (environment_path.empty())
 	{
 		document.erase("environment");
+		document.erase("environment_id");
 		return true;
 	}
 	const std::optional<std::string> relative_path = getDataRelativePath(level_path, environment_path);
@@ -151,6 +192,7 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 	{
 		return layout;
 	}
+	rememberReferences(layout, scene, document);
 	const Json folders = document.value("outliner_folders", Json::array());
 	if (folders.is_array())
 	{
@@ -158,12 +200,14 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 		{
 			if (!folder.is_object() || !folder.contains("label") || !folder["label"].is_string())
 			{
-				return {};
+				layout.folders.clear();
+				break;
 			}
 			const Json parent = folder.value("parent_folder", Json(0u));
 			if (!parent.is_number_unsigned() || parent.get<size_t>() > layout.folders.size())
 			{
-				return {};
+				layout.folders.clear();
+				break;
 			}
 			layout.folders.push_back({ folder["label"].get<std::string>(), parent.get<size_t>() });
 		}
@@ -190,7 +234,7 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 }
 
 
-bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, const OutlinerLayout& outliner, std::string& error_message)
+bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, OutlinerLayout& outliner, std::string& error_message)
 {
 	// The file may have been replaced by a newer editor since the level was opened.
 	Json document = readJson(path);
@@ -201,6 +245,20 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 	}
 	scene::stampSceneVersion(document);
 
+	const auto root = path.parent_path().parent_path().parent_path();
+	if (document.contains("environment"))
+	{
+		const auto id = outliner.asset_ids.find({ "environment", scene.getEnvironmentPath() });
+		if (id != outliner.asset_ids.end())
+		{
+			document["environment_id"] = id->second;
+		}
+		else if (!stampReference(document, "environment_id", asset::assetPath(scene.getEnvironmentPath()),
+			asset::EAssetType::kTexture, error_message))
+		{
+			return false;
+		}
+	}
 	Json models = Json::array();
 	for (const std::shared_ptr<scene::StaticMeshActor>& actor : scene.getStaticMeshActors())
 	{
@@ -226,6 +284,15 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 			const std::filesystem::path stored_path = within_project ? relative : model_path;
 			entry["path"] = utility::translateWStringToString(stored_path.generic_wstring());
 			entry["node_transforms"] = "gltf";
+		}
+		const auto& source = instance.getMesh().resource_path;
+		if (!entry.contains("asset_id") && !source.empty())
+		{
+			const auto relative = getDataRelativePath(path, source);
+			if (relative && !stampReference(entry, "asset_id", root / asset::assetPath(*relative), asset::EAssetType::kModel, error_message))
+			{
+				return false;
+			}
 		}
 		entry.erase("import_camera");
 		entry.erase("import_directional_light");
@@ -483,14 +550,64 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, con
 		});
 	}
 	document["area_lights"] = std::move(area_lights);
+	const auto stamp_layer = [&](const char* key, const std::string& source)
+	{
+		if (!document.contains(key))
+		{
+			return true;
+		}
+		auto& layer = document[key];
+		const auto id = outliner.asset_ids.find({ key, source });
+		if (id != outliner.asset_ids.end())
+		{
+			layer["asset_id"] = id->second;
+			return true;
+		}
+		const auto file = root / asset::assetPath(layer["asset"].get<std::string>());
+		std::error_code ec;
+		// Missing foliage is intentionally retained so the artist can restore the source later.
+		return !std::filesystem::is_regular_file(file, ec) || stampReference(layer, "asset_id", file, asset::EAssetType::kModel, error_message);
+	};
+	if (!stamp_layer("terrain_material", terrain_material.asset_path) || !stamp_layer("terrain_cover", terrain_cover.asset_path) ||
+		(scene.getFoliage() && !stamp_layer("foliage", scene.getFoliage()->model_path)))
+	{
+		return false;
+	}
+	if (!asset::getOrCreateAssetMetadata(path, asset::EAssetType::kScene, error_message))
+	{
+		return false;
+	}
+	// Refuse ambiguous references before committing an otherwise valid scene to disk.
+	if (asset::hasSceneReferences(document))
+	{
+		if (!asset::resolveSceneReferences(document, root, error_message))
+		{
+			return false;
+		}
+		std::error_code ec;
+		const auto project = std::filesystem::current_path(ec);
+		for (Json& entry : document["models"])
+		{
+			if (!ec && entry.contains("asset_id"))
+			{
+				const auto relative = asset::assetPath(entry["path"].get<std::string>()).lexically_relative(project);
+				if (!relative.empty() && *relative.begin() != L"..")
+				{
+					entry["path"] = asset::assetPathText(relative);
+				}
+			}
+		}
+	}
 	if (!replaceJson(path, document))
 	{
 		return false;
 	}
 
+	rememberReferences(outliner, scene, document);
 	size_t index = 0;
 	for (const std::shared_ptr<scene::StaticMeshActor>& actor : scene.getStaticMeshActors())
 	{
+		outliner.model_entries[actor] = document["models"][index].dump(-1, ' ', false, Json::error_handler_t::replace);
 		actor->setSourceModelIndex(index++);
 	}
 	return true;

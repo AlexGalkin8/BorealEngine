@@ -84,7 +84,8 @@ void checkScene()
 	require(level && level->getExposureEv() == 1.5f && read(path) == kLegacy, "read legacy scene without edits");
 	level->setExposureEv(-2.f);
 	std::string error;
-	require(editor::saveLevel(path, *level, {}, error), "upgrade on explicit save");
+	auto layout = editor::loadOutlinerLayout(path, *level);
+	require(editor::saveLevel(path, *level, layout, error), "upgrade on explicit save");
 	auto saved = nlohmann::json::parse(read(path));
 	require(saved.at("format_version") == 1 && saved.at("engine_version") == writer, "stamp saved scene");
 	require(saved.at("custom").at("id") == 7, "preserve unknown root fields");
@@ -98,7 +99,7 @@ void checkScene()
 		const std::string invalid = std::string("{\"models\":[],\"format_version\":") + value + "}";
 		write(path, invalid);
 		require(!load(), "reject unsupported or malformed scene version");
-		require(!editor::saveLevel(path, *level, {}, error) && !error.empty(), "reject external format change before save");
+		require(!editor::saveLevel(path, *level, layout, error) && !error.empty(), "reject external format change before save");
 		require(read(path) == invalid, "keep unsupported scene intact");
 	}
 }

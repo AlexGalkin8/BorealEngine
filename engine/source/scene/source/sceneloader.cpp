@@ -10,6 +10,7 @@
 
 #include "actor.hpp"
 #include "../../../third_party/tinygltf/source/json.hpp"
+#include <engine/asset/scenereferences.h>
 
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
@@ -35,6 +36,7 @@ namespace scene {
 
 struct SceneModelEntry
 {
+	asset::AssetId asset_id;
 	std::string model_name;
 	std::string model_path;
 	std::string actor_name;
@@ -405,19 +407,32 @@ static std::string resolveModelPath(const std::string& scene_path, const std::st
 }
 
 
-static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_text)
+static std::string readStringField(const nlohmann::json& object, const char* key)
+{
+	const auto value = object.find(key);
+	return value != object.end() && value->is_string() ? value->get<std::string>() : std::string{};
+}
+
+
+static std::vector<SceneModelEntry> extractModelEntries(const nlohmann::json& document)
 {
 	std::vector<SceneModelEntry> entries;
-	const std::vector<std::string> model_objects = extractObjectsArray(json_text, "models");
-	for (size_t index = 0; index < model_objects.size(); ++index)
+	const auto models = document.find("models");
+	if (models == document.end() || !models->is_array())
 	{
-		const std::string& model_object = model_objects[index];
+		return entries;
+	}
+	for (size_t index = 0; index < models->size(); ++index)
+	{
+		const auto& model = (*models)[index];
+		const std::string model_object = model.dump();
 		SceneModelEntry entry;
-		entry.model_name = extractStringValue(model_object, "name");
-		entry.model_path = extractStringValue(model_object, "path");
-		entry.actor_name = extractStringValue(model_object, "actor_name");
+		entry.asset_id.guid = asset::Guid::parse(readStringField(model, "asset_id")).value_or(asset::Guid{});
+		entry.model_name = readStringField(model, "name");
+		entry.model_path = readStringField(model, "path");
+		entry.actor_name = readStringField(model, "actor_name");
 		entry.source_index = index;
-		if (extractStringValue(model_object, "mobility") == "movable")
+		if (readStringField(model, "mobility") == "movable")
 		{
 			entry.mobility = EMobility::kMovable;
 		}
@@ -430,7 +445,7 @@ static std::vector<SceneModelEntry> extractModelEntries(std::string_view json_te
 				entry.movable_nodes.push_back(static_cast<uint32_t>(node_index));
 			}
 		}
-		entry.use_gltf_node_transforms = extractStringValue(model_object, "node_transforms") == "gltf";
+		entry.use_gltf_node_transforms = readStringField(model, "node_transforms") == "gltf";
 
 		std::vector<std::string> node_objects = extractObjectsArray(model_object, "node_positions");
 		const std::vector<std::string> node_transforms = extractObjectsArray(model_object, "node_transform_overrides");
@@ -884,7 +899,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	scene->setCamera(std::move(camera));
 	scene->setHasCamera(has_camera);
 
-	const std::string environment_path = extractStringValue(json_text, "environment");
+	const std::string environment_path = readStringField(document, "environment");
 	if (!environment_path.empty())
 	{
 		const std::string data_root = data_root_path.empty() ? kDataDirectory : data_root_path;
@@ -1008,8 +1023,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		extractNumberValue(light_object, "intensity", light.intensity);
 	}
 
-	const std::string scene_path = extractStringValue(json_text, "scene_path");
-	std::vector<SceneModelEntry> model_entries = extractModelEntries(json_text);
+	const std::string scene_path = readStringField(document, "scene_path");
+	std::vector<SceneModelEntry> model_entries = extractModelEntries(document);
 
 	if (model_entries.empty() && json_text.find("\"models\"") == std::string_view::npos)
 	{
@@ -1038,7 +1053,7 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		const std::string resolved_model_path = model_entry.model_path.empty()
 			? resolveModelPath(scene_path, model_entry.model_name, data_root_path) : model_entry.model_path;
 		const std::string resolved_model_name = model_entry.model_name;
-		const asset::LoadedModelData& loaded_model = resource_manager.getOrLoadModel(resolved_model_name, resolved_model_path);
+		const auto& loaded_model = resource_manager.getOrLoadModel(resolved_model_name, resolved_model_path, model_entry.asset_id);
 		if (loaded_model.primitives.empty())
 		{
 			LOG_ERROR("Scene", "Could not load model '{}' for scene '{}'.", resolved_model_path, scene_name);
@@ -1117,12 +1132,23 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		return nullptr;
 	}
 
-	const nlohmann::json document = nlohmann::json::parse(json_text, nullptr, false);
+	nlohmann::json document = nlohmann::json::parse(json_text, nullptr, false);
 	const std::string format_error = getSceneFormatError(document);
 	if (!format_error.empty())
 	{
 		LOG_ERROR("Scene", "Cannot load '{}'. {}", scene_file_path, format_error);
 		return nullptr;
+	}
+
+	if (asset::hasSceneReferences(document))
+	{
+		const auto root = asset::assetPath(data_root_path.empty() ? kDataDirectory : data_root_path);
+		std::string error;
+		if (!asset::resolveSceneReferences(document, root, error))
+		{
+			LOG_ERROR("Scene", "Cannot resolve '{}'. {}", scene_file_path, error);
+			return nullptr;
+		}
 	}
 
 	std::shared_ptr<const Terrain> terrain;

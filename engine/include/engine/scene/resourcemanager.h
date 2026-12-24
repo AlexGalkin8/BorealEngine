@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/asset/assetid.h>
 #include <engine/core/asset/meshlod.h>
 #include <engine/core/asset/modelloader.h>
 
@@ -42,7 +43,7 @@ public:
 	uint64_t getGeometryRevision() const;
 	const std::filesystem::path& getPackagedTextureRoot() const;
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const;
-    const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path);
+    const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path, asset::AssetId id = {});
 	void prepareActorModels(const StaticMeshActor& actor) const;
 	bool loadTerrainMaterial(const std::string& material_path);
 	static std::string terrainMaterialResourceKey(const std::string& material_path);

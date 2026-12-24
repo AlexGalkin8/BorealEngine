@@ -1,6 +1,6 @@
 #include <engine/scene/resourcemanager.h>
 
-#include <engine/core/asset/gltfloader.h>
+#include <engine/asset/assetmanager.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/utility/log.h>
 #include <engine/scene/actor.h>
@@ -36,25 +36,24 @@ public:
 		return primitive != opaque_meshes.end() ? primitive->second : nullptr;
 	}
 
-	const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path)
+	const asset::LoadedModelData& getOrLoadModel(const std::string& model_path, asset::AssetId id = {})
 	{
-		(void)model_name;
 		const auto model = models_by_path_.find(model_path);
 		if (model != models_by_path_.end())
 		{
-			return *model->second.data;
+			return *model->second.handle.data;
 		}
-
+		std::shared_ptr<const asset::LoadedModelData> shared;
 		if (const auto cache = cache_.lock())
 		{
 			const auto cached = cache->models.find(model_path);
 			if (cached != cache->models.end())
 			{
 				LOG_INFO("Scene", "CPU asset cache hit '{}'.", model_path);
-				return storeModel(model_path, cached->second, nullptr);
+				shared = cached->second;
 			}
 		}
-		return storeModel(model_path, asset::loadModel(model_path, true));
+		return storeModel(model_path, asset::AssetManager::prepareModel(id, model_path, std::move(shared)));
 	}
 
 	bool loadTerrainMaterial(const std::string& material_path)
@@ -65,7 +64,7 @@ public:
 			return true;
 		}
 
-		asset::LoadedModelData material_file = asset::loadMaterialsFromGltf(material_path);
+		asset::LoadedModelData material_file = asset::AssetManager::importMaterial(material_path);
 		if (material_file.materials.empty())
 		{
 			return false;
@@ -84,7 +83,7 @@ public:
 			return false;
 		}
 		material_file.materials.resize(1);
-		storeModel(key, std::move(material_file));
+		storeModel(key, asset::AssetManager::splitModel({}, std::move(material_file)));
 		return true;
 	}
 
@@ -98,11 +97,7 @@ public:
 			auto& [path, model] = *pending;
 			if (has_gpu_model(path))
 			{
-				if (model.pending)
-				{
-					model.pending->textures = {};
-					model.pending.reset();
-				}
+				model.pending.reset();
 				model.mesh_lods = {};
 				continue;
 			}
@@ -111,9 +106,9 @@ public:
 				asset::prepareMeshLods(mesh, lods, mesh_lod_root);
 			});
 			// A cache snapshot normally pins the GPU entry. A different renderer still needs its own texture payload.
-			auto textures = model.pending ? std::move(model.pending->textures) : asset::loadModel(path, true).textures;
+			auto textures = model.pending ? std::move(*model.pending) : asset::AssetManager::importModel(path, true).textures;
 			model.pending.reset();
-			uploads.emplace(path, ModelUpload{ model.data, std::move(textures), std::move(model.mesh_lods) });
+			uploads.emplace(path, ModelUpload{ model.handle.data, std::move(textures), std::move(model.mesh_lods) });
 		}
 		pending_models_.clear();
 		return uploads;
@@ -133,7 +128,8 @@ public:
 			{
 				continue;
 			}
-			asset::LoadedModelData& model = *imported.pending;
+			const asset::LoadedModelData& model = *imported.handle.data;
+			auto& textures = *imported.pending;
 			prepareModelMeshLods(imported, [&](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
 			{
 				preparation.push_back(jobs.schedule("Prepare mesh LODs", [&mesh, &lods, mesh_lod_root]()
@@ -141,10 +137,10 @@ public:
 					asset::prepareMeshLods(mesh, lods, mesh_lod_root);
 				}));
 			});
-			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, model.textures.size());
+			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, textures.size());
 			for (size_t index = 0; index < usage.size(); ++index)
 			{
-				asset::LoadedTextureData& texture = model.textures[index];
+				asset::LoadedTextureData& texture = textures[index];
 				if ((usage[index].srgb || usage[index].usesLinear()) && (!texture.pixel_data.empty() || !texture.encoded_data.empty()))
 				{
 					preparation.push_back(jobs.schedule("Prepare material texture", [this, &texture, texture_usage = usage[index]]()
@@ -173,9 +169,8 @@ public:
 private:
 	struct ImportedModel
 	{
-		std::shared_ptr<const asset::LoadedModelData> data;
-		// Only a fresh import owns mutable upload data. A cache hit never mutates shared geometry.
-		std::shared_ptr<asset::LoadedModelData> pending;
+		asset::AssetHandle<asset::LoadedModelData> handle;
+		std::optional<std::vector<asset::LoadedTextureData>> pending;
 		std::unordered_map<uint64_t, const asset::LoadedMeshData*> opaque_meshes;
 		std::vector<asset::MeshLods> mesh_lods;
 	};
@@ -196,7 +191,7 @@ private:
 		{
 			return;
 		}
-		const asset::LoadedModelData& model = *imported.data;
+		const asset::LoadedModelData& model = *imported.handle.data;
 		for (size_t index = 0; index < model.primitives.size(); ++index)
 		{
 			const asset::LoadedPrimitiveData& primitive = model.primitives[index];
@@ -212,21 +207,13 @@ private:
 	}
 
 
-	const asset::LoadedModelData& storeModel(const std::string& path, asset::LoadedModelData model)
+	const asset::LoadedModelData& storeModel(const std::string& path, asset::ModelImport model)
 	{
-		auto data = std::make_shared<asset::LoadedModelData>(std::move(model));
-		return storeModel(path, data, data);
-	}
-
-
-	const asset::LoadedModelData& storeModel(const std::string& path, std::shared_ptr<const asset::LoadedModelData> data,
-		std::shared_ptr<asset::LoadedModelData> pending)
-	{
-		ImportedModel imported{ std::move(data), std::move(pending), {}, {} };
-		for (const asset::LoadedPrimitiveData& primitive : imported.data->primitives)
+		ImportedModel imported{ std::move(model.model), std::move(model.textures), {}, {} };
+		for (const asset::LoadedPrimitiveData& primitive : imported.handle.data->primitives)
 		{
 			const int32_t material = primitive.material_index;
-			const auto& materials = imported.data->materials;
+			const auto& materials = imported.handle.data->materials;
 			const bool opaque = material < 0 || static_cast<size_t>(material) >= materials.size() ||
 				materials[material].alpha_mode == asset::EAlphaMode::kOpaque;
 			if (opaque && !primitive.mesh_data.vertices.empty() && primitive.mesh_data.indices.size() >= 3)
@@ -241,7 +228,7 @@ private:
 			++geometry_revision_;
 		}
 		pending_models_.push_back(&*entry);
-		return *entry->second.data;
+		return *entry->second.handle.data;
 	}
 
 private:
@@ -275,9 +262,9 @@ const asset::LoadedMeshData* ResourceManager::findOpaqueMesh(const MeshHandle& m
 	return impl_->findOpaqueMesh(mesh);
 }
 
-const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string& model_name, const std::string& model_path)
+const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string&, const std::string& model_path, asset::AssetId id)
 {
-	return impl_->getOrLoadModel(model_name, model_path);
+	return impl_->getOrLoadModel(model_path, id);
 }
 
 
@@ -287,7 +274,7 @@ void ResourceManager::prepareActorModels(const StaticMeshActor& actor) const
 	{
 		if (slot.mesh.hasResourcePath())
 		{
-			impl_->getOrLoadModel(actor.getName(), slot.mesh.resource_path);
+			impl_->getOrLoadModel(slot.mesh.resource_path);
 		}
 	}
 }
