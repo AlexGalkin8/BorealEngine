@@ -1,3 +1,4 @@
+#include <engine/asset/scenereferences.h>
 #include <engine/core/asset/meshlod.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/jobs/jobmanager.h>
@@ -6,13 +7,18 @@
 #include <engine/core/utility/utility.h>
 #include <engine/scene/resourcemanager.h>
 #include <engine/scene/scene.h>
+#include <engine/scene/sceneformat.h>
 #include <engine/scene/sceneloader.h>
+
+#include "../third_party/tinygltf/source/json.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -90,6 +96,21 @@ static bool cookScene(core::JobManager& jobs, const std::filesystem::path& packa
 int wmain(int argc, wchar_t* argv[])
 {
 	core::logBuildInfo();
+	if (argc == 5 && std::wstring_view(argv[1]) == L"--resolve-assets")
+	{
+		std::ifstream input(std::filesystem::path(argv[3]), std::ios::binary);
+		auto document = nlohmann::ordered_json::parse(input, nullptr, false);
+		std::string error = scene::getSceneFormatError(document);
+		if (!error.empty() || !asset::resolveSceneReferences(document, argv[2], error, true))
+		{
+			std::fprintf(stderr, "%s\n", error.c_str());
+			return 1;
+		}
+		std::ofstream output(std::filesystem::path(argv[4]), std::ios::binary);
+		output << document.dump();
+		output.close();
+		return output ? 0 : 1;
+	}
 	if (argc < 3)
 	{
 		LOG_ERROR("Texture cooker", "Usage: BorealTextureCooker <staged-data-root> <level> [level ...]");

@@ -153,6 +153,27 @@ function Get-LevelForPackage([string]$SceneName) {
             $scene | Add-Member -NotePropertyName engine_version -NotePropertyValue $engineVersion
         }
     }
+    # Resolve IDs before relocating assets. Packaged scenes use the resulting package-local paths.
+    if ($scene.PSObject.Properties['environment_id'] -or
+        ($scene.models | Where-Object { $_ -and $_.PSObject.Properties['asset_id'] }) -or
+        (@($scene.terrain_material, $scene.terrain_cover, $scene.foliage) | Where-Object { $_ -and $_.PSObject.Properties['asset_id'] })) {
+        $resolved = [IO.Path]::GetTempFileName()
+        try {
+            & $TextureCooker --resolve-assets $source_data $scene_path $resolved | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                throw "Cannot resolve asset references for '$SceneName'."
+            }
+            $references = Read-JsonFile $resolved
+            foreach ($key in @('models', 'environment', 'terrain_material', 'terrain_cover', 'foliage')) {
+                if ($references.PSObject.Properties[$key]) {
+                    $scene | Add-Member -NotePropertyName $key -NotePropertyValue $references.$key -Force
+                }
+            }
+            $scene.PSObject.Properties.Remove('environment_id')
+        } finally {
+            Remove-Item -LiteralPath $resolved -Force
+        }
+    }
     $model_names = @{}
 
     $source_models = Join-Path $source_data 'scenes'
