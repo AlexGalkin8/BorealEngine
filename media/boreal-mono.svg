@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320" fill="currentColor">
+  <title>Boreal Engine — Khibiny, monochrome</title>
+  <path id="polar-night" fill-rule="evenodd" d="M0 160 A160 160 0 0 1 319.89 166
+    C281 201 219 183 148 149 C86 119 33 119 0 160Z
+    M228 46 L234 65 L253 71 L234 77 L228 96 L222 77 L203 71 L222 65Z"/>
+  <path id="plateau" fill-rule="evenodd" d="M11.68 220 L48 190 L138 190 L154 209 L171 223 L211 235 L233 253
+    L257 242 Q274 237 300.8 236 A160 160 0 0 1 11.68 220Z M118 203 L133 203 L158 232 L130 216Z"/>
+</svg>

@@ -111,6 +111,12 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ResourceCompile Include="..\..\media\boreal.rc">
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\media;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Image Include="..\..\media\boreal.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="source\main.cpp" />
     <ClCompile Include="source\ui\loadingscreen.cpp" />
     <ClInclude Include="source\ui\loadingscreen.h" />

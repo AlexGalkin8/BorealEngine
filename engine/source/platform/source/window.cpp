@@ -50,7 +50,11 @@ std::unique_ptr<IWindow> IWindow::create(const Desc& desc)
 	window_class_desc.lpfnWndProc = WindowProc;
 	window_class_desc.lpszClassName = class_name.c_str();
 	window_class_desc.hInstance = window_class.instance;
-	window_class_desc.hIcon = LoadIcon(nullptr, IDI_WINLOGO);
+	window_class_desc.hIcon = LoadIconW(window_class.instance, L"BOREAL_APPLICATION_ICON");
+	if (!window_class_desc.hIcon)
+	{
+		window_class_desc.hIcon = LoadIconW(nullptr, IDI_WINLOGO);
+	}
 	window_class_desc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	window_class.atom = RegisterClassExW(&window_class_desc);
 	ASSERT_MSG_RETURN_NULL(window_class.atom != 0,

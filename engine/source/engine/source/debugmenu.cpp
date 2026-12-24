@@ -197,6 +197,48 @@ constexpr ImU32 kMenuMuted = IM_COL32(161, 183, 202, 255);
 enum class EMenuIcon { kGraph, kPasses, kView, kQuality, kEdges, kLights, kEnvironment, kModel };
 
 
+// Compact version of media/boreal.svg. Draw it in the menu's existing ImGui batch.
+void drawBorealMark()
+{
+	ImDrawList& draw = *ImGui::GetWindowDrawList();
+	const float size = std::round(ImGui::GetFontSize() * 1.18f);
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const ImVec2 center(origin.x + size / 2.f, origin.y + ImGui::GetFrameHeight() / 2.f);
+	const float radius = size / 2.f;
+	const auto point = [&](float x, float y)
+	{
+		return ImVec2(center.x + (x - 160.f) * size / 320.f, center.y + (y - 160.f) * size / 320.f);
+	};
+
+	const int first = draw.VtxBuffer.Size;
+	draw.AddCircleFilled(center, radius, IM_COL32_WHITE);
+	ImGui::ShadeVertsLinearColorGradientKeepAlpha(&draw, first, draw.VtxBuffer.Size, point(50, 16), point(122, 104),
+		IM_COL32(36, 221, 176, 255), IM_COL32(4, 29, 44, 255));
+
+	draw.PathArcTo(center, radius, IM_PI + 0.161f, IM_PI + 0.644f, 3);
+	draw.PathBezierCubicCurveTo(point(92, 50), point(134, 91), point(204, 126));
+	draw.PathBezierCubicCurveTo(point(248, 148), point(288, 158), point(318, 136));
+	draw.PathLineTo(point(320, 166));
+	draw.PathBezierCubicCurveTo(point(281, 201), point(219, 183), point(148, 149));
+	draw.PathBezierCubicCurveTo(point(86, 119), point(33, 119), point(0, 160));
+	draw.PathFillConcave(IM_COL32(42, 239, 200, 255));
+
+	constexpr ImU32 snow = IM_COL32(240, 250, 255, 255);
+	const ImVec2 star[] = {
+		point(222, 33), point(233, 59), point(259, 70), point(233, 81),
+		point(222, 107), point(211, 81), point(185, 70), point(211, 59)
+	};
+	draw.AddConcavePolyFilled(star, IM_ARRAYSIZE(star), snow);
+	draw.PathLineTo(point(48, 190));
+	draw.PathLineTo(point(138, 190));
+	draw.PathLineTo(point(175, 224));
+	draw.PathLineTo(point(233, 253));
+	draw.PathArcTo(center, radius, 0.495f, 2.757f, 14);
+	draw.PathFillConcave(snow);
+	ImGui::Dummy({ size, ImGui::GetFrameHeight() });
+}
+
+
 void drawMenuIcon(ImDrawList& draw, ImVec2 origin, EMenuIcon icon)
 {
 	const auto point = [&](float x, float y) { return ImVec2(origin.x + x, origin.y + y); };
@@ -426,10 +468,15 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 	if (ImGui::BeginMainMenuBar())
 	{
 		menu_height = ImGui::GetWindowHeight();
-		if (logical_width >= 725.f)
+		if (logical_width >= 520.f)
 		{
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kMenuMint), "BOREAL");
+			drawBorealMark();
+			if (logical_width >= 725.f)
+			{
+				ImGui::SameLine(0.f, ImGui::GetFontSize() * .35f);
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kMenuMint), "BOREAL");
+			}
 			ImGui::Separator();
 		}
 

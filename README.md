@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="branding/boreal-engine-inverse.svg">
-    <img src="branding/boreal-engine.svg" width="208" alt="Boreal Engine">
+    <source media="(prefers-color-scheme: dark)" srcset="media/boreal-engine-inverse.svg">
+    <img src="media/boreal-engine.svg" width="208" alt="Boreal Engine">
   </picture>
 </p>
 

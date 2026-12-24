@@ -478,12 +478,13 @@ int showProjectPicker(const fs::path& showcase, const std::vector<fs::path>& rec
 
 	const HINSTANCE instance = GetModuleHandleW(nullptr);
 	const wchar_t* class_name = L"BorealProjectPicker";
-	WNDCLASSW window_class = {};
+	WNDCLASSEXW window_class = { sizeof(WNDCLASSEXW) };
 	window_class.lpfnWndProc = projectPickerProcedure;
 	window_class.hInstance = instance;
+	window_class.hIcon = LoadIconW(instance, L"BOREAL_APPLICATION_ICON");
 	window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 	window_class.lpszClassName = class_name;
-	if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+	if (!RegisterClassExW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
 	{
 		showProjectError(L"Could not open the project browser.");
 		return IDCANCEL;

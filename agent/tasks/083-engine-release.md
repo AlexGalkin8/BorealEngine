@@ -15,9 +15,13 @@ Status: planned. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
 
 ## Engine logo
 
-- Design and approve the Boreal Engine logo. Keep an editable vector master.
-- Check readability on dark and light backgrounds and at small icon sizes.
-- Export application icons for Editor and Showcase and use the approved mark in Debug Menu.
+- The approved Khibiny [vector mark](../../media/boreal.svg) combines the northern lights,
+  a mountain ridge and the North Star. The README uses light and dark wordmarks.
+- Editor and Showcase embed the same [Windows icon](../../media/boreal.ico). Both x64
+  Release executables passed resource checks at all ten sizes from 16 to 256 pixels.
+- Checked the mark on light and dark backgrounds and in Debug Menu at 75%, 100%, 150%
+  and 200% scale. The extracted Editor archive opened the project picker with its icon.
+  Opening a project from the archive remains part of release validation.
 
 ## Versioning after renderer cleanup
 

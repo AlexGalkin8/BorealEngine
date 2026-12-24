@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <title>Boreal Engine — Khibiny, small sizes</title>
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="58" y1="24" x2="141" y2="123">
+      <stop stop-color="#24ddb0"/>
+      <stop offset=".54" stop-color="#0b4b50"/>
+      <stop offset="1" stop-color="#041d2c"/>
+    </linearGradient>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="33" y1="48" x2="96" y2="183">
+      <stop stop-color="#25d9a8"/>
+      <stop offset="1" stop-color="#2cf5d4"/>
+    </linearGradient>
+    <linearGradient id="snow" gradientUnits="userSpaceOnUse" x1="160" y1="190" x2="160" y2="320">
+      <stop stop-color="#e8f7ff"/>
+      <stop offset="1" stop-color="#f8fcff"/>
+    </linearGradient>
+  </defs>
+  <g id="khibiny">
+    <circle id="polar-night" cx="160" cy="160" r="160" fill="url(#sky)"/>
+    <path id="aurora" fill="url(#light)" d="M0 160 A160 160 0 0 1 32 64
+      C92 50 134 91 204 126 C248 148 288 158 318.19 136
+      A160 160 0 0 1 319.89 166
+      C281 201 219 183 148 149 C86 119 33 119 0 160Z"/>
+    <path id="polaris" fill="#f8ffff" d="M222 33 L233 59 L259 70 L233 81 L222 107 L211 81 L185 70 L211 59Z"/>
+    <path id="plateau" fill="url(#snow)" fill-rule="evenodd" d="M11.68 220 L48 190 L138 190 L175 224 L233 253
+      L257 242 Q274 237 300.8 236 A160 160 0 0 1 11.68 220Z"/>
+    <circle id="rim" cx="160" cy="160" r="156" fill="none" stroke="#0c3549" stroke-width="8" stroke-opacity=".18"/>
+  </g>
+</svg>

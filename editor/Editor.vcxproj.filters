@@ -33,6 +33,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="..\media\boreal.rc">
+      <Filter>project</Filter>
+    </ResourceCompile>
+    <Image Include="..\media\boreal.ico">
+      <Filter>project</Filter>
+    </Image>
     <ClCompile Include="source\main.cpp">
       <Filter>source</Filter>
     </ClCompile>
