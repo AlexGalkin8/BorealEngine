@@ -125,10 +125,12 @@ std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device,
 }
 
 
-void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time)
+void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time, float ui_scale)
 {
 	ImGui::SetCurrentContext(context_);
 	ImGuiIO& io = ImGui::GetIO();
+	// A host such as the editor can manage the scale independently.
+	if (ui_scale > 0.f) io.FontGlobalScale = ui_scale;
 	// ImGui locks the atlas from NewFrame through Render. Apply requests before that lock.
 	ImFont* default_font = io.FontDefault ? io.FontDefault : io.Fonts->Fonts.front();
 	selectFont(default_font, io.FontGlobalScale);

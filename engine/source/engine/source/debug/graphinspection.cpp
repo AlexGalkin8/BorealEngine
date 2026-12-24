@@ -1,7 +1,6 @@
 #include <imgui_internal.h>
 #include "graphinspection.hpp"
 #include "passcontrols.hpp"
-#include "passprofile.hpp"
 
 #include <engine/render/interface/commandlist.h>
 #include <engine/render/interface/buffer.h>
@@ -463,30 +462,14 @@ void drawGraphShaders(const render::GraphRecording& graph, const PassControls* p
 
 #ifdef BOREAL_PROFILING
 
-static void resolveFrame(PassMapFrameSnapshot& frame)
-{
-	if (!frame.graph.gpu || frame.timings_ready) return;
-	if (const auto* snapshot = frame.graph.gpu->tryRead())
-	{
-		updatePassMapGpuTimings(frame.gpu_timings, *snapshot, frame.graph.settings, frame.statuses);
-		frame.timings_ready = true;
-	}
-}
-
-
 void collectInspectionFrame(PassMapFrameState& state, const render::IRenderer& renderer)
 {
-	if (state.baseline) resolveFrame(*state.baseline);
-	if (state.frozen)
-	{
-		resolveFrame(*state.frozen);
-		return;
-	}
+	if (state.frozen) return;
 	const auto& graph = renderer.getPassMapFrameGraph();
-	if (!graph.frame_id || (!state.history.empty() && state.history.back().graph.frame_id == graph.frame_id)) return;
-	auto& sample = state.history.emplace_back(renderer.getPassFrameStatus(), renderer.getPassMapResourceInfos(), graph);
+	if (!graph.frame_id || (!state.history.empty() && state.history.back()->graph.frame_id == graph.frame_id)) return;
 	const auto cpu = core::CpuTimeline::getLatestFrame();
-	if (cpu && cpu->number == graph.frame_id) sample.cpu = cpu;
+	state.history.push_back(std::make_shared<const PassMapFrameSnapshot>(
+		renderer.getPassFrameStatus(), graph, cpu && cpu->number == graph.frame_id ? cpu : nullptr));
 	if (state.history.size() > 32) state.history.pop_front();
 }
 #endif

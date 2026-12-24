@@ -41,7 +41,7 @@ class ImGuiBackend final : public utility::NonCopyable
 public:
 	static std::unique_ptr<ImGuiBackend> create(IRenderDevice& render_device, const std::function<void()>& configure = {});
 
-	void newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time);
+	void newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time, float ui_scale = 0.f);
 	bool wantsMouse() const;
 	bool wantsKeyboard() const;
 	void draw(ITexture& target, bool clear_target = false);

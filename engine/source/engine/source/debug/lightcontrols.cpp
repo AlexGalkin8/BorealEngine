@@ -9,9 +9,19 @@
 
 namespace engine {
 
+static void prepareLightWindow(float height)
+{
+	const ImGuiViewport& viewport = *ImGui::GetMainViewport();
+	const float scale = ImGui::GetIO().FontGlobalScale;
+	ImGui::SetNextWindowPos(viewport.GetWorkCenter(), ImGuiCond_FirstUseEver, { .5f, .5f });
+	ImGui::SetNextWindowSize({ 490.f * scale, height * scale }, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints({}, viewport.WorkSize);
+}
+
+
 static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bool& show_positions, bool& show_radius, int& guide_light_number)
 {
-	ImGui::SetNextWindowSize(ImVec2(490.0f, 460.0f), ImGuiCond_FirstUseEver);
+	prepareLightWindow(460.f);
 	if (beginPinnableWindow("Point lights", is_open, pinned))
 	{
 		std::vector<scene::PointLight>& lights = scene.getPointLights();
@@ -79,7 +89,7 @@ void DebugMenu::drawLightControls(scene::Scene& scene)
 {
 	if (directional_light_.isVisible(visible_))
 	{
-		ImGui::SetNextWindowSize({ 490, 245 }, ImGuiCond_FirstUseEver);
+		prepareLightWindow(245.f);
 		if (beginPinnableWindow("Directional light", directional_light_.open, directional_light_.pinned))
 		{
 			scene::DirectionalLight& light = scene.getDirectionalLight();

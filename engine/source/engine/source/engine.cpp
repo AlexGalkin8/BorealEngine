@@ -867,7 +867,8 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	const uint32_t height = swap_chain_->getHeight();
 	{
 		PROFILE_CPU("Build debug UI");
-		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt));
+		const float ui_scale = debug_menu_ ? debug_menu_->getUiScale(width, height) : 0.f;
+		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt), ui_scale);
 		renderer_->setRayTraceStatsEnabled(false);
 		if (!viewport_host_ && debug_menu_)
 		{

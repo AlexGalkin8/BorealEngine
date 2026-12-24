@@ -1,4 +1,5 @@
 #include "../debugmenu.h"
+#include <engine/render/imguibackend.h>
 #include "graphinspection.hpp"
 #include "gpumemorybreakdown.hpp"
 #include "passprofile.hpp"
@@ -105,15 +106,28 @@ public:
 	bool isAdvanced() const { return advanced_; }
 	void setAdvanced(bool advanced) { advanced_ = advanced; }
 
+	void resetView()
+	{
+		advanced_ = false;
+		restore_advanced_size_ = true;
+		frozen_frame_bucket_ = -1;
+		frozen_frame_events_.clear();
+		selected_frame_ = {};
+		memory_baseline_ = {};
+		breakdown_.clearBaseline();
+	}
+
 	ImGuiWindowFlags prepareWindow(ImVec2 advanced_size)
 	{
+		const ImVec2 size = ImGui::GetMainViewport()->WorkSize;
 		if (!advanced_)
 		{
-			ImGui::SetNextWindowSize(ImVec2(500.0f, 0.0f), ImGuiCond_Always);
+			ImGui::SetNextWindowSizeConstraints({}, size);
+			ImGui::SetNextWindowSize({ std::min(500.f * ImGui::GetIO().FontGlobalScale, size.x), 0.f }, ImGuiCond_Always);
 			return ImGuiWindowFlags_AlwaysAutoResize;
 		}
 		ImGui::SetNextWindowSize(advanced_size, restore_advanced_size_ ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(550.0f, 310.0f), ImVec2(FLT_MAX, FLT_MAX));
+		ImGui::SetNextWindowSizeConstraints({ std::min(550.f * ImGui::GetIO().FontGlobalScale, size.x), std::min(310.f, size.y) }, size);
 		restore_advanced_size_ = false;
 		return ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 	}
@@ -1452,6 +1466,12 @@ bool DebugMenu::isProfileAdvanced() const
 }
 
 
+void DebugMenu::resetProfileView()
+{
+	statistics_->resetView();
+}
+
+
 void DebugMenu::setProfileAdvanced(bool advanced)
 {
 	statistics_->setAdvanced(advanced);
@@ -1462,9 +1482,12 @@ void DebugMenu::drawProfileStats(const render::IRenderer& renderer, float menu_h
 {
 	if (isShowingProfileStats())
 	{
-		ImGui::PushFont(stats_font_);
+		ImGui::PushFont(render::ImGuiBackend::getFontForScale(stats_font_));
 		const bool advanced = statistics_->isAdvanced();
-		ImGui::SetNextWindowPos(ImVec2(12.0f, menu_height + 8.0f), ImGuiCond_FirstUseEver);
+		const ImGuiViewport& viewport = *ImGui::GetMainViewport();
+		const float width = advanced ? std::max(advanced_width_, 550.f * ImGui::GetIO().FontGlobalScale) : 500.f * ImGui::GetIO().FontGlobalScale;
+		const float x = std::clamp(viewport.WorkSize.x - width, 0.f, 12.f);
+		ImGui::SetNextWindowPos({ viewport.WorkPos.x + x, std::max(viewport.WorkPos.y, menu_height) }, ImGuiCond_FirstUseEver);
 		ImGuiWindowFlags flags = statistics_->prepareWindow({ advanced_width_, advanced_height_ });
 		if (!visible_)
 		{

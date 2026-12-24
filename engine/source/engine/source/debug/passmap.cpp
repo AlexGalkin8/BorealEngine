@@ -404,20 +404,20 @@ void drawRecording(const Graph::Node& node, const Graph& graph, uint64_t frame)
 #ifdef BOREAL_PROFILING
 struct TimingSample
 {
-	const PassMapFrameSnapshot* snapshot = nullptr;
+	InspectionFrame snapshot;
 	double total = 0;
 	std::vector<double> stages;
 };
 
 
-TimingSample measure(const Graph& live, const std::vector<size_t>& nodes, const PassMapFrameSnapshot& snapshot, bool cpu)
+TimingSample measure(const Graph& live, const std::vector<size_t>& nodes, const InspectionFrame& snapshot, bool cpu)
 {
-	const auto& graph = snapshot.graph.recording;
-	TimingSample sample{ &snapshot };
+	const auto& graph = snapshot->graph.recording;
+	TimingSample sample{ snapshot };
 	Intervals combined;
 	uint32_t queues = 0;
 	bool calibrated = true;
-	if (!cpu && (!snapshot.graph.gpu || !snapshot.graph.gpu->tryRead() || !graph.list_timings)) return {};
+	if (!cpu && (!snapshot->graph.gpu || !snapshot->graph.gpu->tryRead() || !graph.list_timings)) return {};
 	for (const auto index : nodes)
 	{
 		if (index >= graph.nodes.size()) return {};
@@ -470,7 +470,7 @@ void updateTimingPlot(PassTimingHistory& plot, const std::vector<TimingSample>& 
 		plot.last_frame = frame.graph.frame_id;
 		const double ms = std::chrono::duration<double, std::milli>(frame.captured.time_since_epoch()).count();
 		// Preserve gaps when the pass did not run. Each frame shares its snapshot with any time peaks.
-		auto snapshot = std::make_shared<const PassMapFrameSnapshot>(frame);
+		const auto& snapshot = sample.snapshot;
 		auto& frames = plot.frames;
 		const auto id = int64_t(plot.last_frame);
 		frames.position = double(id);
@@ -560,17 +560,21 @@ void updateTimingScale(PassTimingHistory& plot, float peak, float delta)
 }
 
 
-const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen, std::vector<float>& history)
+InspectionFrame drawTimingPlot(PassTimingHistory& plot, bool frozen, std::vector<float>& history)
 {
 	timingControls(plot);
 	const auto range = kTimingRanges[plot.range];
 	const ImVec2 start = ImGui::GetCursorScreenPos();
 	const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-	const float right = start.x + width - 16;
-	const float left = std::min(start.x + 75, right - 1);
+	const float line_height = ImGui::GetTextLineHeight();
+	const float top = start.y + std::max(12.f, line_height * .5f);
+	const float bottom = top + std::max(110.f, 4.f * ImGui::GetTextLineHeightWithSpacing());
+	const float height = bottom - start.y + line_height + 10.f;
+	const float right = start.x + width - ImGui::CalcTextSize("0f").x * .5f - 6.f;
+	const float left = std::min(start.x + ImGui::CalcTextSize("10000.000").x + 12.f, right - 1.f);
 	const int frame_count = kFrameCounts[plot.frame_range];
 	const float pitch = (right-left) / (plot.by_frame ? frame_count : range.count());
-	ImGui::InvisibleButton("##History", { width, 150 });
+	ImGui::InvisibleButton("##History", { width, height });
 	const bool hover = ImGui::IsItemHovered();
 	const auto& live = plot.by_frame ? plot.frames : plot.windows[plot.range];
 	if (hover && !plot.paused) plot.paused = live;
@@ -588,9 +592,7 @@ const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen,
 		updateTimingScale(plot, float(peak.peak), ImGui::GetIO().DeltaTime);
 
 	auto& draw = *ImGui::GetWindowDrawList();
-	draw.AddRectFilled(start, { start.x+width, start.y+150 }, IM_COL32(16,23,30,255), 4);
-	const float top = start.y + 12;
-	const float bottom = start.y + 122;
+	draw.AddRectFilled(start, { start.x + width, start.y + height }, IM_COL32(16,23,30,255), 4);
 	const auto y = [&](double ms) { return bottom - (bottom-top) * std::min(1.f, float(ms / plot.scale)); };
 	for (int i = 0; i <= 4; ++i)
 	{
@@ -599,7 +601,7 @@ const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen,
 		draw.AddText({ start.x+6, y(tick)-ImGui::GetFontSize()*.5f }, IM_COL32(162,182,201,255),
 			std::format("{:.3f}", tick).c_str());
 	}
-	const int divisions = width < 420 ? 1 : plot.by_frame || range.seconds <= 10 ? 5 : 6;
+	const int divisions = width < 420.f * ImGui::GetIO().FontGlobalScale ? 1 : plot.by_frame || range.seconds <= 10 ? 5 : 6;
 	for (int i = 0; i <= divisions; ++i)
 	{
 		const float x = right - (right-left) * i / divisions;
@@ -641,7 +643,7 @@ const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen,
 		for (float px = left; px < right; px += 10)
 			draw.AddLine({ px,y(p95) }, { std::min(px+5,right),y(p95) }, IM_COL32(107,222,186,220));
 	draw.AddCircleFilled({ x(peak),y(peak.peak) }, 4.f, IM_COL32(255,175,98,255));
-	const PassMapFrameSnapshot* pick = nullptr;
+	InspectionFrame pick;
 	if (selected)
 	{
 		const auto& b = *selected;
@@ -653,16 +655,17 @@ const PassMapFrameSnapshot* drawTimingPlot(PassTimingHistory& plot, bool frozen,
 		else
 			ImGui::SetTooltip("Paused   /   %zu frames\nMin %.3f   Avg %.3f   Max %.3f ms\nClick to freeze peak #%llu",
 				b.values.size(), b.minimum, mean(b), b.peak, id);
-		if (ImGui::IsItemClicked()) pick = b.peak_frame.get();
+		if (ImGui::IsItemClicked()) pick = b.peak_frame;
 	}
-	if (ImGui::Button("Peak")) pick = peak.peak_frame.get();
+	if (ImGui::Button("Peak")) pick = peak.peak_frame;
 	ImGui::SameLine();
 	ImGui::Text("Peak %.3f ms    P95 %.3f ms", peak.peak, p95);
 	return pick;
 }
 
 
-void drawTimings(const Card& card, const Graph& graph, const Graph::Node& selected, PassMapFrameState& state, DebugWindowState& options, const PassMapFrameSnapshot*& freeze, bool& resumeLive)
+void drawTimings(const Card& card, const Graph& graph, const Graph::Node& selected, PassMapFrameState& state,
+	DebugWindowState& options, InspectionFrame& freeze, bool& resume_live)
 {
 	auto& plot = *options.plot;
 	bool cpu = options.cpu_recording;
@@ -678,9 +681,9 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 	nodes.insert(nodes.end(), card.children.begin(), card.children.end());
 	std::vector<TimingSample> samples;
 	std::vector<float> history;
-	const auto append = [&](const PassMapFrameSnapshot& snapshot)
+	const auto append = [&](const InspectionFrame& snapshot)
 	{
-		if (state.frozen && snapshot.graph.frame_id >= state.frozen->graph.frame_id) return;
+		if (state.frozen && snapshot->graph.frame_id >= state.frozen->graph.frame_id) return;
 		auto sample = measure(graph, nodes, snapshot, cpu);
 		if (!sample.snapshot) return;
 
@@ -689,7 +692,7 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 	for (const auto& item : state.history) append(item);
 	if (state.frozen)
 	{
-		auto frozen = measure(graph, nodes, *state.frozen, cpu);
+		auto frozen = measure(graph, nodes, state.frozen, cpu);
 		if (!frozen.snapshot)
 		{
 			ImGui::TextDisabled("No matching timings for the frozen frame.");
@@ -732,17 +735,17 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 	}
 	const auto frame_id = static_cast<unsigned long long>(latest.snapshot->graph.frame_id);
 	ImGui::TextColored({ .55f,.8f,1.f,1.f }, "%s #%llu   %.3f ms", state.frozen ? "Frozen" : "Latest", frame_id, latest.total);
-	const auto* pick = drawTimingPlot(plot, state.frozen.has_value(), history);
+	const InspectionFrame pick = drawTimingPlot(plot, state.frozen != nullptr, history);
 	ImGui::SameLine();
 	const bool resume = state.frozen && ImGui::Button("Resume live");
 	if (state.frozen) ImGui::SameLine();
-	if (ImGui::Button("Set A")) state.baseline = *latest.snapshot;
+	if (ImGui::Button("Set A")) state.baseline = latest.snapshot;
 	if (state.baseline)
 	{
 		ImGui::SameLine();
 		if (ImGui::Button("Clear A")) state.baseline.reset();
 	}
-	const auto baseline = state.baseline ? measure(graph, nodes, *state.baseline, cpu) : TimingSample{};
+	const auto baseline = state.baseline ? measure(graph, nodes, state.baseline, cpu) : TimingSample{};
 	const bool compare = baseline.snapshot != nullptr;
 	if (compare)
 		ImGui::Text("A #%llu   %.3f ms    B #%llu   %.3f ms    Delta %+.3f ms",
@@ -812,7 +815,7 @@ void drawTimings(const Card& card, const Graph& graph, const Graph::Node& select
 	const auto& recording = latest.snapshot->graph.recording;
 	drawRecording(recording.nodes[size_t(&selected - graph.nodes.data())], recording, frame_id);
 	// Delay changes until all references into the previous snapshot have been consumed.
-	if (resume) resumeLive = true;
+	if (resume) resume_live = true;
 	else if (pick) freeze = pick;
 }
 
@@ -829,7 +832,7 @@ struct Inspection
 	const Map& map;
 	bool detailed;
 	DebugFrameTimings timings{};
-	const PassMapFrameSnapshot* freeze = nullptr;
+	InspectionFrame freeze;
 	bool resume = false;
 };
 
@@ -839,13 +842,16 @@ void inspect(Inspection& view, DebugWindowState& window, const PassControls* pas
 	const auto& graph = view.graph;
 	const auto& map = view.map;
 	auto& state = view.state;
-	const auto size = ImGui::GetMainViewport()->WorkSize;
+	const ImGuiViewport& viewport = *ImGui::GetMainViewport();
+	const ImVec2 size = viewport.WorkSize;
+	ImGui::SetNextWindowPos(viewport.GetWorkCenter(), ImGuiCond_FirstUseEver, { .5f, .5f });
 	ImGui::SetNextWindowSize({ std::min(940.f, size.x*.88f), std::min(560.f, size.y*.9f) }, ImGuiCond_FirstUseEver);
 	if (focus)
 	{
 		ImGui::SetNextWindowFocus();
 		ImGui::SetNextWindowCollapsed(false);
 	}
+	ImGui::SetNextWindowSizeConstraints({ std::min(520.f * ImGui::GetIO().FontGlobalScale, size.x), std::min(240.f, size.y) }, size);
 	const auto title = pass ? std::string(pass->name) : graph.nodes[card->node].name + "###Graph node inspector";
 	bool internal_open = true;
 	const bool visible = pass ? beginPinnableWindow(title.c_str(), window.open, window.pinned, ImGuiWindowFlags_HorizontalScrollbar) :
@@ -933,13 +939,14 @@ void inspect(Inspection& view, DebugWindowState& window, const PassControls* pas
 			if (pass && ImGui::CollapsingHeader("GPU zones"))
 				drawPassProfile(*pass, view.renderer, view.timings.get(), view.detailed, state.frozen ? &*state.frozen : nullptr);
 #else
-			if (selected) drawRecording(*selected, graph, view.renderer.getPassMapFrameGraph().frame_id);
+			const auto& recording = state.frozen ? state.frozen->graph : view.renderer.getPassMapFrameGraph();
+			if (selected) drawRecording(*selected, graph, recording.frame_id);
 #endif
 			ImGui::EndTabItem();
 		}
 		if (window.beginTab("Resources"))
 		{
-			if (selected) drawGraphResources(graph, *selected, view.renderer, state.frozen.has_value(), window);
+			if (selected) drawGraphResources(graph, *selected, view.renderer, state.frozen != nullptr, window);
 			else ImGui::TextDisabled("No resource bindings in this frame.");
 			ImGui::EndTabItem();
 		}
@@ -1243,9 +1250,9 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 	if (width <= 0) return;
 	if (nav.fit_pending)
 	{
-		nav.zoom = std::clamp(std::min(size.x / width, size.y / height), kPassMapMinimumZoom, 1.f);
-		nav.offset_x = (size.x - width * nav.zoom) / 2;
-		nav.offset_y = (size.y - height * nav.zoom) / 2;
+		nav.zoom = std::clamp(std::min(size.x / width, size.y / height) / io.FontGlobalScale, kPassMapMinimumZoom, 1.f);
+		nav.offset_x = (size.x - width * nav.zoom * io.FontGlobalScale) / 2;
+		nav.offset_y = (size.y - height * nav.zoom * io.FontGlobalScale) / 2;
 		nav.fit_pending = false;
 		ImGui::MarkIniSettingsDirty();
 	}
@@ -1263,7 +1270,7 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 		nav.offset_y += io.MouseDelta.y;
 		ImGui::MarkIniSettingsDirty();
 	}
-	const float z = nav.zoom;
+	const float z = nav.zoom * io.FontGlobalScale;
 	auto& draw = *ImGui::GetWindowDrawList();
 	const ImVec2 origin(start.x + nav.offset_x, start.y + nav.offset_y);
 	const float step = std::max(10.f, 16*z);
@@ -1271,7 +1278,7 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 		for (float y = std::fmod(nav.offset_y, step); y < size.y; y += step)
 			draw.AddCircleFilled({ start.x+x, start.y+y }, 1.f, IM_COL32(52,65,78,206), 6);
 
-	const auto fontAt = [z](ImFont* font) { return render::ImGuiBackend::getFontForScale(font, z); };
+	const auto fontAt = [&nav](ImFont* font) { return render::ImGuiBackend::getFontForScale(font, nav.zoom); };
 	auto* title = fontAt(fonts.title);
 	auto* label = fontAt(fonts.label);
 	auto* number = fontAt(fonts.number);
@@ -1518,8 +1525,8 @@ Map prepareMap(render::IRenderer& renderer, PassMapFrameState& frame, const Pass
 	else
 	{
 		for (auto it = frame.history.rbegin(); it != frame.history.rend() && map.frames < 16; ++it)
-			accumulate(map, graph.recording, it->graph);
-		if (frame.history.empty() || frame.history.back().graph.frame_id != live.frame_id) accumulate(map, graph.recording, live);
+			accumulate(map, graph.recording, (*it)->graph);
+		if (frame.history.empty() || frame.history.back()->graph.frame_id != live.frame_id) accumulate(map, graph.recording, live);
 	}
 #endif
 	return map;
@@ -1529,10 +1536,14 @@ Map prepareMap(render::IRenderer& renderer, PassMapFrameState& frame, const Pass
 void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, PassMapFrameState& frame,
 	PassMapNavigation& nav, const GraphFonts& fonts, Map& map)
 {
-	const auto viewport = ImGui::GetMainViewport()->WorkSize;
+	// Include the menu bar even on its first visible frame.
+	const auto work = static_cast<ImGuiViewportP*>(ImGui::GetMainViewport())->GetBuildWorkRect();
+	const auto viewport = work.GetSize();
+	ImGui::SetNextWindowPos(work.GetCenter(), ImGuiCond_FirstUseEver, { .5f, .5f });
 	ImGui::SetNextWindowSize({ viewport.x * .96f, viewport.y * .94f }, ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSizeConstraints({ std::min(520.f, viewport.x), std::min(240.f, viewport.y) }, viewport);
-	if (!beginPinnableWindow(kRenderGraphWindowName, open, pinned, ImGuiWindowFlags_NoScrollbar))
+	const float scale = ImGui::GetIO().FontGlobalScale;
+	ImGui::SetNextWindowSizeConstraints({ std::min(520.f, viewport.x), std::min(280.f * scale, viewport.y) }, viewport);
+	if (!beginPinnableWindow(kRenderGraphWindowName, open, pinned))
 	{
 		ImGui::End();
 		return;
@@ -1541,10 +1552,34 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 	ImGui::AlignTextToFramePadding();
 	const auto top = ImGui::GetCursorPos();
 	const float available = ImGui::GetContentRegionAvail().x;
-	const float controls = ImGui::CalcTextSize("Fit to View100%All linksFreeze Frame").x + 124;
-	const bool two_rows = available < controls + 476;
-	if (two_rows) ImGui::SetCursorPosY(top.y + ImGui::GetFrameHeightWithSpacing() + 4);
-	ImGui::SetCursorPosX(top.x + std::max(0.f, available-controls));
+	const auto& style = ImGui::GetStyle();
+	const float gap = style.ItemSpacing.x;
+	const auto width = [&](const char* label) { return ImGui::CalcTextSize(label).x + 2.f * style.FramePadding.x; };
+	const float links = width("All links") + ImGui::GetFrameHeight();
+	const float freeze = std::max(width("Freeze Frame"), width("Resume Live"));
+	const float controls = width("100%") + width("Fit to View") + links + freeze + 3.f * gap;
+	// Reserve room for the frame counters before laying out the buttons.
+	float metrics_width;
+	float cpu_width;
+	float row_height;
+	{
+		render::ImGuiFontScope scaled(1.25f, fonts.title);
+		cpu_width = ImGui::CalcTextSize("Frame  #00000000CPU  000.00 ms").x + 24.f;
+		metrics_width = cpu_width + ImGui::CalcTextSize("GPU  000.00 ms").x + 24.f;
+		row_height = ImGui::GetFrameHeightWithSpacing();
+	}
+	const bool separate = available < controls + gap + metrics_width;
+	if (separate)
+	{
+		const int rows = available >= metrics_width ? 1 : available >= cpu_width ? 2 : 3;
+		ImGui::SetCursorPosY(top.y + rows * row_height + 4);
+	}
+	const auto same_line_if_fits = [&](float item_width)
+	{
+		if (ImGui::GetItemRectMax().x + gap + item_width <= ImGui::GetWindowPos().x + top.x + available)
+			ImGui::SameLine();
+	};
+	ImGui::SetCursorPosX(top.x + std::max(0.f, available - controls));
 	if (ImGui::Button(std::format("{:.0f}%###GraphZoom", nav.zoom*100).c_str()))
 	{
 		nav.zoom = 1.f;
@@ -1552,12 +1587,12 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 		ImGui::MarkIniSettingsDirty();
 	}
 	ImGui::SetItemTooltip("Reset zoom and pan to 100%%");
-	ImGui::SameLine();
+	same_line_if_fits(width("Fit to View"));
 	if (ImGui::Button("Fit to View")) nav.fit_pending = true;
 	ImGui::SetItemTooltip("Wheel to zoom, middle drag to pan");
-	ImGui::SameLine();
+	same_line_if_fits(links);
 	int mode = nav.sync_only ? 2 : nav.all_links ? 1 : 0;
-	ImGui::SetNextItemWidth(106);
+	ImGui::SetNextItemWidth(links);
 	if (ImGui::Combo("##Links", &mode, "Focus\0All links\0Sync\0"))
 	{
 		nav.sync_only = mode == 2;
@@ -1566,32 +1601,32 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 		nav.hover_source.clear();
 		ImGui::MarkIniSettingsDirty();
 	}
-	ImGui::SameLine();
+	same_line_if_fits(freeze);
 	if (ImGui::Button(frame.frozen ? "Resume Live###Freeze" : "Freeze Frame###Freeze"))
 	{
 		if (frame.frozen) frame.frozen.reset();
-		else if (!frame.history.empty() && frame.history.back().graph.frame_id == live.frame_id) frame.frozen = frame.history.back();
-		else frame.frozen.emplace(renderer.getPassFrameStatus(), renderer.getPassMapResourceInfos(), live);
+		else if (!frame.history.empty() && frame.history.back()->graph.frame_id == live.frame_id) frame.frozen = frame.history.back();
+		else frame.frozen = std::make_shared<const PassMapFrameSnapshot>(renderer.getPassFrameStatus(), live, nullptr);
 	}
 	const float below = ImGui::GetCursorPosY();
 	const auto& graph = frame.frozen ? frame.frozen->graph : live;
 	map = prepareMap(renderer, frame, nav);
 	const auto number = map.frames ? map.latest : graph.frame_id;
-	const auto sample = std::ranges::find_if(frame.history, [&](const auto& item) { return item.graph.frame_id == number; });
-	const auto* snapshot = frame.frozen ? &*frame.frozen : sample == frame.history.end() ? nullptr : &*sample;
+	const auto sample = std::ranges::find_if(frame.history, [&](const auto& item) { return item->graph.frame_id == number; });
+	const auto* snapshot = frame.frozen ? &*frame.frozen : sample == frame.history.end() ? nullptr : sample->get();
 	ImGui::SetCursorPos(top);
 	{
 		render::ImGuiFontScope scaled(1.25f, fonts.title);
 		ImGui::AlignTextToFramePadding();
 		ImGui::Text("Frame  #%llu", static_cast<unsigned long long>(number));
 		ImGui::SetItemTooltip("Latest complete GPU frame when available. Live cards average up to 16 frames.");
-		ImGui::SameLine(0, 24);
+		if (available >= cpu_width) ImGui::SameLine(0, 24);
 		const auto cpu = snapshot ? snapshot->cpu : nullptr;
 		const auto time = cpu && cpu->number == number ?
 			std::format("{:.2f} ms", std::chrono::duration<double, std::milli>(cpu->end-cpu->begin).count()) : "--";
 		ImGui::TextColored({ .44f,.85f,.72f,1.f }, "CPU  %s", time.c_str());
 		ImGui::SetItemTooltip("Total CPU frame duration, including waits. Parallel threads are not summed.");
-		ImGui::SameLine(0, 24);
+		if (available >= metrics_width) ImGui::SameLine(0, 24);
 		const auto gpu = map.frames ? std::format("{:.2f} ms", map.latest_gpu) : "--";
 		ImGui::TextColored({ .52f,.78f,1.f,1.f }, "GPU  %s", gpu.c_str());
 		ImGui::SetItemTooltip("First to last GPU timestamp in this frame, including gaps across queues.");
@@ -1599,7 +1634,8 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 	ImGui::SetCursorPosY(std::max(below, ImGui::GetCursorPosY()));
 	ImGui::Separator();
 	ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(16,21,27,255));
-	if (ImGui::BeginChild("Frame canvas", { 0, -2.f*ImGui::GetTextLineHeightWithSpacing()-12 }, ImGuiChildFlags_None,
+	const float canvas_height = std::max(80.f, ImGui::GetContentRegionAvail().y - 2.f * ImGui::GetTextLineHeightWithSpacing() - 12.f);
+	if (ImGui::BeginChild("Frame canvas", { 0, canvas_height }, ImGuiChildFlags_None,
 		ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoMove))
 	{
 		if (map.cards.empty()) ImGui::TextDisabled("Waiting for graph recording");
@@ -1609,23 +1645,34 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 	ImGui::PopStyleColor();
 	std::array<size_t, 3> queues{};
 	for (const auto& node : graph.recording.nodes) if (!node.group) ++queues[static_cast<size_t>(node.queue)];
-	ImGui::PushFont(fonts.number);
-	ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu", queues[0] + queues[1] + queues[2], queues[0], queues[1], queues[2]);
+	ImGui::PushFont(render::ImGuiBackend::getFontForScale(fonts.number));
+	if (available < 325.f * scale)
+		ImGui::TextDisabled("D %zu   C %zu   Copy %zu", queues[0], queues[1], queues[2]);
+	else if (available < 500.f * scale)
+		ImGui::TextDisabled("Direct %zu  Compute %zu  Copy %zu", queues[0], queues[1], queues[2]);
+	else ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu",
+		queues[0] + queues[1] + queues[2], queues[0], queues[1], queues[2]);
 	ImGui::PopFont();
 	ImGui::Separator();
-	ImGui::PushFont(fonts.emphasis);
-	ImGui::TextColored(ImVec4(.47f,.74f,1.f,1.f), "--> Inputs");
+	ImGui::PushFont(render::ImGuiBackend::getFontForScale(fonts.emphasis));
+	const bool compact = available < 345.f * scale;
+	ImGui::TextColored(ImVec4(.47f,.74f,1.f,1.f), compact ? "Inputs" : "--> Inputs");
 	ImGui::SameLine();
-	ImGui::TextColored(ImVec4(.42f,.84f,.70f,1.f), "Outputs -->");
+	ImGui::TextColored(ImVec4(.42f,.84f,.70f,1.f), compact ? "Outputs" : "Outputs -->");
 	ImGui::SameLine();
-	ImGui::TextColored({ 1.f,.8f,.48f,1.f }, "- - Sync");
+	ImGui::TextColored({ 1.f,.8f,.48f,1.f }, compact ? "Sync" : "- - Sync");
 	ImGui::PopFont();
-	if (ImGui::GetWindowWidth() > 980)
+	if (available > 980.f * scale)
 	{
 		ImGui::SameLine();
 		ImGui::TextUnformatted("RMB: pin   Click link: resources");
 	}
-	ImGui::SameLine(std::max(285.f, ImGui::GetWindowWidth() - 320.f));
+	if (available < 635.f * scale)
+	{
+		ImGui::End();
+		return;
+	}
+	ImGui::SameLine(top.x + available - 320.f * scale);
 	ImGui::TextDisabled("GPU frame share");
 	for (const int percent : { 15, 35, 55 })
 	{
@@ -1651,6 +1698,7 @@ void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQuality
 	{
 		drawCanvasWindow(renderer, graph_window.open, graph_window.pinned, frame, nav, fonts, map);
 		graph_window.pinned &= graph_window.open;
+		if (!graph_window.open) graph_window.plot.reset();
 	}
 	if (map.cards.empty())
 	{
@@ -1705,9 +1753,10 @@ void drawPassMap(render::IRenderer& renderer, scene::Scene& scene, RenderQuality
 		}
 		else graph_window.selected_node.clear();
 	}
+	if (graph_window.selected_node.empty()) graph_window.plot.reset();
 	// Keep the recording alive until all inspectors have finished reading it.
 	if (view.resume) frame.frozen.reset();
-	else if (view.freeze) frame.frozen = *view.freeze;
+	else if (view.freeze) frame.frozen = view.freeze;
 }
 
 }  // namespace engine

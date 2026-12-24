@@ -17,6 +17,11 @@
 
 namespace engine {
 
+static constexpr std::pair<const char*, const char*> kRenamedWindows[] = {
+	{ "Pass Map", kRenderGraphWindowName },
+	{ "Global Illumination", "Indirect Diffuse" },
+	{ "Software Specular Reflections", "Indirect Specular" },
+};
 static constexpr char kDebugLayoutSettingsType[] = "BorealDebug";
 static constexpr char kRenderQualityName[] = "Render Quality";
 static constexpr char kProfileModeSettingsName[] = "Profile Stats Mode";
@@ -94,6 +99,7 @@ static void readPassMapSettings(PassMapNavigation& navigation, std::string_view 
 		readPassMapCanvasSettings(value, navigation);
 		navigation.fit_pending = false;
 	}
+	else if (key == "FitPending") navigation.fit_pending = value == "1";
 	else if (key == "AllLinks") navigation.all_links = value == "1";
 	else if (key == "SyncOnly") navigation.sync_only = value == "1";
 	else if (key == "Focus") navigation.focus = value;
@@ -105,6 +111,7 @@ static void writePassMapSettings(const PassMapNavigation& navigation, ImGuiTextB
 {
 	output.appendf("[%s][%s]\nFrameCanvas=%f %f %f\nAllLinks=%d\n", kDebugLayoutSettingsType, kPassMapSettingsName,
 		navigation.zoom, navigation.offset_x, navigation.offset_y, navigation.all_links ? 1 : 0);
+	if (navigation.fit_pending) output.append("FitPending=1\n");
 	output.appendf("SyncOnly=%d\nFocus=%s\n", navigation.sync_only, navigation.focus.c_str());
 	for (const auto& key : navigation.expanded) output.appendf("Expanded=%s\n", key.c_str());
 	output.append("\n");
@@ -337,6 +344,124 @@ void DebugMenu::restoreRenderOptions(render::IRenderer& renderer)
 
 
 
+static void resetWindowLayout(const char* name)
+{
+	ImGui::ClearWindowSettings(name);
+	ImGuiContext& context = *ImGui::GetCurrentContext();
+	ImGuiWindow* root = ImGui::FindWindowByName(name);
+	if (root)
+	{
+		for (ImGuiWindow* window : context.Windows)
+		{
+			if (window != root && window->RootWindow != root) continue;
+			window->Collapsed = false;
+			window->Scroll = {};
+			window->StateStorage.Clear();
+		}
+	}
+}
+
+
+
+void DebugMenu::resetSettings(render::IRenderer& renderer, bool all)
+{
+	// Standalone Debug Menu has its own ImGui context, separate from the editor.
+	// Clear table widths even for child windows and shaders not visited this run.
+	ImGuiContext* context = ImGui::GetCurrentContext();
+	if (ImGuiSettingsHandler* tables = ImGui::FindSettingsHandler("Table"))
+	{
+		tables->ClearAllFn(context, tables);
+		for (int index = 0; index < context->Tables.GetMapSize(); ++index)
+		{
+			if (ImGuiTable* table = context->Tables.TryGetMapData(index)) table->IsResetAllRequest = true;
+		}
+	}
+	const auto clear = [](WindowState& state, const char* name, const char* tab = nullptr)
+	{
+		resetWindowLayout(name);
+		state = {};
+		if (tab)
+		{
+			state.tab = tab;
+			state.restore_tab = true;
+		}
+	};
+	clear(directional_light_, "Directional light");
+	clear(point_lights_, "Point lights");
+	clear(profile_stats_, "Profile Stats", "Frame Timing");
+	clear(pass_map_, kRenderGraphWindowName, "Settings");
+	for (const auto& entry : kRenamedWindows) ImGui::ClearWindowSettings(entry.first);
+	resetWindowLayout("###Graph node inspector");
+	for (size_t i = 0; i < pass_windows_.size(); ++i)
+		clear(pass_windows_[i], kPasses[i].name, "Settings");
+	pass_map_navigation_ = {};
+	pass_map_navigation_.fit_pending = true;
+	pass_map_frame_ = {};
+	resetProfileView();
+	simple_memory_open_ = false;
+	memory_peak_ = false;
+	resource_filter_[0] = 0;
+	advanced_width_ = 820.f;
+	advanced_height_ = 540.f;
+	if (all)
+	{
+		render_options_.clear();
+		quality_preferences_ = {};
+		pause_on_focus_lost_ = false;
+		auto_scale_ = true;
+		manual_scale_percent_ = 100;
+		show_point_light_positions_ = false;
+		show_point_light_radius_ = false;
+		point_light_guide_number_ = 1;
+		detailed_timings_enabled_ = true;
+		render::RenderPassSettings passes = initial_settings_.passes;
+		passes.postprocess.exposure.ev = renderer.getRenderSettings().passes.postprocess.exposure.ev;
+		renderer.setAmbientOcclusion(initial_settings_.ambient_occlusion);
+		renderer.setTaaImplementation(initial_settings_.taa_implementation);
+		renderer.setLightingModel(initial_settings_.lighting_model);
+		renderer.setPassSettings(passes);
+		renderer.setDebugView(initial_settings_.debug_view);
+		renderer.setRayTraceStatsEnabled(false);
+	}
+	ImGui::MarkIniSettingsDirty();
+}
+
+
+bool DebugMenu::confirmReset(render::IRenderer& renderer)
+{
+	if (reset_request_ == EReset::kNone) return false;
+	const bool all = reset_request_ == EReset::kAll;
+	const char* title = all ? "Reset All Settings" : "Reset Layout";
+	if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+	bool reset = false;
+	if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(34.f * ImGui::GetFontSize(), ImGui::GetMainViewport()->WorkSize.x * .85f));
+		ImGui::TextUnformatted("Close and unpin debug windows and reset their layout and views?");
+		if (all) ImGui::TextUnformatted("Render overrides and diagnostic preferences will also be reset.");
+		else ImGui::TextDisabled("Render settings will be kept.");
+		ImGui::PopTextWrapPos();
+		ImGui::Separator();
+		if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+		{
+			reset_request_ = EReset::kNone;
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SetItemDefaultFocus();
+		ImGui::SameLine();
+		if (ImGui::Button(title))
+		{
+			reset = true;
+			reset_request_ = EReset::kNone;
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
+	if (reset) resetSettings(renderer, all);
+	return reset;
+}
+
+
 void DebugMenu::configureLayout(const std::string& settings_file_name)
 {
 	layout_ini_path_ = getDebugLayoutPath(settings_file_name);
@@ -396,13 +521,13 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 			};
 			read_int("Width=", 550, 16384, menu.advanced_width_);
 			read_int("Height=", 310, 16384, menu.advanced_height_);
+			read_int("ManualScale=", kMinimumScale, kMaximumScale, menu.manual_scale_percent_);
+			if (line == "AutoScale=0" || line == "AutoScale=1") menu.auto_scale_ = line.back() == '1';
 			if (line.starts_with("Filter=") && line.size() - 7 < sizeof(menu.resource_filter_))
 				strcpy_s(menu.resource_filter_, text + 7);
 			if (line.starts_with("Peak=")) menu.memory_peak_ = line == "Peak=1";
 			if (line.starts_with("PauseUnfocused=")) menu.pause_on_focus_lost_ = line == "PauseUnfocused=1";
-#ifdef BOREAL_PROFILING
 			if (line.starts_with("Detailed=")) menu.detailed_timings_enabled_ = line == "Detailed=1";
-#endif
 			if (line.starts_with("MemoryOpen=")) menu.simple_memory_open_ = line == "MemoryOpen=1";
 			if (line == "Advanced=0" || line == "Advanced=1")
 			{
@@ -488,20 +613,14 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		output->appendf("[%s][%s]\nAdvanced=%d\nMemoryOpen=%d\nWidth=%.0f\nHeight=%.0f\n", kDebugLayoutSettingsType,
 			kProfileModeSettingsName, menu.isProfileAdvanced(), menu.simple_memory_open_, menu.advanced_width_, menu.advanced_height_);
 		output->appendf("Filter=%s\nPeak=%d\nPauseUnfocused=%d\n", menu.resource_filter_, menu.memory_peak_, menu.pause_on_focus_lost_);
-#ifdef BOREAL_PROFILING
 		output->appendf("Detailed=%d\n", menu.detailed_timings_enabled_);
-#endif
+		output->appendf("AutoScale=%d\nManualScale=%d\n", menu.auto_scale_, menu.manual_scale_percent_);
 		output->append("\n");
 	};
 	ImGui::AddSettingsHandler(&handler);
 	ImGui::GetIO().IniFilename = layout_ini_path_.c_str();
 	ImGui::LoadIniSettingsFromDisk(layout_ini_path_.c_str());
-	const std::pair<const char*, const char*> renamed_windows[] = {
-		{ "Pass Map", kRenderGraphWindowName },
-		{ "Global Illumination", "Indirect Diffuse" },
-		{ "Software Specular Reflections", "Indirect Specular" },
-	};
-	for (const auto& [old_name, new_name] : renamed_windows)
+	for (const auto& [old_name, new_name] : kRenamedWindows)
 	{
 		const ImGuiWindowSettings* previous = ImGui::FindWindowSettingsByID(ImHashStr(old_name));
 		if (previous && !ImGui::FindWindowSettingsByID(ImHashStr(new_name)))

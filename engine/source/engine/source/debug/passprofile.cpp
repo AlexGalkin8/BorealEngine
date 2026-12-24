@@ -5,6 +5,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -148,45 +149,6 @@ static void drawTimingTable(const TimingNode& root, const char* zone_column, boo
 }
 
 
-#endif
-
-
-float getPassMapGpuMilliseconds(const PassMapGpuTiming& timing, bool show_average)
-{
-	return show_average ? timing.average_milliseconds : timing.milliseconds;
-}
-
-
-bool hasPassMapGpuTime(const PassMapGpuTiming& timing, float milliseconds)
-{
-	return timing.frame != 0 && std::isfinite(milliseconds) && milliseconds >= 0.0f;
-}
-
-PassMapGpuTiming getGiGpuTiming(const render::RenderPassFrameStatus& statuses, const PassMapGpuTimings& timings)
-{
-	PassMapGpuTiming total;
-	for (Pass pass : { Pass::kSsgi, Pass::kSoftwareGi })
-	{
-		const PassMapGpuTiming& timing = timings[static_cast<size_t>(pass)];
-		if (!wasPassScheduled(statuses.get(pass)) || timing.frame < total.frame)
-		{
-			continue;
-		}
-		if (timing.frame > total.frame)
-		{
-			total = {};
-			total.frame = timing.frame;
-		}
-		total.milliseconds += timing.milliseconds;
-		total.average_milliseconds += timing.average_milliseconds;
-		total.sample_count += timing.sample_count;
-	}
-	return total;
-}
-
-
-#ifdef BOREAL_PROFILING
-
 static std::span<const char* const> getPassTimingPaths(const PassControls& pass, const render::RenderSettings& settings,
 	const render::RenderPassFrameStatus& frame)
 {
@@ -302,75 +264,6 @@ bool matchesGraphPass(const PassControls& pass, const render::RenderSettings& se
 	return false;
 }
 
-
-static const core::Profiler::Timing* findGpuTiming(const core::Profiler::Snapshot& timings, std::string_view path)
-{
-	const auto timing = std::find_if(timings.gpu.begin(), timings.gpu.end(), [path](const core::Profiler::Timings::value_type& entry)
-	{
-		const std::string_view recorded_path = entry.first;
-		return recorded_path == path.substr(1) || recorded_path.ends_with(path);
-	});
-	return timing == timings.gpu.end() ? nullptr : &timing->second;
-}
-
-
-void updatePassMapGpuTimings(std::span<PassMapGpuTiming> cached_timings, const core::Profiler::Snapshot& timings,
-	const render::RenderSettings& settings, const render::RenderPassFrameStatus& frame)
-{
-	for (const PassControls& pass : kPasses)
-	{
-		if (pass.pass == Pass::kPostprocess)
-		{
-			continue;
-		}
-		const std::span<const char* const> paths = getPassTimingPaths(pass, settings, frame);
-		if (paths.empty())
-		{
-			continue;
-		}
-
-		PassMapGpuTiming& cached = cached_timings[static_cast<size_t>(pass.pass)];
-		if (cached.primary_path != paths.front())
-		{
-			cached = {};
-			cached.primary_path = paths.front();
-		}
-		uint64_t newest_frame = 0;
-		float milliseconds = 0.0f;
-		float average_milliseconds = 0.0f;
-		uint32_t sample_count = 0;
-		for (const char* path : paths)
-		{
-			const core::Profiler::Timing* sample = findGpuTiming(timings, path);
-			if (!sample || sample->gpu_frame == 0 || sample->gpu_frame < newest_frame)
-			{
-				continue;
-			}
-			if (sample->gpu_frame > newest_frame)
-			{
-				newest_frame = sample->gpu_frame;
-				milliseconds = 0.0f;
-				average_milliseconds = 0.0f;
-				sample_count = 0;
-			}
-			milliseconds += sample->statistics.getLatest();
-			average_milliseconds += sample->statistics.getAverage();
-			++sample_count;
-		}
-		if (newest_frame > cached.frame || (newest_frame == cached.frame && sample_count >= cached.sample_count))
-		{
-			cached.frame = newest_frame;
-			cached.milliseconds = milliseconds;
-			cached.average_milliseconds = average_milliseconds;
-			cached.sample_count = sample_count;
-		}
-	}
-}
-
-#endif
-
-
-#ifdef BOREAL_PROFILING
 
 static std::span<const char* const> getPassProfilePaths(const PassControls& pass, const render::RenderSettings& settings,
 	const render::RenderPassFrameStatus& frame)

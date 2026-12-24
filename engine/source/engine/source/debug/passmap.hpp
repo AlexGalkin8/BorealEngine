@@ -52,29 +52,18 @@ struct PassMapNavigation
 	std::string inspected;
 };
 
-struct PassMapGpuTiming
-{
-	uint64_t frame = 0;
-	float milliseconds = 0.0f;
-	float average_milliseconds = 0.0f;
-	uint32_t sample_count = 0;
-	const char* primary_path = nullptr;
-};
-
-
-using PassMapGpuTimings = std::array<PassMapGpuTiming, render::kRenderPassCount>;
-
 struct PassMapFrameSnapshot
 {
 	render::RenderPassFrameStatus statuses;
-	render::PassMapResourceInfos resources;
 	render::PassMapFrameGraph graph;
-	PassMapGpuTimings gpu_timings{};
-	bool timings_ready = false;
 	std::shared_ptr<const core::CpuTimeline::Frame> cpu;
 	std::chrono::steady_clock::time_point captured = std::chrono::steady_clock::now();
 };
 
+
+// One recording per captured frame. Plots keep it alive only while a bucket,
+// a frozen selection or a baseline still needs that frame.
+using InspectionFrame = std::shared_ptr<const PassMapFrameSnapshot>;
 
 struct PassTimingBucket
 {
@@ -83,7 +72,7 @@ struct PassTimingBucket
 	double sum = 0;
 	double peak = -1;
 	float minimum = 0;
-	std::shared_ptr<const PassMapFrameSnapshot> peak_frame;
+	InspectionFrame peak_frame;
 };
 
 
@@ -116,9 +105,9 @@ struct PassTimingHistory : PassTimingOptions
 
 struct PassMapFrameState
 {
-	std::optional<PassMapFrameSnapshot> frozen;
-	std::optional<PassMapFrameSnapshot> baseline;
-	std::deque<PassMapFrameSnapshot> history;
+	InspectionFrame frozen;
+	InspectionFrame baseline;
+	std::deque<InspectionFrame> history;
 };
 
 

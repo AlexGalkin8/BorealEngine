@@ -9,6 +9,7 @@
 #include <engine/scene/scene.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <filesystem>
 #include <cstdlib>
@@ -70,6 +71,7 @@ void DebugWindowState::drawMenuItem(const char* label)
 		ImGui::MarkIniSettingsDirty();
 	}
 	pinned &= open;
+	if (!open) plot.reset();
 }
 
 
@@ -78,6 +80,7 @@ void DebugMenu::configureGui(const std::string& settings_file_name, render::IRen
 	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
 	graph_fonts_ = loadDebugFonts(atlas, menu_bar_font_, menu_item_font_, stats_font_);
 	render::ImGuiBackend::reserveFontScale(kPassMapMaximumZoom);
+	initial_settings_ = renderer.getRenderSettings();
 	configureLayout(settings_file_name);
 	auto settings = renderer.getRenderSettings().passes;
 	quality_preferences_.restore(settings, renderer.getRenderSettings().ambient_occlusion);
@@ -86,11 +89,36 @@ void DebugMenu::configureGui(const std::string& settings_file_name, render::IRen
 }
 
 
+float DebugMenu::getUiScale(uint32_t width, uint32_t height) const
+{
+	if (!auto_scale_) return manual_scale_percent_ / 100.f;
+	// The shorter relative dimension limits scaling on ultrawide and portrait displays.
+	const float ratio = std::min(width / 1920.f, height / 1080.f);
+	return std::clamp(std::round(ratio * 20.f) / 20.f, 1.f, kMaximumScale / 100.f);
+}
+
+
 bool DebugMenu::hasVisibleInterface() const
 {
 	return visible_ || directional_light_.isVisible(false) || point_lights_.isVisible(false) ||
 		profile_stats_.isVisible(false) || pass_map_.isVisible(false) ||
 		std::any_of(pass_windows_.begin(), pass_windows_.end(), [](const WindowState& window) { return window.isVisible(false); });
+}
+
+
+void DebugMenu::toggle()
+{
+	if (reset_request_ != EReset::kNone) return;
+	visible_ = !visible_;
+	if (!hasVisibleInterface()) clearTimingHistory();
+}
+
+
+void DebugMenu::clearTimingHistory()
+{
+	pass_map_frame_.history.clear();
+	pass_map_.plot.reset();
+	for (WindowState& window : pass_windows_) window.plot.reset();
 }
 
 
@@ -117,17 +145,14 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 {
 #ifdef BOREAL_PROFILING
 	if (shouldCaptureFrameDiagnostics() || pass_map_frame_.frozen) collectInspectionFrame(pass_map_frame_, renderer);
-	else
-	{
-		pass_map_frame_.history.clear();
-		for (auto& window : pass_windows_) window.plot.reset();
-	}
+	else clearTimingHistory();
 #endif
-	const auto previous = renderer.getRenderSettings();
 	MenuRequest request;
+	const auto previous = renderer.getRenderSettings();
 	const float menu_height = visible_ ? drawMenuBar(scene, renderer, request) : 0.0f;
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
-	const DebugWindowStyle window_style(graph_fonts_.label);
+	const DebugWindowStyle window_style(render::ImGuiBackend::getFontForScale(graph_fonts_.label));
+	const bool resetting = visible_ && confirmReset(renderer);
 	drawLightControls(scene);
 #ifdef BOREAL_PROFILING
 	const bool detailed = detailed_timings_enabled_;
@@ -140,8 +165,9 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 	{
 		ImGui::MarkIniSettingsDirty();
 	}
-	rememberRenderOptions(renderer.getRenderSettings(), previous);
+	if (!resetting) rememberRenderOptions(renderer.getRenderSettings(), previous);
 	drawProfileStats(renderer, menu_height);
+	if (!hasVisibleInterface()) clearTimingHistory();
 	return request;
 }
 
@@ -235,7 +261,7 @@ bool beginRenderOption(const char* label, EMenuIcon icon, const char* value = nu
 	const float width = value ? ImGui::CalcTextSize(value).x : 0;
 	const bool open = ImGui::BeginMenuEx(label, "    ");
 	drawMenuIcon(*draw, pos, icon);
-	if (value && right - width > pos.x + 155) draw->AddText({ right - width, pos.y }, color, value);
+	if (value && right - width > pos.x + 155 * ImGui::GetIO().FontGlobalScale) draw->AddText({ right - width, pos.y }, color, value);
 	return open;
 }
 
@@ -245,10 +271,11 @@ bool beginCategory(const char* name, ImFont* font, bool enabled = true)
 {
 	const bool active = ImGui::IsPopupOpen(name);
 	if (active) ImGui::PushStyleColor(ImGuiCol_Text, kMenuAccent);
-	ImGui::SetNextWindowSizeConstraints({ 310, 0 }, { FLT_MAX, FLT_MAX });
+	const float menu_width = std::min(310.f * ImGui::GetIO().FontGlobalScale, ImGui::GetMainViewport()->Size.x);
+	ImGui::SetNextWindowSizeConstraints({ menu_width, 0 }, { FLT_MAX, FLT_MAX });
 	const bool open = ImGui::BeginMenu(name, enabled);
 	if (active) ImGui::PopStyleColor();
-	if (open) ImGui::PushFont(font);
+	if (open) ImGui::PushFont(render::ImGuiBackend::getFontForScale(font));
 	return open;
 }
 
@@ -284,6 +311,7 @@ void drawMenuMetrics(const PassMapFrameState& state, const std::string& scene, u
 		if (ImGui::GetItemRectSize().x > right - left - label_width) ImGui::SetItemTooltip("%s", scene.c_str());
 	}
 	if (!status_width) return;
+	if (state.frozen) frame_id = state.frozen->graph.frame_id;
 	double cpu_ms = -1;
 	double gpu_ms = -1;
 #ifdef BOREAL_PROFILING
@@ -313,13 +341,12 @@ void drawMenuMetrics(const PassMapFrameState& state, const std::string& scene, u
 	};
 	if (state.frozen)
 	{
-		frame_id = state.frozen->graph.frame_id;
 		if (timings) read(*state.frozen);
 	}
 	else if (timings)
 	{
 		for (auto it = state.history.rbegin(); it != state.history.rend(); ++it)
-			if (read(*it)) break;
+			if (read(**it)) break;
 	}
 #endif
 	ImGui::SetCursorPosX(width - status_width);
@@ -339,6 +366,36 @@ void drawMenuMetrics(const PassMapFrameState& state, const std::string& scene, u
 
 
 
+void DebugMenu::drawUiMenu()
+{
+	if (!beginCategory("UI", menu_item_font_)) return;
+	ImGui::TextDisabled("Scale   %.0f%%", ImGui::GetIO().FontGlobalScale * 100.f);
+	ImGui::Separator();
+	if (ImGui::RadioButton("Auto", auto_scale_))
+	{
+		auto_scale_ = true;
+		ImGui::MarkIniSettingsDirty();
+	}
+	ImGui::SetItemTooltip("Follow the output resolution. 100%% at 1080p, 200%% at 4K.");
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Manual", !auto_scale_))
+	{
+		auto_scale_ = false;
+		ImGui::MarkIniSettingsDirty();
+	}
+	ImGui::BeginDisabled(auto_scale_);
+	ImGui::SetNextItemWidth(-FLT_MIN);
+	if (ImGui::SliderInt("##ManualScale", &manual_scale_percent_, kMinimumScale, kMaximumScale, "%d%%", ImGuiSliderFlags_AlwaysClamp))
+	{
+		ImGui::MarkIniSettingsDirty();
+	}
+	ImGui::EndDisabled();
+	ImGui::Separator();
+	if (ImGui::MenuItem("Reset Layout...")) reset_request_ = EReset::kLayout;
+	endCategory();
+}
+
+
 float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, MenuRequest& request)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
@@ -349,9 +406,11 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 	const char* lighting_name = render_settings.lighting_model == render::ELightingModel::kPBR ? "PBR" :
 		render_settings.lighting_model == render::ELightingModel::kBlinnPhong ? "Blinn-Phong" : "Diffuse";
 
-	ImGui::PushFont(menu_bar_font_);
+	ImGui::PushFont(render::ImGuiBackend::getFontForScale(menu_bar_font_));
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9, 8));
-	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetMainViewport()->Size.x < 470 ? 6.0f : 18.0f, 12));
+	const float logical_width = ImGui::GetMainViewport()->Size.x / ImGui::GetIO().FontGlobalScale;
+	const bool compact = logical_width < 625.f;
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(compact ? 6.0f : 18.0f, 12));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 10));
 	ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 6);
 	ImGui::PushStyleColor(ImGuiCol_MenuBarBg, IM_COL32(25, 35, 45, 255));
@@ -367,13 +426,15 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 	if (ImGui::BeginMainMenuBar())
 	{
 		menu_height = ImGui::GetWindowHeight();
-		if (ImGui::GetWindowWidth() >= 560)
+		if (logical_width >= 725.f)
 		{
 			ImGui::AlignTextToFramePadding();
 			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kMenuMint), "BOREAL");
 			ImGui::Separator();
 		}
 
+		// Keep the scale control reachable even when the selected scale exceeds the screen width.
+		if (logical_width < 460.f) drawUiMenu();
 		if (beginCategory("Scene", menu_item_font_, !active_scene_name_.empty() || !scene_names_.empty()))
 		{
 			request.restart_level = ImGui::MenuItem("Restart Level", nullptr, false, !active_scene_name_.empty());
@@ -517,9 +578,12 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 			{
 				render_device_.requestFrameCapture();
 			}
+			ImGui::Separator();
+			if (ImGui::MenuItem("Reset All Settings...")) reset_request_ = EReset::kAll;
 			endCategory();
 		}
-		ImGui::PushFont(graph_fonts_.emphasis);
+		if (logical_width >= 460.f) drawUiMenu();
+		ImGui::PushFont(render::ImGuiBackend::getFontForScale(graph_fonts_.emphasis));
 		ImGui::AlignTextToFramePadding();
 		drawMenuMetrics(pass_map_frame_, active_scene_name_, renderer.getPassMapFrameGraph().frame_id);
 		ImGui::PopFont();

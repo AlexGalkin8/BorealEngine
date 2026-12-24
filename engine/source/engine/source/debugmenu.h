@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/utility/profiler.h>
+#include <engine/render/rendersettings.h>
 #include "debug/passmap.hpp"
 #include "renderquality.hpp"
 
@@ -17,7 +18,6 @@ struct ImFont;
 namespace render {
 class IRenderDevice;
 class IRenderer;
-struct RenderSettings;
 }  // namespace render
 
 
@@ -38,7 +38,8 @@ public:
 	void configureGui(const std::string& settings_file_name, render::IRenderer& renderer);
 	bool hasVisibleInterface() const;
 	bool isOpen() const { return visible_; }
-	void toggle() { visible_ = !visible_; }
+	void toggle();
+	float getUiScale(uint32_t width, uint32_t height) const;
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
 	bool isShowingProfileStats() const { return profile_stats_.isVisible(visible_); }
 #ifdef BOREAL_PROFILING
@@ -84,22 +85,27 @@ public:
 
 private:
 	class Statistics;
+	enum class EReset { kNone, kLayout, kAll };
 
 	using WindowState = DebugWindowState;
 
 private:
+	void clearTimingHistory();
 	void drawLightControls(scene::Scene& scene);
 	void drawProfileStats(const render::IRenderer& renderer, float menu_height);
 	bool isProfileAdvanced() const;
+	void resetProfileView();
 	void setProfileAdvanced(bool advanced);
-	std::map<std::string, std::string, std::less<>> render_options_;
 	void rememberRenderOptions(const render::RenderSettings& current, const render::RenderSettings& previous);
 	void restoreRenderOptions(render::IRenderer& renderer);
+	void resetSettings(render::IRenderer& renderer, bool all);
+	bool confirmReset(render::IRenderer& renderer);
 	void configureLayout(const std::string& settings_file_name);
 	WindowState* findWindowState(std::string_view name);
 #ifdef BOREAL_PROFILING
 	bool hasVisiblePassProfile() const;
 #endif
+	void drawUiMenu();
 	float drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, MenuRequest& request);
 
 private:
@@ -112,15 +118,20 @@ private:
 	ImFont* menu_item_font_ = nullptr;
 	std::string layout_ini_path_;
 	RenderQualityPreferences quality_preferences_;
+	std::map<std::string, std::string, std::less<>> render_options_;
+	EReset reset_request_ = EReset::kNone;
+	render::RenderSettings initial_settings_;
 
 	bool pause_on_focus_lost_ = false;
+	static constexpr int kMinimumScale = 75;
+	static constexpr int kMaximumScale = 200;
+	bool auto_scale_ = true;
+	int manual_scale_percent_ = 100;
 	bool visible_ = false;
 	bool show_point_light_positions_ = false;
 	bool show_point_light_radius_ = false;
 	int point_light_guide_number_ = 1;
-#ifdef BOREAL_PROFILING
 	bool detailed_timings_enabled_ = true;
-#endif
 	WindowState directional_light_;
 	WindowState point_lights_;
 	WindowState pass_map_;
