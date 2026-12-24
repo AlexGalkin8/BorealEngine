@@ -25,6 +25,38 @@ cooker's product version. Standalone games and Deploy use settings directly,
 so the editor project descriptor is not required. Keep the PowerShell check
 in sync with the scene header when introducing a new schema.
 
+## Asset metadata
+
+The [asset module](../engine/include/engine/asset/assetmetadata.h) takes a
+source path such as `models/tree.glb` and appends `.meta` to the full name.
+Keep the two files together when moving or committing an asset.
+
+```json
+{
+  "format_version": 1,
+  "guid": "00112233-4455-4677-8899-aabbccddeeff",
+  "type": "model",
+  "import_settings": {}
+}
+```
+
+`readAssetMetadata` is read-only. `getOrCreateAssetMetadata` requires an
+existing source and a type (`model`, `texture`, `material` or `scene`).
+It creates a missing sidecar with empty importer settings. Invalid metadata,
+unknown versions and type mismatches return an error without replacing the
+file. The [source GUID](../engine/include/engine/asset/assetid.h) is nonzero.
+Sub-ID zero denotes the source. Named model products receive nonzero sub-IDs derived from their semantic names. See [project assets](assets.md) for source references, migration, dependency
+tracking and packaging.
+
+Run the [metadata check](../engine/tests/asset/assetmetadatacheck.cpp) after
+building the Release asset library in an x64 developer command prompt.
+
+```bat
+cl /std:c++20 /EHsc /MD /Iengine\include engine\tests\asset\assetmetadatacheck.cpp ^
+  /Foengine\build\assetcheck.obj /Feengine\build\assetcheck.exe /link /LTCG engine\build\lib\asset\x64\Release\asset.lib
+engine\build\assetcheck.exe engine\build\asset-test-%RANDOM%
+```
+
 ## Inventory for v0.1.0
 
 | Data | Representation and compatibility boundary |
@@ -34,14 +66,31 @@ in sync with the scene header when introducing a new schema.
 | Materials and foliage | Imported model materials use their source asset format. Terrain material and cover references, tiling, foliage asset and placement data belong to the scene. |
 | [Terrain](../engine/include/engine/scene/terrain.h) | Independent nested `terrain.version`. Version 1 is flat, 2 adds sparse height samples and 3 adds coverage data. The editor selects the representation from the data. |
 | [Terrain checkpoint](../samples/borealterrain/source/levelsave.cpp) | Binary `BBTS` version 1 stores terrain and camera state. This is player data. Preserve it on incompatibility. |
-| [Mesh LODs](../engine/source/core/source/meshlod.cpp) | Derived `.lod` files in the v2 namespace. Counts, errors and indices are validated. |
-| [Prepared textures](../engine/source/core/source/texturepreparation.cpp) | Derived BC mip data keyed by `bc-directxtex-v1` with size checks. Repackage cooked assets when changing the cache contract. |
+| [Mesh LODs](../engine/source/core/source/meshlod.cpp) | Derived `.lod` files in the v3 namespace. Validate the BDDC envelope, counts, errors and indices. |
+| [Prepared textures](../engine/source/core/source/texturepreparation.cpp) | Derived BC mip data keyed by `bc-directxtex-v2` with BDDC checks. Repackage cooked assets when changing the cache contract. |
 | [DXIL](../engine/source/render/source/interface/d3d12/d3d12shadercache.cpp) and [PSOs](../engine/source/render/source/interface/d3d12/d3d12pipelinecache.cpp) | Runtime caches use `BorealDXIL01` and `BORLPSO1` signatures and checksums. PSO reuse also depends on the adapter. [ShaderMake](../engine/tools/shadermake/main.cpp) produces build artifacts separately. |
 | [Debug layout](../engine/source/engine/source/debug/layout.cpp) and [recent projects](../editor/source/projectbrowser.cpp) | Local ImGui settings and a text list of paths. Neither has an authored content schema. |
 
-Before release, freeze representative fixtures, test checkpoint compatibility
-and invalidate each derived cache independently. Verify recovery from stale
-data in development and startup with only packaged data in Deploy.
+## Player checkpoints
+
+BorealTerrain uses `%LOCALAPPDATA%\borealterrain\saves\level-<name>.sav`.
+F9 validates the complete checkpoint before changing terrain or camera state.
+F5 applies the same validation before replacing an existing regular file.
+A different level name, camera type, terrain dimensions, unsupported version,
+invalid pose, non-finite height, truncation or trailing data blocks replacement.
+Move an incompatible file to a backup location before starting a new save.
+F8 reloads the authored level independently of this file.
+
+BBTS v1 remains little-endian. Seven 32-bit fields encode magic, version,
+name length in bytes, chunks per axis, cells per chunk, float cell size and
+camera type. The level name is followed by nine float camera components,
+all float heights and all byte coverage values. There is no checksum in v1.
+A byte change that still produces valid values can go undetected.
+
+The [checkpoint check](../samples/borealterrain/tests/checkpointcheck.cpp)
+constructs frozen v1 bytes independently of the writer for both map sizes.
+It redirects LOCALAPPDATA for the test process only. The scene checks include
+terrain versions 1 through 3 and refusal to overwrite newer nested versions.
 
 ## Repeat the compatibility check
 
@@ -61,4 +110,16 @@ cl /nologo /std:c++20 /EHsc /MD /O1 /Gy /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_R
   engine\build\lib\engine\x64\Release\engine.lib engine\build\assimp\install\release\lib\assimp.lib ^
   user32.lib ole32.lib uuid.lib shell32.lib
 "%CHECK%\fileformatcheck.exe" "%CHECK%\run-%RANDOM%"
+```
+
+Build BorealTerrain in the same configuration and continue in that prompt.
+
+```bat
+cl /nologo /std:c++20 /EHsc /MD /O1 /Gy /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_RELEASE /DBOREAL_PROFILING /DNOMINMAX ^
+  /Iengine\include samples\borealterrain\tests\checkpointcheck.cpp ^
+  /Fo"%CHECK%\checkpointcheck.obj" /Fe"%CHECK%\checkpointcheck.exe" /link /LTCG ^
+  samples\borealterrain\build\obj\x64\Release\levelsave.obj d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib ^
+  engine\build\lib\engine\x64\Release\engine.lib engine\build\assimp\install\release\lib\assimp.lib ^
+  user32.lib ole32.lib uuid.lib shell32.lib
+"%CHECK%\checkpointcheck.exe" "%CHECK%\checkpoint-%RANDOM%"
 ```

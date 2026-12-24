@@ -17,9 +17,24 @@ checks in [task 083](tasks/083-engine-release.md).
 - [x] Expose build metadata in Windows resources, startup logs and Tracy.
 - [x] Show version and build details in Debug Menu and Editor.
 - [x] [Audit persisted formats](../docs/file-formats.md) and version projects and scenes.
-- [ ] Freeze release fixtures and verify binary save and derived cache compatibility.
+- [x] Add the CPU-side asset module with source GUIDs, product IDs and [metadata files](../docs/file-formats.md#asset-metadata).
+- [x] Index source files in an Asset Registry and report duplicate GUIDs and missing references.
+- [x] Connect asset handles, importers, dependencies and derived data to scene loading and Deploy.
+- [x] Add a basic [Asset Browser](../docs/assets.md) and test path-based scene migration on a Cornell Box copy.
+- [x] Verify Asset Browser filtering, refresh, placement, save and reopening after relocation on a Cornell Box copy.
+- [x] Independently review the asset system and fix registry, reference persistence, cache and Deploy issues.
+- [x] Validate prepared texture and LOD payloads and serialize publication of identical cache keys.
+- [x] Protect incompatible [terrain checkpoints](../docs/file-formats.md#player-checkpoints) and newer terrain schemas from overwrite.
+- [x] Verify BBTS v1, project and scene compatibility and recovery of BC, LOD, DXIL and PSO caches.
+- [ ] Freeze final project and scene files from the release candidate.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
+
+## Asset follow-up after v0.1.0
+
+- [ ] Asset hot reload, streaming and packaged archives.
+- [ ] Material authoring and a graphical dependency viewer.
+- [ ] Evaluate a shared derived data cache for team builds.
 
 ## Current implementation snapshot
 

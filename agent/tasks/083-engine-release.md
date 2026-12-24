@@ -48,6 +48,10 @@ Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
   and scene format 1, embedded terrain, checkpoints and derived data.
   [File format checks](../../editor/tests/fileformatcheck.cpp) cover legacy
   reads, save and reopen, and refusal to overwrite unsupported formats.
+- The [BBTS check](../../samples/borealterrain/tests/checkpointcheck.cpp) verified byte-for-byte v1 saves
+  for 64 m and 128 m levels and 28 rejected cases without overwriting data.
+  Release checks also covered nested terrain versions 1–3, BC and LOD invalidation,
+  shader cache dependency changes and D3D12 pipeline library recovery.
 - Freeze v0.1.0 project and scene fixtures at release. Review binary headers
   for magic, format version, engine version and flags where applicable.
   Verify that stale derived caches rebuild and packaged assets remain usable.
