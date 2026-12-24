@@ -114,6 +114,22 @@ filter, light guides and the render options changed through the menu.
 Scene edits (including individual lights and scene exposure), debug output
 previews, samples, baselines and frozen captures are session-only.
 
+Use **F1 → UI → Reset Layout** to close and unpin debug windows, restore
+their default views and reset graph navigation. The UI scale and render overrides are kept.
+**Tools → Reset All Settings** also restores startup render settings and diagnostic
+preferences. Both commands ask for confirmation and preserve scene edits.
+They affect only the current project's Debug Menu settings.
+
+**F1 → UI → Scale** defaults to **Auto**. It fits the output window
+relative to 1920×1080, in 5% steps from 100% to 200%. **Manual** accepts
+75–200% and retains the last value across mode changes and restarts. Internal
+render resolution and Windows DPI do not multiply this scale. The editor
+controls its own UI scale.
+
+Timing plots share the same frame snapshot across windows. Each plot keeps
+its own samples and interval peaks. Closing a pass window releases its plot
+history. A frozen frame or baseline can still hold a snapshot.
+
 In **Render Graph > Timings**, choose **Frames** for individual samples
 (300 by default) or **Time** for interval averages (30 seconds by default).
 Hover to pause the graph while collection continues. Click to inspect the

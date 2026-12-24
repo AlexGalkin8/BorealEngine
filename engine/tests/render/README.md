@@ -10,6 +10,34 @@ See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
 
+## Debug Menu regression check
+
+Use a separate copy of the Showcase settings file with `--settings` so the
+check has its own Debug Menu layout. Launch from the Showcase project root.
+
+1. Open **Render Graph** and **G-buffer**. Pin the pass, move it, select
+   **Resources** and change units. Change a render option and close Showcase.
+   Restart with the same settings path and verify the pin, position, tab,
+   units and render option. Check that a different settings path is isolated.
+2. Open **Timings** in two passes. Freeze a peak and set a baseline. Close
+   one window and verify that the other can still inspect the selection.
+3. Cancel **UI → Reset Layout** and verify the windows remain open.
+   Confirm it and verify that render options survive. Confirm **Tools → Reset All
+   Settings**, restart and check that overrides and pins stay cleared.
+   Change manual EV before each reset and verify it survives in the current
+   scene. Exit before reopening the graph and check Fit to View on restart.
+   Disable detailed timings, open the same profile in a build with
+   `/p:BorealUseProfiling=false`, freeze the graph and check the frame ID
+   in the inspector and menu bar. Restart with profiling and verify the
+   preference is still disabled.
+4. Check **Auto** at 1920×1080 (100%), 2560×1440 (135%) and 3840×2160
+   (200%). Switch to **Manual** at 125%, resize and restart. Verify that
+   **Reset Layout** keeps the scale and **Reset All Settings** restores Auto. Check the graph, a pass inspector and Profile Stats.
+   At 200%, narrow the graph to 520 pixels and check Freeze and Resume.
+5. With a fixed camera, compare closed, menu bar, graph and graph with
+   **Timings** in both orders. Exclude warmup and report CPU interface time
+   separately from the interval between frames.
+
 ## Render thread handoff
 
 Verify simultaneous work, snapshot isolation, early joins, error propagation
