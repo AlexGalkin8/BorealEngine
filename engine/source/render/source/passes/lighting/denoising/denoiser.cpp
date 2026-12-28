@@ -79,7 +79,12 @@ bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, u
 			LOG_WARNING("Diffuse Sky", "NRD RELAX is unavailable for sky lighting.");
 		}
 	}
-	if (inputs_ready && slot.instance && slot.instance->resize(width, height, previous_fence))
+	const auto& profiles = settings.denoising;
+	const auto& tuning = signal_ == Signal::kSpecular ? profiles.specular :
+		signal_ == Signal::kSky ? profiles.sky :
+		signal_ == Signal::kXeGtao ? profiles.ao :
+		method == Method::kRelax ? profiles.gi_relax : profiles.gi_reblur;
+	if (inputs_ready && slot.instance && slot.instance->configure(tuning) && slot.instance->resize(width, height, previous_fence))
 	{
 		slot.prepared = true;
 		active_ = slot.instance.get();
@@ -127,14 +132,15 @@ ESoftwareGiDenoiser Denoiser::rayMethod() const
 }
 
 
-uint32_t Denoiser::bilateralHistoryLimit(bool use_history, bool camera_moved, bool light_changed) const
+uint32_t Denoiser::bilateralHistoryLimit(const RenderPassSettings& settings, bool use_history, bool camera_moved, bool light_changed) const
 {
 	// Receiver motion cannot reproject a moving mirror reflection. Point light changes need a shorter history.
 	if (!use_history || previous_method_ != Method::kTemporalBilateral || (signal_ == Signal::kSpecular && camera_moved))
 	{
 		return 0;
 	}
-	return light_changed ? 8u : 64u;
+	const auto& tuning = settings.denoising;
+	return light_changed ? std::min(tuning.bilateral_moving_samples, tuning.bilateral_samples) : tuning.bilateral_samples;
 }
 
 }  // namespace render

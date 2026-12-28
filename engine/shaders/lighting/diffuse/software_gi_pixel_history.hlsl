@@ -1,5 +1,6 @@
 #include "shared/pixel_gi.hlsli"
 #include "lighting/indirect/raytraced_gi.hlsli"
+#include "lighting/denoising/radiance_range.hlsli"
 #include "common/space_transform.hlsli"
 #include "common/hemisphere_sampling.hlsli"
 #include "common/shader_constants.hlsli"
@@ -13,6 +14,7 @@ Texture2D<float2> gGeometricNormal : register(t2);
 RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 #ifdef SOFTWARE_GI_SPECULAR
 #include "lighting/pbr_lighting.hlsli"
+#include "lighting/ggx_sampling.hlsli"
 #include "lighting/surface_material.hlsli"
 Texture2D<float4> gBaseColor : register(t3);
 Texture2D<float2> gMaterial : register(t4);
@@ -38,26 +40,6 @@ float2 sampleSequence(uint2 pixel, uint sample_index)
     const float2 offset = float2(hash & 65535u, hash >> 16) / 65536.0;
     return frac(offset + float(sample_index) * float2(0.7548776662, 0.5698402909));
 }
-
-#if defined(SOFTWARE_GI_GENERATE_RAYS) && defined(SOFTWARE_GI_SPECULAR)
-// Sample the visible GGX normals in tangent space, then transform the half vector back to world space.
-float3 sampleVisibleGgxNormal(float3 view, float alpha, float2 random)
-{
-    const float3 stretched_view = normalize(float3(alpha * view.xy, max(view.z, kMinSpecularNdotV)));
-    const float tangent_length_squared = dot(stretched_view.xy, stretched_view.xy);
-    const float3 tangent = tangent_length_squared > 0.0
-        ? float3(-stretched_view.y, stretched_view.x, 0.0) * rsqrt(tangent_length_squared)
-        : float3(1.0, 0.0, 0.0);
-    const float3 bitangent = cross(stretched_view, tangent);
-    const float radius = sqrt(random.x);
-    float sine, cosine;
-    sincos(2.0 * kPi * random.y, sine, cosine);
-    const float x = radius * cosine;
-    const float y = lerp(sqrt(max(0.0, 1.0 - x * x)), radius * sine, 0.5 * (1.0 + stretched_view.z));
-    const float3 stretched_normal = x * tangent + y * bitangent + sqrt(max(0.0, 1.0 - x * x - y * y)) * stretched_view;
-    return normalize(float3(alpha * stretched_normal.xy, max(0.0, stretched_normal.z)));
-}
-#endif
 
 [numthreads(8, 8, 1)]
 void computeShader(uint3 id : SV_DispatchThreadID)
@@ -153,7 +135,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         const float3 normal = surface_normal * rsqrt(length_squared);
         surface = float4(normal, mul(gFrame.view_projection, float4(p, 1.0)).w);
         const float current_samples = float(gFrame.sample_count);
-        light = float4(gRadiance[index].rgb / current_samples, current_samples);
+        light = float4(packGiRadiance(gRadiance[index].rgb / current_samples), current_samples);
         if (gFrame.history_sample_limit != 0)
         {
             const float4 prev_clip = mul(gFrame.previous_view_projection, float4(p, 1.0));

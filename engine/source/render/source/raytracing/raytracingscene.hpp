@@ -70,6 +70,8 @@ struct RayTracingSceneGeometry
 	float trace_distance = 0.0f;
 	uint32_t vertex_count = 0;
 	uint64_t version = 0;
+	// Transform refits invalidate world-space caches but preserve screen-space reprojection.
+	uint64_t history_version = 0;
 };
 
 // Owns the world-space triangle snapshot shared by ray tracing passes.

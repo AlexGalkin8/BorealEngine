@@ -20,6 +20,7 @@ struct RenderSceneInputs
 	bool gbuffer;
 	bool reset_motion;
 #ifndef BOREAL_DEPLOY
+	bool editable_meshes = false;
 	std::shared_ptr<scene::StaticMeshActor> isolated_actor;
 	uint32_t isolated_node = UINT32_MAX;
 	std::shared_ptr<scene::StaticMeshActor> placement_preview;
@@ -106,6 +107,7 @@ private:
 #ifndef BOREAL_DEPLOY
 	std::weak_ptr<scene::StaticMeshActor> cached_placement_preview_;
 	std::weak_ptr<scene::StaticMeshActor> cached_isolated_actor_;
+	bool cached_editable_meshes_ = false;
 	uint64_t cached_preview_revision_ = 0;
 	uint32_t cached_isolated_node_ = UINT32_MAX;
 #endif

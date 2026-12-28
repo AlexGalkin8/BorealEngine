@@ -13,10 +13,12 @@ using namespace pixelgi;
 
 namespace {
 
-bool sameSunLighting(const SoftwareGiLights& previous, const SoftwareGiLights& current)
+bool canReprojectSun(const SoftwareGiLights& previous, const SoftwareGiLights& current)
 {
-	return previous.sun_direction == current.sun_direction && previous.sun_gain == current.sun_gain &&
-		previous.sun_shadows == current.sun_shadows && previous.sun_trace_distance == current.sun_trace_distance;
+	// Directions are normalized when enabled. Treat a large jump as a lighting cut.
+	constexpr float kMinSunCosine = 0.9659258f; // 15 degrees per frame.
+	return previous.sun_gain == current.sun_gain && previous.sun_shadows == current.sun_shadows &&
+		(previous.sun_direction == current.sun_direction || previous.sun_direction.dot(current.sun_direction) >= kMinSunCosine);
 }
 
 }  // namespace
@@ -24,16 +26,17 @@ bool sameSunLighting(const SoftwareGiLights& previous, const SoftwareGiLights& c
 
 void RayTracedGi::Execution::prepareFilter()
 {
-	use_history = owner.history_valid_ && owner.previous_sky_ == sky && owner.geometry_version_ == geometry.version &&
-		sameSunLighting(owner.previous_lights_, lights);
-	history_sample_limit = owner.denoiser_.bilateralHistoryLimit(use_history, owner.previous_view_ != camera.getViewMatrix(),
-		owner.previous_lights_ != lights);
+	use_history = owner.history_valid_ && owner.previous_sky_ == sky && owner.geometry_history_version_ == geometry.history_version &&
+		owner.decal_revision_ == (decals ? decals->revision() : 0) && canReprojectSun(owner.previous_lights_, lights);
+	// Bilateral reprojection uses camera motion only. NRD can follow moving receivers through a TLAS refit.
+	const bool bilateral_history = use_history && owner.previous_geometry_version_ == geometry.version;
+	history_sample_limit = owner.denoiser_.bilateralHistoryLimit(settings, bilateral_history,
+		owner.previous_view_ != camera.getViewMatrix(), owner.previous_lights_ != lights);
 	owner.denoiser_.prepare(owner.device_, buffers.width, buffers.height, previous_fence, settings, !owner.specular_ || receivers.specular_response);
-
 }
 
 
-bool RayTracedGi::Execution::filter(ICommandList& commands)
+bool RayTracedGi::Execution::filter(ICommandList& commands, bool raw)
 {
 	screen_distance = owner.used_screen_trace_
 		? DiffuseScreenTrace::clampDistance(settings.indirect_diffuse.ssgi_max_trace_distance, receivers.depth_pyramid) : 0.0f;
@@ -50,6 +53,12 @@ bool RayTracedGi::Execution::filter(ICommandList& commands)
 	}
 	filtered = owner.denoiser_.filterRays(commands, camera, receivers, *buffers.radiance, *buffers.surface[next],
 		config.rays_per_pixel, use_history, owner.previous_lights_, lights, settings.indirect_specular.anti_aliasing);
+	if (raw)
+	{
+		// Resolve the same samples and material as Indirect Only without mixing in history.
+		if (filtered) filtered = owner.denoiser_.noisyInput();
+		history_sample_limit = 0;
+	}
 	return filtered || accumulateHistory(commands);
 }
 
@@ -128,6 +137,7 @@ void RayTracedGi::Execution::commitHistory()
 	owner.previous_sky_cache_ = config.use_sky_cache;
 	owner.previous_adaptive_block_size_ = adaptive_block_size;
 	owner.previous_merge_sky_bounces_ = config.merge_sky_bounces;
+	owner.previous_brdf_bounces_ = config.brdf_bounces;
 	owner.previous_sun_csm_ = settings.ray_tracing.sun_csm;
 	owner.previous_ssr_fallback_ = use_ssr_fallback;
 	owner.previous_ssr_hierarchical_ = use_ssr_fallback && receivers.ssr_hierarchical;
@@ -135,7 +145,9 @@ void RayTracedGi::Execution::commitHistory()
 	owner.previous_screen_hierarchy_ = screen_hierarchy;
 	owner.previous_screen_reprojection_ = screen_reprojection;
 	owner.previous_hit_cache_ = owner.used_hit_cache_;
-	owner.geometry_version_ = geometry.version;
+	owner.geometry_history_version_ = geometry.history_version;
+	owner.decal_revision_ = decals ? decals->revision() : 0;
+	owner.previous_geometry_version_ = geometry.version;
 	owner.sample_offset_ += config.rays_per_pixel;
 }
 

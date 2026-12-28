@@ -57,9 +57,8 @@ void RayTracedGi::Execution::beginCaches(ICommandList& commands)
 	const bool cache_pipelines_ready = owner.hit_cache_pipelines_.shade && owner.hit_cache_pipelines_.shade_with_bounces;
 	cache_ready = hit_cache && cache_pipelines_ready &&
 		(owner.specular_ ? buffers.cached_hit_lighting != nullptr : hit_cache->begin(commands));
-	// The full hit lighting cache already supplies sky radiance for its accepted specular hits.
-	// For the sparse remainder the extra sky cache passes cost more than the avoided terminal rays.
-	use_sky_cache = config.use_sky_cache && !(owner.specular_ && cache_ready);
+	// BRDF hits can reuse visibility while still tracing their own GGX continuation.
+	use_sky_cache = config.use_sky_cache && (config.brdf_bounces || !owner.specular_ || !cache_ready);
 	if (owner.previous_hit_cache_ != cache_ready)
 	{
 		use_history = false;
@@ -97,7 +96,11 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	const auto sun_hits = paired_sun
 		? DescriptorResource::bufferSRV(active_primary.sun.hits, active_primary.sun.first_ray, active_primary.sun.ray_count)
 		: DescriptorResource::bufferSRV(buffers.sun_shadow_hits);
-	const bool generate_bounce = lighting == LightingPass::kGenerateBounce;
+	const bool share_paths = lighting == LightingPass::kGenerateSharedBounce;
+	const bool cached_sky = lighting == LightingPass::kGenerateBrdfSky;
+	const bool cached_brdf = cached_sky || lighting == LightingPass::kGenerateBrdfHit;
+	const bool sample_brdf = cached_brdf || lighting == LightingPass::kGenerateBrdfBounce;
+	const bool generate_bounce = share_paths || sample_brdf || lighting == LightingPass::kGenerateBounce;
 	const bool shade_hits = lighting != LightingPass::kNone && !generate_bounce;
 	const bool shade_specular = owner.specular_ && shade_hits && lighting != LightingPass::kBounce;
 	const bool shade_screen_hits = primary_lighting && use_screen_hits;
@@ -123,8 +126,9 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		}
 		else if (lighting == LightingPass::kBounce)
 		{
+			const auto sources = buffers.brdf_sky_sources ? DescriptorResource::bufferSRV(buffers.brdf_sky_sources) : hitSrv(hits);
 			commands.setDescriptorSet(3, { sky_irradiance,
-				DescriptorResource::textureSRV(sky.environment ? sky.environment : &receivers.base_color) });
+				DescriptorResource::textureSRV(sky.environment ? sky.environment : &receivers.base_color), sources });
 		}
 		else
 		{
@@ -136,7 +140,16 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		}
 		if (lighting == LightingPass::kPrimaryWithBounces)
 		{
-			commands.setDescriptorSet(4, { DescriptorResource::bufferSRV(buffers.bounce_paths) });
+			const auto paths = DescriptorResource::bufferSRV(buffers.bounce_paths);
+			if (cache_primary && !owner.specular_)
+			{
+				const auto samples = config.brdf_bounces ? DescriptorResource::bufferSRV(buffers.brdf_samples) : hitSrv(hits);
+				commands.setDescriptorSet(4, { paths, samples });
+			}
+			else
+			{
+				commands.setDescriptorSet(4, { paths });
+			}
 		}
 		if (cache_primary)
 		{
@@ -152,19 +165,58 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 			}
 		}
 	}
+	else if (sample_brdf)
+	{
+		// Receiver roughness is only read for the first segment of a specular path.
+		const auto weights = owner.specular_ ? DescriptorResource::bufferSRV(buffers.specular_weights) : hitSrv(hits);
+		const auto vertices = DescriptorResource::bufferSRV(&geometry.vertices);
+		const auto triangles = DescriptorResource::bufferSRV(&geometry.triangles);
+		const auto materials = DescriptorResource::bufferSRV(&geometry.materials);
+		const auto surfaces = DescriptorResource::bufferSRV(&geometry.surface_vertices);
+		const auto generated = DescriptorResource::bufferUAV(&output);
+		const auto paths = DescriptorResource::bufferUAV(buffers.bounce_paths);
+		if (cached_brdf)
+		{
+			const auto cached = owner.specular_ && !cached_sky ? DescriptorResource::bufferSRV(buffers.cached_hit_lighting) : hitSrv(hits);
+			auto& owners = cached_sky ? sky_cache->owners() : hit_cache->owners();
+			auto* samples = cached_sky ? buffers.brdf_sky_sources : buffers.brdf_samples;
+			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), vertices, triangles, weights, cached, materials, surfaces,
+				generated, paths, DescriptorResource::bufferUAV(&owners), DescriptorResource::bufferUAV(samples) });
+		}
+		else
+		{
+			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), vertices, triangles, weights, materials, surfaces, generated, paths });
+		}
+		commands.setDescriptorSet(2, geometry.textures);
+	}
 	else if (generate_bounce)
 	{
 		commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), DescriptorResource::bufferSRV(&geometry.vertices),
 			DescriptorResource::bufferSRV(&geometry.triangles), DescriptorResource::bufferSRV(&geometry.materials),
 			DescriptorResource::bufferSRV(&geometry.surface_vertices), DescriptorResource::bufferUAV(&output) });
+		if (share_paths)
+		{
+			commands.setDescriptorSet(2, { DescriptorResource::bufferUAV(&hit_cache->owners()) });
+		}
 	}
 	else
 	{
 		commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits),
 			DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferUAV(&output) });
 	}
+	const uint32_t decal_slot = meshDecalSlot(lighting, cache_primary);
+	if (decals && decal_slot && !decals->bindCompute(commands, decal_slot)) return false;
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch((thread_count + 63) / 64, 1, 1);
+	if (sample_brdf || (lighting == LightingPass::kBounce && config.brdf_bounces))
+	{
+		// The generator and hit shader alternate read-modify-write operations on the same path.
+		commands.bufferUavBarrier(*buffers.bounce_paths);
+	}
+	if (share_paths || (lighting == LightingPass::kGenerateBrdfHit && !owner.specular_))
+	{
+		commands.bufferUavBarrier(hit_cache->owners());
+	}
 	return !commands.hasDescriptorBindingFailure();
 }
 
@@ -218,22 +270,52 @@ bool RayTracedGi::Execution::traceBounce(ICommandList& commands, uint32_t bounce
 	const auto stage = owner.specular_ ? ERayTraceStage::kSpecularBounce : ERayTraceStage::kGiBounce;
 	const uint32_t slot = (bounce - 1) % 2;
 	const bool terminal_bounce = bounce == config.bounce_count;
-	if (terminal_bounce && use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, true))
+	bool cached_sky = false;
+	if (terminal_bounce && use_sky_cache)
 	{
-		return traceSkyAtHit(commands, *incoming_rays, *incoming_hits, bounce, true);
+		if (config.brdf_bounces)
+		{
+			// A representative is an index into this batch's rays, never a previously weighted sky color.
+			sky_cache->finishFrame();
+			cached_sky = commands.clearBufferUavUint(sky_cache->owners(), 0);
+			if (cached_sky) commands.bufferUavBarrier(sky_cache->owners());
+		}
+		else if (sky_cache->beginBatch(commands, *sky.environment, true))
+		{
+			return traceSkyAtHit(commands, *incoming_rays, *incoming_hits, bounce, true);
+		}
 	}
 	// Terminal shading reads only rays and any-hit flags. Bind the incoming hits as an unused SRV.
 	IBuffer& next_rays = terminal_bounce ? *buffers.shadow_rays : *buffers.bounce_rays[slot];
 	IBuffer& next_hits = terminal_bounce ? *incoming_hits : *buffers.bounce_hits[slot];
-	const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce };
+	const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce,
+		owner.specular_ && bounce == 1 ? 1u : 0u, 1.0f / static_cast<float>(buffers.height),
+		share_bounce_paths ? 1u : 0u, cached_sky ? 1u : 0u, geometry.distance };
 	// The terminal segment contributes only environment radiance on a miss. No hit attributes are needed.
 	IBuffer& trace_hits = terminal_bounce ? *buffers.sun_shadow_hits : next_hits;
 	const BounceLightingConstants light_constants{ { lights, 0u, ray_count, 0u, bounce }, sky_intensity,
-		config.merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u };
-	if (!recordShading(commands, owner.generate_bounce_, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays,
-		*incoming_hits, LightingPass::kGenerateBounce) ||
+		config.merge_sky_bounces ? 1u : 0u, terminal_bounce ? 1u : 0u, config.brdf_bounces ? 1u : 0u, cached_sky ? 1u : 0u };
+	auto* generator = &owner.generate_bounce_;
+	auto pass = LightingPass::kGenerateBounce;
+	if (config.brdf_bounces && (cached_sky || (bounce == 1 && use_hit_cache)))
+	{
+		generator = owner.hit_cache_pipelines_.generate_cached_brdf;
+		pass = cached_sky ? LightingPass::kGenerateBrdfSky : LightingPass::kGenerateBrdfHit;
+	}
+	else if (config.brdf_bounces)
+	{
+		generator = &owner.generate_brdf_bounce_;
+		pass = LightingPass::kGenerateBrdfBounce;
+	}
+	else if (bounce == 1 && share_bounce_paths)
+	{
+		generator = owner.hit_cache_pipelines_.generate_bounce;
+		pass = LightingPass::kGenerateSharedBounce;
+	}
+	if (!recordShading(commands, *generator, "Generate bounce rays", next_rays, ray_count, ray_constants, *incoming_rays, *incoming_hits, pass) ||
 		!owner.trace(commands, geometry.bvh, next_rays, trace_hits, ray_count, !terminal_bounce, stage) ||
 		(separate_sky && !traceSkyAtHit(commands, next_rays, next_hits, bounce)) ||
+		(!terminal_bounce && lights.point_shadows && !traceShadows(commands, next_rays, next_hits, *buffers.shadow_hits, false)) ||
 		(!terminal_bounce && lights.sun_shadows && !traceShadows(commands, next_rays, next_hits, *buffers.sun_shadow_hits, true)) ||
 		!recordShading(commands, owner.shade_bounce_, "Shade bounce hits", *buffers.bounce_paths, ray_count, light_constants, next_rays,
 			next_hits, LightingPass::kBounce))
@@ -300,6 +382,9 @@ bool RayTracedGi::Execution::prepareBatch(ICommandList& commands, uint32_t first
 		use_hit_cache = hit_cache->query(commands, rays, hits, geometry.vertices, *buffers.specular_weights, *buffers.cached_hit_lighting,
 			active_primary.first_ray, ray_count);
 	}
+	// Owner indices address this batch. Multiple samples keep independent paths and can span batches.
+	share_bounce_paths = use_hit_cache && !owner.specular_ && owner.hit_cache_pipelines_.generate_bounce &&
+		config.bounce_count > 1 && config.rays_per_pixel == 1 && !use_screen_hits;
 	owner.used_hit_cache_ |= use_hit_cache;
 	return true;
 }
@@ -327,7 +412,7 @@ bool RayTracedGi::Execution::traceVisibility(ICommandList& commands)
 {
 	IBuffer& rays = *active_primary.rays;
 	IBuffer& hits = *active_primary.hits;
-	// Finish the secondary paths before reusing the sun visibility buffer for the first hit.
+	// Finish the secondary paths before reusing the visibility buffers for the first hit.
 	return (!separate_sky || traceSkyAtHit(commands, rays, hits, 0)) &&
 		(!lights.point_shadows || active_primary.point || traceShadows(commands, rays, hits, *buffers.shadow_hits, false)) &&
 		(!lights.sun_shadows || active_primary.sun || traceShadows(commands, rays, hits, *buffers.sun_shadow_hits, true));
@@ -343,7 +428,8 @@ bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulat
 	const auto signal = owner.denoiser_.rayMethod();
 	const PixelLightingConstants lighting{ { lights, 0u, ray_count }, config.pixel_count, accumulate ? 1u : 0u,
 		static_cast<uint32_t>(signal), view.m23, { view.m20, view.m21, view.m22 }, separate_sky ? sky_intensity : 0.0f,
-		buffers.width, buffers.height, use_ssr_fallback ? 1u : 0u, use_screen_hits ? 1u : 0u, use_hit_cache ? hit_cache->mask() : 0u };
+		buffers.width, buffers.height, use_ssr_fallback ? 1u : 0u, use_screen_hits ? 1u : 0u, use_hit_cache ? hit_cache->mask() : 0u,
+		share_bounce_paths ? 1u : 0u, config.brdf_bounces ? 1u : 0u, sky_intensity };
 	IPipelineState& shade = use_hit_cache ? *(trace_bounces ? owner.hit_cache_pipelines_.shade_with_bounces : owner.hit_cache_pipelines_.shade)
 		: (trace_bounces ? owner.shade_with_bounces_ : owner.shade_);
 	const LightingPass pass = trace_bounces ? LightingPass::kPrimaryWithBounces : LightingPass::kPrimary;

@@ -47,6 +47,7 @@ private:
 	{
 		uint64_t geometry_version;
 		internal::ResourceID environment;
+		float sky_intensity;
 		uint32_t frame_index;
 		uint32_t rays_per_pixel;
 		float trace_distance;

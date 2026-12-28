@@ -1,4 +1,5 @@
 #include "shared/diffuse.hlsli"
+#include "lighting/denoising/radiance_range.hlsli"
 #include "common/blue_noise_2d.hlsli"
 #include "lighting/diffuse/diffuse_sky_sampling.hlsli"
 #include "common/hemisphere_sampling.hlsli"
@@ -24,7 +25,7 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
     const float3 normal = gWorldNormal.Load(texel).xyz;
     const bool valid = gDepth.Load(texel) < 1.0 && dot(normal, normal) > 1e-6;
     const float3 filtered = valid ? max(gDenoisedSky.Load(texel).rgb, 0.0) : 0.0;
-    gSkyIrradiance[pixel] = float4(filtered, 0.0);
+    gSkyIrradiance[pixel] = float4(unpackGiRadiance(filtered), 0.0);
 }
 
 #elif defined(SKY_RESAMPLE)
@@ -97,8 +98,8 @@ void computeShader(uint2 pixel : SV_DispatchThreadID)
         }
     }
 
-    result.a = 0.0;
-    gSkyIrradiance[pixel] = result / max(weight_sum, 1e-5);
+    const float3 sky = result.rgb / max(weight_sum, 1e-5);
+    gSkyIrradiance[pixel] = float4(gFilter.filtered != 0 ? unpackGiRadiance(sky) : sky, 0.0);
 }
 
 #else
@@ -193,7 +194,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
         visible_radiance += sampleUnoccludedSky(gEnvironment, ray, gHits[index].instance);
     }
     // The cosine-weighted PDF cancels Lambert's cosine / pi. Occluded rays contribute zero.
-    gSkyIrradiance[receiver] = float4(visible_radiance / float(gBatch.rays_per_pixel), 0.0);
+    gSkyIrradiance[receiver] = float4(visible_radiance * (gBatch.sky_intensity / float(gBatch.rays_per_pixel)), 0.0);
 #endif
 }
 #endif

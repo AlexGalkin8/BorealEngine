@@ -17,6 +17,7 @@
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 
+#include <engine/core/utility/framediagnostics.h>
 #include <engine/scene/scene.h>
 
 
@@ -111,9 +112,6 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 		builder.write(paths);
 	}, [this, state]
 	{
-#ifndef BOREAL_DEPLOY
-		++trace_frame_;
-#endif
 		if (ray_scene_) configureTracing(state->inputs);
 		state->specular.emplace(IndirectSpecularFrame{ state->inputs.view.camera, state->passes, state->plan, state->paths, state->lighting() });
 		state->paths = diffuse_->prepare(*state->gi, state->lighting());
@@ -298,7 +296,7 @@ LightingResult Lighting::finish(Frame& frame)
 	return {
 		.scene_color = color,
 		.postprocess_color = frame.plan.show_indirect ?
-			diffuse_->debugOutput(frame.diffuse, frame.plan.show_gi_sky ? frame.lighting() : inputs.resources.black()) : color,
+			diffuse_->debugOutput(frame.diffuse, inputs.resources.black()) : color,
 		.reflection_preview = frame.plan.show_reflections && frame.specular->hits ? *frame.specular->hits : frame.lighting(),
 		.plan = frame.plan,
 		.paths = frame.paths,
@@ -390,7 +388,7 @@ void Lighting::configureTracing(const FrameContext& inputs)
 {
 	ray_scene_->configure(inputs.settings.passes.ray_tracing);
 #ifndef BOREAL_DEPLOY
-	ray_scene_->tracer().beginStats(inputs.trace_stats, trace_frame_, inputs.traversal_stats);
+	ray_scene_->tracer().beginStats(inputs.trace_stats, core::FrameDiagnostics::current(), inputs.traversal_stats);
 #endif
 }
 

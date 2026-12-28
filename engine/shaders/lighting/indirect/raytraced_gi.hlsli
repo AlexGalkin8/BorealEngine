@@ -2,6 +2,7 @@
 #define BOREAL_RAYTRACED_GI_HLSLI
 
 #include "raytracing/ray_surface.hlsli"
+#include "shared/material.hlsli"
 #include "common/hemisphere_sampling.hlsli"
 #include "common/shader_constants.hlsli"
 
@@ -15,6 +16,19 @@ struct SoftwareGiBouncePath
     float3 throughput;
     float3 radiance;
 };
+
+bool isUnlitHit(StructuredBuffer<RaySurfaceTriangle> triangles, StructuredBuffer<RaySurfaceMaterial> materials, RayTracingHit hit)
+{
+    return (materials[triangles[hit.primitive_index].material].flags & kMaterialFlagUnlit) != 0;
+}
+
+// A skipped any-hit query also returns a miss. Shading and ray generation must agree on the biased segment.
+bool canTracePointShadow(float3 to_light, float3 geometric_normal, float radius)
+{
+    const float distance_squared = dot(to_light, to_light);
+    return distance_squared > 4.0 * kRayOriginBias * kRayOriginBias && distance_squared < radius * radius &&
+        dot(geometric_normal, to_light) > 0.0;
+}
 
 float getReflectionFootprint(float material_roughness, float hit_distance)
 {

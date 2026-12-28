@@ -2,6 +2,8 @@
 
 #include "depthprepass.hpp"
 #include "gbufferpass.hpp"
+#include "meshdecalpass.hpp"
+#include "interface/renderdevice.h"
 #include "framecontext.hpp"
 #include "rendergraph/framegraph.hpp"
 #include "interface/texture.h"
@@ -83,15 +85,17 @@ std::unique_ptr<Geometry> Geometry::create(IRenderDevice& device, IPipelineState
 	{
 		mesh_culling = GpuMeshCullingPass::create(device, pipelines);
 	}
-	return std::unique_ptr<Geometry>(new Geometry(std::move(depth), std::move(gbuffer), std::move(mesh_culling)));
+	auto decals = std::make_unique<MeshDecalPass>(device.getResourceManager(), pipelines);
+	return std::unique_ptr<Geometry>(new Geometry(std::move(depth), std::move(gbuffer), std::move(mesh_culling), std::move(decals)));
 }
 
 
 Geometry::Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
-	std::unique_ptr<GpuMeshCullingPass> mesh_culling)
+	std::unique_ptr<GpuMeshCullingPass> mesh_culling, std::unique_ptr<MeshDecalPass> decals)
 	: depth_(std::move(depth))
 	, gbuffer_(std::move(gbuffer))
 	, mesh_culling_(std::move(mesh_culling))
+	, decals_(std::move(decals))
 {}
 
 
@@ -148,7 +152,7 @@ bool Geometry::addPasses(FrameGraph& frame_graph, const FrameContext& inputs, Ge
 		if (frame_graph.occlusion_pyramid && !add_culling(true)) return false;
 	}
 
-	return frame_graph.graph.addPass(settings.gbuffer ? "G-buffer" : "Clear G-buffer", [&](RenderGraphBuilder& builder)
+	if (!frame_graph.graph.addPass(settings.gbuffer ? "G-buffer" : "Clear G-buffer", [&](RenderGraphBuilder& builder)
 	{
 		if (frame.use_gpu_culling) frame_graph.readDraws(builder);
 		if (settings.gbuffer)
@@ -161,12 +165,14 @@ bool Geometry::addPasses(FrameGraph& frame_graph, const FrameContext& inputs, Ge
 		gbuffer_->record({ context.list_index, context.list_count }, context.commands, inputs.resources.getGBuffer(),
 			camera_draws(), prepared.terrain, view_projection,
 			frame.gpuMeshes(), prepared.motion, frame.lod_view, settings);
-	});
+	})) return false;
+	return decals_->addPasses(frame_graph, inputs, settings.gbuffer);
 }
 
 
 void Geometry::recordSubmission(FenceValue fence)
 {
+	decals_->recordSubmission(fence);
 	if (mesh_culling_)
 	{
 		mesh_culling_->recordSubmission(fence);

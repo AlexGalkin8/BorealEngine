@@ -59,7 +59,7 @@ bool RenderScene::hasModelResources(const std::string& path) const
 RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 {
 	lights_.sun = inputs.scene.getDirectionalLight();
-	lights_.points = inputs.scene.getPointLights();
+	inputs.scene.collectPointLights(lights_.points);
 	lights_.diffuse_ibl = inputs.scene.getDiffuseIblIntensity();
 	lights_.shadow_budget = inputs.scene.getPointShadowMapBudget();
 	lights_.show_sun_disk = inputs.scene.showsSunDisk() && inputs.scene.hasDirectionalLight();
@@ -152,7 +152,8 @@ void RenderScene::updateMeshDraws(const RenderSceneInputs& inputs, const std::sh
 	{
 		return !cached.owner_before(current) && !current.owner_before(cached);
 	};
-	rebuild_meshes |= !same_actor(cached_isolated_actor_, inputs.isolated_actor) || cached_isolated_node_ != inputs.isolated_node ||
+	rebuild_meshes |= cached_editable_meshes_ != inputs.editable_meshes ||
+		!same_actor(cached_isolated_actor_, inputs.isolated_actor) || cached_isolated_node_ != inputs.isolated_node ||
 		!same_actor(cached_placement_preview_, inputs.placement_preview) ||
 		(inputs.placement_preview && cached_preview_revision_ != inputs.placement_preview->getMeshRevision());
 #endif
@@ -178,6 +179,15 @@ void RenderScene::updateMeshDraws(const RenderSceneInputs& inputs, const std::sh
 		mesh_resources_changed_ = scene_mesh_draws_.allocation_failed;
 		++mesh_snapshot_version_;
 #ifndef BOREAL_DEPLOY
+		cached_editable_meshes_ = inputs.editable_meshes;
+		// Editor gizmos can move static actors too. Keep their BLAS in local space from the first frame.
+		if (inputs.editable_meshes)
+		{
+			for (auto& draw : scene_mesh_draws_.opaque)
+			{
+				draw.movable = true;
+			}
+		}
 		cached_isolated_actor_ = inputs.isolated_actor;
 		cached_isolated_node_ = inputs.isolated_node;
 		cached_placement_preview_ = inputs.placement_preview;

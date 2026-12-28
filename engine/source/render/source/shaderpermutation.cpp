@@ -147,6 +147,7 @@ void registerGeometry(Registry& r)
 		r.graphics(path, { { L"ALPHA_MASKED", L"1" }, { indirect, L"1" } });
 	}
 	r.graphics(L"geometry/depth_prepass", { { L"ALPHA_MASKED", L"1" }, { L"OBJECT_PICKING", L"1" } });
+	r.graphics(L"editor/selection", { { L"ALPHA_MASKED", L"1" } });
 	r.graphics(L"translucency/forward_translucency", { { L"BOREAL_GPU_TRANSLUCENCY", L"1" } });
 	r.graphics(L"debug/pass_resource_preview", { { L"CUBE_PREVIEW", L"1" } });
 	r.kernels(L"common/screenspace/screen_space_depth_pyramid", { nullptr, L"DEPTH_PYRAMID_COPY", L"DEPTH_PYRAMID_MAX" });
@@ -192,8 +193,17 @@ void registerIndirect(Registry& r)
 {
 	r.kernels(L"lighting/diffuse/diffuse_primary", { nullptr, L"SKY_GENERATE_RAYS", L"SKY_ADAPTIVE_RESOLVE", L"SKY_RESAMPLE", L"SKY_UNPACK_NRD" });
 	r.kernels(L"lighting/indirect/ray_generation", { L"SOFTWARE_GI_SHADOW_RAYS", L"SOFTWARE_GI_BOUNCE_RAYS" });
+	for (bool decals : { false, true })
+	{
+		Defines material;
+		if (decals) material.push_back({ L"BOREAL_RAY_MESH_DECALS", L"1" });
+		r.kernels(L"lighting/indirect/hit_lighting", { L"SOFTWARE_GI_BOUNCE_RADIANCE" }, material);
+		material.push_back({ L"SOFTWARE_GI_BOUNCE_RAYS", L"1" });
+		material.push_back({ L"SOFTWARE_GI_BRDF_BOUNCES", L"1" });
+		r.kernels(L"lighting/indirect/ray_generation", { nullptr, L"SOFTWARE_GI_BRDF_CACHE" }, material);
+	}
+	r.kernels(L"lighting/indirect/ray_generation", { L"SOFTWARE_GI_BOUNCE_RAYS" }, { { L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1" } });
 	r.kernels(L"lighting/indirect/software_gi_sun_shadow", { nullptr, L"SOFTWARE_GI_MERGE_SUN_SHADOW" });
-	r.kernels(L"lighting/indirect/hit_lighting", { L"SOFTWARE_GI_BOUNCE_RADIANCE" });
 	r.kernels(L"lighting/diffuse/software_gi_sky", { nullptr, L"SOFTWARE_GI_GENERATE_SKY_RAYS" });
 	r.compute(L"lighting/diffuse/software_gi_pixel_history");
 	r.kernels(L"lighting/diffuse/software_gi_sky",
@@ -210,7 +220,10 @@ void registerIndirect(Registry& r)
 			auto defines = common;
 			defines.push_back({ L"SOFTWARE_GI_PIXEL_RADIANCE", L"1" });
 			if (cache) defines.push_back({ L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1" });
-			r.kernels(L"lighting/indirect/hit_lighting", { nullptr, L"SOFTWARE_GI_ACCUMULATED_BOUNCES" }, defines);
+			const auto* path = L"lighting/indirect/hit_lighting";
+			r.kernels(path, { nullptr, L"SOFTWARE_GI_ACCUMULATED_BOUNCES" }, defines);
+			defines.push_back({ L"BOREAL_RAY_MESH_DECALS", L"1" });
+			r.kernels(path, { nullptr, L"SOFTWARE_GI_ACCUMULATED_BOUNCES" }, defines);
 		}
 	}
 }
@@ -303,7 +316,8 @@ std::span<const ShaderPermutation> registeredPermutations()
 		add(EAdaptiveKernel::kMask);
 		add(EAdaptiveKernel::kReconstruct);
 		for (const auto* path : {
-			L"debug/frame_preview", L"debug/pass_resource_preview", L"editor/editor_grid",
+			L"debug/frame_preview", L"debug/pass_resource_preview", L"editor/editor_grid", L"editor/outline",
+			L"geometry/mesh_decals",
 			L"lighting/ambientocclusion/ssao_blur", L"lighting/ambientocclusion/ssao_raster",
 			L"lighting/diffuse/screen_space_global_illumination", L"lighting/diffuse/ssgi_filter", L"lighting/diffuse/ssgi_composite",
 			L"lighting/shadows/shadow_resolve", L"lighting/sky", L"lighting/specular/screen_space_reflections",

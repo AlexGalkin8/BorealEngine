@@ -51,6 +51,7 @@ struct RayTracedGiGeometry
 	std::span<const DescriptorResource> textures;
 	float distance;
 	uint64_t version;
+	uint64_t history_version;
 	math::AABB bounds;
 };
 
@@ -59,7 +60,7 @@ class RayTracedGi final
 {
 public:
 	static std::unique_ptr<RayTracedGi> create(IRenderDevice& device, IRayTracing& tracer, IPipelineState& composite,
-		bool specular = false);
+		bool specular, bool mesh_decals);
 
 	bool addPasses(GiGraph& gi, SoftwareGiPass& software);
 	bool preparePrimary(RenderGraphContext& context, const PrimaryScratch& scratch, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
@@ -85,6 +86,7 @@ private:
 		uint32_t bounce_count;
 		bool use_sky_cache;
 		bool merge_sky_bounces;
+		bool brdf_bounces;
 	};
 	struct SkyCachePipelines
 	{
@@ -97,12 +99,15 @@ private:
 	};
 	struct HitCachePipelines
 	{
+		IPipelineState* generate_bounce;
+		IPipelineState* generate_cached_brdf;
 		IPipelineState* shade;
 		IPipelineState* shade_with_bounces;
 	};
 
 	RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate, IPipelineState& shadow,
-		IPipelineState& shade, IPipelineState& generate_bounce, IPipelineState& shade_bounce, IPipelineState& shade_with_bounces,
+		IPipelineState& shade, IPipelineState& generate_bounce, IPipelineState& generate_brdf_bounce,
+		IPipelineState& shade_bounce, IPipelineState& shade_with_bounces,
 		IPipelineState& generate_sky,
 		IPipelineState& reduce_sky, SkyCachePipelines sky_cache_pipelines, HitCachePipelines hit_cache_pipelines, IPipelineState& history,
 		IPipelineState& resolve,
@@ -126,6 +131,7 @@ private:
 	IPipelineState& shadow_;
 	IPipelineState& shade_;
 	IPipelineState& generate_bounce_;
+	IPipelineState& generate_brdf_bounce_;
 	IPipelineState& shade_bounce_;
 	IPipelineState& shade_with_bounces_;
 	IPipelineState& generate_sky_;
@@ -147,7 +153,9 @@ private:
 	math::Matrix4x4 previous_view_projection_ = math::Matrix4x4::identity();
 	SoftwareGiLights previous_lights_{};
 	SoftwareGiSky previous_sky_{};
-	uint64_t geometry_version_ = 0;
+	uint64_t geometry_history_version_ = 0;
+	uint64_t decal_revision_ = 0;
+	uint64_t previous_geometry_version_ = 0;
 	uint32_t sample_offset_ = 0;
 	uint32_t previous_rays_per_pixel_ = 0;
 	uint32_t previous_bounce_count_ = 0;
@@ -157,6 +165,7 @@ private:
 	bool previous_sky_cache_ = false;
 	uint32_t previous_adaptive_block_size_ = 1;
 	bool previous_merge_sky_bounces_ = false;
+	bool previous_brdf_bounces_ = false;
 	bool previous_sun_csm_ = false;
 	bool previous_ssr_fallback_ = false;
 	bool previous_ssr_hierarchical_ = false;

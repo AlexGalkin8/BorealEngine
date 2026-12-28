@@ -11,7 +11,7 @@ class ICommandList;
 class IPipelineState;
 class IRenderDevice;
 
-// Frame-local diffuse outgoing radiance shared by the diffuse and specular paths.
+// Frame-local incident diffuse samples and visibility shared by the diffuse and specular paths.
 class HitLightingCache final
 {
 public:

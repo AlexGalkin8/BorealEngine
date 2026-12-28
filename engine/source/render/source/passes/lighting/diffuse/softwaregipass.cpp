@@ -34,8 +34,9 @@ namespace {
 
 bool canCacheHitLighting(const RenderPassSettings& settings, const SoftwareGiSky& sky)
 {
-	return settings.ray_tracing.hit_lighting_cache && settings.indirect_diffuse.bounces == 1 &&
-		!sky.isolate && (settings.indirect_diffuse.merge_sky_bounces || !sky.active());
+	// Full BRDF always merges the sky. Only cosine samples and visibility are shared.
+	const auto& diffuse = settings.indirect_diffuse;
+	return settings.ray_tracing.hit_lighting_cache && !sky.isolate && (diffuse.usesBrdfBounces() || diffuse.merge_sky_bounces || !sky.active());
 }
 
 }  // namespace
@@ -128,12 +129,12 @@ SoftwareGiLights SoftwareGiPass::makeLights(const scene::PointLight* point, cons
 bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot,
 	ERayTracingGeometryLod lod)
 {
-	const uint64_t previous_version = ray_scene_.geometry().version;
+	const uint64_t previous_version = ray_scene_.geometry().history_version;
 	if (!ray_scene_.prepare(draws, geometry_version, lod, &white_texture_, mesh_snapshot))
 	{
 		return false;
 	}
-	if (previous_version != ray_scene_.geometry().version)
+	if (previous_version != ray_scene_.geometry().history_version)
 	{
 		invalidateHistory();
 	}
@@ -141,7 +142,7 @@ bool SoftwareGiPass::prepareScene(std::span<const StaticMeshDraw> draws, uint64_
 }
 
 
-bool SoftwareGiPass::prepareDiffuse()
+bool SoftwareGiPass::prepareDiffuse(const GiGraph& gi)
 {
 	PROFILE_CPU("Software GI");
 	const auto& mesh = ray_scene_.geometry();
@@ -150,23 +151,27 @@ bool SoftwareGiPass::prepareDiffuse()
 	{
 		return false;
 	}
-	return prepareTrace(diffuse_);
+	return prepareTrace(diffuse_, gi);
 }
 
 
 bool SoftwareGiPass::addTrace(GiGraph& gi, bool specular)
 {
 	auto& path = specular ? specular_ : diffuse_;
-	if (!prepareTrace(path)) return true;
+	if (!prepareTrace(path, gi)) return true;
 	return path.trace->addPasses(gi, *this);
 }
 
 
-bool SoftwareGiPass::prepareTrace(TracePath& path)
+bool SoftwareGiPass::prepareTrace(TracePath& path, const GiGraph& gi)
 {
-	if (!path.initialized)
+	const bool mesh_decals = gi.targets.mesh_decals != nullptr;
+	if (!path.initialized || path.mesh_decals != mesh_decals)
 	{
-		path.trace = RayTracedGi::create(device_, ray_scene_.tracer(), composite_pipeline_, path.specular);
+		// Scene changes may switch material permutations while the previous history is still in flight.
+		if (path.trace) device_.getResourceManager().deferredReleases().retire(std::move(path.trace), last_use_);
+		path.trace = RayTracedGi::create(device_, ray_scene_.tracer(), composite_pipeline_, path.specular, mesh_decals);
+		path.mesh_decals = mesh_decals;
 		path.initialized = true;
 	}
 	return path.trace != nullptr;
@@ -177,7 +182,8 @@ RayTracedGiGeometry SoftwareGiPass::getTraceGeometry() const
 {
 	const auto& mesh = ray_scene_.geometry();
 	return {
-		*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices, mesh.textures, mesh.trace_distance, mesh.version, mesh.bounds
+		*mesh.bvh, *mesh.vertices, *mesh.triangles, *mesh.materials, *mesh.surface_vertices,
+		mesh.textures, mesh.trace_distance, mesh.version, mesh.history_version, mesh.bounds
 	};
 }
 
@@ -198,7 +204,7 @@ SkyBounceCache* SoftwareGiPass::getSkyBounceCache(const SoftwareGiSky& sky, cons
 
 bool SoftwareGiPass::addPairedPrimary(GiGraph& gi)
 {
-	if (!prepareTrace(diffuse_) || !prepareTrace(specular_)) return true;
+	if (!prepareTrace(diffuse_, gi) || !prepareTrace(specular_, gi)) return true;
 	auto& graph = gi.targets.graph;
 	const auto& settings = gi.frame.passes;
 	const bool share_with_sky = gi.requested.share_primary_rays;
@@ -366,7 +372,8 @@ HitLightingCache* SoftwareGiPass::prepareHitCache(bool specular, const SoftwareG
 	if (diffuse)
 	{
 		hit_lighting_cache_ready_ = false;
-		if (settings.indirect_specular.software_specular && canCacheHitLighting(settings, sky))
+		const bool share_diffuse = settings.indirect_diffuse.usesBrdfBounces() && settings.indirect_diffuse.rays_per_pixel == 1;
+		if ((settings.indirect_specular.software_specular || share_diffuse) && canCacheHitLighting(settings, sky))
 		{
 			if (!hit_lighting_cache_)
 			{
@@ -375,7 +382,7 @@ HitLightingCache* SoftwareGiPass::prepareHitCache(bool specular, const SoftwareG
 			hit_cache = hit_lighting_cache_.get();
 		}
 	}
-	else if (settings.ray_tracing.hit_lighting_cache && hit_lighting_cache_ready_ && lights == cached_hit_lights_ &&
+	else if (canCacheHitLighting(settings, sky) && hit_lighting_cache_ready_ && lights == cached_hit_lights_ &&
 		sky == cached_hit_sky_ && version == cached_hit_geometry_version_)
 	{
 		hit_cache = hit_lighting_cache_.get();

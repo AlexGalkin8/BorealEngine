@@ -165,8 +165,9 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 			if (const RenderMesh* mesh = result.mesh.get())
 			{
 				ASSERT_MSG_RETURN(mesh->base_color_texture != nullptr, draws, "Base color texture is not initialized");
-				const bool translucent = mesh->alpha_mode == asset::EAlphaMode::kBlend;
-				StaticMeshDrawList& draw_list = translucent ? draws.translucent : draws.opaque;
+				const bool decal = slot.role == scene::EMeshRole::kMeshDecal;
+				const bool translucent = !decal && mesh->alpha_mode == asset::EAlphaMode::kBlend;
+				StaticMeshDrawList& draw_list = decal ? draws.decals : (translucent ? draws.translucent : draws.opaque);
 				const uint32_t draw_index = static_cast<uint32_t>(draw_list.size());
 				StaticMeshDraw& draw = draw_list.emplace_back(*mesh, actor_world * slot.local_transform, MotionTransformConstants{});
 #ifndef BOREAL_DEPLOY
@@ -177,8 +178,8 @@ StaticMeshDrawLists buildStaticMeshDrawLists(const scene::Scene& scene, RenderMe
 				draw.mirrored = hasMirroredWinding(draw.world);
 				draw.transform_frame = frame_index;
 				const size_t cache_index = first_slot + slot_index;
-				current[cache_index] = { result.mesh, draw.world, slot_index, slot.model_node_index, draw_index, translucent };
-				if (!translucent && previous != previous_transforms.end() && cache_index < previous->second.size())
+				current[cache_index] = { result.mesh, draw.world, slot_index, slot.model_node_index, draw_index, translucent, decal };
+				if (!decal && !translucent && previous != previous_transforms.end() && cache_index < previous->second.size())
 				{
 					const MeshWorldTransform& previous_slot = previous->second[cache_index];
 					if (previous_slot.mesh == result.mesh && previous_slot.node_index == slot.model_node_index)
@@ -228,6 +229,15 @@ bool updateStaticMeshTransforms(const scene::StaticMeshChanges& changes, uint64_
 			{
 				continue;
 			}
+			// Decals have their own world index. They never enter GPU instance scatter or BVH refits.
+			if (slot.decal)
+			{
+				auto& decal = draws.decals[slot.draw_index];
+				decal.world = slot.world = world;
+				decal.mirrored = hasMirroredWinding(world);
+				++draws.decal_transform_revision;
+				continue;
+			}
 			const StaticMeshDrawList& list = slot.translucent ? draws.translucent : draws.opaque;
 			if (list[slot.draw_index].mirrored != hasMirroredWinding(world))
 			{
@@ -259,6 +269,7 @@ void appendFoliageDraws(StaticMeshDrawList& draws, const scene::StaticMeshActor&
 	const math::Matrix4x4 model_transform = model.getTransform().toMatrix4x4();
 	for (const scene::MeshSlot& slot : model.getMeshRenderer().getMeshSlots())
 	{
+		if (slot.role == scene::EMeshRole::kMeshDecal) continue;
 		const MeshHandle mesh = mesh_cache.getOrCreate(slot.mesh).mesh;
 		if (mesh && mesh->alpha_mode != asset::EAlphaMode::kBlend)
 		{
@@ -405,8 +416,8 @@ void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw>
 
 
 #ifndef BOREAL_DEPLOY
-void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view)
+void drawEditorMeshes(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view, EEditorMeshPass pass)
 {
 	IPipelineState* current_pipeline = nullptr;
 	uint32_t id = 1;
@@ -427,7 +438,9 @@ void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, 
 		bindTransform(commands, draw, view_projection);
 		commands.setDescriptorSet(1, { DescriptorResource::textureSRV(draw.mesh.base_color_texture) });
 		commands.setGraphicsRoot32BitConstants(2, sizeof(MaterialConstants) / sizeof(uint32_t), &draw.mesh.material);
-		commands.setGraphicsRoot32BitConstants(3, 1, &draw_id);
+		const uint32_t blended = draw.mesh.alpha_mode == asset::EAlphaMode::kBlend ? 1u : 0u;
+		const uint32_t parameter = pass == EEditorMeshPass::kPicking ? draw_id : blended;
+		commands.setGraphicsRoot32BitConstants(3, 1, &parameter);
 		drawGeometry(commands, draw.mesh, 0, chooseCameraMeshLod(draw, &lod_view));
 	}
 }

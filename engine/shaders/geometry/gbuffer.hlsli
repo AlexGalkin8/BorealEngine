@@ -6,6 +6,7 @@
 // Shared mesh and terrain MRT layout. Keep the target order in sync with FrameResources.
 // Base alpha marks coverage. Normal W stores filtered roughness, material RG the asset
 // roughness and metallic. Geometric XY stores the octahedral normal and Z the surface offset.
+// Geometric W marks surfaces requiring directional hit shading instead of the diffuse screen source.
 // Specular alpha selects explicit F0. Negative emissive alpha denotes an unlit surface.
 struct GBufferData
 {
@@ -25,6 +26,13 @@ bool isGBufferUnlit(float occlusion)
     return occlusion < 0.0;
 }
 
+// Screen lighting has no ray-dependent GGX term. Reuse it only for rough dielectrics.
+bool requiresDirectionalHit(float2 material, float4 specular)
+{
+    const float kMinScreenHitRoughness = 0.5;
+    return material.g > 0.0 || specular.a > 0.0 || material.r < kMinScreenHitRoughness;
+}
+
 GBufferData encodeGBuffer(float3 albedo, float3 world_normal, float filtered_roughness, float2 material, float2 motion,
     float2 encoded_face_normal, float surface_offset, float3 emissive, float occlusion, float4 specular)
 {
@@ -33,7 +41,8 @@ GBufferData encodeGBuffer(float3 albedo, float3 world_normal, float filtered_rou
     output.world_normal = float4(world_normal, filtered_roughness);
     output.material = material;
     output.motion = motion;
-    output.geometric_normal = float4(encoded_face_normal, surface_offset, 0.0);
+    const bool directional_hit = !isGBufferUnlit(occlusion) && requiresDirectionalHit(material, specular);
+    output.geometric_normal = float4(encoded_face_normal, surface_offset, directional_hit ? 1.0 : 0.0);
     output.emissive = float4(emissive, occlusion);
     output.specular = specular;
     return output;

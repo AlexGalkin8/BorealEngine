@@ -14,6 +14,8 @@
 #include "radeonraystraversal.hpp"
 
 #include <engine/math/aabb.h>
+#include <engine/render/debug/gpuprofiler.h>
+#include <engine/render/debug/raytracezones.h>
 
 #include <unordered_map>
 
@@ -277,22 +279,26 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 	{
 		return false;
 	}
-	if (sorted)
+	bool success;
 	{
-		impl_->ray_sorting.sortRays(native, rays, ray_count, ray_offset);
-	}
-	else if (compact)
-	{
-		impl_->ray_compaction.compactRays(native, rays, ray_count, ray_offset);
-	}
-	const bool success = impl_->traversal.execute(trace);
-	if (compact)
-	{
-		impl_->ray_compaction.scatterHits(native, hits, ray_count, hit_offset, closest_hit, success);
-	}
-	if (success && closest_hit && scene)
-	{
-		impl_->tlas.remapSceneHits(native, *scene, hits, ray_count, hit_offset);
+		PROFILE_GPU(commands, rayTraceZone(stage, second_ray_count != 0));
+		if (sorted)
+		{
+			impl_->ray_sorting.sortRays(native, rays, ray_count, ray_offset);
+		}
+		else if (compact)
+		{
+			impl_->ray_compaction.compactRays(native, rays, ray_count, ray_offset);
+		}
+		success = impl_->traversal.execute(trace);
+		if (compact)
+		{
+			impl_->ray_compaction.scatterHits(native, hits, ray_count, hit_offset, closest_hit, success);
+		}
+		if (success && closest_hit && scene)
+		{
+			impl_->tlas.remapSceneHits(native, *scene, hits, ray_count, hit_offset);
+		}
 	}
 #ifndef BOREAL_DEPLOY
 	if (success)

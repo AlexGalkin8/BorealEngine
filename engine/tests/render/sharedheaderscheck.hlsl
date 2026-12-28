@@ -5,11 +5,13 @@
 #endif
 
 #include "shared/culling.hlsli"
+#include "shared/debug_views.hlsli"
 #include "shared/diffuse.hlsli"
 #include "shared/geometry.hlsli"
 #include "shared/gi_lighting.hlsli"
 #include "shared/lighting.hlsli"
 #include "shared/material.hlsli"
+#include "shared/mesh_decals.hlsli"
 #include "shared/pixel_gi.hlsli"
 #include "shared/point_light.hlsli"
 #include "shared/postprocess.hlsli"
@@ -19,13 +21,24 @@
 #ifdef __cplusplus
 using namespace render;
 
-static_assert(sizeof(DiffuseSkyRayConstants) == 88);
+static_assert(sizeof(DiffuseSkyRayConstants) == 92);
+static_assert(sizeof(SkyFilterConstants) == 12);
+static_assert(offsetof(SkyFilterConstants, filtered) == 8);
+static_assert(offsetof(SkyBatch, sky_intensity) == 12);
+static_assert(sizeof(ToneMappingConstants) == 24);
+static_assert(offsetof(ToneMappingConstants, debug_view) == 4);
+static_assert(offsetof(ToneMappingConstants, taa_debug_view) == 8);
+static_assert(sizeof(EPassPreviewMode) == sizeof(uint32_t));
 static_assert(sizeof(pixelgi::SkyBounceRayConstants) == 48);
 static_assert(sizeof(ScatterTransform) == 92);
 static_assert(offsetof(ScatterTransform, world) == 4);
 static_assert(offsetof(ScatterTransform, local_bounds) == 68);
 static_assert(offsetof(TerrainCoverConstants, uv_scale) == 56);
 static_assert(sizeof(TerrainCoverConstants) == 60);
+static_assert(offsetof(MeshDecalConstants, eye) == 64);
+static_assert(offsetof(MeshDecalGridConstants, large_count) == 4);
+static_assert(offsetof(MeshDecalTriangle, uv) == 60);
+static_assert(offsetof(MeshDecalTriangle, color_a) == 84);
 static_assert(offsetof(pixelgi::FrameConstants, camera_x) == 216);
 static_assert(offsetof(pixelgi::FrameConstants, camera_z) == 224);
 
@@ -50,12 +63,20 @@ int main()
 ConstantBuffer<DiffuseSkyRayConstants> gPrimary : register(b0);
 ConstantBuffer<SkyBounceRayConstants> gBounce : register(b1);
 ConstantBuffer<TerrainCoverConstants> gCover : register(b2);
+ConstantBuffer<ToneMappingConstants> gPost : register(b3);
+ConstantBuffer<SkyFilterConstants> gFilter : register(b4);
 StructuredBuffer<ScatterTransform> gUpdates : register(t0);
+ConstantBuffer<MeshDecalConstants> gDecal : register(b5);
+ConstantBuffer<MeshDecalGridConstants> gGrid : register(b6);
+StructuredBuffer<MeshDecalTriangle> gTriangles : register(t1);
 RWBuffer<float> gOutput : register(u0);
 
 [numthreads(1, 1, 1)]
 void computeShader()
 {
-    gOutput[0] = gPrimary.trace_distance + gBounce.trace_distance + gCover.uv_scale + gUpdates[0].world[0][0];
+    const float distance = gPost.debug_view == EDebugRenderView::kDepth ? gPost.far_plane : gPrimary.trace_distance;
+    gOutput[0] = distance + gBounce.trace_distance + gCover.uv_scale + gUpdates[0].world[0][0];
+    gOutput[1] = gFilter.filtered != 0 ? gFilter.far_plane : gFilter.near_plane;
+    gOutput[2] = gTriangles[gGrid.cell_mask].color_a.a + gDecal.eye.x + gGrid.large_count;
 }
 #endif

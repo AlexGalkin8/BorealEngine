@@ -51,5 +51,9 @@ void computeShader(uint3 thread_id : SV_DispatchThreadID)
         gMaterials[face.material].normal_x = normal_x * world_sign;
         gMaterials[face.material].normal_y = cross(z, x) * world_sign;
         gMaterials[face.material].normal_z = cross(x, y) * world_sign;
+        gMaterials[face.material].tangent_x = x;
+        gMaterials[face.material].tangent_y = y;
+        gMaterials[face.material].tangent_z = z;
+        gMaterials[face.material].world_sign = world_sign;
     }
 }

@@ -128,13 +128,14 @@ static constexpr D3D12_RENDER_TARGET_BLEND_DESC translateBlendModeToD3D12RenderT
 		desc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 		break;
 	case EBlendMode::kAlpha:
+	case EBlendMode::kAlphaRgb:
 		desc.BlendEnable = TRUE;
 		desc.LogicOpEnable = FALSE;
 		desc.SrcBlend = D3D12_BLEND_SRC_ALPHA;
 		desc.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
 		desc.BlendOp = D3D12_BLEND_OP_ADD;
-		desc.SrcBlendAlpha = D3D12_BLEND_ONE;
-		desc.DestBlendAlpha = D3D12_BLEND_ZERO;
+		desc.SrcBlendAlpha = blend_mode == EBlendMode::kAlphaRgb ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+		desc.DestBlendAlpha = blend_mode == EBlendMode::kAlphaRgb ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
 		desc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 		desc.LogicOp = D3D12_LOGIC_OP_NOOP;
 		desc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;

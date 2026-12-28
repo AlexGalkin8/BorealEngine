@@ -1,6 +1,7 @@
 #include "shared/pixel_gi.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/space_transform.hlsli"
+#include "lighting/denoising/radiance_range.hlsli"
 #include "lighting/surface_material.hlsli"
 
 Texture2D<float> gDepth : register(t0);
@@ -82,10 +83,12 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
         irradiance *= getSpecularDenoiserModulation(gSpecularResponse.Load(pixel).rgb);
 #endif
     }
+    // Restore scene units after the linear filter, before writing the material-weighted result.
+    irradiance = unpackGiRadiance(irradiance) / max(weight_sum, 1e-5);
 #ifdef SOFTWARE_GI_SPECULAR
-    return weight_sum > 1e-5 ? float4(irradiance / weight_sum, 1.0) : 0.0;
+    return weight_sum > 1e-5 ? float4(min(irradiance, kMaxFiniteHalf), 1.0) : 0.0;
 #else
     const float3 diffuse = loadIndirectDiffuseReflectance(pixel, albedo.rgb, ao, gMaterial, gSpecular);
-    return float4(diffuse * irradiance / max(weight_sum, 1e-5), 0.0);
+    return float4(min(diffuse * irradiance, kMaxFiniteHalf), 0.0);
 #endif
 }

@@ -4,7 +4,7 @@
 #include "common/screenspace/screen_space_trace.hlsli"
 
 Texture2D<float> gDepth : register(t0);
-Texture2D<float2> gGeometricNormal : register(t1);
+Texture2D<float4> gGeometricNormal : register(t1);
 StructuredBuffer<RayTracingHit> gWorldHits : register(t2);
 StructuredBuffer<float3> gVertices : register(t3);
 RWStructuredBuffer<RayTracingRay> gRays : register(u0);
@@ -33,7 +33,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     const uint index = (gTrace.first_ray + id.x) % (gTrace.width * gTrace.height);
     const uint2 receiver = getTraceReceiverPixel(uint2(index % gTrace.width, index / gTrace.width), uint2(gTrace.width, gTrace.height), full_size);
     if (all(pixel == receiver)) return;
-    const float3 visible_normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(pixel, 0)));
+    const float4 surface = gGeometricNormal.Load(int3(pixel, 0));
+    // Preserve the confirmed BVH hit when the screen source cannot reproduce its BRDF.
+    if (surface.w != 0.0) return;
+    const float3 visible_normal = decodeOctahedralNormal(surface.xy);
     if (dot(visible_normal, normal) < 0.98) return;
     const float distance = dot(position - ray.origin, ray.direction);
     if (distance <= 0.0 || distance > ray.max_t) return;

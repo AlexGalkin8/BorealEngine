@@ -1,6 +1,91 @@
 #ifndef BOREAL_PRIMARY_LIGHTING_HLSLI
 #define BOREAL_PRIMARY_LIGHTING_HLSLI
 
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+void publishHitLighting(uint slot, uint4 key, float3 indirect, uint visibility, bool valid)
+{
+    if (gHit.lighting.lights.point_shadows == 0) visibility |= kPointVisible;
+    const HitLightingCacheEntry entry = { key, float4(indirect, valid ? float(visibility + 1u) : 0.0) };
+    gHitCacheEntries[slot] = entry;
+}
+
+float3 shareHitLighting(uint index, RayTracingHit hit, float3 position, float3 normal, uint active, uint visibility, float3 indirect,
+    uint cosine_code)
+{
+    const SoftwareGiLights lights = gHit.lighting.lights;
+    const bool valid = canCachePointVisibility(position, lights, (active & kPointVisible) != 0);
+    // The low two bits select lights. The remaining bits identify the unweighted cosine sample.
+    visibility |= cosine_code << 2u;
+    const uint4 key = getHitLightingCacheKey(hit, position);
+    const uint start = getHitLightingCacheIndex(key, gHit.hit_cache_mask);
+    // Only a slot's owner can publish visibility. Followers use their own direct lighting
+    // and material response, sharing only the incoming diffuse light at this surface.
+#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
+    if (gHit.share_bounce_paths != 0)
+    {
+        [loop]
+        for (uint i = 0; i < kHitLightingCacheProbes; ++i)
+        {
+            const uint slot = (start + i) & gHit.hit_cache_mask;
+            const uint owner = gHitCacheOwners[slot];
+            if (owner == 0) break;
+            if (owner == index + 1u)
+            {
+                // Preclaimed slots must invalidate unshareable visibility left over from the previous frame.
+                publishHitLighting(slot, key, indirect, visibility, valid);
+                break;
+            }
+            if (canShareDiffusePath(owner, key, hit, normal)) return gBouncePaths[owner - 1u].radiance;
+        }
+        return indirect;
+    }
+#endif
+    if (valid)
+    {
+        uint previous_owner;
+        InterlockedCompareExchange(gHitCacheOwners[start], 0u, kSingleSlotOwner, previous_owner);
+        if (previous_owner == 0) publishHitLighting(start, key, indirect, visibility, true);
+    }
+    return indirect;
+}
+#endif
+
+float3 shadePrimarySurface(RayTracingHit hit, float3 position, float3 geometric_normal, float3 ab, float3 ac, float3 view,
+    float log_footprint, uint visibility, float3 indirect, uint cosine_code)
+{
+    const bool dark = visibility == 0 && !any(indirect > 0.0);
+#ifdef SOFTWARE_GI_SPECULAR
+    const bool unlit = isUnlitHit(gTriangles, gMaterials, hit);
+    if (dark && !unlit) return 0.0;
+#else
+    // Match the screen-space diffuse source. Unlit surfaces appear in reflections only.
+    if (dark || isUnlitHit(gTriangles, gMaterials, hit)) return 0.0;
+#endif
+    float3 shading;
+    const HitMaterial material = loadHitMaterial(gTriangles, hit, position, ab, ac, log_footprint, geometric_normal,
+        visibility != 0 || cosine_code != 0, shading);
+#ifdef SOFTWARE_GI_SPECULAR
+    if (unlit) return material.base_color;
+#endif
+#if defined(SOFTWARE_GI_ACCUMULATED_BOUNCES) && defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+    if (cosine_code != 0)
+    {
+        // Same world direction for every hit on this triangle, but a private material, view and mixture PDF.
+        const float3 normal = correctSpecularNormal(shading, geometric_normal, view);
+        const float probability = brdfSpecularProbability(material, clamp(dot(normal, view), kMinSpecularNdotV, 1.0));
+        const float3 direction = generateDiffuseRay(0.0, geometric_normal, geometric_normal, decodeCosineSample(cosine_code), 0.0, 1.0).direction;
+        indirect *= brdfSampleWeight(material, view, normal, geometric_normal, geometric_normal, direction, probability);
+    }
+#endif
+    // Private paths already applied the first BRDF in the generator.
+    float3 reflected = gHit.brdf_bounces != 0 ? indirect : material.indirect_reflectance * indirect;
+    if (visibility != 0)
+    {
+        reflected += evaluateHitDirect(material, visibility, position, shading, view);
+    }
+    return reflected;
+}
+
 void shadePrimary(uint pixel_index)
 {
     if (pixel_index >= gHit.pixel_count)
@@ -48,22 +133,10 @@ void shadePrimary(uint pixel_index)
 #endif
 #if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && defined(SOFTWARE_GI_SPECULAR)
         const float4 cached = gCachedHitLighting[index];
-        if (cached.w > 0.0)
-        {
-            // Reuse incoming lighting, but evaluate the hit material with this ray's footprint.
-            if (any(cached.rgb > 0.0))
-            {
-                const RayTracingRay cached_ray = gRays[index];
-                const RayTracingHit cached_hit = gHits[index];
-                float3 position, geometric_normal, ab, ac;
-                getRayHitSurface(gVertices, cached_hit, position, geometric_normal, ab, ac);
-                const float log_footprint = getHitMaterialLogFootprint(cached.w, dot(geometric_normal, cached_ray.direction), material_cone_spread);
-                signal.rgb += gSpecularWeights[index].rgb * getHitDiffuseReflectance(gTriangles, cached_hit, ab, ac, log_footprint) * cached.rgb;
-            }
-            signal.w += track_hit_distance ? cached.w : 0.0;
-            continue;
-        }
+#else
+        const float4 cached = 0.0;
 #endif
+        const bool cache_hit = cached.w > 0.0;
 #ifndef SOFTWARE_GI_SPECULAR
         if (gHit.use_screen_hits != 0)
         {
@@ -92,7 +165,7 @@ void shadePrimary(uint pixel_index)
 #else
         float hit_distance = reblur ? 1.0 : ray.max_t;
 #endif
-        if (ray.max_t > 0.0 && hit.instance != kRayTracingMiss)
+        if ((cache_hit || ray.max_t > 0.0) && hit.instance != kRayTracingMiss)
         {
             float3 position, geometric_normal, ab, ac;
             getRayHitSurface(gVertices, hit, position, geometric_normal, ab, ac);
@@ -102,36 +175,48 @@ void shadePrimary(uint pixel_index)
 #endif
             if (dot(geometric_normal, ray.direction) < 0.0)
             {
-                const float3 normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
-                float3 incoming = evaluateHitIrradiance(index, position, normal, geometric_normal) / kPi;
+                // A cache hit suppresses shadow/sky rays, but GGX must use this ray's own view and material footprint.
+                const uint active = activeHitLights(position, geometric_normal);
+                uint visibility;
+                float3 indirect = 0.0;
+                uint cosine_code = 0;
+                if (cache_hit)
+                {
+                    // With Full BRDF the generator either weighted cached incident light or traced a private GGX ray.
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
-                incoming += gBouncePaths[index].radiance;
-#endif
-                if (gHit.sky_intensity > 0.0)
-                {
-                    incoming += gHit.sky_intensity * gSkyIrradiance[index].rgb;
-                }
-                const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), material_cone_spread);
-                const float3 reflected = any(incoming > 0.0) ? getHitDiffuseReflectance(gTriangles, hit, ab, ac, log_footprint) * incoming : 0.0;
-#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
-                const uint4 key = getHitLightingCacheKey(hit, position);
-                const uint slot = getHitLightingCacheIndex(key, gHit.hit_cache_mask);
-                uint previous_owner;
-                InterlockedCompareExchange(gHitCacheOwners[slot], 0u, 1u, previous_owner);
-                if (previous_owner == 0)
-                {
-                    const HitLightingCacheEntry entry = { key, float4(incoming, 0.0) };
-                    gHitCacheEntries[slot] = entry;
-                }
-#endif
-                if (any(incoming > 0.0))
-                {
-#ifdef SOFTWARE_GI_SPECULAR
-                    signal.rgb += gSpecularWeights[index].rgb * reflected;
+                    indirect = gHit.brdf_bounces != 0 ? gBouncePaths[index].radiance : cached.rgb;
 #else
-                    signal.rgb += reflected;
+                    indirect = cached.rgb;
 #endif
+                    visibility = active & ((uint(cached.w) - 1u) & 3u);
                 }
+                else
+                {
+                    visibility = hitVisibility(index, active);
+#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
+                    indirect = gBouncePaths[index].radiance;
+#endif
+                    if (gHit.sky_intensity > 0.0)
+                    {
+                        indirect += gHit.sky_intensity * gSkyIrradiance[index].rgb;
+                    }
+                }
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
+                if (gHit.brdf_bounces != 0) cosine_code = gBrdfSamples[index];
+#endif
+                // A GGX proposal is view-dependent. It never owns or consumes a diffuse slot.
+                if (gHit.brdf_bounces == 0 || cosine_code != 0)
+                    indirect = shareHitLighting(index, hit, position, geometric_normal, active, visibility, indirect, cosine_code);
+#endif
+                const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), material_cone_spread);
+                const float3 reflected = shadePrimarySurface(hit, position, geometric_normal, ab, ac, -ray.direction, log_footprint,
+                    visibility, indirect, cosine_code);
+#ifdef SOFTWARE_GI_SPECULAR
+                signal.rgb += gSpecularWeights[index].rgb * reflected;
+#else
+                signal.rgb += reflected;
+#endif
 #ifndef SOFTWARE_GI_SPECULAR
                 if (track_hit_distance)
                 {
@@ -144,7 +229,9 @@ void shadePrimary(uint pixel_index)
 #ifdef SOFTWARE_GI_SPECULAR
         else if (ray.max_t > 0.0)
         {
-            signal.rgb += gSpecularWeights[index].rgb * max(sampleEquirectangular(gSpecularEnvironment, ray.direction), 0.0);
+            // A primary miss sees the environment directly, independently of the separate sky bounce buffer.
+            const float3 sky = max(sampleEquirectangular(gSpecularEnvironment, ray.direction), 0.0);
+            signal.rgb += gSpecularWeights[index].rgb * (gHit.specular_sky_intensity * sky);
         }
 #endif
         signal.w += track_hit_distance ? hit_distance : 0.0;

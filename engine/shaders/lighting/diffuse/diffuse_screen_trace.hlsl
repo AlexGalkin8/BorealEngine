@@ -5,7 +5,7 @@
 #include "common/screenspace/fidelityfx_sssr_trace.hlsli"
 
 Texture2D<float> gDepth : register(t0);
-Texture2D<float2> gGeometricNormal : register(t1);
+Texture2D<float4> gGeometricNormal : register(t1);
 Texture2D<float> gDepthPyramid : register(t2);
 RWStructuredBuffer<RayTracingRay> gRays : register(u0);
 RWStructuredBuffer<SoftwareGiScreenHit> gScreenHits : register(u1);
@@ -19,8 +19,9 @@ static const float kMinEdgeDistance = 0.02;
 SoftwareGiScreenHit resolveDiffuseHit(ScreenSpaceHit hit, uint2 receiver, float3 direction, uint2 full_size)
 {
     const uint2 pixel = min(uint2(hit.uv * float2(full_size)), full_size - 1u);
-    const float3 normal = decodeOctahedralNormal(gGeometricNormal.Load(int3(pixel, 0)));
-    if (any(pixel != receiver) && dot(normal, direction) < 0.0 &&
+    const float4 surface = gGeometricNormal.Load(int3(pixel, 0));
+    const float3 normal = decodeOctahedralNormal(surface.xy);
+    if (surface.w == 0.0 && any(pixel != receiver) && dot(normal, direction) < 0.0 &&
         screenEdgeDistance(hit.uv) >= kMinEdgeDistance && hit.depth_delta <= kScreenHitThickness * 0.5)
     {
         SoftwareGiScreenHit result = { pixel.y * full_size.x + pixel.x, hit.distance };

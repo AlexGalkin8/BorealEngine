@@ -45,7 +45,8 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 		{
 			visit(settings.indirect_diffuse.resolution, resolution);
 			visit(settings.indirect_diffuse.rays_per_pixel, 1u);
-			visit(settings.indirect_diffuse.bounces, 1u);
+			// Screen-space fallback only supports a single diffuse bounce.
+			visit(settings.indirect_diffuse.bounces, high && !settings.indirect_diffuse.ssgi_fallback ? 2u : 1u);
 		}
 		else if (settings.indirect_diffuse.ssgi)
 		{

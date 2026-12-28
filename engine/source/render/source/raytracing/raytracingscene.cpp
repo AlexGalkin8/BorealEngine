@@ -63,6 +63,7 @@ void RayTracingScene::clearGeometry(uint64_t version, ERayTracingGeometryLod lod
 	const uint64_t next_version = geometry_.version + 1;
 	geometry_ = {};
 	geometry_.version = next_version;
+	geometry_.history_version = next_version;
 	moving_meshes_.clear();
 	source_version_ = version;
 	geometry_lod_ = lod;
@@ -315,6 +316,7 @@ bool RayTracingScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	RayTracingSceneGeometry next;
 	// The history revision also changes when the hierarchy uses a different LOD.
 	next.version = geometry_.version + (build_bvh ? 1 : 0);
+	next.history_version = build_bvh ? next.version : geometry_.history_version;
 	next.vertex_count = vertex_count;
 	next.bounds = prepared->bounds;
 	next.trace_distance = std::sqrt(prepared->bounds.size().lengthSq());

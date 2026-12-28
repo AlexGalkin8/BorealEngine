@@ -82,7 +82,7 @@ LightingPaths IndirectDiffuse::prepare(GiGraph& gi, const ITexture& lighting)
 	const auto lod = frame.passes.ray_tracing.geometry_lod;
 	const bool scene_ready = gi.scene && frame.needsSoftwareScene() && software_ &&
 		software_->prepareScene(frame.draws, frame.geometry_version, frame.mesh_snapshot, lod);
-	const bool diffuse_ready = scene_ready && frame.needsDiffuse() && software_->prepareDiffuse();
+	const bool diffuse_ready = scene_ready && frame.needsDiffuse() && software_->prepareDiffuse(gi);
 	auto paths = resolveLightingPaths(frame.plan, frame.passes, scene_ready, diffuse_ready);
 	if (!screen_->prepareTargets(lighting, paths.use_ssgi))
 	{
@@ -128,7 +128,7 @@ const ITexture& IndirectDiffuse::screenOutput(bool raw) const
 
 const ITexture& IndirectDiffuse::debugOutput(const IndirectDiffuseFrame& frame, const ITexture& fallback) const
 {
-	if (frame.software_output && !frame.plan.show_gi_sky)
+	if (frame.software_output)
 	{
 		return *frame.software_output;
 	}

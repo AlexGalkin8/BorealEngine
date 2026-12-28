@@ -17,6 +17,7 @@ struct SkyBatch
     ShaderUint width;
     ShaderUint height;
     ShaderUint rays_per_pixel;
+    float sky_intensity;
 };
 
 struct DiffuseSkyRayConstants
@@ -32,6 +33,7 @@ struct SkyFilterConstants
 {
     float near_plane;
     float far_plane;
+    ShaderUint filtered;
 };
 
 struct GlobalIlluminationConstants

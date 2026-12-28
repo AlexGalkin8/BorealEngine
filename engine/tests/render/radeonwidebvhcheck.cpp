@@ -932,12 +932,17 @@ void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
 	data.vertices[2].position[1] = 1.0f;
 	data.vertices[1].texcoord[0] = 0.25f;
 	data.vertices[1].metallic_roughness_texcoord[0] = 0.75f;
+	data.vertices[1].normal_texcoord[0] = 0.125f;
+	data.vertices[1].tangent[0] = 1.0f;
+	data.vertices[1].tangent[3] = -1.0f;
 	data.indices = { 0, 0, 1, 0, 1, 2 };
 	RenderMesh first;
 	RenderMesh second;
 	first.source_geometry = second.source_geometry = &data;
 	first.base_color_texture = &texture;
 	second.material_texture = &texture;
+	second.normal_texture = &texture;
+	second.material.normal_scale = 0.7f;
 	second.material.material_texture_type = EMaterialTextureType::kMetallicRoughness;
 	second.material.metallic_factor = 0.5f;
 	const auto identity = math::Matrix4x4::identity();
@@ -952,7 +957,9 @@ void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
 	}
 	const auto& surfaces = prepared->surfaces;
 	if (surfaces.surface_vertices.size() != 3 || surfaces.surface_offsets != std::vector<uint32_t>{ 0, 0 } ||
-		surfaces.surface_vertices[1].base_uv.x != 0.25f || surfaces.surface_vertices[1].metallic_uv.x != 0.75f)
+		surfaces.surface_vertices[1].base_uv.x != 0.25f || surfaces.surface_vertices[1].material_uv.x != 0.75f ||
+		surfaces.surface_vertices[1].normal_uv.x != 0.125f || surfaces.surface_vertices[1].tangent != 0xc00001ffu ||
+		surfaces.surface_vertices[0].tangent != 0)
 	{
 		throw std::runtime_error("Shared surface vertex data or UVs changed");
 	}
@@ -964,7 +971,9 @@ void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
 	}
 	if (surfaces.textures.size() != 2 || surfaces.textures[0].texture != &white || surfaces.textures[1].texture != &texture ||
 		surfaces.materials.size() != 2 || surfaces.materials[0].base_color_texture != 1 || surfaces.materials[1].base_color_texture != 0 ||
-		surfaces.materials[1].metallic_texture != 1 || surfaces.materials[1].metallic_factor != 0.5f || surfaces.materials[1].normal_x.x != -1.0f)
+		surfaces.materials[1].material_texture != 1 || surfaces.materials[1].metallic_factor != 0.5f || surfaces.materials[1].normal_x.x != -1.0f ||
+		surfaces.materials[0].normal_texture != 0 || surfaces.materials[1].normal_texture != 1 || surfaces.materials[1].normal_scale != 0.7f ||
+		surfaces.materials[1].tangent_x.x != -1.0f || surfaces.materials[1].world_sign != -1.0f)
 	{
 		throw std::runtime_error("Incorrect ray tracing material slots or mirrored normal transform");
 	}
@@ -1025,6 +1034,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	const math::Matrix4x4 identity = math::Matrix4x4::identity();
 	StaticMeshDraw draws[] = { { meshes[0], identity, {} }, { meshes[1], identity, {}, identity } };
 	meshes[1].material.metallic_factor = 0.25f;
+	meshes[1].material.roughness_factor = 0.75f;
 	draws[1].motion.has_history = 1;
 	draws[1].mirrored = true;
 	auto& world = draws[1].world;
@@ -1077,19 +1087,14 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	// Corner 1 and 2 are swapped on the mirrored draw. Normal axes are signed cofactors.
 	const std::array<float, 18> expected_positions{ 0, 0, 1, 1, 0, 1, 0, 1, 1, 7, -4, 5, 4, -4, 5, 7, -6, 5 };
 	std::array<float, 18> actual_positions{};
-	struct Material
-	{
-		float base_color[3];
-		float metallic;
-		uint32_t textures_and_flags[3];
-		std::array<float, 9> normal_axes;
-	};
-	static_assert(sizeof(Material) == 64);
-	Material result[2]{};
+	RayTracingMaterials::SurfaceMaterial result[2]{};
 	if (!positions.read(actual_positions.data(), sizeof(actual_positions)) || actual_positions != expected_positions ||
-		!materials.read(result, sizeof(result)) || result[1].metallic != 0.25f ||
-		result[0].normal_axes != std::array<float, 9>{ 1, 0, 0, 0, 1, 0, 0, 0, 1 } ||
-		result[1].normal_axes != std::array<float, 9>{ 0, -12, 0, -8, 0, 0, 0, 0, 6 })
+		!materials.read(result, sizeof(result)) || result[1].metallic_factor != 0.25f || result[1].roughness_factor != 0.75f ||
+		result[0].normal_x != math::Vector3{ 1, 0, 0 } || result[0].normal_y != math::Vector3{ 0, 1, 0 } ||
+		result[0].normal_z != math::Vector3{ 0, 0, 1 } || result[1].normal_x != math::Vector3{ 0, -12, 0 } ||
+		result[1].normal_y != math::Vector3{ -8, 0, 0 } || result[1].normal_z != math::Vector3{ 0, 0, 6 } ||
+		result[1].tangent_x != math::Vector3{ 0, -2, 0 } || result[1].tangent_y != math::Vector3{ -3, 0, 0 } ||
+		result[1].tangent_z != math::Vector3{ 0, 0, 4 } || result[1].world_sign != -1.0f)
 	{
 		throw std::runtime_error("GPU surface update corrupted triangle positions, material data or normal axes");
 	}

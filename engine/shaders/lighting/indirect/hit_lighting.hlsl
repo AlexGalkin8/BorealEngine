@@ -6,6 +6,7 @@
 #include "common/shader_constants.hlsli"
 #include "lighting/denoising/reblur_distance.hlsli"
 #include "lighting/direct/point_light_data.hlsli"
+#include "lighting/pbr_lighting.hlsli"
 
 StructuredBuffer<RayTracingRay> gRays : register(t0);
 StructuredBuffer<RayTracingHit> gHits : register(t1);
@@ -23,6 +24,10 @@ StructuredBuffer<uint> gSunOccluded : register(t5);
 
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
 StructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(t0, space1);
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+#include "lighting/indirect/brdf_bounce.hlsli"
+StructuredBuffer<uint> gBrdfSamples : register(t1, space1);
+#endif
 #endif
 
 StructuredBuffer<float4> gSkyIrradiance : register(t0, space2);
@@ -51,35 +56,69 @@ Texture2D<float4> gScreenSourceLighting : register(t2, space2);
 RWStructuredBuffer<float4> gRadiance : register(u0);
 #else
 Texture2D<float4> gPathEnvironment : register(t1, space2);
+StructuredBuffer<uint> gBrdfSkySources : register(t2, space2);
 RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
 #endif
 
 #include "lighting/indirect/ray_lighting_constants.hlsli"
 
+static const uint kSunVisible = 1u;
+static const uint kPointVisible = 2u;
+
+uint activeHitLights(float3 position, float3 geometric_normal)
+{
+    const SoftwareGiLights lights = gHit.lighting.lights;
+    uint mask = 0;
+    if (any(lights.sun_gain > 0.0) && dot(geometric_normal, lights.sun_direction) > 0.0)
+        mask |= kSunVisible;
+    const float3 to_light = lights.point_position - position;
+    const float distance_squared = dot(to_light, to_light);
+    if (lights.point_radius > 0.0 && distance_squared > 0.0 && distance_squared < lights.point_radius * lights.point_radius &&
+        dot(geometric_normal, to_light) > 0.0)
+    {
+        const float3 origin = position + geometric_normal * kRayOriginBias;
+        if (lights.point_shadows == 0 || canTracePointShadow(lights.point_position - origin, geometric_normal, lights.point_radius))
+            mask |= kPointVisible;
+    }
+    return mask;
+}
+
+uint hitVisibility(uint index, uint active)
+{
+    const SoftwareGiLights lights = gHit.lighting.lights;
+    if ((active & kSunVisible) != 0 && lights.sun_shadows != 0 && gSunOccluded[index] != kRayTracingMiss)
+        active &= ~kSunVisible;
+    if ((active & kPointVisible) != 0 && lights.point_shadows != 0 && gPointOccluded[index] != kRayTracingMiss)
+        active &= ~kPointVisible;
+    return active;
+}
+
+float3 evaluateHitDirect(HitMaterial material, uint visibility, float3 position, float3 normal, float3 view)
+{
+    const SoftwareGiLights lights = gHit.lighting.lights;
+    float3 diffuse;
+    float3 radiance = 0.0;
+    if ((visibility & kSunVisible) != 0)
+    {
+        radiance += lights.sun_gain * calculatePBRLighting(normal, view, lights.sun_direction, material.diffuse_color,
+            material.roughness, material.f0, saturate(dot(normal, lights.sun_direction)), diffuse);
+    }
+    if ((visibility & kPointVisible) != 0)
+    {
+        const float3 to_light = lights.point_position - position;
+        const float distance_squared = dot(to_light, to_light);
+        const float radius_squared = lights.point_radius * lights.point_radius;
+        const float3 direction = to_light * rsqrt(distance_squared);
+        const float attenuation = pointLightAttenuation(distance_squared, pointLightCutoff(distance_squared, radius_squared));
+        radiance += lights.point_gain * attenuation * calculatePBRLighting(normal, view, direction, material.diffuse_color,
+            material.roughness, material.f0, saturate(dot(normal, direction)), diffuse);
+    }
+    return radiance;
+}
+
 #if defined(SOFTWARE_GI_BOUNCE_RADIANCE)
 #include "lighting/indirect/bounce_lighting.hlsli"
 #else
-float3 evaluateHitIrradiance(uint index, float3 position, float3 normal, float3 geometric_normal)
-{
-    float3 irradiance = 0.0;
-    if (gHit.lighting.lights.point_radius > 0.0 && (gHit.lighting.lights.point_shadows == 0 || gPointOccluded[index] == kRayTracingMiss))
-    {
-        const float3 to_light = gHit.lighting.lights.point_position - position;
-        const float distance_squared = dot(to_light, to_light);
-        const float cosine = dot(to_light, geometric_normal) > 0.0
-            ? saturate(dot(to_light, normal) * rsqrt(max(distance_squared, 1e-6))) : 0.0;
-        const float cutoff = pointLightCutoff(distance_squared, max(gHit.lighting.lights.point_radius * gHit.lighting.lights.point_radius, 1e-6));
-        const float attenuation = pointLightAttenuation(distance_squared, cutoff);
-        irradiance += gHit.lighting.lights.point_gain * (cosine * attenuation);
-    }
-    if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 &&
-        (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
-    {
-        irradiance += gHit.lighting.lights.sun_gain * saturate(dot(normal, gHit.lighting.lights.sun_direction));
-    }
-    return irradiance;
-}
-
 #include "lighting/indirect/primary_lighting.hlsli"
 #endif
 

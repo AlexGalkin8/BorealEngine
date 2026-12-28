@@ -35,9 +35,9 @@ namespace render {
 namespace {
 constexpr uint32_t kSkyGroupSize = 8;
 using State = EResourceState;
-static_assert(sizeof(SkyBatch) == 3 * sizeof(uint32_t));
-static_assert(sizeof(DiffuseSkyRayConstants) == 22 * sizeof(uint32_t));
-static_assert(sizeof(SkyFilterConstants) == 2 * sizeof(uint32_t));
+static_assert(sizeof(SkyBatch) == 4 * sizeof(uint32_t));
+static_assert(sizeof(DiffuseSkyRayConstants) == 23 * sizeof(uint32_t));
+static_assert(sizeof(SkyFilterConstants) == 3 * sizeof(uint32_t));
 }  // namespace
 
 
@@ -90,18 +90,18 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 	const auto& size = graph.getTexture(gi.targets.depth)->desc;
 	const auto& passes = gi.frame.passes;
 	const bool share_primary = gi.requested.share_primary_rays;
-	const bool screen_trace = gi.requested.hybrid_diffuse;
+	const bool screen_trace = gi.requested.screen_trace_sky;
 	const auto [width, height] = getSoftwareGiPixelTraceSize(size.width, size.height, passes.indirect_diffuse.resolution);
 	const uint32_t rays_per_pixel = std::clamp(passes.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
 	const uint32_t ray_count = width * height * rays_per_pixel;
 	const bool pair_primary = share_primary && gi.rays.has_value();
 	const bool resample = width != size.width || height != size.height;
-	if (share_primary && screen_trace && !screen_trace_initialized_)
+	if (screen_trace && !screen_trace_initialized_)
 	{
 		screen_trace_ = DiffuseScreenTrace::create(device_);
 		screen_trace_initialized_ = true;
 	}
-	const bool use_screen_trace = share_primary && screen_trace && screen_trace_;
+	const bool use_screen_trace = screen_trace && screen_trace_;
 	const bool use_nrd = denoiser_.prepare(device_, width, height, last_use_, passes) && prepareSkyUnpack();
 	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(passes.indirect_diffuse.resolution);
 	const bool wants_adaptive = adaptive_block_size > 1 && adaptive_resolve_;
@@ -138,7 +138,7 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 	used_this_frame_ = true;
 	const uint32_t groups_x = (width + kSkyGroupSize - 1) / kSkyGroupSize;
 	const uint32_t groups_y = (height + kSkyGroupSize - 1) / kSkyGroupSize;
-	const SkyBatch batch{ width, height, rays_per_pixel };
+	const SkyBatch batch{ width, height, rays_per_pixel, gi.frame.environment.intensity };
 	gi.sky = sky;
 	if (share_primary)
 	{
@@ -195,7 +195,8 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 			? DiffuseScreenTrace::clampDistance(passes.indirect_diffuse.ssgi_max_trace_distance, depth_pyramid) : 0.0f;
 		const float trace_distance = std::max(geometry.trace_distance, std::clamp(passes.indirect_diffuse.sky_trace_distance, 1.0f, 500.0f));
 		const SkyHistoryFrame current_frame{
-			geometry.version, radiance.getID(), motion_frame.frame_index, rays_per_pixel, trace_distance, jitter_rays, width, height,
+			geometry.history_version, radiance.getID(), batch.sky_intensity, motion_frame.frame_index, rays_per_pixel,
+			passes.indirect_diffuse.sky_trace_distance, jitter_rays, width, height,
 			screen_distance, use_screen_trace && depth_pyramid != nullptr, use_adaptive ? adaptive_block_size : 1u
 		};
 		SkyHistoryFrame expected_history = current_frame;
@@ -337,7 +338,8 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 			PROFILE_GPU(commands, "Filter sky irradiance with NRD RELAX");
 			denoised = denoiser_.filterTexture(commands, camera, { depth, normal, geometric_normal, motion },
 				trace_target, state->reuse);
-			if (denoised && !resample)
+			// Keep RELAX history warm while inspecting its input.
+			if (denoised && !resample && gi.frame.plan.view != EDebugRenderView::kDiffuseSkyRaw)
 			{
 				commands.setPipelineState(*resolve_nrd_);
 				commands.setDescriptorSet(0, {
@@ -357,15 +359,17 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi)
 		if (resolved && resample)
 		{
 			PROFILE_GPU(commands, "Resample sky irradiance");
+			const bool filtered = denoised && gi.frame.plan.view != EDebugRenderView::kDiffuseSkyRaw;
 			commands.setPipelineState(resample_);
 			commands.setDescriptorSet(0, {
 				DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&normal), DescriptorResource::textureSRV(&geometric_normal),
-				DescriptorResource::textureSRV(denoised ? denoised : &trace_target), DescriptorResource::textureUAV(output)
+				DescriptorResource::textureSRV(filtered ? denoised : &trace_target),
+				DescriptorResource::textureUAV(output)
 			});
 			resolved = !commands.hasDescriptorBindingFailure();
 			if (resolved)
 			{
-				const SkyFilterConstants constants{ camera.getNearPlane(), camera.getFarPlane() };
+				const SkyFilterConstants constants{ camera.getNearPlane(), camera.getFarPlane(), filtered ? 1u : 0u };
 				commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 				commands.dispatch((output.getWidth() + kSkyGroupSize - 1) / kSkyGroupSize,
 					(output.getHeight() + kSkyGroupSize - 1) / kSkyGroupSize, 1);

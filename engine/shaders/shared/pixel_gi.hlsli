@@ -44,6 +44,9 @@ struct PixelLightingConstants
     ShaderUint use_ssr_fallback;
     ShaderUint use_screen_hits;
     ShaderUint hit_cache_mask;
+    ShaderUint share_bounce_paths;
+    ShaderUint brdf_bounces;
+    float specular_sky_intensity;
 };
 
 struct BounceLightingConstants
@@ -52,6 +55,8 @@ struct BounceLightingConstants
     float sky_intensity;
     ShaderUint merge_sky;
     ShaderUint terminal_bounce;
+    ShaderUint brdf_bounces;
+    ShaderUint cached_sky;
 };
 
 struct BounceRayConstants
@@ -60,6 +65,11 @@ struct BounceRayConstants
     ShaderUint ray_count;
     ShaderUint sample_offset;
     ShaderUint bounce_index;
+    ShaderUint specular_primary;
+    float pixel_cone_spread;
+    ShaderUint share_paths;
+    ShaderUint cached_sky;
+    float trace_distance;
 };
 
 struct SunShadowConstants

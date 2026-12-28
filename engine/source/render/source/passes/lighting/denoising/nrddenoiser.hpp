@@ -16,6 +16,8 @@ struct SoftwareGiReceivers;
 struct SoftwareGiLights;
 enum class ESoftwareGiDenoiser : uint32_t;
 
+struct NrdTuning;
+
 struct NrdGuides
 {
 	const ITexture& depth;
@@ -34,12 +36,14 @@ public:
 	static std::unique_ptr<NrdDenoiser> createForXeGtao(IRenderDevice& device);
 	static std::unique_ptr<NrdDenoiser> createForSky(IRenderDevice& device);
 	void releaseTextures(uint64_t last_use);
+	bool configure(const NrdTuning& tuning);
 	bool resize(uint32_t width, uint32_t height, uint64_t previous_fence);
 	ITexture* execute(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 		IBuffer& radiance, ITexture& surface, uint32_t sample_count, History history,
 		const SoftwareGiLights& previous, const SoftwareGiLights& current, bool specular_anti_aliasing = false);
 	ITexture* execute(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,
 		const ITexture& radiance, bool use_history);
+	const ITexture* noisyInput() const;
 	~NrdDenoiser();
 
 private:

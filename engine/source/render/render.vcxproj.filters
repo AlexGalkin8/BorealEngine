@@ -93,6 +93,9 @@
     <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h">
       <Filter>include\debug</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\debug\raytracezones.h">
+      <Filter>include\debug</Filter>
+    </ClInclude>
     <ClInclude Include="source\debug\gpucommandlistprofiler.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
@@ -202,6 +205,12 @@
       <Filter>source\passes\geometry</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\geometry\gbufferpass.hpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\geometry\meshdecalgrid.hpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClInclude>
+    <ClInclude Include="source\passes\geometry\meshdecalpass.hpp">
       <Filter>source\passes\geometry</Filter>
     </ClInclude>
     <ClInclude Include="source\passes\lighting\direct\deferredlightingpass.hpp">
@@ -570,6 +579,12 @@
       <Filter>source\passes\geometry</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\geometry\gbufferpass.cpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\geometry\meshdecalgrid.cpp">
+      <Filter>source\passes\geometry</Filter>
+    </ClCompile>
+    <ClCompile Include="source\passes\geometry\meshdecalpass.cpp">
       <Filter>source\passes\geometry</Filter>
     </ClCompile>
     <ClCompile Include="source\passes\lighting\direct\deferredlightingpass.cpp">

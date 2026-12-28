@@ -26,8 +26,28 @@ void run()
 	for (const auto& shader : variants)
 	{
 		sources.insert(shader.source);
+		const bool materials = shader.source == L"engine:/lighting/indirect/hit_lighting.hlsl" ||
+			(shader.source == L"engine:/lighting/indirect/ray_generation.hlsl" &&
+				std::ranges::find(shader.defines, L"SOFTWARE_GI_BRDF_BOUNCES", &ShaderDefine::name) != shader.defines.end());
+		auto other = shader;
+		const auto decals = std::erase_if(other.defines, [](const ShaderDefine& d) { return d.name == L"BOREAL_RAY_MESH_DECALS"; });
+		check(!decals || materials, "Unexpected decal lookup outside hit materials");
+		if (!materials) continue;
+		if (!decals) other.defines.insert(other.defines.begin(), ShaderDefine{ L"BOREAL_RAY_MESH_DECALS", L"1" });
+		check(validatePermutation(other, error), "Missing paired hit material permutation");
 	}
-	check(sources.size() == 62 && variants.size() == 227, "Unexpected shader registry coverage");
+	check(sources.size() == 65 && variants.size() == 247, "Unexpected shader registry coverage");
+	check(sources.contains(L"engine:/editor/selection.hlsl") && sources.contains(L"engine:/editor/outline.hlsl"),
+		"Missing editor selection or outline shaders");
+	check(validatePermutation({ L"engine:/geometry/mesh_decals.hlsl", L"vertexShader", L"vs_6_6", {} }, error), "Missing decal VS");
+	check(validatePermutation({ L"engine:/geometry/mesh_decals.hlsl", L"pixelShader", L"ps_6_6", {} }, error), "Missing decal PS");
+	ShaderPermutation bounce{ L"engine:/lighting/indirect/ray_generation.hlsl", L"computeShader", L"cs_6_6",
+		{ { L"SOFTWARE_GI_BOUNCE_RAYS", L"1" }, { L"SOFTWARE_GI_BRDF_BOUNCES", L"1" } } };
+	check(validatePermutation(bounce, error), "Missing Full BRDF bounce shader");
+	bounce.defines.push_back({ L"SOFTWARE_GI_BRDF_CACHE", L"1" });
+	check(validatePermutation(bounce, error), "Missing cached Full BRDF bounce shader");
+	bounce.defines.erase(bounce.defines.begin() + 1);
+	check(!validatePermutation(bounce, error), "BRDF cache accepted without BRDF sampling");
 	for (const auto& shader : variants)
 	{
 		check(ids.insert(shader.id()).second, "Duplicate variant ID");

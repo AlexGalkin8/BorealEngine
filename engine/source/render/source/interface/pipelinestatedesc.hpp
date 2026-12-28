@@ -48,7 +48,8 @@ enum class EBlendMode
 	kMin,            // Min
 	kMax,            // Max
 	kCustom,
-	kAdditiveRgb     // One, One for RGB. Preserve destination alpha.
+	kAdditiveRgb,    // One, One for RGB. Preserve destination alpha.
+	kAlphaRgb        // SrcAlpha, OneMinusSrcAlpha for RGB. Preserve destination alpha.
 };
 
 

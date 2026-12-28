@@ -99,9 +99,6 @@ private:
 	std::unique_ptr<ISkyPass> sky_;
 	std::unique_ptr<IndirectSpecular> specular_;
 	bool ray_scene_initialized_ = false;
-#ifndef BOREAL_DEPLOY
-	uint64_t trace_frame_ = 0;
-#endif
 };
 
 }  // namespace render

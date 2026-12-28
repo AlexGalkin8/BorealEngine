@@ -56,6 +56,7 @@ struct LightingPaths
 	bool hybrid_specular;
 	bool use_ssgi;
 	bool hybrid_diffuse;
+	bool screen_trace_sky;
 	bool output_ssgi_source;
 	bool ssgi_hierarchy;
 	bool ssr_hierarchy;

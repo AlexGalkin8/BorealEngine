@@ -82,6 +82,8 @@ struct StaticMeshDrawLists
 {
 	StaticMeshDrawList opaque;
 	StaticMeshDrawList translucent;
+	StaticMeshDrawList decals;
+	uint64_t decal_transform_revision = 0;
 	bool allocation_failed = false;
 };
 
@@ -101,6 +103,7 @@ struct MeshWorldTransform
 	uint32_t node_index = UINT32_MAX;
 	uint32_t draw_index = 0;
 	bool translucent = false;
+	bool decal = false;
 };
 
 using ActorWorldTransforms = std::map<std::weak_ptr<scene::StaticMeshActor>, std::vector<MeshWorldTransform>, std::owner_less<>>;
@@ -145,8 +148,14 @@ void drawStaticMeshDepth(ICommandList& commands, std::span<const StaticMeshDraw>
 	const StaticMeshPipelines& opaque_pipelines, const StaticMeshPipelines& masked_pipelines, const StaticMeshPipelines& foliage_pipelines,
 	uint32_t skip_variants = 0, const MeshLodView* lod_view = nullptr);
 #ifndef BOREAL_DEPLOY
-void drawStaticMeshIds(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
-	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view);
+enum class EEditorMeshPass
+{
+	kPicking,
+	kSelection,
+};
+
+void drawEditorMeshes(ICommandList& commands, const StaticMeshDrawList& draws, const math::Matrix4x4& view_projection,
+	const StaticMeshPipelines& pipelines, const MeshLodView& lod_view, EEditorMeshPass pass);
 #endif
 void drawStaticMeshGBuffer(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const StaticMeshPipelines& pipelines, const StaticMeshPipelines& foliage_pipelines, const MeshMotionFrame& motion_frame,

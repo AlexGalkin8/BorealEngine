@@ -28,7 +28,8 @@ public:
 
 	// Ray shading and resolve must agree on the radiance encoding, including the bilateral fallback.
 	ESoftwareGiDenoiser rayMethod() const;
-	uint32_t bilateralHistoryLimit(bool use_history, bool camera_moved, bool light_changed) const;
+	const ITexture* noisyInput() const { return active_ ? active_->noisyInput() : nullptr; }
+	uint32_t bilateralHistoryLimit(const RenderPassSettings& settings, bool use_history, bool camera_moved, bool light_changed) const;
 
 private:
 	struct Slot

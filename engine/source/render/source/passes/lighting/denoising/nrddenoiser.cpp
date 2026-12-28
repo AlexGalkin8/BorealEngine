@@ -200,6 +200,8 @@ struct NrdDenoiser::Impl
 	nrd::CommonSettings previous{};
 	math::Vector2 previous_uv_jitter{};
 	bool history_valid = false;
+	NrdTuning tuning{};
+	bool configured = false;
 	bool responsive_history = false;
 	LightEdit edit{};
 	uint32_t edit_frames = 0;
@@ -208,41 +210,56 @@ struct NrdDenoiser::Impl
 
 bool NrdDenoiser::Impl::configurePixelHistory(bool responsive)
 {
-	// Shorten accumulation during lighting changes without discarding the denoised frame.
-	constexpr uint32_t kMovingFrames = 6;
-	constexpr uint32_t kFastFrames = 3;
+	const auto& t = tuning;
+	const auto history = std::min(t.history, responsive ? t.moving_history : t.history);
+	const auto fast = std::min({ history, t.fast_history, responsive ? t.moving_fast : t.fast_history });
+	const auto fix = std::min({ t.history_fix, fast ? fast - 1 : 0u, responsive ? 2u : 3u });
 	if (reblur)
 	{
 		nrd::ReblurSettings settings{};
+		settings.maxAccumulatedFrameNum = history;
+		settings.maxFastAccumulatedFrameNum = fast;
+		settings.maxStabilizedFrameNum = responsive ? std::min({ t.stabilization, history, 2u }) : t.stabilization;
+		settings.historyFixFrameNum = fix;
+		settings.fastHistoryClampingSigmaScale = t.clamp_sigma;
+		settings.enableAntiFirefly = t.anti_firefly;
+		settings.fireflySuppressorMinRelativeScale = t.firefly_scale;
+		settings.minBlurRadius = std::min(t.min_radius, t.max_radius);
+		settings.maxBlurRadius = t.max_radius;
+		settings.planeDistanceSensitivity = t.plane_distance;
+		settings.antilagSettings.luminanceSigmaScale = responsive ? std::min(2.f, t.antilag_sigma) : t.antilag_sigma;
 		if (input == EInput::kSoftwareSpecular)
 		{
-			// A GGX sample below the geometric surface has no hit distance.
+			settings.specularPrepassBlurRadius = t.prepass_radius;
 			settings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
 		}
-		else if (!responsive)
-		{
-			// Diffuse paths sampled once per pixel can change sharply when a ray finds a bright surface.
-			settings.maxFastAccumulatedFrameNum = 12;
-			settings.antilagSettings.luminanceSigmaScale = 4.0f;
-		}
-		if (responsive)
-		{
-			settings.maxAccumulatedFrameNum = kMovingFrames;
-			settings.maxFastAccumulatedFrameNum = kFastFrames;
-			settings.maxStabilizedFrameNum = 2;
-			settings.historyFixFrameNum = 2;
-		}
+		else settings.diffusePrepassBlurRadius = t.prepass_radius;
 		return set_denoiser_settings(*instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
 	}
 
 	nrd::RelaxSettings settings{};
-	if (responsive)
-	{
-		settings.diffuseMaxAccumulatedFrameNum = kMovingFrames;
-		settings.diffuseMaxFastAccumulatedFrameNum = kFastFrames;
-		settings.historyFixFrameNum = 2;
-	}
+	settings.diffuseMaxAccumulatedFrameNum = history;
+	settings.diffuseMaxFastAccumulatedFrameNum = fast;
+	settings.historyFixFrameNum = fix;
+	settings.fastHistoryClampingSigmaScale = t.clamp_sigma;
+	settings.diffusePrepassBlurRadius = t.prepass_radius;
+	settings.enableAntiFirefly = t.anti_firefly;
+	settings.atrousIterationNum = t.iterations;
+	settings.diffusePhiLuminance = t.luminance;
+	settings.depthThreshold = t.depth_threshold;
+	settings.historyFixEdgeStoppingNormalPower = t.normal_power;
 	return set_denoiser_settings(*instance, kDenoiser, &settings) == nrd::Result::SUCCESS;
+}
+
+
+bool NrdDenoiser::configure(const NrdTuning& tuning)
+{
+	if (impl_->configured && impl_->tuning == tuning) return true;
+	impl_->tuning = tuning;
+	impl_->configured = impl_->configurePixelHistory(impl_->responsive_history && tuning.responsive);
+	if (!tuning.responsive) impl_->responsive_history = false;
+	impl_->history_valid = false;
+	return impl_->configured;
 }
 
 
@@ -444,27 +461,7 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::create(IRenderDevice& device, ESoftwar
 	{
 		return nullptr;
 	}
-	if (input == EInput::kPixelGi || input == EInput::kSoftwareSpecular)
-	{
-		if (!bind(impl->set_denoiser_settings, "SetDenoiserSettings") || !impl->configurePixelHistory(false))
-		{
-			return nullptr;
-		}
-	}
-	else if (input == EInput::kXeGtao || input == EInput::kSky)
-	{
-		nrd::RelaxSettings settings{};
-		settings.diffusePrepassBlurRadius = 0.0f;
-		settings.diffuseMaxAccumulatedFrameNum = 12;
-		settings.atrousIterationNum = 3;
-		// An unoccluded ray can occasionally sample a much brighter HDR sky texel.
-		settings.enableAntiFirefly = input == EInput::kSky;
-		if (!bind(impl->set_denoiser_settings, "SetDenoiserSettings") ||
-			impl->set_denoiser_settings(*impl->instance, kDenoiser, &settings) != nrd::Result::SUCCESS)
-		{
-			return nullptr;
-		}
-	}
+	if (!bind(impl->set_denoiser_settings, "SetDenoiserSettings")) return nullptr;
 	impl->description = get_instance(*impl->instance);
 	if (!impl->createPipelines())
 	{
@@ -554,10 +551,14 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 	}
 	const bool changed = history == History::kResponsive;
 	const float movement = (previous.point_position - current.point_position).length();
-	const bool responsive = changed && previous.point_radius > 0 && current.point_radius > 0 &&
+	const bool moving_point = changed && previous.point_radius > 0 && current.point_radius > 0 &&
 		movement > 0 && movement <= 0.25f * current.point_radius && previous.point_gain == current.point_gain &&
 		previous.point_radius == current.point_radius;
-	if (changed && !responsive)
+	const bool moving_sun = changed && previous.sun_direction != current.sun_direction;
+	const bool point_changed = movement > 0.f || previous.point_radius != current.point_radius ||
+		previous.point_gain != current.point_gain || previous.point_shadows != current.point_shadows;
+	const bool responsive = impl_->tuning.responsive && (moving_point || moving_sun);
+	if (changed && point_changed && !moving_point)
 	{
 		// Keep both influence volumes when disabling a light selects a different active light.
 		const float gain = std::max(previous.point_gain.length(), current.point_gain.length());
@@ -568,7 +569,7 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 		impl_->edit = { previous.point_position, previous.point_radius, current.point_position, current.point_radius, strength };
 		impl_->edit_frames = strength >= 0.9f ? 4u : 1u;
 	}
-	else if (history == History::kReset || responsive || impl_->edit_frames == 0)
+	else if (history == History::kReset || moving_point || impl_->edit_frames == 0)
 	{
 		impl_->edit = {};
 		impl_->edit_frames = 0;
@@ -605,6 +606,12 @@ ITexture* NrdDenoiser::execute(ICommandList& commands, const scene::Camera& came
 	PROFILE_GPU(commands, impl_->reblur ? "NRD REBLUR Diffuse" : "NRD RELAX Diffuse");
 	impl_->prepareInputs(commands, camera, guides, DescriptorResource::textureSRV(&radiance), nullptr, 1);
 	return impl_->denoise(commands, camera, use_history);
+}
+
+
+const ITexture* NrdDenoiser::noisyInput() const
+{
+	return impl_->textures ? impl_->textures->noisy.get() : nullptr;
 }
 
 
@@ -655,6 +662,8 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::createForXeGtao(IRenderDevice&) { retu
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSky(IRenderDevice&) { return nullptr; }
 std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevice&) { return nullptr; }
 void NrdDenoiser::releaseTextures(uint64_t) {}
+const ITexture* NrdDenoiser::noisyInput() const { return nullptr; }
+bool NrdDenoiser::configure(const NrdTuning&) { return false; }
 bool NrdDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
 	IBuffer&, ITexture&, uint32_t, History, const SoftwareGiLights&, const SoftwareGiLights&, bool) { return nullptr; }

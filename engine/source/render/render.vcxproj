@@ -98,6 +98,7 @@
     <ClInclude Include="..\..\include\engine\render\imguibackend.h" />
     <ClInclude Include="..\..\include\engine\render\ui\rmluibackend.h" />
     <ClInclude Include="..\..\include\engine\render\debug\gpuprofiler.h" />
+    <ClInclude Include="..\..\include\engine\render\debug\raytracezones.h" />
     <ClInclude Include="..\..\include\engine\render\debug\viewportguides.h" />
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h" />
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h" />
@@ -139,6 +140,8 @@
     <ClInclude Include="source\passes\geometry\geometry.hpp" />
     <ClInclude Include="source\passes\geometry\depthprepass.hpp" />
     <ClInclude Include="source\passes\geometry\gbufferpass.hpp" />
+    <ClInclude Include="source\passes\geometry\meshdecalgrid.hpp" />
+    <ClInclude Include="source\passes\geometry\meshdecalpass.hpp" />
     <ClInclude Include="source\passes\lighting\direct\deferredlightingpass.hpp" />
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusion.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\indirectdiffuse.hpp" />
@@ -259,6 +262,8 @@
     <ClCompile Include="source\passes\geometry\geometry.cpp" />
     <ClCompile Include="source\passes\geometry\depthprepass.cpp" />
     <ClCompile Include="source\passes\geometry\gbufferpass.cpp" />
+    <ClCompile Include="source\passes\geometry\meshdecalgrid.cpp" />
+    <ClCompile Include="source\passes\geometry\meshdecalpass.cpp" />
     <ClCompile Include="source\passes\lighting\direct\deferredlightingpass.cpp" />
     <ClCompile Include="source\passes\lighting\ambientocclusion\ambientocclusion.cpp" />
     <ClCompile Include="source\passes\lighting\diffuse\indirectdiffuse.cpp" />

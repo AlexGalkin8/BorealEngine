@@ -61,6 +61,22 @@ int main()
 	{
 		return 3;
 	}
+	const auto software_raw = resolve(View::kSoftwareGiRaw);
+	if (!plan(View::kSoftwareGiRaw).show_indirect || !software_raw.use_software_gi || software_raw.use_ssgi ||
+		!software_raw.hybrid_diffuse || software_raw.trace_software_specular)
+	{
+		return 41;
+	}
+	for (const auto view : { View::kDiffuseSkyRaw, View::kDiffuseSkyHdr })
+	{
+		const auto preview = resolve(view);
+		if (!preview.trace_sky_irradiance || preview.use_software_gi || preview.output_ssgi_source ||
+			!preview.screen_trace_sky || !full.screen_trace_sky || preview.ssgi_hierarchy != full.ssgi_hierarchy) return 42;
+		passes.indirect_diffuse.ssgi_fallback = false;
+		const auto world_only = resolve(view);
+		passes.indirect_diffuse.ssgi_fallback = true;
+		if (world_only.screen_trace_sky || world_only.ssgi_hierarchy || !world_only.trace_sky_irradiance) return 43;
+	}
 	const auto raw = resolve(View::kSsgiRaw);
 	const auto sky = resolve(View::kSoftwareGiSkyBounce);
 	if (!raw.use_ssgi || raw.use_software_gi || !sky.use_software_gi || sky.output_ssgi_source || sky.trace_reflections)

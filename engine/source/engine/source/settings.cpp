@@ -277,6 +277,7 @@ std::unique_ptr<engine::Settings> engine::loadSettingsFromFile(const std::string
 	{
 		settings->render_settings.passes.indirect_specular.ssr_trace_method = render::ESsgiTraceMethod::kFidelityFxSssr;
 	}
+	extractBoolValue(text, "software_gi_brdf_bounces", settings->render_settings.passes.indirect_diffuse.brdf_bounces);
 	extractBoolValue(text, "software_gi_merge_sky_bounces", settings->render_settings.passes.indirect_diffuse.merge_sky_bounces);
 	extractBoolValue(text, "software_gi_sun_csm", settings->render_settings.passes.ray_tracing.sun_csm);
 	extractBoolValue(text, "pair_gi_specular_primary_rays", settings->render_settings.passes.ray_tracing.pair_gi_specular_primary_rays);

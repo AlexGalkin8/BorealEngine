@@ -4,6 +4,7 @@
 #include "raytracing/ray_surface.hlsli"
 #define BOREAL_MESH_MATERIAL_NO_BINDINGS
 #include "geometry/mesh_material.hlsli"
+#include "lighting/surface_material.hlsli"
 
 // Shared bindless material inputs for diffuse, specular and subsequent hit shading.
 StructuredBuffer<RaySurfaceMaterial> gMaterials : register(t6);
@@ -41,8 +42,73 @@ float getHitMaterialMip(Texture2D<float4> texture_source, float2 uv_ab, float2 u
     return clamp(mip, 0.0, float(mip_count - 1));
 }
 
-float3 getHitDiffuseReflectance(StructuredBuffer<RaySurfaceTriangle> triangles, RayTracingHit hit,
-    float3 ab, float3 ac, float log_footprint)
+#ifdef BOREAL_RAY_MESH_DECALS
+#include "geometry/mesh_decal_query.hlsli"
+#endif
+
+float4 unpackHitTangent(uint packed)
+{
+    const int3 components = asint(packed << uint3(22, 12, 2)) >> 22;
+    return float4(float3(components) / 511.0, float(asint(packed) >> 30));
+}
+
+float3 mapHitNormal(RaySurfaceMaterial material, RaySurfaceVertex a, RaySurfaceVertex b, RaySurfaceVertex c,
+    float3 weights, float3 base_normal, float3 geometric_normal, float3 ab, float3 ac,
+    float3 gradient_b, float3 gradient_c, float log_footprint)
+{
+    const float2 uv_ab = b.normal_uv - a.normal_uv;
+    const float2 uv_ac = c.normal_uv - a.normal_uv;
+    const float4 local = unpackHitTangent(a.tangent) * weights.x + unpackHitTangent(b.tangent) * weights.y +
+        unpackHitTangent(c.tangent) * weights.z;
+    float3 tangent = material.tangent_x * local.x + material.tangent_y * local.y + material.tangent_z * local.z;
+    float handedness = local.w * material.world_sign;
+    if (handedness == 0.0)
+    {
+        // Triangle edges replace the screen derivatives used by the G-buffer for meshes without tangents.
+        const float uv_sign = sign(uv_ab.x * uv_ac.y - uv_ab.y * uv_ac.x);
+        tangent = uv_sign * (uv_ac.y * ab - uv_ab.y * ac);
+        const float3 bitangent = uv_sign * (uv_ab.x * ac - uv_ac.x * ab);
+        handedness = sign(dot(cross(base_normal, tangent), bitangent));
+    }
+    tangent -= base_normal * dot(base_normal, tangent);
+    if (dot(tangent, tangent) <= 1e-20 || handedness == 0.0)
+    {
+        return base_normal;
+    }
+    tangent = normalize(tangent);
+    const float3 bitangent = cross(base_normal, tangent) * sign(handedness);
+    const float2 uv = a.normal_uv * weights.x + b.normal_uv * weights.y + c.normal_uv * weights.z;
+    const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.normal_texture)];
+    const float mip = getHitMaterialMip(texture_source, uv_ab, uv_ac, gradient_b, gradient_c, log_footprint);
+    float3 mapped = decodeMaterialNormal(texture_source.SampleLevel(gLinearWrapSampler, uv, mip).rgb, material.flags);
+    mapped.xy *= material.normal_scale;
+    const float3 normal = tangent * mapped.x + bitangent * mapped.y + base_normal * mapped.z;
+    return dot(normal, geometric_normal) > 0.0 ? correctRayShadingNormal(normal, geometric_normal) : base_normal;
+}
+
+struct HitMaterial
+{
+    float3 base_color;
+    float3 diffuse_color;
+    float3 f0;
+    float roughness;
+    float3 indirect_reflectance;
+};
+
+HitMaterial decodeHitMaterial(float3 base_color, float metallic, float roughness, float4 specular)
+{
+    HitMaterial result;
+    float diffuse_weight;
+    decodeDirectMaterial(base_color, saturate(metallic), specular, result.f0, diffuse_weight);
+    result.base_color = base_color;
+    result.diffuse_color = base_color * diffuse_weight;
+    result.roughness = saturate(roughness);
+    result.indirect_reflectance = base_color * indirectDiffuseWeight(diffuse_weight, specular);
+    return result;
+}
+
+HitMaterial loadHitMaterial(StructuredBuffer<RaySurfaceTriangle> triangles, RayTracingHit hit,
+    float3 position, float3 ab, float3 ac, float log_footprint, float3 geometric_normal, bool need_normal, out float3 shading_normal)
 {
     const RaySurfaceTriangle hit_triangle = triangles[hit.primitive_index];
     const RaySurfaceMaterial material = gMaterials[hit_triangle.material];
@@ -51,44 +117,80 @@ float3 getHitDiffuseReflectance(StructuredBuffer<RaySurfaceTriangle> triangles, 
     const RaySurfaceVertex c = gSurfaceVertices[hit_triangle.vertices.z];
     const float3 weights = getRayHitWeights(hit);
 
+    shading_normal = geometric_normal;
+    if (need_normal)
+    {
+        const float3 local = a.normal * weights.x + b.normal * weights.y + c.normal * weights.z;
+        shading_normal = transformHitNormal(material, local, geometric_normal);
+    }
+    const bool map_normal = need_normal && material.normal_texture != 0 && !isUnlitMaterial(material.flags);
     float3 base_color = material.base_color_factor * (a.color * weights.x + b.color * weights.y + c.color * weights.z);
     float metallic = material.metallic_factor;
-    if (material.base_color_texture == 0 && material.metallic_texture == 0)
+    float roughness = material.roughness_factor;
+    float4 specular = 0.0;
+    if ((material.flags & kMaterialFlagSpecularGlossiness) != 0)
     {
-        return base_color * ((1.0 - saturate(metallic)) * 0.96);
+        const uint3 shifts = kMaterialSpecularFactorShift + uint3(0, 8, 16);
+        specular = float4(float3((material.flags >> shifts) & 255u) / 255.0, 1.0);
     }
-
-    // Gradients of the two non-origin barycentric coordinates on the world-space triangle.
-    const float3 area_normal = cross(ab, ac);
-    const float inverse_area_squared = rcp(max(dot(area_normal, area_normal), 1e-20));
-    const float3 gradient_b = cross(ac, area_normal) * inverse_area_squared;
-    const float3 gradient_c = cross(area_normal, ab) * inverse_area_squared;
-    if (material.base_color_texture != 0)
+    if (material.base_color_texture != 0 || material.material_texture != 0 || map_normal)
     {
-        const float2 uv = a.base_uv * weights.x + b.base_uv * weights.y + c.base_uv * weights.z;
-        const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.base_color_texture)];
-        const float mip = getHitMaterialMip(texture_source, b.base_uv - a.base_uv, c.base_uv - a.base_uv,
-            gradient_b, gradient_c, log_footprint);
-        // The same sRGB view and trilinear samplers are used by the G-buffer.
-        if ((material.flags & kMaterialFlagClampBaseColorU) != 0)
+        // Gradients of the two non-origin barycentric coordinates on the world-space triangle.
+        const float3 area_normal = cross(ab, ac);
+        const float inverse_area_squared = rcp(max(dot(area_normal, area_normal), 1e-20));
+        const float3 gradient_b = cross(ac, area_normal) * inverse_area_squared;
+        const float3 gradient_c = cross(area_normal, ab) * inverse_area_squared;
+        if (map_normal)
         {
-            base_color *= texture_source.SampleLevel(gLinearClampUSampler, uv, mip).rgb;
+            shading_normal = mapHitNormal(material, a, b, c, weights, shading_normal, geometric_normal, ab, ac,
+                gradient_b, gradient_c, log_footprint);
         }
-        else
+        if (material.base_color_texture != 0)
         {
-            base_color *= texture_source.SampleLevel(gLinearWrapSampler, uv, mip).rgb;
+            const float2 uv = a.base_uv * weights.x + b.base_uv * weights.y + c.base_uv * weights.z;
+            const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.base_color_texture)];
+            const float mip = getHitMaterialMip(texture_source, b.base_uv - a.base_uv, c.base_uv - a.base_uv,
+                gradient_b, gradient_c, log_footprint);
+            // The same sRGB view and trilinear samplers are used by the G-buffer.
+            if ((material.flags & kMaterialFlagClampBaseColorU) != 0)
+            {
+                base_color *= texture_source.SampleLevel(gLinearClampUSampler, uv, mip).rgb;
+            }
+            else
+            {
+                base_color *= texture_source.SampleLevel(gLinearWrapSampler, uv, mip).rgb;
+            }
+        }
+
+        if (material.material_texture != 0 && !isUnlitMaterial(material.flags))
+        {
+            const float2 uv = a.material_uv * weights.x + b.material_uv * weights.y + c.material_uv * weights.z;
+            const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.material_texture)];
+            const float mip = getHitMaterialMip(texture_source, b.material_uv - a.material_uv, c.material_uv - a.material_uv,
+                gradient_b, gradient_c, log_footprint);
+            const float4 surface = texture_source.SampleLevel(gLinearWrapSampler, uv, mip);
+            if (specular.a > 0.0)
+            {
+                roughness = 1.0 - surface.a * (1.0 - roughness);
+                specular.rgb *= surface.rgb;
+            }
+            else
+            {
+                roughness *= surface.g;
+                metallic *= surface.b;
+            }
         }
     }
-
-    if (material.metallic_texture != 0)
+#ifdef BOREAL_RAY_MESH_DECALS
+    // Resolve the receiver once before deriving F0, diffuse reflectance and continuation weights.
+    if (!isUnlitMaterial(material.flags))
     {
-        const float2 uv = a.metallic_uv * weights.x + b.metallic_uv * weights.y + c.metallic_uv * weights.z;
-        const Texture2D<float4> texture_source = gMaterialTextures[NonUniformResourceIndex(material.metallic_texture)];
-        const float mip = getHitMaterialMip(texture_source, b.metallic_uv - a.metallic_uv, c.metallic_uv - a.metallic_uv,
-            gradient_b, gradient_c, log_footprint);
-        metallic *= texture_source.SampleLevel(gLinearWrapSampler, uv, mip).b;
+        const MeshDecalFootprint footprint = { log_footprint };
+        const float4 layer = evaluateMeshDecals(position, geometric_normal, footprint);
+        base_color = layer.rgb + (1.0 - layer.a) * base_color;
     }
-    return base_color * ((1.0 - saturate(metallic)) * 0.96);
+#endif
+    return decodeHitMaterial(base_color, metallic, roughness, specular);
 }
 
 #endif

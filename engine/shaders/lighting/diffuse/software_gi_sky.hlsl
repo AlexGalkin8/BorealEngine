@@ -154,6 +154,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         }
     }
 #endif
+    if (trace) trace = !isUnlitHit(gTriangles, gMaterials, hit);
     if (trace)
     {
         shading_normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, normal);

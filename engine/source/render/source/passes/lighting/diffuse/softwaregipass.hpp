@@ -105,7 +105,7 @@ public:
 
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
 	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot, ERayTracingGeometryLod lod);
-	bool prepareDiffuse();
+	bool prepareDiffuse(const GiGraph& gi);
 	bool addTrace(GiGraph& gi, bool specular);
 	bool addPairedPrimary(GiGraph& gi);
 	bool addPairedShadows(GiGraph& gi);
@@ -126,12 +126,13 @@ private:
 
 		const bool specular;
 		bool initialized = false;
+		bool mesh_decals = false;
 		std::unique_ptr<RayTracedGi> trace;
 	};
 
 	SoftwareGiPass(IRenderDevice& device, const ITexture& white_texture, RayTracingScene& ray_scene, IPipelineState& composite);
 
-	bool prepareTrace(TracePath& path);
+	bool prepareTrace(TracePath& path, const GiGraph& gi);
 	RayTracedGiGeometry getTraceGeometry() const;
 	SkyBounceCache* getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings);
 	friend class RayTracedGi;

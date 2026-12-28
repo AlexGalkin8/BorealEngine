@@ -1,3 +1,4 @@
+#include "lighting/denoising/radiance_range.hlsli"
 #include "common/space_transform.hlsli"
 #ifdef NRD_SKY_INPUT
 #include "common/normal_encoding.hlsli"
@@ -104,7 +105,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     hit_distance = normalizeReblurSpecularHitDistance(hit_distance, view_z, roughness);
     radiance /= getSpecularDenoiserModulation(gSpecularResponse.Load(pixel).rgb);
 #endif
-    const float3 rgb = clamp(radiance, 0.0, 65504.0);
+#ifdef NRD_XEGTAO_INPUT
+    const float3 rgb = radiance;
+#else
+    const float3 rgb = packGiRadiance(radiance);
+#endif
     // RELAX consumes linear RGB and distance in scene units. REBLUR expects YCoCg and normalized distance.
     float3 packed_radiance = rgb;
     if (gReblur != 0)

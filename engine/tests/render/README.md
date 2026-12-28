@@ -10,6 +10,37 @@ See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
 
+## Mesh decals
+
+Build Release first. The fixture covers negative grid coordinates, mirrored
+and nonuniform scale, triangle edges, projection depth, independent layers,
+oversized triangles, malformed indices, matching footprints and a stack of 19
+texture indices in a single grid. Pass the Showcase data path to
+load Intel Sponza and the three standalone models and compare indexed
+queries against an exhaustive search. This test does not create a device.
+
+```powershell
+New-Item -ItemType Directory -Force engine/build/decals | Out-Null
+$env:Path = "$(Resolve-Path samples/borealshowcase/build/bin/x64/Release);$env:Path"
+cl /nologo /std:c++20 /EHsc /MD /Od /Gy /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_RELEASE /DBOREAL_PROFILING /DNOMINMAX `
+  /Iengine/include /Iengine/third_party/tinygltf/source engine/tests/render/meshdecalcheck.cpp `
+  /Foengine/build/decals/check.obj /Feengine/build/decals/check.exe /link /LTCG `
+  engine/build/lib/engine/x64/Release/engine.lib engine/build/assimp/install/release/lib/assimp.lib user32.lib ole32.lib uuid.lib shell32.lib
+if ($LASTEXITCODE -eq 0) { & engine/build/decals/check.exe samples/borealshowcase/data }
+```
+
+For a graphics check inspect GBufferAlbedo before and after Deferred Decals.
+Verify coverage alpha, unlit surfaces, shared edges, thin walls and camera
+motion with the prepass enabled and disabled. Check that the three converted
+meshes no longer draw in Forward translucency. A scene without mesh decals
+should have no Deferred Decals pass or grid bindings in ray shaders.
+
+For ray hits, compare a painted wall in a mirror and indirect light on a
+plain receiver while the wall is outside the camera frustum. Check first
+and later surface hits with and without Full BRDF and hit reuse. Verify
+that SSR and screen GI do not tint the same hit twice. A changed grid
+should upload once before both consumers and reject stale lighting history.
+
 ## Debug Menu regression check
 
 Use a separate copy of the Showcase settings file with `--settings` so the
@@ -21,8 +52,8 @@ check has its own Debug Menu layout. Launch from the Showcase project root.
    units and render option. Check that a different settings path is isolated.
 2. Open **Timings** in two passes. Freeze a peak and set a baseline. Close
    one window and verify that the other can still inspect the selection.
-3. Cancel **UI → Reset Layout** and verify the windows remain open.
-   Confirm it and verify that render options survive. Confirm **Tools → Reset All
+3. Cancel **UI в†’ Reset Layout** and verify the windows remain open.
+   Confirm it and verify that render options survive. Confirm **Tools в†’ Reset All
    Settings**, restart and check that overrides and pins stay cleared.
    Change manual EV before each reset and verify it survives in the current
    scene. Exit before reopening the graph and check Fit to View on restart.
@@ -30,7 +61,7 @@ check has its own Debug Menu layout. Launch from the Showcase project root.
    `/p:BorealUseProfiling=false`, freeze the graph and check the frame ID
    in the inspector and menu bar. Restart with profiling and verify the
    preference is still disabled.
-4. Check **Auto** at 1920×1080 (100%), 2560×1440 (135%) and 3840×2160
+4. Check **Auto** at 1920Г—1080 (100%), 2560Г—1440 (135%) and 3840Г—2160
    (200%). Switch to **Manual** at 125%, resize and restart. Verify that
    **Reset Layout** keeps the scale and **Reset All Settings** restores Auto. Check the graph, a pass inspector and Profile Stats.
    At 200%, narrow the graph to 520 pixels and check Freeze and Resume.
@@ -136,7 +167,7 @@ available for this PowerShell session and run the check.
 ```powershell
 $debugOutput = Resolve-Path samples/borealshowcase/build/bin/x64/Debug
 $env:PATH = "$debugOutput;$env:PATH"
-.\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/data/environments/studio_sky.hdr
+.\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/authoring/environments/studio_sky.hdr
 ```
 
 The check exercises all six directed queue waits, same-queue ordering,
@@ -309,8 +340,9 @@ Repeat with `BOREAL_DEBUG` or `BOREAL_DEPLOY` in place of `BOREAL_RELEASE`.
 
 ## Shader permutations
 
-Run this CPU check to verify 62 sources and 227 unique stage IDs, order-independent
-define sets, conflicting defines, invalid families and project isolation.
+Run this CPU check to verify 65 sources and 247 unique stage IDs, order-independent
+define sets, conflicting defines, invalid families, paired ray material
+variants with and without mesh decals and project isolation.
 
 ```powershell
 New-Item -ItemType Directory -Force engine/build/checks/permutations | Out-Null
@@ -321,7 +353,7 @@ Pop-Location
 ```
 
 See [ShaderMake builds](../../../docs/rendering.md#shadermake-build)
-for Deploy. Check that all 227 stages compile and that 190 are embedded.
+for Deploy. Check that all 247 stages compile and that 206 are embedded.
 For a source-free smoke test build Showcase Deploy with
 `/p:BorealDeployScene=many_lights` in a clean output directory. Verify that
 no engine `shaders/` folder is needed. Keep the separate Radeon Rays runtime

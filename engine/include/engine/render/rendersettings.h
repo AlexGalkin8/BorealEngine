@@ -1,11 +1,14 @@
 #pragma once
 
+#include "../../../shaders/shared/debug_views.hlsli"
+
 #include <engine/render/raytracing.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 
 namespace scene { class StaticMeshActor; }
@@ -13,56 +16,44 @@ namespace scene { class StaticMeshActor; }
 
 namespace render {
 
-enum class EDebugRenderView : uint32_t
-{
-	kFinal = 0,
-	kAlbedo = 1,
-	kWorldNormal = 2,
-	kLightingHDR = 3,
-	kRoughness = 4,
-	kMetallic = 5,
-	kAmbientOcclusion = 6,
-	kShadowMap = 7,
-	kMotionVectors = 8,
-	kScreenSpaceReflectionHits = 9,
-	kScreenSpaceReflectionColor = 10,
-	kDirectOnly = 11,
-	kDiffuseIblOnly = 12,
-	kShadowVisibility = 13,
-	kIndirectOnly = 14,
-	kSsgiRaw = 15,
-	kSoftwareGiSkyBounce = 20,
-	kReflectionSources = 21,
-	kSoftwareSpecularContribution = 22,
-};
-
 #ifndef BOREAL_DEPLOY
 struct DebugRenderViewEntry
 {
 	const char* label;
 	EDebugRenderView mode;
+	const char* section = nullptr;
+	const char* hint = nullptr;
 };
 
 inline constexpr DebugRenderViewEntry kDebugRenderViews[] = {
 	{ "Final", EDebugRenderView::kFinal },
-	{ "G-buffer albedo", EDebugRenderView::kAlbedo },
-	{ "G-buffer world normals", EDebugRenderView::kWorldNormal },
-	{ "HDR lighting (clipped SDR)", EDebugRenderView::kLightingHDR },
+	{ "HDR Lighting (Clipped)", EDebugRenderView::kLightingHDR },
+	{ "Depth", EDebugRenderView::kDepth, "G-Buffer", "Logarithmic view depth. Near surfaces are bright." },
+	{ "Base Color", EDebugRenderView::kAlbedo },
+	{ "World Normal", EDebugRenderView::kWorldNormal },
+	{ "Geometric Normal", EDebugRenderView::kGeometricNormal },
 	{ "Roughness", EDebugRenderView::kRoughness },
+	{ "Filtered Roughness", EDebugRenderView::kFilteredRoughness },
 	{ "Metallic", EDebugRenderView::kMetallic },
-	{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion },
+	{ "Specular", EDebugRenderView::kMaterialSpecular, nullptr, "Stored material specular RGB, before lighting." },
+	{ "Emissive", EDebugRenderView::kEmissive },
+	{ "Material Occlusion", EDebugRenderView::kMaterialOcclusion },
+	{ "Motion Vectors", EDebugRenderView::kMotionVectors },
+	{ "Ambient Occlusion", EDebugRenderView::kAmbientOcclusion, "Occlusion and Shadows" },
 	{ "Directional Shadow Map", EDebugRenderView::kShadowMap },
-	{ "Motion vectors", EDebugRenderView::kMotionVectors },
-	{ "SSR hits", EDebugRenderView::kScreenSpaceReflectionHits },
-	{ "SSR color", EDebugRenderView::kScreenSpaceReflectionColor },
+	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
+	{ "Direct Only", EDebugRenderView::kDirectOnly, "Direct Lighting" },
+	{ "Diffuse Sky Raw", EDebugRenderView::kDiffuseSkyRaw, nullptr, "Traced sky before RELAX and material response. Requires Diffuse Sky HDR." },
+	{ "Diffuse Sky HDR", EDebugRenderView::kDiffuseSkyHdr, nullptr, "Sky irradiance after the configured sky filter, before material response." },
+	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly, nullptr, "Direct sky light including intensity and material response." },
+	{ "Software GI Raw", EDebugRenderView::kSoftwareGiRaw, "Indirect Diffuse", "Current frame before denoising with the receiver material." },
+	{ "SSGI Raw", EDebugRenderView::kSsgiRaw },
+	{ "Sky Bounce Only", EDebugRenderView::kSoftwareGiSkyBounce },
+	{ "Indirect Only", EDebugRenderView::kIndirectOnly, nullptr, "Resolved contribution of the selected GI method." },
+	{ "SSR Hits", EDebugRenderView::kScreenSpaceReflectionHits, "Reflections" },
+	{ "SSR Color", EDebugRenderView::kScreenSpaceReflectionColor },
 	{ "Reflection Sources", EDebugRenderView::kReflectionSources },
 	{ "Indirect Specular Contribution", EDebugRenderView::kSoftwareSpecularContribution },
-	{ "Direct Only", EDebugRenderView::kDirectOnly },
-	{ "Diffuse IBL Only", EDebugRenderView::kDiffuseIblOnly },
-	{ "SSGI raw", EDebugRenderView::kSsgiRaw },
-	{ "Indirect Only", EDebugRenderView::kIndirectOnly },
-	{ "Software GI Sky Bounce", EDebugRenderView::kSoftwareGiSkyBounce },
-	{ "CSM Visibility", EDebugRenderView::kShadowVisibility },
 };
 
 struct ViewportRenderSettings
@@ -75,6 +66,7 @@ struct ViewportRenderSettings
 	bool show_world_grid = false;
 	float world_grid_spacing = 1.0f;
 	std::shared_ptr<scene::StaticMeshActor> placement_preview;
+	std::vector<size_t> selected_actors;
 };
 
 struct ViewportPick
@@ -130,13 +122,6 @@ enum class ETaaImplementation
 {
 	kRaster,
 	kCompute,
-};
-
-enum class ETaaDebugView : uint32_t
-{
-	kOff,
-	kHistoryWeight,
-	kHistoryDecision,
 };
 
 inline constexpr uint32_t kMinSsaoSampleCount = 8;
@@ -260,6 +245,7 @@ struct IndirectDiffuseSettings
 	bool reproject_hits = false;
 	bool sky_bounce = true;
 	bool merge_sky_bounces = true;
+	bool brdf_bounces = false;
 	uint32_t rays_per_pixel = kSoftwareGiMinRaysPerPixel;
 	uint32_t bounces = 1;
 	ESoftwareGiPixelResolution resolution = ESoftwareGiPixelResolution::kFull;
@@ -272,6 +258,8 @@ struct IndirectDiffuseSettings
 	bool ssgi_temporal = true;
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
 	float ssgi_max_trace_distance = kDefaultSsgiTraceDistance;
+
+	bool usesBrdfBounces() const { return enabled && software_gi && brdf_bounces && bounces > 1; }
 };
 
 struct IndirectSpecularSettings
@@ -355,6 +343,51 @@ struct PostprocessSettings
 	}
 };
 
+// One independent NRD history per signal and method. Radii are in pixels.
+struct NrdTuning
+{
+	uint32_t history = 30;
+	uint32_t fast_history = 6;
+	uint32_t history_fix = 3;
+	float clamp_sigma = 2.f;
+	float prepass_radius = 30.f;
+	bool anti_firefly = false;
+
+	// REBLUR
+	uint32_t stabilization = 63;
+	float firefly_scale = 2.f;
+	float min_radius = 1.f;
+	float max_radius = 30.f;
+	float plane_distance = 0.02f;
+	float antilag_sigma = 2.f;
+
+	// RELAX
+	uint32_t iterations = 5;
+	float luminance = 2.f;
+	float depth_threshold = 0.003f;
+	float normal_power = 8.f;
+
+	// Temporary caps for moving point lights and sun.
+	bool responsive = true;
+	uint32_t moving_history = 6;
+	uint32_t moving_fast = 3;
+
+	bool operator==(const NrdTuning&) const = default;
+};
+
+
+struct DenoisingSettings
+{
+	NrdTuning gi_reblur{ .fast_history = 12, .firefly_scale = 3.f, .antilag_sigma = 4.f };
+	NrdTuning gi_relax;
+	NrdTuning specular{ .prepass_radius = 50.f, .anti_firefly = true };
+	NrdTuning sky{ .history = 12, .prepass_radius = 0.f, .iterations = 3 };
+	NrdTuning ao{ .history = 12, .prepass_radius = 0.f, .iterations = 3 };
+	uint32_t bilateral_samples = 64;
+	uint32_t bilateral_moving_samples = 8;
+};
+
+
 struct RenderPassSettings
 {
 	GeometrySettings geometry;
@@ -364,6 +397,7 @@ struct RenderPassSettings
 	IndirectDiffuseSettings indirect_diffuse;
 	IndirectSpecularSettings indirect_specular;
 	RayTracingSettings ray_tracing;
+	DenoisingSettings denoising;
 	PostprocessSettings postprocess;
 
 	bool isTaaActive(EDebugRenderView view) const

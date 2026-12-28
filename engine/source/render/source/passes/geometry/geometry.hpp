@@ -10,6 +10,7 @@ namespace render {
 
 class DepthPrepass;
 class GBufferPass;
+class MeshDecalPass;
 struct FrameContext;
 struct FrameGraph;
 
@@ -41,11 +42,12 @@ public:
 
 private:
 	Geometry(std::unique_ptr<DepthPrepass> depth, std::unique_ptr<GBufferPass> gbuffer,
-		std::unique_ptr<GpuMeshCullingPass> mesh_culling);
+		std::unique_ptr<GpuMeshCullingPass> mesh_culling, std::unique_ptr<MeshDecalPass> decals);
 
 	std::unique_ptr<DepthPrepass> depth_;
 	std::unique_ptr<GBufferPass> gbuffer_;
 	std::unique_ptr<GpuMeshCullingPass> mesh_culling_;
+	std::unique_ptr<MeshDecalPass> decals_;
 };
 
 }  // namespace render

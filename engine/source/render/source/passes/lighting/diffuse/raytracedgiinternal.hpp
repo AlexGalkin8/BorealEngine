@@ -7,6 +7,7 @@
 #include "raytracing/raybatch.hpp"
 #include "interface/commandlist.h"
 #include "raytracing/raytracingscene.hpp"
+#include "passes/geometry/meshdecalpass.hpp"
 #include "passes/lighting/shadows/directionalshadowpass.hpp"
 
 #include <engine/render/renderer.h>
@@ -19,8 +20,9 @@ namespace render {
 namespace pixelgi {
 
 static_assert(sizeof(FrameConstants) == 59 * sizeof(uint32_t));
-static_assert(sizeof(PixelLightingConstants) == 33 * sizeof(uint32_t));
-static_assert(sizeof(BounceLightingConstants) == 23 * sizeof(uint32_t));
+static_assert(sizeof(PixelLightingConstants) == 36 * sizeof(uint32_t));
+static_assert(sizeof(BounceLightingConstants) == 25 * sizeof(uint32_t));
+static_assert(sizeof(BounceRayConstants) == 9 * sizeof(uint32_t));
 static_assert(sizeof(SunShadowConstants) == 55 * sizeof(uint32_t));
 static_assert(sizeof(SkyBounceRayConstants) == 12 * sizeof(uint32_t));
 
@@ -32,10 +34,29 @@ enum class LightingPass
 {
 	kNone,
 	kGenerateBounce,
+	kGenerateBrdfBounce,
+	kGenerateBrdfHit,
+	kGenerateBrdfSky,
+	kGenerateSharedBounce,
 	kPrimary,
 	kPrimaryWithBounces,
 	kBounce,
 };
+
+// Append the grid after the path's existing root tables. Zero means this kernel never reads a material.
+constexpr uint32_t meshDecalSlot(LightingPass pass, bool cache)
+{
+	switch (pass)
+	{
+	case LightingPass::kGenerateBrdfBounce:
+	case LightingPass::kGenerateBrdfHit:
+	case LightingPass::kGenerateBrdfSky: return 3;
+	case LightingPass::kBounce: return 4;
+	case LightingPass::kPrimary: return cache ? 5 : 4;
+	case LightingPass::kPrimaryWithBounces: return cache ? 6 : 5;
+	default: return 0;
+	}
+}
 
 }  // namespace pixelgi
 
@@ -60,6 +81,8 @@ struct RayTracedGi::Buffers
 	IBuffer* sun_shadow_hits = nullptr;
 	IBuffer* sun_csm_results = nullptr;
 	IBuffer* cached_hit_lighting = nullptr;
+	IBuffer* brdf_samples = nullptr;
+	IBuffer* brdf_sky_sources = nullptr;
 	IBuffer* radiance = nullptr;
 	IBuffer* sky_irradiance = nullptr;
 	IBuffer* specular_weights = nullptr;
@@ -87,6 +110,7 @@ struct RayTracedGi::Execution
 	uint64_t previous_fence;
 	SkyBounceCache* sky_cache;
 	HitLightingCache* hit_cache;
+	const MeshDecalBindings* decals;
 
 	const bool trace_bounces = config.bounce_count > 1 || config.merge_sky_bounces;
 	const bool separate_sky = sky.active() && !config.merge_sky_bounces;
@@ -103,6 +127,7 @@ struct RayTracedGi::Execution
 	uint32_t sample_offset = 0;
 	uint32_t sample_count = 0;
 	bool use_hit_cache = false;
+	bool share_bounce_paths = false;
 	bool use_screen_hits = false;
 
 	bool use_history = false;
@@ -129,7 +154,7 @@ struct RayTracedGi::Execution
 	template<typename Constants>
 	bool recordShading(ICommandList& commands, IPipelineState& pipeline, const char* label, IBuffer& output, uint32_t thread_count,
 		const Constants& constants, IBuffer& rays, IBuffer& hits, pixelgi::LightingPass lighting = pixelgi::LightingPass::kNone);
-	bool filter(ICommandList& commands);
+	bool filter(ICommandList& commands, bool raw);
 	bool accumulateHistory(ICommandList& commands);
 	bool resolve(ICommandList& commands, ITexture& result);
 	bool composite(ICommandList& commands, ITexture& result, ITexture* composite_target);

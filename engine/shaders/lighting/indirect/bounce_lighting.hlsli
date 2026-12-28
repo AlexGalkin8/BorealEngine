@@ -8,25 +8,28 @@ void shadeBounce(uint index)
         return;
     }
     SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
-    if (gHit.lighting.bounce_index > 1)
+    if (gHit.brdf_bounces != 0 || gHit.lighting.bounce_index > 1)
     {
         path = gBouncePaths[index];
     }
-    const RayTracingRay ray = gRays[index];
     if (gHit.terminal_bounce != 0)
     {
         // The final segment uses an any-hit query, stored in the sun visibility buffer before it is reused for lighting.
-        if (ray.max_t > 0.0 && gSunOccluded[index] == kRayTracingMiss)
+        // Only visibility and incident sky radiance come from the representative. Keep this path's BRDF throughput.
+        const uint source = gHit.cached_sky != 0 ? gBrdfSkySources[index] : index;
+        const RayTracingRay ray = gRays[source];
+        if (ray.max_t > 0.0 && gSunOccluded[source] == kRayTracingMiss)
         {
             path.radiance += path.throughput * gHit.sky_intensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
         }
         gBouncePaths[index] = path;
         return;
     }
+    const RayTracingRay ray = gRays[index];
     const RayTracingHit hit = gHits[index];
     if (gHit.merge_sky != 0 && ray.max_t > 0.0 && hit.instance == kRayTracingMiss)
     {
-        // A cosine-weighted continuation samples the environment with the throughput of the preceding surfaces.
+        // The continuation samples the environment with the throughput of the preceding surfaces.
         path.radiance += path.throughput * gHit.sky_intensity * max(sampleEquirectangular(gPathEnvironment, ray.direction), 0.0);
     }
     else if (ray.max_t > 0.0 && hit.instance != kRayTracingMiss)
@@ -35,24 +38,29 @@ void shadeBounce(uint index)
         getRayHitSurface(gVertices, hit, position, geometric_normal, ab, ac);
         if (dot(geometric_normal, ray.direction) < 0.0)
         {
-            const float3 normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
-            // Cosine-weighted sampling cancels the Lambert cosine and 1/pi in the sampling weight.
+            if (isUnlitHit(gTriangles, gMaterials, hit))
+            {
+                // Unlit surfaces block diffuse transport without erasing earlier lighting.
+                path.throughput = 0.0;
+                gBouncePaths[index] = path;
+                return;
+            }
+            const uint visibility = hitVisibility(index, activeHitLights(position, geometric_normal));
             const float distance = max(dot(position - ray.origin, ray.direction), 1e-4);
             const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), kDiffuseMaterialConeSpread);
-            path.throughput *= getHitDiffuseReflectance(gTriangles, hit, ab, ac, log_footprint);
-            float3 incoming = 0.0;
-            if (dot(geometric_normal, gHit.lighting.lights.sun_direction) > 0.0 &&
-                (gHit.lighting.lights.sun_shadows == 0 || gSunOccluded[index] == kRayTracingMiss))
+            float3 normal;
+            const HitMaterial material = loadHitMaterial(gTriangles, hit, position, ab, ac, log_footprint, geometric_normal,
+                visibility != 0, normal);
+            if (visibility != 0)
             {
-                const float cosine = saturate(dot(normal, gHit.lighting.lights.sun_direction));
-                incoming = gHit.lighting.lights.sun_gain * (cosine / kPi);
+                path.radiance += path.throughput * evaluateHitDirect(material, visibility, position, normal, -ray.direction);
             }
+            // Full BRDF paths apply the weight when choosing the outgoing direction in the generator.
+            if (gHit.brdf_bounces == 0) path.throughput *= material.indirect_reflectance;
             if (gHit.merge_sky == 0 && gHit.sky_intensity > 0.0)
             {
-                // Sky rays already integrate irradiance divided by pi at this hit.
-                incoming += gHit.sky_intensity * gSkyIrradiance[index].rgb;
+                path.radiance += path.throughput * gHit.sky_intensity * gSkyIrradiance[index].rgb;
             }
-            path.radiance += path.throughput * incoming;
         }
     }
     gBouncePaths[index] = path;

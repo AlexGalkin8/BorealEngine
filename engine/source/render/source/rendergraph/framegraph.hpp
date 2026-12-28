@@ -8,6 +8,8 @@
 
 namespace render {
 
+class MeshDecalBindings;
+
 // The frame owns its logical attachments. Only the presentation target is external.
 struct FrameGraph
 {
@@ -62,6 +64,7 @@ struct FrameGraph
 	}
 
 	RenderGraph graph;
+	const MeshDecalBindings* mesh_decals = nullptr;
 	GraphTextureHandle depth;
 	std::array<GraphTextureHandle, 7> colors;
 	GraphTextureHandle hdr;

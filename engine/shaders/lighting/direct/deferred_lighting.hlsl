@@ -85,11 +85,13 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
     if (lighting_model == kLightingPBR && gLighting.diffuse_ibl_intensity > 0.0 && diffuse_weight > 0.0)
     {
         // The traced integral already includes geometric occlusion.
+        // Traced sky already includes intensity before RELAX. Only the baked fallback needs scaling here.
         const float3 irradiance_over_pi = (gLighting.flags & kDiffuseSkyIrradiance) != 0
             ? gDiffuseSky.Load(pixel_position).rgb
-            : gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0) * sampleEquirectangular(gDiffuseIrradiance, unit_normal);
+            : gLighting.diffuse_ibl_intensity * gAmbientOcclusion.SampleLevel(gPointClampSampler, screen_uv, 0.0)
+                * sampleEquirectangular(gDiffuseIrradiance, unit_normal);
         const float ibl_diffuse_weight = indirectDiffuseWeight(diffuse_weight, specular);
-        lighting = gLighting.diffuse_ibl_intensity * calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
+        lighting = calculateDiffuseIBL(irradiance_over_pi, albedo.rgb, ibl_diffuse_weight);
     }
     // Specular radiance evaluated for the camera does not describe what the SSGI ray sees at the hit.
     ssgi_source = lighting * emissive_and_occlusion.a;

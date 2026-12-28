@@ -2,7 +2,7 @@
 
 #include "environmentlighting.hpp"
 
-#include <engine/core/asset/hdrimageloader.h>
+#include <engine/asset/sceneasset.h>
 #include <engine/core/utility/log.h>
 
 
@@ -26,7 +26,7 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		return entry->second.view();
 	}
 
-	const asset::LoadedHdrImage image = asset::loadHdrImage(path);
+	const asset::LoadedHdrImage image = asset::loadEnvironmentImage(path);
 	if (image.pixels.empty())
 	{
 		LOG_WARNING("Sky", "Failed to load HDR environment '{}'.", path);
