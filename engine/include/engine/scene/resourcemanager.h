@@ -44,6 +44,7 @@ public:
 	const std::filesystem::path& getPackagedTextureRoot() const;
 	const asset::LoadedMeshData* findOpaqueMesh(const MeshHandle& mesh) const;
     const asset::LoadedModelData& getOrLoadModel(const std::string& model_name, const std::string& model_path, asset::AssetId id = {});
+	void registerCookedModel(const std::string& key, asset::AssetId id, asset::LoadedModelData model);
 	void prepareActorModels(const StaticMeshActor& actor) const;
 	bool loadTerrainMaterial(const std::string& material_path);
 	static std::string terrainMaterialResourceKey(const std::string& material_path);

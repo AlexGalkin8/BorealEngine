@@ -131,6 +131,7 @@ void Scene::collectBvhSources() const
 		for (size_t slot_index = 0; slot_index < slots.size(); ++slot_index)
 		{
 			const MeshSlot& slot = slots[slot_index];
+			if (slot.role == EMeshRole::kMeshDecal) continue;
 			if (const asset::LoadedMeshData* mesh = resource_manager_->findOpaqueMesh(slot.mesh))
 			{
 				pending_bvh_sources_.push_back({ mesh, world * slot.local_transform, actor_index, slot_index });

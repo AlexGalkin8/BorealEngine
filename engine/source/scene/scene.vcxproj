@@ -95,6 +95,8 @@
     <ClCompile Include="source\terrain.cpp" />
     <ClCompile Include="source\terrainwalk.cpp" />
     <ClCompile Include="source\sceneloader.cpp" />
+    <ClCompile Include="source\cookedscene.cpp" />
+    <ClInclude Include="source\cookedscene.hpp" />
     <ClCompile Include="source\resourcemanager.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -106,6 +108,7 @@
     <ClInclude Include="..\..\include\engine\scene\terrainwalk.h" />
     <ClInclude Include="..\..\include\engine\scene\sceneformat.h" />
     <ClInclude Include="..\..\include\engine\scene\sceneloader.h" />
+    <ClInclude Include="..\..\include\engine\scene\sceneproducts.h" />
     <ClInclude Include="..\..\include\engine\scene\resourcemanager.h" />
     <ClInclude Include="source\actor.hpp" />
   </ItemGroup>

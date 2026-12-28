@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/asset/assetid.h>
 #include <engine/core/asset/modelnode.h>
 #include <engine/math/transform.h>
 #ifndef BOREAL_DEPLOY
@@ -72,8 +73,18 @@ struct MeshHandle
 	EMeshPrimitive primitive = EMeshPrimitive::kTriangle;
 	uint32_t mesh_index = 0;
 	uint32_t primitive_index = 0;
+	// Product identity survives runtime batching and independent model copies.
+	asset::AssetId mesh_product{};
+	uint32_t material_product = 0;
 
 	bool hasResourcePath() const { return !resource_path.empty(); }
+};
+
+
+enum class EMeshRole
+{
+	kSurface,
+	kMeshDecal
 };
 
 
@@ -86,6 +97,7 @@ struct MeshSlot
 #ifndef BOREAL_DEPLOY
 	math::AABB local_bounds;
 #endif
+	EMeshRole role = EMeshRole::kSurface;
 };
 
 
@@ -97,21 +109,88 @@ struct ModelNodeTransformOverride
 };
 
 
+// Scene-local identity for records that currently contain one primary component.
+// Asset IDs identify shared content. These IDs identify a placement and its component.
+struct ObjectIdentity
+{
+	asset::Guid object_id = asset::Guid::generate().value();
+	asset::Guid component_id = asset::Guid::generate().value();
+
+	bool operator==(const ObjectIdentity&) const = default;
+};
+
+
+struct PointLight
+{
+	math::Vector3 position{};
+	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
+	float intensity = 2.0f;
+	float radius = 3.0f;
+	bool enabled = true;
+	bool casts_shadows = true;
+	float source_radius = 0.0f;
+	ObjectIdentity identity;
+	asset::Guid parent_id;
+};
+
+struct AreaLight
+{
+	math::Vector3 position{};
+	math::Vector3 rotation_degrees{};
+	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
+	float width = 1.0f;
+	float height = 1.0f;
+	float intensity = 1.0f;
+	bool enabled = true;
+	ObjectIdentity identity;
+	asset::Guid parent_id;
+};
+
+
 class ActorComponent
 {
 public:
 	virtual ~ActorComponent() = default;
+	asset::Guid getComponentId() const { return component_id_; }
 
 	Actor* getOwner() { return owner_; }
 	const Actor* getOwner() const { return owner_; }
 
 protected:
 	friend class Actor;
+	friend class StaticMeshActor;
+	asset::Guid component_id_ = asset::Guid::generate().value();
 	void setOwner(Actor* owner) { owner_ = owner; }
 
 private:
 	Actor* owner_ = nullptr;
 };
+
+
+// Component data is local to its actor. World-space light records are snapshots.
+template<class Light>
+class LightComponent final : public ActorComponent
+{
+public:
+	const Light& getLocalLight() const { return local_; }
+	Light getWorldLight() const;
+	bool setWorldLight(const Light& world);
+
+	void setLocalLight(const Light& value)
+	{
+		const auto identity = local_.identity;
+		local_ = value;
+		local_.identity = identity;
+		local_.parent_id = {};
+	}
+
+private:
+	friend class Actor;
+	Light local_;
+};
+
+using PointLightComponent = LightComponent<PointLight>;
+using AreaLightComponent = LightComponent<AreaLight>;
 
 
 class MeshRendererComponent final : public ActorComponent
@@ -136,6 +215,8 @@ public:
 	}
 
 	virtual ~Actor() = default;
+	asset::Guid getObjectId() const { return object_id_; }
+	asset::Guid getParentId() const { return parent_id_; }
 
 	virtual void update(double dt) = 0;
 	// Actors with custom state must provide their own clone for scene simulation.
@@ -159,6 +240,45 @@ public:
 
 	const std::string& getName() const { return name_; }
 
+	template<class Component>
+	Component* getComponent()
+	{
+		for (const auto& value : components_)
+		{
+			if (auto* component = dynamic_cast<Component*>(value.get())) return component;
+		}
+		return nullptr;
+	}
+
+	template<class Component>
+	const Component* getComponent() const
+	{
+		return const_cast<Actor*>(this)->getComponent<Component>();
+	}
+
+	template<class Light>
+	LightComponent<Light>* addLight(const Light& local)
+	{
+		if (getComponent<LightComponent<Light>>() || !local.identity.component_id.isValid()) return nullptr;
+		for (const auto& component : components_)
+		{
+			if (component->getComponentId() == local.identity.component_id) return nullptr;
+		}
+		auto component = std::make_unique<LightComponent<Light>>();
+		component->component_id_ = local.identity.component_id;
+		component->local_.identity = { object_id_, component->component_id_ };
+		component->setLocalLight(local);
+		auto* result = component.get();
+		addComponent(std::move(component));
+		invalidateLightLists();
+		return result;
+	}
+
+	bool removeLight(asset::Guid id);
+
+protected:
+	void refreshLightIdentities();
+	bool copyLightsTo(Actor& target) const;
 	void addComponent(std::unique_ptr<ActorComponent> component)
 	{
 		if (!component)
@@ -170,6 +290,7 @@ public:
 		components_.push_back(std::move(component));
 	}
 
+public:
 	const std::vector<std::unique_ptr<ActorComponent>>& getComponents() const { return components_; }
 
 protected:
@@ -179,10 +300,26 @@ protected:
 	std::string name_;
 
 private:
+	friend class StaticMeshActor;
+	friend class Scene;
+	friend class LightActor;
+	void invalidateLightLists();
+	std::vector<std::weak_ptr<bool>> light_list_observers_;
+	asset::Guid parent_id_;
+	asset::Guid object_id_ = asset::Guid::generate().value();
 	math::Transform transform_;
 
 protected:
 	std::vector<std::unique_ptr<ActorComponent>> components_;
+};
+
+
+class LightActor final : public Actor
+{
+public:
+	explicit LightActor(asset::Guid id) : Actor("Light") { object_id_ = id; }
+	void update(double) override {}
+	std::shared_ptr<Actor> clone() const override;
 };
 
 
@@ -219,6 +356,34 @@ public:
 		}
 		std::shared_ptr<StaticMeshActor> actor = std::make_shared<StaticMeshActor>(name_);
 		return copyMeshStateTo(*actor) ? actor : nullptr;
+	}
+
+	ObjectIdentity getIdentity() const { return { getObjectId(), mesh_renderer_component_->getComponentId() }; }
+
+	void restoreIdentity(ObjectIdentity identity)
+	{
+		object_id_ = identity.object_id;
+		mesh_renderer_component_->component_id_ = identity.component_id;
+		refreshLightIdentities();
+	}
+
+	// Placement creates another object. Play and undo retain the original IDs.
+	std::shared_ptr<StaticMeshActor> duplicate() const
+	{
+		auto copy = std::static_pointer_cast<StaticMeshActor>(clone());
+		if (copy)
+		{
+			copy->restoreIdentity({});
+			for (auto& component : copy->components_)
+			{
+				if (component.get() == copy->mesh_renderer_component_) continue;
+				component->component_id_ = asset::Guid::generate().value();
+			}
+			copy->refreshLightIdentities();
+			copy->parent_id_ = {};
+			copy->setSourceModelIndex(kNoSourceModelIndex);
+		}
+		return copy;
 	}
 
 	size_t getSourceModelIndex() const { return source_model_index_; }
@@ -428,10 +593,9 @@ protected:
 	void onTransformChanged() final { markMeshChanged(true); }
 	bool copyMeshStateTo(StaticMeshActor& actor) const
 	{
-		if (components_.size() != 1)
-		{
-			return false;
-		}
+		actor.restoreIdentity(getIdentity());
+		if (!copyLightsTo(actor)) return false;
+		actor.parent_id_ = getParentId();
 		actor.setTransform(getTransform());
 		actor.visible_ = visible_;
 		actor.mobility_ = mobility_;

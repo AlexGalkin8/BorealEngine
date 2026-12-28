@@ -66,29 +66,6 @@ inline constexpr uint32_t kMaxPointLights = 1024;
 inline constexpr uint32_t kDefaultPointShadowMapBudget = 4;
 inline constexpr uint32_t kMaxPointShadowMaps = 96;
 
-struct PointLight
-{
-	math::Vector3 position = { 0.0f, 0.0f, -1.0f };
-	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
-	float intensity = 2.0f;
-	float radius = 3.0f;
-	bool enabled = true;
-	bool casts_shadows = true;
-	float source_radius = 0.0f;
-};
-
-struct AreaLight
-{
-	math::Vector3 position;
-	math::Vector3 rotation_degrees;
-	math::Vector3 color = { 1.0f, 1.0f, 1.0f };
-	float width = 1.0f;
-	float height = 1.0f;
-	float intensity = 1.0f;
-	bool enabled = true;
-};
-
-
 struct FogSettings
 {
 	bool enabled = true;
@@ -123,6 +100,15 @@ struct StaticMeshRayHit
 	std::shared_ptr<const StaticMeshActor> actor;
 	size_t mesh_slot_index;
 	uint32_t triangle_index;  // Index within the mesh slot.
+};
+
+
+struct TransformGroup
+{
+	asset::Guid id;
+	std::string name;
+	math::Transform world;
+	asset::Guid parent_id;
 };
 
 
@@ -177,15 +163,34 @@ public:
 	bool hasDirectionalLight() const { return has_directional_light_; }
 	void setHasDirectionalLight(bool has_directional_light);
 
-	std::vector<PointLight>& getPointLights() { return point_lights_; }
-	const std::vector<PointLight>& getPointLights() const { return point_lights_; }
-	std::vector<AreaLight>& getAreaLights() { return area_lights_; }
-	const std::vector<AreaLight>& getAreaLights() const { return area_lights_; }
+	// Snapshots are ordered with standalone objects first for editor selection.
+	std::vector<PointLight> getPointLights() const;
+	std::vector<AreaLight> getAreaLights() const;
+	void collectPointLights(std::vector<PointLight>& output) const;
+	bool insertLight(const PointLight& light, size_t index = SIZE_MAX);
+	bool insertLight(const AreaLight& light, size_t index = SIZE_MAX);
+	bool updateLight(const PointLight& light);
+	bool updateLight(const AreaLight& light);
+	bool removeLight(ObjectIdentity identity);
+	Actor* findActor(asset::Guid id);
+	const Actor* findActor(asset::Guid id) const;
+	std::vector<PointLight> getStandalonePointLights() const;
+	std::vector<AreaLight> getStandaloneAreaLights() const;
 
 	FogSettings& getFog() { return fog_; }
 	const FogSettings& getFog() const { return fog_; }
 	bool hasFog() const { return has_fog_; }
 	void setHasFog(bool has_fog) { has_fog_ = has_fog; }
+
+	const std::vector<TransformGroup>& getGroups() const { return groups_; }
+	const TransformGroup* findGroup(asset::Guid id) const;
+	bool addGroup(const TransformGroup& group);
+	bool removeEmptyGroup(asset::Guid id);
+	bool renameGroup(asset::Guid id, const std::string& name);
+	bool setParent(asset::Guid child, asset::Guid parent);
+	math::Transform getLocalTransform(asset::Guid parent, const math::Transform& world) const;
+	math::Transform getWorldTransform(asset::Guid parent, const math::Transform& local) const;
+	bool setGroupTransform(asset::Guid id, const math::Transform& world);
 
 	void addActor(const std::shared_ptr<Actor>& actor);
 	void insertStaticMeshActor(const std::shared_ptr<StaticMeshActor>& actor, size_t index);
@@ -235,8 +240,17 @@ private:
 	bool show_sun_disk_ = true;
 	DirectionalLight directional_light_;
 	bool has_directional_light_ = true;
-	std::vector<PointLight> point_lights_;
-	std::vector<AreaLight> area_lights_;
+	std::vector<TransformGroup> groups_;
+	void trackLights(Actor& actor);
+	void untrackLights(Actor& actor);
+	void prepareLights() const;
+	std::shared_ptr<bool> lights_dirty_ = std::make_shared<bool>(true);
+	mutable std::vector<const PointLightComponent*> points_;
+	mutable std::vector<const AreaLightComponent*> areas_;
+	mutable size_t standalone_points_ = 0;
+	mutable size_t standalone_areas_ = 0;
+	template<class Light>
+	bool insertStandaloneLight(const Light& light, size_t index);
 	FogSettings fog_;
 	bool has_fog_ = false;
 	std::vector<std::shared_ptr<Actor>> actors_;

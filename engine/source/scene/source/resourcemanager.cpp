@@ -4,12 +4,42 @@
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/utility/log.h>
 #include <engine/scene/actor.h>
+#include <engine/scene/sceneproducts.h>
 
+#include <charconv>
 #include <chrono>
 #include <utility>
 
 
 namespace scene {
+
+bool isTerrainMaterialSupported(const asset::LoadedMaterialData& material)
+{
+	return material.alpha_mode == asset::EAlphaMode::kOpaque && !material.unlit && !material.uses_specular_glossiness;
+}
+
+
+std::string terrainMaterialProductPath(asset::AssetId id)
+{
+	return "cooked/" + id.guid.toString() + "." + std::to_string(id.sub_id) + ".bmat";
+}
+
+
+asset::AssetId terrainMaterialProductId(const std::filesystem::path& path)
+{
+	if (path.parent_path().filename() != "cooked" || path.extension() != ".bmat") return {};
+	const std::filesystem::path stem = path.stem();
+	const auto guid = asset::Guid::parse(asset::assetPathText(stem.stem()));
+	const std::string slot = asset::assetPathText(stem.extension());
+	if (!guid || slot.size() < 2) return {};
+
+	uint32_t sub_id = 0;
+	const char* end = slot.data() + slot.size();
+	const auto parsed = std::from_chars(slot.data() + 1, end, sub_id);
+	if (parsed.ec != std::errc{} || parsed.ptr != end || !sub_id) return {};
+	return { *guid, sub_id };
+}
+
 
 static uint64_t makePrimitiveKey(uint32_t mesh_index, uint32_t primitive_index)
 {
@@ -56,14 +86,27 @@ public:
 		return storeModel(model_path, asset::AssetManager::prepareModel(id, model_path, std::move(shared)));
 	}
 
+	void registerCookedModel(const std::string& key, asset::AssetId id, asset::LoadedModelData model)
+	{
+		if (models_by_path_.contains(key)) return;
+		// Keep one entry per primitive, including LOD0-only meshes, to skip runtime simplification.
+		std::vector<asset::MeshLods> lods;
+		lods.reserve(model.primitives.size());
+		for (auto& primitive : model.primitives) lods.push_back(std::move(primitive.mesh_lods));
+		storeModel(key, asset::AssetManager::splitModel(id, std::move(model)), std::move(lods));
+	}
+
 	bool loadTerrainMaterial(const std::string& material_path)
 	{
 		const std::string key = terrainMaterialResourceKey(material_path);
-		if (models_by_path_.contains(key))
+		const auto cached = models_by_path_.find(key);
+		if (cached != models_by_path_.end())
 		{
-			return true;
+			const auto& materials = cached->second.handle.data->materials;
+			return !materials.empty() && isTerrainMaterialSupported(materials.front());
 		}
 
+		if (material_path.ends_with(".bmat")) return false;
 		asset::LoadedModelData material_file = asset::AssetManager::importMaterial(material_path);
 		if (material_file.materials.empty())
 		{
@@ -75,7 +118,7 @@ public:
 			return texture_index < 0 || (static_cast<size_t>(texture_index) < material_file.textures.size() &&
 				!material_file.textures[texture_index].pixel_data.empty());
 		};
-		if (material.alpha_mode != asset::EAlphaMode::kOpaque || material.unlit || material.uses_specular_glossiness ||
+		if (!isTerrainMaterialSupported(material) ||
 			!has_texture(material.base_color_texture_index) || !has_texture(material.normal_texture_index) ||
 			!has_texture(material.metallic_roughness_texture_index) || !has_texture(material.occlusion_texture_index) ||
 			!has_texture(material.emissive_texture_index))
@@ -91,7 +134,6 @@ public:
 	{
 		ModelUploads uploads;
 		uploads.reserve(pending_models_.size());
-		const std::filesystem::path mesh_lod_root = getMeshLodRoot();
 		for (auto* pending : pending_models_)
 		{
 			auto& [path, model] = *pending;
@@ -101,9 +143,9 @@ public:
 				model.mesh_lods = {};
 				continue;
 			}
-			prepareModelMeshLods(model, [&mesh_lod_root](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
+			prepareModelMeshLods(model, [](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
 			{
-				asset::prepareMeshLods(mesh, lods, mesh_lod_root);
+				asset::prepareMeshLods(mesh, lods);
 			});
 			// A cache snapshot normally pins the GPU entry. A different renderer still needs its own texture payload.
 			auto textures = model.pending ? std::move(*model.pending) : asset::AssetManager::importModel(path, true).textures;
@@ -117,7 +159,6 @@ public:
 	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model)
 	{
 		std::vector<core::JobHandle> preparation;
-		const std::filesystem::path mesh_lod_root = getMeshLodRoot();
 #ifndef BOREAL_DEPLOY
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 #endif
@@ -132,9 +173,9 @@ public:
 			auto& textures = *imported.pending;
 			prepareModelMeshLods(imported, [&](const asset::LoadedMeshData& mesh, asset::MeshLods& lods)
 			{
-				preparation.push_back(jobs.schedule("Prepare mesh LODs", [&mesh, &lods, mesh_lod_root]()
+				preparation.push_back(jobs.schedule("Prepare mesh LODs", [&mesh, &lods]()
 				{
-					asset::prepareMeshLods(mesh, lods, mesh_lod_root);
+					asset::prepareMeshLods(mesh, lods);
 				}));
 			});
 			const std::vector<asset::MaterialTextureUsage> usage = asset::getMaterialTextureUsage(model.materials, textures.size());
@@ -178,12 +219,6 @@ private:
 	using ImportedModels = std::unordered_map<std::string, ImportedModel>;
 
 private:
-	std::filesystem::path getMeshLodRoot() const
-	{
-		return packaged_texture_root_.empty()
-			? std::filesystem::path{} : packaged_texture_root_.parent_path() / asset::kPackagedMeshLodDirectory;
-	}
-
 	template<class Prepare>
 	static void prepareModelMeshLods(ImportedModel& imported, Prepare prepare)
 	{
@@ -207,9 +242,9 @@ private:
 	}
 
 
-	const asset::LoadedModelData& storeModel(const std::string& path, asset::ModelImport model)
+	const asset::LoadedModelData& storeModel(const std::string& path, asset::ModelImport model, std::vector<asset::MeshLods> lods = {})
 	{
-		ImportedModel imported{ std::move(model.model), std::move(model.textures), {}, {} };
+		ImportedModel imported{ std::move(model.model), std::move(model.textures), {}, std::move(lods) };
 		for (const asset::LoadedPrimitiveData& primitive : imported.handle.data->primitives)
 		{
 			const int32_t material = primitive.material_index;
@@ -265,6 +300,12 @@ const asset::LoadedMeshData* ResourceManager::findOpaqueMesh(const MeshHandle& m
 const asset::LoadedModelData& ResourceManager::getOrLoadModel(const std::string&, const std::string& model_path, asset::AssetId id)
 {
 	return impl_->getOrLoadModel(model_path, id);
+}
+
+
+void ResourceManager::registerCookedModel(const std::string& key, asset::AssetId id, asset::LoadedModelData model)
+{
+	impl_->registerCookedModel(key, id, std::move(model));
 }
 
 

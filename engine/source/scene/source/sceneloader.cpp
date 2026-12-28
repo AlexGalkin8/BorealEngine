@@ -1,4 +1,5 @@
 #include "engine/scene/sceneloader.h"
+#include <engine/scene/sceneproducts.h>
 #include "engine/scene/sceneformat.h"
 #include "engine/scene/resourcemanager.h"
 #include "engine/scene/common.h"
@@ -9,8 +10,10 @@
 #include "engine/scene/terrain.h"
 
 #include "actor.hpp"
+#include "cookedscene.hpp"
 #include "../../../third_party/tinygltf/source/json.hpp"
 #include <engine/asset/scenereferences.h>
+#include <engine/asset/sceneasset.h>
 
 #include <engine/math/math_utils.h>
 #include <engine/core/asset/modelloader.h>
@@ -21,9 +24,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -36,7 +41,11 @@ namespace scene {
 
 struct SceneModelEntry
 {
+	std::optional<ObjectIdentity> identity;
 	asset::AssetId asset_id;
+	std::optional<size_t> batch_slot;
+	EMeshRole role = EMeshRole::kSurface;
+	uint32_t material_product = 0;
 	std::string model_name;
 	std::string model_path;
 	std::string actor_name;
@@ -106,13 +115,6 @@ static std::string readTextFile(const std::string& path)
 }
 
 
-static std::string resolveScenesDirectory(const std::string& data_root_path)
-{
-	const std::string root = data_root_path.empty() ? kDataDirectory : data_root_path;
-	return root + "/" + kScenesDirectory;
-}
-
-
 static std::string resolveSceneFilePath(const std::string& scene_name, const std::string& data_root_path)
 {
 	if (scene_name.empty())
@@ -120,7 +122,13 @@ static std::string resolveSceneFilePath(const std::string& scene_name, const std
 		return {};
 	}
 
-	return resolveScenesDirectory(data_root_path) + "/" + scene_name + "/" + scene_name + ".json";
+	const auto root = asset::assetPath(data_root_path.empty() ? kDataDirectory : data_root_path);
+	const auto name = asset::assetPath(scene_name);
+	const auto relative = asset::sceneRelativePath(root, name);
+	if (asset::Package::required(root)) return asset::assetPathText(root / asset::kPackageName / relative);
+	std::error_code error;
+	if (std::filesystem::is_regular_file(root / relative, error)) return asset::assetPathText(root / relative);
+	return asset::assetPathText(root / kScenesDirectory / name / asset::assetPath(scene_name + ".json"));
 }
 
 
@@ -297,16 +305,9 @@ static bool extractNumberValue(std::string_view text, std::string_view key, floa
 		return false;
 	}
 
-	try
-	{
-		value = std::stof(std::string(text.substr(number_begin, number_end - number_begin)));
-	}
-	catch (...)
-	{
-		return false;
-	}
-
-	return true;
+	const char* end = text.data() + number_end;
+	const auto parsed = std::from_chars(text.data() + number_begin, end, value);
+	return parsed.ec == std::errc{} && parsed.ptr == end;
 }
 
 
@@ -414,6 +415,17 @@ static std::string readStringField(const nlohmann::json& object, const char* key
 }
 
 
+// getSceneFormatError validates both fields before scene construction.
+static std::optional<ObjectIdentity> readIdentity(const nlohmann::json& entry)
+{
+	if (!entry.contains("object_id")) return {};
+	return ObjectIdentity{
+		asset::Guid::parse(readStringField(entry, "object_id")).value(),
+		asset::Guid::parse(readStringField(entry, "component_id")).value()
+	};
+}
+
+
 static std::vector<SceneModelEntry> extractModelEntries(const nlohmann::json& document)
 {
 	std::vector<SceneModelEntry> entries;
@@ -427,7 +439,12 @@ static std::vector<SceneModelEntry> extractModelEntries(const nlohmann::json& do
 		const auto& model = (*models)[index];
 		const std::string model_object = model.dump();
 		SceneModelEntry entry;
+		entry.identity = readIdentity(model);
 		entry.asset_id.guid = asset::Guid::parse(readStringField(model, "asset_id")).value_or(asset::Guid{});
+		entry.asset_id.sub_id = model.value("mesh_id", 0u);
+		entry.material_product = model.value("material_id", 0u);
+		if (readStringField(model, "render_role") == "mesh_decal") entry.role = EMeshRole::kMeshDecal;
+		if (model.contains("batch_slot")) entry.batch_slot = model.at("batch_slot").get<size_t>();
 		entry.model_name = readStringField(model, "name");
 		entry.model_path = readStringField(model, "path");
 		entry.actor_name = readStringField(model, "actor_name");
@@ -519,6 +536,7 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 		actor = std::make_shared<ActorType>(actor_name);
 	}
 	actor->setTransform(base_transform);
+	if (entry.identity) actor->restoreIdentity(*entry.identity);
 	actor->setSourceModelIndex(entry.source_index);
 	const bool use_node_transforms = (entry.use_gltf_node_transforms || loaded_model.use_node_transforms_by_default) &&
 		!loaded_model.mesh_instances.empty();
@@ -535,6 +553,7 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	std::vector<math::AABB> primitive_bounds(loaded_model.primitives.size());
 	for (size_t index = 0; index < loaded_model.primitives.size(); ++index)
 	{
+		if (entry.batch_slot && *entry.batch_slot != index) continue;
 		for (const asset::LoadedMeshData::Vertex& vertex : loaded_model.primitives[index].mesh_data.vertices)
 		{
 			primitive_bounds[index].expand({ vertex.position[0], vertex.position[1], vertex.position[2] });
@@ -546,11 +565,17 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 	{
 		scene::MeshSlot& slot = mesh_slots.emplace_back();
 		slot.local_transform = local_transform;
+		slot.role = entry.role;
 		slot.model_node_index = node_index;
 #ifndef BOREAL_DEPLOY
 		slot.local_bounds = primitive_bounds[static_cast<size_t>(&primitive_data - loaded_model.primitives.data())];
 #endif
 		slot.mesh.resource_path = resource_path;
+		if (entry.asset_id.sub_id)
+		{
+			slot.mesh.mesh_product = entry.asset_id;
+			slot.mesh.material_product = entry.material_product;
+		}
 		slot.mesh.primitive = EMeshPrimitive::kTriangle;
 		slot.mesh.mesh_index = primitive_data.mesh_index;
 		slot.mesh.primitive_index = primitive_data.primitive_index;
@@ -573,7 +598,11 @@ static std::shared_ptr<StaticMeshActor> createActorFromLoadedModel(
 		}
 	};
 
-	if (use_node_transforms)
+	if (entry.batch_slot)
+	{
+		add_slot(loaded_model.primitives[*entry.batch_slot], math::Matrix4x4::identity(), asset::ModelNode::kNoParent);
+	}
+	else if (use_node_transforms)
 	{
 		for (const asset::LoadedMeshInstance& instance : loaded_model.mesh_instances)
 		{
@@ -824,14 +853,61 @@ static FogSettings readFogSettings(const nlohmann::json& object)
 }
 
 
+static bool loadTransformGroups(Scene& scene, const nlohmann::json& document)
+{
+	const auto groups = document.find("transform_groups");
+	if (groups != document.end())
+	{
+		if (!groups->is_array()) return false;
+		for (const auto& entry : *groups)
+		{
+			if (!entry.is_object()) return false;
+			const auto id = asset::Guid::parse(readStringField(entry, "object_id"));
+			const auto position = entry.find("position");
+			const auto rotation = entry.find("rotation_xyzw");
+			const auto scale = entry.find("scale");
+			const auto numeric = [](const auto& values, size_t size)
+			{
+				return values.is_array() && values.size() == size &&
+					std::all_of(values.begin(), values.end(), [](const auto& value) { return value.is_number(); });
+			};
+			if (!id || position == entry.end() || !numeric(*position, 3) ||
+				rotation == entry.end() || !numeric(*rotation, 4) || scale == entry.end() || !scale->is_number()) return false;
+			const float s = scale->get<float>();
+			const math::Transform world{
+				{ position->at(0).get<float>(), position->at(1).get<float>(), position->at(2).get<float>() },
+				{ rotation->at(0).get<float>(), rotation->at(1).get<float>(), rotation->at(2).get<float>(), rotation->at(3).get<float>() },
+				{ s, s, s }
+			};
+			if (!scene.addGroup({ *id, readStringField(entry, "name"), world, {} })) return false;
+		}
+	}
+
+	// Resolve only after all pivots and leaves exist. File order does not define ancestry.
+	for (const char* key : { "transform_groups", "models", "point_lights", "area_lights" })
+	{
+		const auto entries = document.find(key);
+		if (entries == document.end()) continue;
+		for (const auto& entry : *entries)
+		{
+			if (!entry.contains("parent_id")) continue;
+			const auto child = asset::Guid::parse(readStringField(entry, "object_id"));
+			const auto parent = asset::Guid::parse(readStringField(entry, "parent_id"));
+			if (!child || !parent || !scene.setParent(*child, *parent)) return false;
+		}
+	}
+	return true;
+}
+
+
 static std::unique_ptr<Scene> loadSceneFromJsonText(
 	std::string_view json_text,
 	const nlohmann::json& document,
 	const std::string& data_root_path,
 	ResourceManager* external_resources,
-	platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache)
+	platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache, CookedScene* cooked)
 {
-	std::string scene_name = extractStringValue(json_text, "name");
+	std::string scene_name = readStringField(document, "name");
 	if (scene_name.empty())
 	{
 		scene_name = "scene";
@@ -947,7 +1023,8 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 			light.shadow_width = shadow_width;
 		}
 		float cascade_distance = light.cascade_shadow_distance;
-		if (extractNumberValue(light_object, "cascade_shadow_distance", cascade_distance) && std::isfinite(cascade_distance) && cascade_distance >= 0.0f)
+		if (extractNumberValue(light_object, "cascade_shadow_distance", cascade_distance) &&
+			std::isfinite(cascade_distance) && cascade_distance >= 0.0f)
 		{
 			light.cascade_shadow_distance = cascade_distance;
 		}
@@ -988,41 +1065,6 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene->setHasFog(true);
 	}
 
-	const std::vector<std::string> point_light_objects = extractObjectsArray(json_text, "point_lights");
-	std::vector<PointLight>& point_lights = scene->getPointLights();
-	for (const std::string& light_object : point_light_objects)
-	{
-		if (point_lights.size() == kMaxPointLights)
-		{
-			break;
-		}
-
-		PointLight& light = point_lights.emplace_back();
-		extractBoolValue(light_object, "enabled", light.enabled);
-		extractBoolValue(light_object, "casts_shadows", light.casts_shadows);
-		extractVector3Value(light_object, "position", light.position);
-		extractVector3Value(light_object, "color", light.color);
-		extractNumberValue(light_object, "intensity", light.intensity);
-		extractNumberValue(light_object, "radius", light.radius);
-		float source_radius = 0.0f;
-		if (extractNumberValue(light_object, "source_radius", source_radius) && std::isfinite(source_radius))
-		{
-			light.source_radius = std::max(source_radius, 0.0f);
-		}
-	}
-
-	for (const std::string& light_object : extractObjectsArray(json_text, "area_lights"))
-	{
-		AreaLight& light = scene->getAreaLights().emplace_back();
-		extractBoolValue(light_object, "enabled", light.enabled);
-		extractVector3Value(light_object, "position", light.position);
-		extractVector3Value(light_object, "rotation_degrees", light.rotation_degrees);
-		extractVector3Value(light_object, "color", light.color);
-		extractNumberValue(light_object, "width", light.width);
-		extractNumberValue(light_object, "height", light.height);
-		extractNumberValue(light_object, "intensity", light.intensity);
-	}
-
 	const std::string scene_path = readStringField(document, "scene_path");
 	std::vector<SceneModelEntry> model_entries = extractModelEntries(document);
 
@@ -1052,11 +1094,26 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 	{
 		const std::string resolved_model_path = model_entry.model_path.empty()
 			? resolveModelPath(scene_path, model_entry.model_name, data_root_path) : model_entry.model_path;
+		if (cooked)
+		{
+			const auto it = cooked->models.find(resolved_model_path);
+			if (it == cooked->models.end()) return nullptr;
+			if (!it->second.primitives.empty())
+			{
+				const asset::AssetId id = model_entry.batch_slot ? asset::AssetId{ model_entry.asset_id.guid } : model_entry.asset_id;
+				resource_manager.registerCookedModel(resolved_model_path, id, std::move(it->second));
+			}
+		}
 		const std::string resolved_model_name = model_entry.model_name;
 		const auto& loaded_model = resource_manager.getOrLoadModel(resolved_model_name, resolved_model_path, model_entry.asset_id);
 		if (loaded_model.primitives.empty())
 		{
 			LOG_ERROR("Scene", "Could not load model '{}' for scene '{}'.", resolved_model_path, scene_name);
+			return nullptr;
+		}
+		if (model_entry.batch_slot && *model_entry.batch_slot >= loaded_model.primitives.size())
+		{
+			LOG_ERROR("Scene", "Invalid mesh slot for model '{}' in scene '{}'.", resolved_model_path, scene_name);
 			return nullptr;
 		}
 
@@ -1093,6 +1150,67 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 		scene->addActor(std::move(actor));
 	}
 
+	const auto lights = [&](const char* name) -> const nlohmann::json&
+	{
+		static const auto empty = nlohmann::json::array();
+		const auto group = document.find(name);
+		return group != document.end() && group->is_array() ? *group : empty;
+	};
+	const auto attach = [&](auto& light, const nlohmann::json& entry)
+	{
+		if (!entry.contains("owner_id")) return scene->insertLight(light);
+		const auto owner = asset::Guid::parse(readStringField(entry, "owner_id"));
+		const auto component = asset::Guid::parse(readStringField(entry, "component_id"));
+		if (!owner || !component) return false;
+		auto* actor = dynamic_cast<StaticMeshActor*>(scene->findActor(*owner));
+		light.identity = { *owner, *component };
+		return actor && actor->addLight(light) != nullptr;
+	};
+	size_t point_count = 0;
+	for (const auto& entry : lights("point_lights"))
+	{
+		if (point_count == kMaxPointLights) return nullptr;
+
+		if (!entry.is_object()) continue;
+		const auto light_object = entry.dump();
+		PointLight light;
+		if (const auto identity = readIdentity(entry)) light.identity = *identity;
+		extractBoolValue(light_object, "enabled", light.enabled);
+		extractBoolValue(light_object, "casts_shadows", light.casts_shadows);
+		extractVector3Value(light_object, "position", light.position);
+		extractVector3Value(light_object, "color", light.color);
+		extractNumberValue(light_object, "intensity", light.intensity);
+		extractNumberValue(light_object, "radius", light.radius);
+		float source_radius = 0.0f;
+		if (extractNumberValue(light_object, "source_radius", source_radius) && std::isfinite(source_radius))
+		{
+			light.source_radius = std::max(source_radius, 0.0f);
+		}
+		if (!attach(light, entry)) return nullptr;
+		++point_count;
+	}
+
+	for (const auto& entry : lights("area_lights"))
+	{
+		if (!entry.is_object()) continue;
+		const auto light_object = entry.dump();
+		AreaLight light;
+		if (const auto identity = readIdentity(entry)) light.identity = *identity;
+		extractBoolValue(light_object, "enabled", light.enabled);
+		extractVector3Value(light_object, "position", light.position);
+		extractVector3Value(light_object, "rotation_degrees", light.rotation_degrees);
+		extractVector3Value(light_object, "color", light.color);
+		extractNumberValue(light_object, "width", light.width);
+		extractNumberValue(light_object, "height", light.height);
+		extractNumberValue(light_object, "intensity", light.intensity);
+		if (!attach(light, entry)) return nullptr;
+	}
+
+	if (!loadTransformGroups(*scene, document))
+	{
+		LOG_ERROR("Scene", "Invalid transform group or parent link in scene '{}'.", scene_name);
+		return nullptr;
+	}
 	return scene;
 }
 
@@ -1100,47 +1218,95 @@ static std::unique_ptr<Scene> loadSceneFromJsonText(
 std::vector<std::string> SceneLoader::listSceneNames(const std::string& data_root_path)
 {
 	std::vector<std::string> scene_names;
+	const auto root = asset::assetPath(data_root_path.empty() ? kDataDirectory : data_root_path);
+	if (asset::Package::required(root))
+	{
+		if (const auto package = asset::Package::open(root / asset::kPackageName))
+		{
+			for (const auto& entry : package->entries())
+			{
+				if (entry.first.extension() == L".bscene") scene_names.push_back(asset::assetPathText(entry.first.stem()));
+			}
+		}
+		return scene_names;
+	}
 	std::error_code error;
 	const std::filesystem::directory_iterator end;
-	for (std::filesystem::directory_iterator entry(resolveScenesDirectory(data_root_path), error);
+	for (std::filesystem::directory_iterator entry(root / kScenesDirectory, error);
 		!error && entry != end; entry.increment(error))
 	{
-		const std::string scene_name = entry->path().filename().string();
 		std::error_code file_error;
-		if (std::filesystem::is_regular_file(resolveSceneFilePath(scene_name, data_root_path), file_error))
+		if (entry->is_regular_file(file_error) && entry->path().extension() == L".bscene")
+		{
+			scene_names.push_back(asset::assetPathText(entry->path().stem()));
+			continue;
+		}
+		if (!entry->is_directory(file_error)) continue;
+		const std::string scene_name = asset::assetPathText(entry->path().filename());
+		if (std::filesystem::is_regular_file(asset::assetPath(resolveSceneFilePath(scene_name, data_root_path)), file_error))
 		{
 			scene_names.push_back(scene_name);
 		}
 	}
 	std::sort(scene_names.begin(), scene_names.end());
+	scene_names.erase(std::unique(scene_names.begin(), scene_names.end()), scene_names.end());
 	return scene_names;
 }
 
 
 static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const std::string& data_root_path,
-	ResourceManager* external_resources, platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache)
+	ResourceManager* external_resources, platform::IInput* input, const std::shared_ptr<const CpuAssetCache>& cache,
+	asset::Guid scene_id = {})
 {
-	const std::string scene_file_path = resolveSceneFilePath(scene_name, data_root_path);
-	if (scene_file_path.empty())
+	std::string scene_file_path = resolveSceneFilePath(scene_name, data_root_path);
+	if (scene_file_path.empty() && !scene_id.isValid())
 	{
 		return nullptr;
 	}
 
-	const std::string json_text = readTextFile(scene_file_path);
-	if (json_text.empty())
+	std::optional<CookedScene> cooked;
+	std::string json_text;
+	nlohmann::json document;
+	if (scene_id.isValid() || scene_file_path.ends_with(".bscene"))
 	{
-		return nullptr;
+		const auto root = asset::assetPath(data_root_path.empty() ? kDataDirectory : data_root_path);
+		asset::AssetRegistry registry;
+		if (!registry.scan(root, asset::EScanMode::kReadOnly, false))
+		{
+			LOG_ERROR("Scene", "Could not index cooked assets in '{}'.", data_root_path);
+			return nullptr;
+		}
+		if (scene_id.isValid())
+		{
+			const auto* record = registry.find(scene_id);
+			if (!record || record->metadata.type != asset::EAssetType::kScene ||
+				_wcsicmp(record->relative_path.extension().c_str(), L".bscene")) return nullptr;
+			scene_file_path = asset::assetPathText(registry.root() / record->relative_path);
+		}
+		const auto product = asset::readSceneAsset(asset::assetPath(scene_file_path));
+		if (!product || (scene_id.isValid() && product->id.guid != scene_id) || !(cooked = readCookedScene(registry, *product)))
+		{
+			LOG_ERROR("Scene", "Invalid cooked scene or unresolved product in '{}'.", scene_file_path);
+			return nullptr;
+		}
+		// readCookedScene validates the stored document before adding internal batch slots.
+		document = std::move(cooked->settings);
+		json_text = document.dump();
+	}
+	else
+	{
+		json_text = readTextFile(scene_file_path);
+		if (json_text.empty()) return nullptr;
+		document = nlohmann::json::parse(json_text, nullptr, false);
+		const std::string format_error = getSceneFormatError(document);
+		if (!format_error.empty())
+		{
+			LOG_ERROR("Scene", "Cannot load '{}'. {}", scene_file_path, format_error);
+			return nullptr;
+		}
 	}
 
-	nlohmann::json document = nlohmann::json::parse(json_text, nullptr, false);
-	const std::string format_error = getSceneFormatError(document);
-	if (!format_error.empty())
-	{
-		LOG_ERROR("Scene", "Cannot load '{}'. {}", scene_file_path, format_error);
-		return nullptr;
-	}
-
-	if (asset::hasSceneReferences(document))
+	if (!cooked && asset::hasSceneReferences(document))
 	{
 		const auto root = asset::assetPath(data_root_path.empty() ? kDataDirectory : data_root_path);
 		std::string error;
@@ -1163,12 +1329,14 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		}
 	}
 
-	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input, cache);
+	std::unique_ptr<Scene> scene = loadSceneFromJsonText(json_text, document, data_root_path, external_resources, input, cache,
+		cooked ? &*cooked : nullptr);
 #ifdef BOREAL_DEPLOY
 	if (scene)
 	{
 		const std::filesystem::path data_root(utility::translateStringToWString(data_root_path.empty() ? kDataDirectory : data_root_path));
-		const std::filesystem::path packaged_textures = data_root / asset::kPackagedTextureDirectory;
+		const std::filesystem::path packaged_textures =
+			(asset::Package::required(data_root) ? data_root / asset::kPackageName : data_root) / asset::kPackagedTextureDirectory;
 		scene->getResourceManager().setPackagedTextureRoot(packaged_textures);
 		if (external_resources)
 		{
@@ -1176,17 +1344,42 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		}
 	}
 #endif
+	if (scene && cooked)
+	{
+		for (const auto* layer : { "terrain_material", "terrain_cover", "foliage" })
+		{
+			if (!document.contains(layer)) continue;
+			const auto& entry = document.at(layer);
+			const auto relative = readStringField(entry, "asset");
+			const auto resolved = resolveDataAsset(data_root_path, relative);
+			if (resolved.absolute.empty()) return nullptr;
+			const auto absolute = asset::assetPathText(resolved.absolute);
+			const bool foliage = std::string_view(layer) == "foliage";
+			const auto key = foliage ? absolute : ResourceManager::terrainMaterialResourceKey(absolute);
+			const auto id = asset::Guid::parse(readStringField(entry, "asset_id"));
+			const auto model = cooked->models.find(foliage ? absolute : relative);
+			if (!id || model == cooked->models.end()) return nullptr;
+			auto& resources = foliage && external_resources ? *external_resources : scene->getResourceManager();
+			if (!model->second.materials.empty() || !model->second.primitives.empty())
+			{
+				const auto slot = foliage ? entry.value("mesh_id", 0u) : entry.at("material_id").get<uint32_t>();
+				resources.registerCookedModel(key, { *id, slot }, std::move(model->second));
+			}
+		}
+	}
 	if (scene && terrain)
 	{
 		scene->setTerrain(std::move(terrain));
 		const nlohmann::json::const_iterator material_entry = document.find("terrain_material");
 		if (material_entry != document.end() && !readTerrainMaterial(*scene, *material_entry, data_root_path, false))
 		{
+			if (cooked) return nullptr;
 			LOG_WARNING("Scene", "Scene file '{}' contains an invalid terrain material definition.", scene_file_path);
 		}
 		const nlohmann::json::const_iterator cover_entry = document.find("terrain_cover");
 		if (cover_entry != document.end() && !readTerrainMaterial(*scene, *cover_entry, data_root_path, true))
 		{
+			if (cooked) return nullptr;
 			LOG_WARNING("Scene", "Scene file '{}' contains an invalid terrain cover definition.", scene_file_path);
 		}
 	}
@@ -1194,12 +1387,104 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 	if (scene && foliage_entry != document.end())
 	{
 		ResourceManager& resource_manager = external_resources ? *external_resources : scene->getResourceManager();
-		if (!readFoliage(*scene, resource_manager, *foliage_entry, data_root_path))
+		if (!readFoliage(*scene, resource_manager, *foliage_entry, data_root_path) ||
+			(cooked && (!scene->getFoliage() || !scene->getFoliage()->model)))
 		{
+			if (cooked) return nullptr;
 			LOG_WARNING("Scene", "Scene file '{}' contains an invalid or unavailable foliage definition.", scene_file_path);
 		}
 	}
 	return scene;
+}
+
+
+std::unique_ptr<Scene> SceneLoader::loadByGuid(asset::Guid guid, const std::string& data_root_path, platform::IInput* input)
+{
+	if (!guid.isValid()) return nullptr;
+	return loadSceneFile({}, data_root_path, nullptr, input, {}, guid);
+}
+
+
+std::unique_ptr<Scene> loadModelBranch(const asset::AssetRegistry& registry, asset::Guid id, ResourceManager& resources)
+{
+	using Json = nlohmann::json;
+	const auto* record = registry.find(id);
+	if (!record || record->metadata.type != asset::EAssetType::kModel) return {};
+	const auto product = asset::readModelAsset(registry.root() / record->relative_path);
+	if (!product || product->id.guid != id) return {};
+	Json data = Json::from_cbor(product->document, true, false);
+	const auto library = data.find("library");
+	const auto settings = data.find("settings");
+	if (data.size() != 2 || library == data.end() || !library->is_object() || !library->empty() || settings == data.end()) return {};
+	constexpr const char* kModelSections[] = { "transform_groups", "models", "point_lights", "area_lights" };
+	if (settings->size() != std::size(kModelSections) || !getSceneFormatError(*settings).empty()) return {};
+	const auto models = settings->find("models");
+	if (models == settings->end() || models->empty()) return {};
+	std::map<std::string, std::string> ids;
+	size_t roots = 0;
+	const auto valid_vector = [](const Json& entry, const char* field)
+	{
+		const auto values = entry.find(field);
+		return values != entry.end() && values->is_array() && values->size() == 3 &&
+			std::all_of(values->begin(), values->end(), [](const auto& value)
+			{
+				return value.is_number() && std::isfinite(value.template get<float>());
+			});
+	};
+	for (const char* key : kModelSections)
+	{
+		const auto entries = settings->find(key);
+		if (entries == settings->end() || !entries->is_array()) return {};
+		for (Json& entry : *entries)
+		{
+			if (!entry.is_object() || !valid_vector(entry, "position")) return {};
+			if (std::string_view(key) == "models" && (!entry.contains("mesh_id") ||
+				!valid_vector(entry, "scale") || !valid_vector(entry, "rotation_euler_degrees"))) return {};
+			if (!entry.contains("parent_id") && !entry.contains("owner_id"))
+			{
+				if (std::string_view(key) != "transform_groups" || ++roots > 1) return {};
+			}
+			if (!entry.contains("owner_id"))
+			{
+				const std::string original = readStringField(entry, "object_id");
+				const auto fresh = asset::Guid::generate();
+				if (original.empty() || !fresh || !ids.emplace(original, fresh->toString()).second) return {};
+				entry["object_id"] = fresh->toString();
+			}
+			if (std::string_view(key) != "transform_groups")
+			{
+				const auto component = asset::Guid::generate();
+				if (!component || !entry.contains("component_id")) return {};
+				entry["component_id"] = component->toString();
+			}
+		}
+	}
+	if (roots != 1) return {};
+	for (Json& entries : *settings)
+	{
+		for (Json& entry : entries)
+		{
+			for (const char* field : { "parent_id", "owner_id" })
+			{
+				if (!entry.contains(field)) continue;
+				const auto replacement = ids.find(readStringField(entry, field));
+				if (replacement == ids.end()) return {};
+				entry[field] = replacement->second;
+			}
+		}
+	}
+	auto cooked = readCookedScene(registry, { product->id, Json::to_cbor(data) });
+	if (!cooked) return {};
+	auto branch = loadSceneFromJsonText(cooked->settings.dump(), cooked->settings, asset::assetPathText(registry.root()),
+		&resources, nullptr, {}, &*cooked);
+	if (!branch || branch->getStaticMeshActors().size() != models->size()) return {};
+	for (const auto& group : branch->getGroups())
+	{
+		if (!group.parent_id.isValid() && (group.world.position != math::Vector3{} ||
+			group.world.rotation != math::Quaternion{} || group.world.scale != math::Vector3{ 1, 1, 1 })) return {};
+	}
+	for (const auto& actor : branch->getStaticMeshActors()) actor->setSourceModelIndex(StaticMeshActor::kNoSourceModelIndex);
+	return branch;
 }
 
 

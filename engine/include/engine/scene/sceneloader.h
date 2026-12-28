@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/asset/assetid.h>
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +38,7 @@ struct ModelImportResult
 class SceneLoader
 {
 public:
+	static std::unique_ptr<Scene> loadByGuid(asset::Guid guid, const std::string& data_root_path, platform::IInput* input = nullptr);
 	static std::vector<std::string> listSceneNames(const std::string& data_root_path);
 	static std::unique_ptr<Scene> loadFromFile(const std::string& scene_name, const std::string& data_root_path = "",
 		platform::IInput* input = nullptr, const std::shared_ptr<const CpuAssetCache>& cache = {});
