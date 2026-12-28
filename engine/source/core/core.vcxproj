@@ -95,6 +95,7 @@
     <ClInclude Include="..\..\include\engine\core\asset\assetallocator.h" />
     <ClInclude Include="..\..\include\engine\core\asset\modelloader.h" />
     <ClInclude Include="..\..\include\engine\core\asset\meshlod.h" />
+    <ClInclude Include="..\..\include\engine\core\asset\package.h" />
     <ClInclude Include="..\..\include\engine\core\asset\texturemips.h" />
     <ClInclude Include="..\..\include\engine\core\asset\modelnode.h" />
     <ClInclude Include="..\..\include\engine\core\asset\hdrimageloader.h" />
@@ -138,6 +139,7 @@
     <ClCompile Include="source\texturepreparation.cpp" />
     <ClInclude Include="source\deriveddata.hpp" />
     <ClCompile Include="source\meshlod.cpp" />
+    <ClCompile Include="source\package.cpp" />
     <ClCompile Include="..\..\third_party\meshoptimizer\allocator.cpp" />
     <ClCompile Include="..\..\third_party\meshoptimizer\simplifier.cpp" />
     <ClCompile Include="..\..\third_party\meshoptimizer\vcacheoptimizer.cpp" />

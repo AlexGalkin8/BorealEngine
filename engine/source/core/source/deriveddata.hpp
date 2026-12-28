@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <engine/core/asset/package.h>
 #include <span>
 
 #include <windows.h>
@@ -66,9 +67,9 @@ class Reader
 {
 public:
 	explicit Reader(const std::filesystem::path& path)
-		: file_(path, std::ios::binary | std::ios::ate), actual_(makeHeader(path))
+		: file_(path), actual_(makeHeader(path))
 	{
-		const auto size = file_.tellg();
+		const auto size = file_.size();
 		if (size < static_cast<std::streamoff>(sizeof(Header)))
 		{
 			return;
@@ -94,7 +95,7 @@ public:
 	bool expects(size_t size) const { return valid_ && stored_.size == size; }
 
 private:
-	std::ifstream file_;
+	AssetInput file_;
 	Header actual_;
 	Header stored_;
 	bool valid_ = false;
