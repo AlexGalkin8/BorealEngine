@@ -3,6 +3,7 @@
 
 #include <engine/core/utility/buildinfo.h>
 #include <engine/scene/scene.h>
+#include <engine/scene/sceneformat.h>
 #include <engine/scene/sceneloader.h>
 #include <engine/scene/terrain.h>
 
@@ -54,10 +55,11 @@ void checkProject()
 {
 	const fs::path project = "test.borealproject";
 	fs::path settings;
-	write("data/settings.json", "{}");
+	write("config/settings.json", "{}");
 	require(editor::writeNewProjectDescriptor(project), "create descriptor");
-	require(editor::readProjectSettings(project, settings).empty() && settings == "data/settings.json", "resolve settings");
+	require(editor::readProjectSettings(project, settings).empty() && settings == "config/settings.json", "resolve settings");
 	require(read(project).find(core::getEngineVersion().text) != std::string::npos, "record engine version");
+	write("data/settings.json", "{}");
 	constexpr auto kLegacy = "BorealProject 1\ndata/settings.json\n";
 	write(project, kLegacy);
 	require(editor::readProjectSettings(project, settings).empty() && read(project) == kLegacy, "read legacy descriptor without edits");
@@ -94,6 +96,32 @@ void checkScene()
 	write(path, saved.dump());
 	auto reopened = load();
 	require(reopened && reopened->getExposureEv() == -2.f, "load by schema regardless of writer version");
+
+	const auto reject_models = [&](std::string_view models)
+	{
+		const std::string invalid = R"({"models":)" + std::string(models) + "}";
+		write(path, invalid);
+		require(!load(), "reject malformed model entries before import");
+		require(!editor::saveLevel(path, *level, layout, error) && !error.empty() && read(path) == invalid,
+			"keep externally replaced models intact");
+	};
+	for (const char* models : { "null", "{}", "[null]", "[1]", R"([{"path":"test.glb","mesh_id":"123"}])",
+		R"([{"batch_slot":0}])", R"([{"batch_slot":"0"}])", R"([{"mesh_id":1}])", R"([{"material_id":1}])", R"([{"mesh_id":0,"material_id":1}])" })
+	{
+		reject_models(models);
+	}
+	for (const char* value : { "4294967296", "-1", "1.0", "true", "null", R"("1")" })
+	{
+		reject_models(std::string(R"([{"mesh_id":)") + value + R"(,"material_id":0}])");
+		reject_models(std::string(R"([{"mesh_id":1,"material_id":)") + value + "}]");
+	}
+	reject_models(R"([{"render_role":"mesh_decal"}])");
+	reject_models(R"([{"mesh_id":1,"material_id":2,"render_role":"unknown"}])");
+	reject_models(R"([{"mesh_id":1,"material_id":2,"render_role":true}])");
+	const auto decal = nlohmann::json::parse(R"({"models":[{"mesh_id":1,"material_id":2,"render_role":"mesh_decal"}]})");
+	require(scene::getSceneFormatError(decal).empty(), "accept explicit mesh decals");
+	const auto products = nlohmann::json::parse(R"({"models":[{"mesh_id":4294967295,"material_id":0},{"mesh_id":1,"material_id":4294967295}]})");
+	require(scene::getSceneFormatError(products).empty(), "accept maximum product IDs and a mesh without a material");
 
 	// Fixed samples for the first three nested terrain formats, independent of the current writer.
 	for (unsigned version : { 1u, 2u, 3u })
@@ -150,6 +178,7 @@ int main(int argc, char** argv)
 	require(argc == 2 && std::filesystem::create_directory(argv[1]), "pass a new, unused scratch directory");
 	std::filesystem::current_path(argv[1]);
 	std::filesystem::create_directory("data");
+	std::filesystem::create_directory("config");
 	checkProject();
 	checkScene();
 	std::puts("Project and scene format checks passed.");

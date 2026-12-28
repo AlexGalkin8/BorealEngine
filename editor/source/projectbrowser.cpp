@@ -77,20 +77,6 @@ fs::path findShowcase(fs::path directory)
 }
 
 
-fs::path getRecentListPath()
-{
-	PWSTR local_app_data = nullptr;
-	if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)))
-	{
-		return {};
-	}
-
-	const fs::path path = fs::path(local_app_data) / L"BorealEditor/recent-projects.txt";
-	CoTaskMemFree(local_app_data);
-	return path;
-}
-
-
 bool isSameProject(const fs::path& first, const fs::path& second)
 {
 	std::error_code error;
@@ -598,6 +584,20 @@ fs::path selectProject(const fs::path& showcase, const std::vector<fs::path>& re
 } // namespace
 
 
+fs::path getEditorDataPath(const wchar_t* filename)
+{
+	PWSTR local_app_data = nullptr;
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)))
+	{
+		return {};
+	}
+
+	const fs::path path = fs::path(local_app_data) / L"BorealEditor" / filename;
+	CoTaskMemFree(local_app_data);
+	return path;
+}
+
+
 int runProjectBrowser(std::wstring_view command_line)
 {
 	if (command_line.starts_with(kOpenProjectHelper))
@@ -613,7 +613,7 @@ int runProjectBrowser(std::wstring_view command_line)
 	}
 
 	const fs::path showcase = findShowcase(executable_dir);
-	const fs::path recent_list = getRecentListPath();
+	const fs::path recent_list = getEditorDataPath(L"recent-projects.txt");
 	std::vector<fs::path> recent = loadRecentProjects(recent_list);
 	while (true)
 	{

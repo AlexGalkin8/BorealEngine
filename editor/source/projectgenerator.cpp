@@ -1,5 +1,6 @@
 #include "projectgenerator.h"
 #include "projectdescriptor.h"
+#include "levelstorage.h"
 
 #include <engine/core/utility/utility.h>
 
@@ -174,7 +175,20 @@ std::wstring_view generateProject(const fs::path& project, const fs::path& edito
 	}
 
 	std::wstring_view failure = L"Could not copy the startup scene and settings.";
-	fs::copy(editor_directory / L"data", staging / L"data", fs::copy_options::recursive, error);
+	// Do not inherit old levels, sidecars or caches from an incremental Editor build.
+	const auto data = staging / L"data";
+	fs::create_directory(data, error);
+	const auto config = staging / L"config";
+	if (!error) fs::create_directory(config, error);
+	for (const auto* file : { L"settings.json", L"input.json" })
+	{
+		if (error) break;
+		fs::copy_file(editor_directory / L"config" / file, config / file, error);
+	}
+	if (!error && !createLevelFile(data / L"scenes/empty.bscene", "empty"))
+	{
+		error = std::make_error_code(std::errc::io_error);
+	}
 	if (!error)
 	{
 		failure = L"Could not write the Visual Studio files from the staged templates.";

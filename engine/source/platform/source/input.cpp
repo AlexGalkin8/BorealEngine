@@ -229,7 +229,7 @@ public:
     Win32Input() = default;
     ~Win32Input() override;
 
-    bool init(const std::string& data_root_path, const std::string& config_name, HWND hwnd);
+    bool init(const std::string& config_directory, const std::string& config_name, HWND hwnd);
 
     void update() override;
 
@@ -346,7 +346,7 @@ Win32Input::~Win32Input()
 }
 
 
-bool Win32Input::init(const std::string& data_root_path, const std::string& config_name, HWND hwnd)
+bool Win32Input::init(const std::string& config_directory, const std::string& config_name, HWND hwnd)
 {
     hwnd_ = hwnd;
     g_active_input = this;
@@ -363,7 +363,7 @@ bool Win32Input::init(const std::string& data_root_path, const std::string& conf
     }
 
     // Load bindings
-    const std::string path = data_root_path + "/" + config_name + ".json";
+    const std::string path = config_directory + "/" + config_name + ".json";
     const std::string text = readTextFile(path);
     if (text.empty())
     {
@@ -512,12 +512,12 @@ bool Win32Input::isActionReleased(const std::string& action) const
 
 // ---- Factory --------------------------------------------------------------
 
-std::unique_ptr<IInput> IInput::create(const std::string& data_root_path,
+std::unique_ptr<IInput> IInput::create(const std::string& config_directory,
                                        const std::string& config_name,
                                        WindowHandle window_handle)
 {
     auto input = std::make_unique<Win32Input>();
-    if (!input->init(data_root_path, config_name, static_cast<HWND>(window_handle)))
+    if (!input->init(config_directory, config_name, static_cast<HWND>(window_handle)))
     {
         return nullptr;
     }

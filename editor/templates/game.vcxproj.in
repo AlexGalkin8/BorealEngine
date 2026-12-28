@@ -67,7 +67,7 @@
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
     <None Include="@PROJECT_NAME@.borealproject" />
-    <None Include="data\**\*.json" />
+    <None Include="config\*.json;data\**\*.json;data\**\*.bscene;data\**\*.bmesh;data\**\*.bmat;data\**\*.btex" />
   </ItemGroup>
   <Import Project="$(BorealEngineDirectory)\buildconfiguration.props" />
   <Import Project="$(BorealEngineDirectory)\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />

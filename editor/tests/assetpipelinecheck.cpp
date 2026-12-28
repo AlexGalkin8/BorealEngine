@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <thread>
 #include <fstream>
 #include <stdexcept>
@@ -73,6 +74,7 @@ void checkDerivedData()
 {
 	using namespace asset;
 	const fs::path root = fs::absolute("cooked");
+	require(_wputenv_s(L"BOREAL_MESH_LOD_CACHE_DIR", root.c_str()) == 0, "Isolate mesh import cache");
 	LoadedMeshData mesh;
 	for (uint32_t i = 0; i < 33 * 33; ++i)
 	{
@@ -94,7 +96,7 @@ void checkDerivedData()
 			worker = std::jthread([&]
 			{
 				MeshLods output;
-				if (prepareMeshLods(mesh, output, root, EMeshLodPreparation::kCook) && !output[0].indices.empty())
+				if (prepareMeshLods(mesh, output) && !output[0].indices.empty())
 				{
 					++cooked;
 				}
@@ -105,8 +107,9 @@ void checkDerivedData()
 	MeshLods lods;
 	const auto lod_path = fs::directory_iterator(root / "v3")->path();
 	corrupt(lod_path);
-	require(!prepareMeshLods(mesh, lods, root), "Corrupt packaged LOD");
-	require(prepareMeshLods(mesh, lods, root, EMeshLodPreparation::kCook) && prepareMeshLods(mesh, lods, root), "Recook LOD");
+	require(prepareMeshLods(mesh, lods) && !lods[0].indices.empty(), "Rebuild corrupt import cache");
+	MeshLods cached;
+	require(prepareMeshLods(mesh, cached) && cached[0].indices == lods[0].indices, "Reuse regenerated LOD");
 
 	const auto texture = [&root](ETexturePreparation mode)
 	{
@@ -129,14 +132,14 @@ void run(const fs::path& scratch)
 {
 	using namespace asset;
 	require(fs::create_directory(scratch), "Use a new temporary directory");
-	const auto source = fs::absolute("samples/borealshowcase/data");
+	const auto source = fs::absolute("samples/borealshowcase/authoring");
 	fs::current_path(scratch);
 	checkProducts();
 	checkDerivedData();
-	fs::create_directories("data/scenes/cornell_box/models");
+	fs::create_directories("data/scenes/cornell_box_spheres/models");
 	fs::create_directories("data/environments");
-	const fs::path scene_path = "scenes/cornell_box/cornell_box.json";
-	const fs::path model = "scenes/cornell_box/models/cornell_box.glb";
+	const fs::path scene_path = "scenes/cornell_box_spheres/cornell_box_spheres.json";
+	const fs::path model = "scenes/cornell_box_spheres/models/cornell_box_spheres.glb";
 	const fs::path environment = "environments/cornell_black.hdr";
 	// Keep the migration fixture path-based even though Showcase now uses GUIDs.
 	auto legacy = nlohmann::json::parse(std::ifstream(source / scene_path));
@@ -151,7 +154,7 @@ void run(const fs::path& scratch)
 	{
 		fs::copy_file(source / path, "data" / path);
 	}
-	auto level = scene::SceneLoader::loadFromFile("cornell_box", "data");
+	auto level = scene::SceneLoader::loadFromFile("cornell_box_spheres", "data");
 	require(level && !level->getStaticMeshActors().empty(), "Legacy scene import");
 	std::string error;
 	auto layout = editor::loadOutlinerLayout("data" / scene_path, *level);
@@ -197,15 +200,15 @@ void run(const fs::path& scratch)
 	require(!manager.loadEnvironment(handle.id), "Reject type mismatch");
 	require(manager.loadEnvironment({ registry.find("sky.hdr")->metadata.guid }).data != nullptr, "HDR importer");
 
-	auto reopened = scene::SceneLoader::loadFromFile("cornell_box", "data");
+	auto reopened = scene::SceneLoader::loadFromFile("cornell_box_spheres", "data");
 	require(reopened && !reopened->getStaticMeshActors().empty() && reopened->getEnvironmentPath() == "data/sky.hdr", "Relocation by GUID");
 	auto reopened_layout = editor::loadOutlinerLayout("data" / scene_path, *reopened);
-	fs::copy_file("data/models/relocated].glb.meta", "data/scenes/cornell_box/models/cornell_box.glb.meta");
-	require(!scene::SceneLoader::loadFromFile("cornell_box", "data"), "Ambiguous GUID");
+	fs::copy_file("data/models/relocated].glb.meta", "data/scenes/cornell_box_spheres/models/cornell_box_spheres.glb.meta");
+	require(!scene::SceneLoader::loadFromFile("cornell_box_spheres", "data"), "Ambiguous GUID");
 	require(!editor::saveLevel("data" / scene_path, *reopened, reopened_layout, error), "Reject ambiguous IDs on save");
-	fs::remove("data/scenes/cornell_box/models/cornell_box.glb.meta");
+	fs::remove("data/scenes/cornell_box_spheres/models/cornell_box_spheres.glb.meta");
 	fs::rename("data/sky.hdr.meta", "data/sky.off");
-	require(!scene::SceneLoader::loadFromFile("cornell_box", "data"), "Missing GUID");
+	require(!scene::SceneLoader::loadFromFile("cornell_box_spheres", "data"), "Missing GUID");
 	require(!editor::saveLevel("data" / scene_path, *reopened, reopened_layout, error) && !fs::exists("data/sky.hdr.meta"),
 		"Do not regenerate a missing GUID on save");
 	require(nlohmann::json::parse(std::ifstream("data" / scene_path)) == relocated, "Failed saves leave scene intact");

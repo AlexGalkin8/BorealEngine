@@ -67,7 +67,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(BorealAssimpRoot)\include;$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -91,7 +91,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(BorealAssimpRoot)\include;$(ProjectDir)..\engine\include;$(ProjectDir)..\engine\third_party\imgui;$(ProjectDir)third_party\imguizmo;$(ProjectDir)..\engine\third_party\tinygltf\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -115,7 +115,15 @@
   <ItemGroup>
     <ClCompile Include="source\main.cpp" />
     <ClCompile Include="source\levelpackager.cpp" />
+    <ClInclude Include="source\assetpreview.hpp" />
+    <ClInclude Include="source\assetfiles.hpp" />
+    <ClCompile Include="source\assetfiles.cpp" />
+    <ClCompile Include="source\assetpreview.cpp" />
     <ClCompile Include="source\assetbrowser.cpp" />
+    <ClCompile Include="source\modeltools.cpp" />
+    <ClCompile Include="source\modeleditor.cpp" />
+    <ClCompile Include="source\modelimport.cpp" />
+    <ClCompile Include="..\engine\deploy\materialcooker.cpp" />
     <ClCompile Include="source\levelstorage.cpp" />
     <ClCompile Include="source\editorworkspace.cpp" />
     <ClCompile Include="source\foliagebrush.cpp" />
@@ -146,9 +154,9 @@
     <None Include="assets\fonts\LICENSE-source-sans.md" />
     <None Include="assets\fonts\SourceSans3-Regular.ttf" />
     <None Include=".gitignore" />
-    <None Include="data\settings.json" />
-    <None Include="data\input.json" />
-    <None Include="data\scenes\empty\empty.json" />
+    <None Include="config\settings.json" />
+    <None Include="config\input.json" />
+    <None Include="data\scenes\empty\empty.bscene" />
   </ItemGroup>
   <Import Project="..\engine\buildconfiguration.props" />
   <Import Project="..\engine\version.props" />
@@ -156,7 +164,7 @@
   <Import Project="..\engine\applicationruntime.targets" />
   <Target Name="StageEditorData" AfterTargets="Build">
     <ItemGroup>
-      <EditorData Include="$(ProjectDir)data\**\*.json" />
+      <EditorData Include="$(ProjectDir)data\**\*.bscene" />
       <ProjectTemplate Include="$(ProjectDir)templates\*.in" />
       <EditorFont Include="$(ProjectDir)assets\fonts\*" />
     </ItemGroup>

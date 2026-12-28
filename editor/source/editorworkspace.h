@@ -1,15 +1,16 @@
 #pragma once
 
+#include "assetfiles.hpp"
 #include "foliagebrush.h"
 #include "levelpackager.h"
 #include "levelstorage.h"
 
 #include <engine/viewporthost.h>
+#include <engine/asset/assetid.h>
 #include <engine/core/asset/modelnode.h>
 #include <engine/math/quaternion.h>
+#include <engine/math/aabb.h>
 #include <engine/render/renderer.h>
-
-#include <engine/asset/assetregistry.h>
 
 #include <array>
 #include <future>
@@ -69,6 +70,7 @@ private:
 	{
 		kNone,
 		kLevel,
+		kGroup,
 		kDirectionalLight,
 		kPointLight,
 		kAreaLight,
@@ -146,6 +148,8 @@ private:
 	bool chooseSkyEnvironment(scene::Scene& scene);
 	void drawObjectSidebar(scene::Scene& scene, bool playing);
 	void drawAssetBrowser(scene::Scene& scene);
+	void drawAssetControls(bool open_menu);
+	void navigateAssets(const std::filesystem::path& folder);
 	void drawPlacementSidebar(scene::Scene& scene);
 	bool loadPlacementModel(scene::Scene& scene, const std::filesystem::path& path);
 	void updateObjectPlacement(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
@@ -160,26 +164,55 @@ private:
 	void drawTerrainMaterial(scene::Scene& scene);
 	void applyTerrainMaterial(scene::Scene& scene, const scene::TerrainMaterial& material);
 	void updateTerrainTool(scene::Scene& scene, const scene::Camera& camera, bool viewport_hovered);
-	bool drawGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera);
+	bool drawGizmo(scene::Scene& scene, scene::StaticMeshActor* actor, const scene::Camera& camera);
 	bool drawModelNodeGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera);
-	void drawPointLightGuides(const scene::Scene& scene, const scene::Camera& camera) const;
-	bool drawPointLightGizmo(scene::PointLight& light, const scene::Camera& camera);
+	bool drawLightGuides(scene::Scene& scene, const scene::Camera& camera, bool interactive);
+	bool drawPositionGizmo(scene::Scene& scene, const scene::Camera& camera);
 	bool drawDirectionalLightGuide(scene::DirectionalLight& light, const scene::Camera& camera);
 	bool drawCameraGuide(const scene::Camera& scene_camera, const scene::Camera& viewport_camera, bool interactive);
+	void drawOutlinerHeader();
+	bool drawOutlinerRow(const char* id, const char* name, const char* type, int flags, std::string_view parent = {}) const;
 	std::shared_ptr<scene::StaticMeshActor> drawOutliner(scene::Scene& scene);
 	void focusSelection(const scene::Scene& scene, scene::Camera& camera) const;
 	void drawLightingFolder(scene::Scene& scene);
-	void drawSceneItem(const char* label, ESceneSelection kind, size_t index = 0);
+	void drawSceneItem(const char* label, ESceneSelection kind, size_t index = 0, const char* type = "Light");
 	void selectSceneItem(ESceneSelection kind, size_t index = 0);
 	void drawModelFolder(const std::vector<std::shared_ptr<scene::StaticMeshActor>>& actors, size_t folder_id, bool show_all);
-	void drawOutlinerActor(const std::shared_ptr<scene::StaticMeshActor>& actor, std::span<const uint8_t> visible_nodes);
+	void drawOutlinerActor(const std::shared_ptr<scene::StaticMeshActor>& actor, std::span<const uint8_t> visible_nodes,
+		std::string_view parent_name = {});
 	void acceptActorDrop(size_t folder_id);
 	void requestFolderDialog(size_t folder_id, bool rename);
 	void drawFolderDialog();
 	void drawModelNode(const std::shared_ptr<scene::StaticMeshActor>& actor, uint32_t node_index, std::span<const uint8_t> visible_nodes);
 	void selectActor(const std::shared_ptr<scene::StaticMeshActor>& actor);
-	void drawDetails(scene::StaticMeshActor& actor);
+	void drawGroups(scene::Scene& scene);
+	bool isGroupSelected(asset::Guid id) const;
+	void selectGroup(asset::Guid id, bool toggle);
+	void transformSelection(scene::Scene& scene, const math::Transform& before, const math::Transform& after, bool gizmo);
+	void drawMeshBindings(scene::Scene& scene, const std::shared_ptr<scene::StaticMeshActor>& actor);
+	void updateModelSelection(const scene::Scene& scene);
+	void drawModelActions(scene::Scene& scene);
+	bool drawDetailsSection(const char* label, bool expanded = true);
+	void drawMobility(scene::StaticMeshActor& actor);
+	bool drawModelProperties(const ModelPlacement& branch, scene::Scene& scene);
+	void drawModelRendering(scene::Scene& scene, const ModelPlacement& branch);
+	bool drawTransformSpace(asset::Guid parent);
+	bool drawComponentTree(scene::Scene& scene, const ModelPlacement& branch, const char* name, asset::Guid& selected);
+	void drawComponentTransform(scene::Scene& scene, const std::shared_ptr<scene::StaticMeshActor>& actor);
+	void requestPreview(asset::AssetId id, const std::filesystem::path& relative, asset::EAssetType type);
+	bool saveActiveModel();
+	bool confirmCloseModel();
+	void drawModelTools();
+	void chooseModelImport();
+	math::AABB modelBounds(const scene::Scene& scene) const;
+	void drawParent(scene::Scene& scene, asset::Guid child, asset::Guid parent);
+	void drawDetails(scene::Scene& scene, scene::StaticMeshActor& actor);
+	template<class Light>
+	void drawLightProperties(scene::Scene& scene, Light light, bool attached);
 	void drawSceneDetails(scene::Scene& scene);
+	void drawSkyDetails(scene::Scene& scene);
+	void drawFogDetails(scene::Scene& scene);
+	void drawTerrainDetails(scene::Scene& scene);
 	void drawCameraDetails(scene::Camera& camera);
 
 private:
@@ -204,7 +237,31 @@ private:
 	bool rename_folder_ = false;
 	ESceneSelection scene_selection_ = ESceneSelection::kNone;
 	ESceneSelection scene_object_requested_ = ESceneSelection::kNone;
+	asset::Guid selected_group_;
+	std::vector<asset::Guid> additional_models_;
+	bool pick_ctrl_ = false;
+	bool pick_context_ = false;
+	bool viewport_right_pressed_ = false;
+	std::map<asset::Guid, asset::Guid> model_parents_;
+	std::vector<size_t> outlined_actors_;
+	bool model_menu_ = false;
+	std::filesystem::path open_model_;
+	std::filesystem::path import_source_;
+	struct ModelDocument;
+	std::shared_ptr<ModelDocument> model_document_;
+	bool import_materials_ = true;
+	bool import_lights_ = true;
+	float import_scale_ = 1.f;
+	int import_pivot_ = 0;
+	std::string import_error_;
+	std::array<char, 96> group_name_{};
+	std::array<char, 128> model_name_{};
+	std::string model_save_error_;
+	bool local_space_ = false;
 	size_t selected_light_index_ = 0;
+	asset::Guid selected_component_{};
+	asset::Guid details_root_{};
+	asset::Guid details_component_{};
 	uint32_t selected_node_index_ = asset::ModelNode::kNoParent;
 	std::string model_error_;
 	std::string environment_error_;
@@ -215,26 +272,45 @@ private:
 	std::array<char, 96> new_level_name_ = {};
 	math::Vector3 rotation_degrees_ = {};
 	math::Quaternion displayed_rotation_;
-	bool add_model_requested_ = false;
-	bool add_model_with_camera_and_light_requested_ = false;
-	bool remove_requested_ = false;
+	std::weak_ptr<scene::StaticMeshActor> remove_actor_;
 	EGizmoOperation gizmo_operation_ = EGizmoOperation::kMove;
 	float dpi_scale_ = 1.0f;
 	float sidebar_width_ = 340.0f;
+	float sidebar_drag_start_width_ = 0.0f;
+	float outliner_name_ratio_ = 0.74f;
+	float outliner_height_ratio_ = 0.0f;
+	float outliner_drag_start_ = 0.0f;
+	float outliner_type_x_ = 0.0f;
 	Size viewport_size_;
 	bool fullscreen_viewport_ = false;
 	bool terrain_editor_active_ = false;
 	bool asset_browser_visible_ = false;
 	bool asset_refresh_pending_ = true;
 	std::string asset_scan_error_;
-	std::optional<asset::AssetRegistry> asset_registry_;
-	std::future<asset::AssetRegistry> asset_scan_;
+	std::shared_ptr<const AssetFileIndex> asset_index_;
+	std::future<AssetFileIndex> asset_scan_;
+	std::filesystem::path asset_folder_;
+	std::filesystem::path selected_folder_;
+	bool asset_details_visible_ = false;
+	bool asset_scroll_reset_ = false;
+	std::filesystem::path operation_source_;
+	std::filesystem::path operation_folder_;
+	EAssetOperation asset_operation_ = EAssetOperation::kNewFolder;
+	std::array<char, 1024> asset_name_{};
+	std::string asset_operation_message_;
 	asset::Guid asset_selection_;
+	asset::AssetId product_selection_;
+	std::map<asset::AssetId, std::vector<uint32_t>> thumbnails_;
+	std::future<std::vector<uint32_t>> preview_job_;
+	asset::AssetId preview_id_;
+	uint64_t preview_generation_ = 0;
+	uint64_t asset_generation_ = 0;
 	std::array<char, 192> asset_filter_{};
 
 	bool place_objects_active_ = false;
 	bool placement_preview_visible_ = false;
 	bool placement_waiting_for_cursor_move_ = false;
+	asset::Guid placement_asset_;
 	std::shared_ptr<scene::StaticMeshActor> placement_model_;
 	std::string placement_error_;
 	bool foliage_editor_active_ = false;
@@ -275,7 +351,7 @@ private:
 	bool show_shadow_coverage_ = false;
 	bool show_camera_guide_ = true;
 	bool show_world_grid_ = true;
-	bool snap_to_grid_ = true;
+	bool snap_to_grid_ = false;
 	int world_grid_step_index_ = 2;
 	int grid_snap_step_index_ = 2;
 	ImDrawList* viewport_draw_list_ = nullptr;

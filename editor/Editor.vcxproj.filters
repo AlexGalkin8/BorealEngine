@@ -25,6 +25,7 @@
     <Filter Include="project">
       <UniqueIdentifier>{3467c31a-2434-41b1-8169-c0f692176b87}</UniqueIdentifier>
     </Filter>
+    <Filter Include="config" />
     <Filter Include="data">
       <UniqueIdentifier>{50c29c66-9a0c-4107-84de-f8de5f72cf3b}</UniqueIdentifier>
     </Filter>
@@ -45,7 +46,26 @@
     <ClCompile Include="source\levelpackager.cpp">
       <Filter>source</Filter>
     </ClCompile>
+    <ClInclude Include="source\assetfiles.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClCompile Include="source\assetfiles.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\assetpreview.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\assetbrowser.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\modeltools.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\deploy\materialcooker.cpp" />
+    <ClCompile Include="source\modeleditor.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
+    <ClCompile Include="source\modelimport.cpp">
       <Filter>source</Filter>
     </ClCompile>
     <ClCompile Include="source\levelstorage.cpp">
@@ -132,13 +152,13 @@
     <None Include=".gitignore">
       <Filter>project</Filter>
     </None>
-    <None Include="data\settings.json">
-      <Filter>data</Filter>
+    <None Include="config\settings.json">
+      <Filter>config</Filter>
     </None>
-    <None Include="data\input.json">
-      <Filter>data</Filter>
+    <None Include="config\input.json">
+      <Filter>config</Filter>
     </None>
-    <None Include="data\scenes\empty\empty.json">
+    <None Include="data\scenes\empty\empty.bscene">
       <Filter>data\scenes</Filter>
     </None>
   </ItemGroup>

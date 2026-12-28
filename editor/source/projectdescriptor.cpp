@@ -79,7 +79,7 @@ bool writeNewProjectDescriptor(const std::filesystem::path& project)
 	}
 
 	std::ofstream descriptor(project);
-	descriptor << kHeader << kProjectFormatVersion << "\ndata/settings.json\n" << kEngineTag << core::getEngineVersion().text << '\n';
+	descriptor << kHeader << kProjectFormatVersion << "\nconfig/settings.json\n" << kEngineTag << core::getEngineVersion().text << '\n';
 	descriptor.close();
 	return descriptor.good();
 }

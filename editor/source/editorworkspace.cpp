@@ -1,8 +1,16 @@
 #include "editorworkspace.h"
+#include "assetpreview.hpp"
 #include "gridmovement.h"
 #include "levelstorage.h"
+#include "projectbrowser.h"
 
 #include <engine/about.h>
+#include <engine/asset/scenegeometry.h>
+#include <engine/asset/meshasset.h>
+#include <engine/asset/sceneasset.h>
+#include <engine/scene/sceneproducts.h>
+#include <engine/asset/materialasset.h>
+#include <engine/scene/resourcemanager.h>
 #include <engine/core/asset/hdrimageloader.h>
 #include <engine/core/utility/assert.h>
 #include <engine/core/utility/log.h>
@@ -50,6 +58,7 @@ using render::projectViewportPosition;
 using render::projectViewportSegment;
 
 constexpr char kLevelLoadingPopup[] = "Level Loading";
+constexpr wchar_t kBinaryMeshFilter[] = L"Boreal mesh (*.bmesh)\0*.bmesh\0";
 constexpr wchar_t kModelPickerFilter[] = L"Model files (*.glb;*.gltf;*.obj;*.fbx)\0*.glb;*.gltf;*.obj;*.fbx\0";
 constexpr float kSplitterWidth = 10.0f;
 constexpr float kFontSize = 17.0f;
@@ -214,6 +223,15 @@ bool matchesOutlinerSearch(std::string_view label, std::string_view query)
 }
 
 
+bool matchesActor(const scene::StaticMeshActor& actor, std::string_view query)
+{
+	return matchesOutlinerSearch(actor.getName(), query) || matchesOutlinerSearch("Mesh Renderer", query) ||
+		matchesOutlinerSearch(actor.getMaterial().name, query) ||
+		(actor.getComponent<scene::PointLightComponent>() && matchesOutlinerSearch("Point Light", query)) ||
+		(actor.getComponent<scene::AreaLightComponent>() && matchesOutlinerSearch("Area Light", query));
+}
+
+
 std::vector<uint8_t> filterModelNodes(const scene::StaticMeshActor& actor, std::string_view query)
 {
 	const std::vector<asset::ModelNode>& nodes = actor.getModelNodes();
@@ -236,18 +254,6 @@ std::vector<uint8_t> filterModelNodes(const scene::StaticMeshActor& actor, std::
 		}
 	}
 	return visible;
-}
-
-
-bool drawVectorControl(const char* label, math::Vector3& value, float speed)
-{
-	float values[] = { value.x, value.y, value.z };
-	if (ImGui::DragFloat3(label, values, speed) && std::isfinite(values[0]) && std::isfinite(values[1]) && std::isfinite(values[2]))
-	{
-		value = { values[0], values[1], values[2] };
-		return true;
-	}
-	return false;
 }
 
 
@@ -355,27 +361,159 @@ bool isLevelNameValid(std::string_view name)
 
 std::filesystem::path getLevelPath(std::string_view data_root, const std::string& name)
 {
-	return std::filesystem::path(data_root) / scene::kScenesDirectory / name / (name + ".json");
+	const auto root = asset::assetPath(std::string(data_root));
+	const auto binary = root / asset::sceneRelativePath(root, asset::assetPath(name));
+	const auto legacy = root / scene::kScenesDirectory / asset::assetPath(name) / asset::assetPath(name + ".json");
+	std::error_code ec;
+	return std::filesystem::is_regular_file(binary, ec) || !std::filesystem::is_regular_file(legacy, ec) ? binary : legacy;
 }
 
 
-bool drawTransformRow(const char* label, float (&values)[3], const char* format)
+// Resolve the selected model in this project before registering its geometry for placement.
+std::string prepareEditorModel(scene::Scene& scene, const std::filesystem::path& root, const std::filesystem::path& path, bool binary)
 {
-	ImGui::TableNextRow();
+	if (!binary) return utility::translateWStringToString(path.wstring());
+	const auto info = asset::inspectMeshAsset(path);
+	asset::AssetRegistry registry;
+	if (!info || !registry.scan(root, asset::EScanMode::kReadOnly, false)) return {};
+	const auto found = registry.meshProducts().find(info->id);
+	std::error_code ec;
+	if (found == registry.meshProducts().end() || !std::filesystem::equivalent(path, registry.root() / found->second, ec)) return {};
+	const auto ref = asset::defaultMeshReference(registry, info->id);
+	asset::LoadedModelData model;
+	if (!ref || !asset::loadSceneMesh(registry, *ref, model)) return {};
+	const auto key = asset::assetPathText(registry.root()) + "/cooked/" + ref->key();
+	scene.getResourceManager().registerCookedModel(key, info->id, std::move(model));
+	return key;
+}
+
+
+void drawSidebarHeader(const char* title, const std::string& caption)
+{
+	const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+	ImGui::TextUnformatted(title);
+	const float offset = right - ImGui::CalcTextSize(caption.c_str()).x;
+	if (!caption.empty() && offset > ImGui::GetCursorPosX() + ImGui::CalcTextSize(title).x + ImGui::GetFontSize())
+	{
+		ImGui::SameLine(offset);
+		ImGui::TextDisabled("%s", caption.c_str());
+	}
+	ImGui::Separator();
+}
+
+
+void saveLayoutValue(const wchar_t* key, long value)
+{
+	const auto layout = getEditorDataPath(L"layout.ini");
+	std::error_code error;
+	if (!layout.empty())
+	{
+		std::filesystem::create_directories(layout.parent_path(), error);
+	}
+	if (layout.empty() || error || !WritePrivateProfileStringW(L"Workspace", key, std::to_wstring(value).c_str(), layout.c_str()))
+	{
+		LOG_WARNING("Editor", "Could not save the editor layout.");
+	}
+}
+
+
+float updateLayoutSplit(const wchar_t* key, float& ratio, float& drag_start, float drag, float extent, float minimum, float maximum)
+{
+	if (ImGui::IsItemActivated())
+	{
+		drag_start = ratio;
+	}
+	const bool released = ImGui::IsItemDeactivated();
+	if (ImGui::IsItemActive() || released)
+	{
+		const float start = std::clamp(extent * drag_start, minimum, maximum);
+		ratio = drag == 0.f ? drag_start : std::clamp(start + drag, minimum, maximum) / extent;
+	}
+	if (released && ratio != drag_start)
+	{
+		saveLayoutValue(key, std::lround(ratio * 1000.f));
+	}
+	return std::clamp(extent * ratio, minimum, maximum);
+}
+
+
+float clampSidebarWidth(float width, float dpi_scale)
+{
+	const float workspace_width = ImGui::GetWindowWidth() - 2.0f * ImGui::GetStyle().WindowPadding.x;
+	const float minimum = std::min(220.0f * dpi_scale, workspace_width * 0.35f);
+	return std::clamp(width, minimum, std::max(minimum, workspace_width * 0.55f));
+}
+
+
+constexpr ImGuiTreeNodeFlags kOutlinerLeaf = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+
+
+struct AxisEdit
+{
+	ImGuiID id = 0;
+	bool activated = false;
+	bool active = false;
+};
+
+
+bool beginTransformTable()
+{
+	if (!ImGui::BeginTable("Transform fields", 4, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings))
+		return false;
+
+	ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Rotation").x + 3.f);
+	for (const auto* axis : { "X", "Y", "Z" })
+		ImGui::TableSetupColumn(axis, ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableNextColumn();
+	for (const auto* axis : { "X", "Y", "Z" })
+	{
+		ImGui::TableNextColumn();
+		ImGui::TextDisabled("%s", axis);
+	}
+	return true;
+}
+
+
+bool drawAxisRow(const char* label, math::Vector3& value, float speed, const char* hint, AxisEdit* edit = nullptr)
+{
 	ImGui::TableNextColumn();
 	ImGui::AlignTextToFramePadding();
 	ImGui::TextUnformatted(label);
+	ImGui::SetItemTooltip("%s", hint);
 	ImGui::PushID(label);
+	float values[] = { value.x, value.y, value.z };
 	bool changed = false;
 	for (int axis = 0; axis < 3; ++axis)
 	{
 		ImGui::TableNextColumn();
 		ImGui::PushID(axis);
-		ImGui::SetNextItemWidth(-1.0f);
-		changed |= ImGui::InputFloat("##value", &values[axis], 0.0f, 0.0f, format);
+		ImGui::SetNextItemWidth(-1.f);
+		if (ImGui::DragFloat("##value", &values[axis], speed, 0.f, 0.f, "%.3f"))
+		{
+			changed = true;
+			if (edit) *edit = { ImGui::GetItemID(), ImGui::IsItemActivated(), ImGui::IsItemActive() };
+		}
 		ImGui::PopID();
 	}
 	ImGui::PopID();
+	if (!changed || !isFinite(values)) return false;
+	value = { values[0], values[1], values[2] };
+	return true;
+}
+
+
+bool drawTransformFields(math::Vector3& position, math::Vector3& angles, math::Vector3& scale, bool node = false)
+{
+	if (!beginTransformTable()) return false;
+	bool changed = drawAxisRow("Position", position, .01f, "Position in scene units");
+	changed |= drawAxisRow("Rotation", angles, .25f, node ? "Offset from imported rotation in degrees" : "Rotation in degrees");
+	if (drawAxisRow("Scale", scale, .01f, node ? "Multiplier of imported scale" : "Scale per axis"))
+	{
+		for (auto* axis : { &scale.x, &scale.y, &scale.z })
+			*axis = std::copysign(std::max(std::abs(*axis), kMinScaleMagnitude), *axis);
+		changed = true;
+	}
+	ImGui::EndTable();
 	return changed;
 }
 
@@ -386,11 +524,28 @@ EditorWorkspace::EditorWorkspace(const std::filesystem::path& settings_path, con
 	: settings_path_(settings_path)
 	, level_packager_(project)
 {
+	const auto layout = getEditorDataPath(L"layout.ini");
+	if (!layout.empty())
+	{
+		const UINT width = GetPrivateProfileIntW(L"Workspace", L"SidebarWidth", 0, layout.c_str());
+		if (width > 0 && width <= 16384)
+		{
+			sidebar_width_ = static_cast<float>(width);
+		}
+		const auto read_ratio = [&](const wchar_t* key, float fallback)
+		{
+			const UINT value = GetPrivateProfileIntW(L"Workspace", key, 0, layout.c_str());
+			return value > 0 && value < 1000 ? static_cast<float>(value) / 1000.f : fallback;
+		};
+		outliner_name_ratio_ = read_ratio(L"OutlinerNamePermille", outliner_name_ratio_);
+		outliner_height_ratio_ = read_ratio(L"OutlinerHeightPermille", outliner_height_ratio_);
+	}
 }
 
 
 bool EditorWorkspace::confirmClose(const scene::Scene& scene, std::string_view level_name)
 {
+	if (!confirmCloseModel()) return false;
 	if (!hasUnsavedChanges() || active_scene_name_ != level_name)
 	{
 		return true;
@@ -423,7 +578,6 @@ void EditorWorkspace::configureWindow(const platform::IWindow& window)
 void EditorWorkspace::configureGui(float dpi_scale)
 {
 	dpi_scale_ = std::max(1.0f, dpi_scale);
-	sidebar_width_ *= dpi_scale_;
 	ImGuiStyle& style = ImGui::GetStyle();
 	style.WindowPadding = { 11.0f, 9.0f };
 	style.FramePadding = { 6.0f, 4.0f };
@@ -523,6 +677,7 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(
 		picking_flatten_height_ = false;
 		place_objects_active_ = false;
 		placement_model_.reset();
+		placement_asset_ = {};
 		placement_error_.clear();
 		foliage_stroke_.reset();
 		foliage_error_.clear();
@@ -532,6 +687,10 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(
 		reveal_selection_ = false;
 		isolate_selected_mesh_ = false;
 		outliner_ = loadOutlinerLayout(active_level_path_, scene);
+		model_menu_ = false;
+		model_document_.reset();
+		open_model_.clear();
+		import_source_.clear();
 		folder_dialog_requested_ = false;
 		scene_selection_ = ESceneSelection::kNone;
 		selection_.reset();
@@ -559,11 +718,9 @@ engine::IViewportHost::Frame EditorWorkspace::beginViewport(
 	drawPackageDialogs(levels, scene);
 
 	const float workspace_width = ImGui::GetContentRegionAvail().x;
-	const float min_sidebar_width = std::min(220.0f * dpi_scale_, workspace_width * 0.35f);
-	const float max_sidebar_width = std::max(min_sidebar_width, workspace_width * 0.55f);
-	sidebar_width_ = std::clamp(sidebar_width_, min_sidebar_width, max_sidebar_width);
+	const float sidebar_width = clampSidebarWidth(sidebar_width_ * dpi_scale_, dpi_scale_);
 	const float spacing = 2.0f * ImGui::GetStyle().ItemSpacing.x;
-	const float viewport_width = std::max(1.0f, workspace_width - sidebar_width_ - kSplitterWidth * dpi_scale_ - spacing);
+	const float viewport_width = std::max(1.0f, workspace_width - sidebar_width - kSplitterWidth * dpi_scale_ - spacing);
 	const bool visible = ImGui::BeginChild("Viewport", ImVec2(viewport_width, 0.0f), ImGuiChildFlags_Borders,
 		ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 	if (visible)
@@ -699,39 +856,41 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 			viewport_draw_list_ = ImGui::GetWindowDrawList();
 		}
 		const std::shared_ptr<scene::StaticMeshActor> actor = selection_.lock();
-		if (edit_objects && actor && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal)
+		const bool transform_selected = (actor && !selected_component_.isValid()) || scene_selection_ == ESceneSelection::kGroup;
+		if (edit_objects && transform_selected && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal)
 		{
-			gizmo_active = selected_node_index_ == asset::ModelNode::kNoParent
-				? drawGizmo(*actor, camera) : drawModelNodeGizmo(*actor, camera);
+			gizmo_active = !actor || selected_node_index_ == asset::ModelNode::kNoParent
+				? drawGizmo(scene, actor.get(), camera) : drawModelNodeGizmo(*actor, camera);
 		}
 		if (edit_objects && show_light_guides_ && debug_view_ == render::EDebugRenderView::kFinal)
 		{
-			drawPointLightGuides(scene, camera);
 			if (scene_selection_ == ESceneSelection::kDirectionalLight)
 			{
 				gizmo_active = drawDirectionalLightGuide(scene.getDirectionalLight(), camera);
 			}
 		}
 		if (edit_objects && !camera_active_ && debug_view_ == render::EDebugRenderView::kFinal &&
-			scene_selection_ == ESceneSelection::kPointLight && gizmo_operation_ == EGizmoOperation::kMove)
+			gizmo_operation_ == EGizmoOperation::kMove)
 		{
-			std::vector<scene::PointLight>& lights = scene.getPointLights();
-			if (selected_light_index_ < lights.size())
-			{
-				gizmo_active = drawPointLightGizmo(lights[selected_light_index_], camera);
-			}
+			gizmo_active |= drawPositionGizmo(scene, camera);
 		}
-		const bool can_pick = edit_objects && !camera_active_ && !gizmo_active && viewport_hovered &&
+		const bool light_picked = edit_objects && show_light_guides_ && debug_view_ == render::EDebugRenderView::kFinal &&
+			drawLightGuides(scene, camera, viewport_hovered && !camera_active_ && !gizmo_active);
+		const bool can_pick = !light_picked && edit_objects && !camera_active_ && !gizmo_active && viewport_hovered &&
 			debug_view_ == render::EDebugRenderView::kFinal && !ImGui::IsMouseDown(ImGuiMouseButton_Right);
 		const bool camera_picked = edit_objects && show_camera_guide_ && scene.hasCamera() && debug_view_ == render::EDebugRenderView::kFinal &&
 			drawCameraGuide(scene.getCamera(), camera, can_pick);
-		if (can_pick && !camera_picked && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		const bool context_click = viewport_right_pressed_ && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+			ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < 16.f;
+		if (can_pick && !camera_picked && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || context_click))
 		{
 			const ImVec2 mouse = ImGui::GetMousePos();
 			const float x = (mouse.x - viewport_min_.x) / image_size.x;
 			const float y = (mouse.y - viewport_min_.y) / image_size.y;
 			if (x >= 0.0f && x < 1.0f && y >= 0.0f && y < 1.0f)
 			{
+				pick_context_ = context_click;
+				pick_ctrl_ = !context_click && ImGui::GetIO().KeyCtrl;
 				pick_x_ = static_cast<uint32_t>(x * static_cast<float>(texture->getWidth()));
 				pick_y_ = static_cast<uint32_t>(y * static_cast<float>(texture->getHeight()));
 			}
@@ -742,14 +901,21 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		}
 	}
 	ImGui::EndChild();
+	if (edit_objects) drawModelActions(scene);
 
 	if (playing || !texture || !ImGui::IsMouseDown(ImGuiMouseButton_Right))
 	{
 		camera_active_ = false;
+		viewport_right_pressed_ = false;
 	}
-	else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+	else
 	{
-		camera_active_ = viewport_hovered && !gizmo_active;
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+			viewport_right_pressed_ = viewport_hovered && !gizmo_active;
+		// Keep the cursor free for a context click until the user starts navigating.
+		if (viewport_right_pressed_ && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.f) ||
+			ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Right] >= 0.25f || ImGui::GetIO().MouseWheel != 0.f))
+			camera_active_ = true;
 	}
 	if (!playing && camera.getType() == scene::ECameraType::kFps)
 	{
@@ -769,9 +935,20 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 
 	ImGui::SameLine();
 	ImGui::InvisibleButton("Resize sidebar", ImVec2(kSplitterWidth * dpi_scale_, std::max(1.0f, ImGui::GetContentRegionAvail().y)));
-	if (ImGui::IsItemActive())
+	if (ImGui::IsItemActivated())
 	{
-		sidebar_width_ -= ImGui::GetIO().MouseDelta.x;
+		sidebar_drag_start_width_ = sidebar_width_;
+	}
+	const bool released = ImGui::IsItemDeactivated();
+	if (ImGui::IsItemActive() || released)
+	{
+		const float drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x;
+		const float start = clampSidebarWidth(sidebar_drag_start_width_ * dpi_scale_, dpi_scale_);
+		sidebar_width_ = drag == 0.0f ? sidebar_drag_start_width_ : clampSidebarWidth(start - drag, dpi_scale_) / dpi_scale_;
+	}
+	if (released && sidebar_width_ != sidebar_drag_start_width_)
+	{
+		saveLayoutValue(L"SidebarWidth", std::lround(sidebar_width_));
 	}
 	const bool splitter_hovered = ImGui::IsItemHovered() || ImGui::IsItemActive();
 	const ImVec2 grip_min = ImGui::GetItemRectMin();
@@ -822,6 +999,8 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 	if (!playing)
 	{
 		drawAssetBrowser(scene);
+		drawModelTools();
+		updateModelSelection(scene);
 	}
 	return playing ? play_input_active : camera_active_;
 }
@@ -835,6 +1014,8 @@ render::ViewportRenderSettings EditorWorkspace::getViewportRenderSettings() cons
 	settings.world_grid_spacing = kGridSteps[world_grid_step_index_];
 	settings.pick_x = pick_x_;
 	settings.pick_y = pick_y_;
+	if (!place_objects_active_ && !terrain_editor_active_ && !foliage_editor_active_ && debug_view_ == render::EDebugRenderView::kFinal)
+		settings.selected_actors = outlined_actors_;
 	if (place_objects_active_ && placement_preview_visible_)
 	{
 		settings.placement_preview = placement_model_;
@@ -852,8 +1033,17 @@ void EditorWorkspace::applyViewportPick(const render::ViewportPick& pick)
 {
 	if (pick.actor)
 	{
-		selectActor(pick.actor);
-		selected_node_index_ = pick.node;
+		const auto root = model_parents_.find(pick.actor->getParentId());
+		if (root != model_parents_.end())
+		{
+			model_menu_ = pick_context_;
+			selectGroup(root->second, pick_ctrl_);
+		}
+		else
+		{
+			selectActor(pick.actor);
+			selected_node_index_ = pick.node;
+		}
 		outliner_search_.fill('\0');
 		reveal_selection_ = true;
 	}
@@ -1040,9 +1230,6 @@ void EditorWorkspace::setActorFolder(const std::shared_ptr<scene::StaticMeshActo
 
 void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, const Levels& levels, const scene::Scene& scene, Frame& frame)
 {
-	add_model_requested_ = false;
-	add_model_with_camera_and_light_requested_ = false;
-	remove_requested_ = false;
 	const bool dragging_gizmo = ImGuizmo::IsUsingAny() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 	const bool editing_text = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || dragging_gizmo;
 	const bool can_edit = !playing && !about_visible_ && levels.loading.empty() && !ImGui::IsPopupOpen(kLevelLoadingPopup);
@@ -1110,17 +1297,6 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 			ImGui::TextDisabled("The open and startup levels are protected.");
 			ImGui::EndMenu();
 		}
-		ImGui::Separator();
-		const bool edit_objects = !terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_;
-		if (ImGui::BeginMenu("Add Object", edit_objects))
-		{
-			drawAddSceneObjectMenu(scene);
-			ImGui::EndMenu();
-		}
-		add_model_requested_ = ImGui::MenuItem("Add Model...", nullptr, false, edit_objects);
-		add_model_with_camera_and_light_requested_ = ImGui::MenuItem("Add Model with Camera and Light...", nullptr, false, edit_objects);
-		remove_requested_ = ImGui::MenuItem("Remove Selected", nullptr, false,
-			edit_objects && !selection_.expired() && selected_node_index_ == asset::ModelNode::kNoParent);
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Edit", !playing))
@@ -1139,30 +1315,39 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 		{
 			for (const render::DebugRenderViewEntry& view : render::kDebugRenderViews)
 			{
+				if (view.section) ImGui::SeparatorText(view.section);
 				if (ImGui::MenuItem(view.label, nullptr, debug_view_ == view.mode))
 				{
 					debug_view_ = view.mode;
 				}
+				if (view.hint) ImGui::SetItemTooltip("%s", view.hint);
 			}
 			ImGui::EndMenu();
 		}
 		ImGui::MenuItem("Isolate Selected Mesh", nullptr, &isolate_selected_mesh_,
 			!terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_ && (!selection_.expired() || isolate_selected_mesh_));
-		ImGui::MenuItem("Camera Guide", nullptr, &show_camera_guide_);
-		ImGui::SetNextItemWidth(115.0f * dpi_scale_);
-		float speed = viewport_camera_speed_;
-		if (ImGui::DragFloat("Viewport Camera Speed", &speed, 0.1f, kMinViewportCameraSpeed, kMaxCameraSpeed, "%.2f m/s",
-			ImGuiSliderFlags_AlwaysClamp) &&
-			std::isfinite(speed))
+		if (ImGui::BeginMenu("Camera"))
 		{
-			viewport_camera_speed_ = speed;
+			ImGui::MenuItem("Camera Guide", nullptr, &show_camera_guide_);
+			ImGui::SetNextItemWidth(115.0f * dpi_scale_);
+			float speed = viewport_camera_speed_;
+			if (ImGui::DragFloat("Viewport Camera Speed", &speed, 0.1f, kMinViewportCameraSpeed, kMaxCameraSpeed, "%.2f m/s",
+				ImGuiSliderFlags_AlwaysClamp) &&
+				std::isfinite(speed))
+			{
+				viewport_camera_speed_ = speed;
+			}
+			ImGui::SetItemTooltip("Hold the right mouse button in the viewport and scroll to adjust speed.");
+			if (ImGui::MenuItem("Scene Camera Settings", nullptr, false, scene.hasCamera())) selectSceneItem(ESceneSelection::kCamera);
+			ImGui::EndMenu();
 		}
-		ImGui::SetItemTooltip("Hold the right mouse button in the viewport and scroll to adjust speed.");
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Tools", can_edit))
 	{
 		ImGui::MenuItem("Asset Browser", nullptr, &asset_browser_visible_);
+		frame.reload_shaders = ImGui::MenuItem("Reload Shaders");
+		ImGui::SetItemTooltip("Recompile changed shaders and includes.");
 		if (ImGui::MenuItem("Terrain Editor", nullptr, &terrain_editor_active_))
 		{
 			place_objects_active_ = false;
@@ -1221,8 +1406,6 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 		open_about = ImGui::MenuItem("About Boreal Engine");
 		ImGui::EndMenu();
 	}
-	frame.reload_shaders = ImGui::Button("Reload Shaders");
-	ImGui::SetItemTooltip("Recompile shaders with changed source files or includes. Check Output for diagnostics.");
 	ImGui::EndMenuBar();
 	about_visible_ = engine::drawAboutDialog(open_about);
 	if (save_requested)
@@ -1330,7 +1513,7 @@ void EditorWorkspace::drawLevelDialogs(const Levels& levels, const scene::Scene&
 	if (ImGui::BeginPopupModal("Delete Level", nullptr, kDialogFlags))
 	{
 		ImGui::Text("Remove %s from the project?", level_to_delete_.c_str());
-		ImGui::TextUnformatted("The level file will be renamed to .json.deleted. Its assets will remain in place.");
+		ImGui::TextUnformatted("The level file will be renamed with a .deleted suffix. Its assets will remain in place.");
 		if (!level_error_.empty())
 		{
 			ImGui::TextUnformatted(level_error_.c_str());
@@ -1842,12 +2025,13 @@ bool EditorWorkspace::hasSceneObject(const scene::Scene& scene, ESceneSelection 
 	switch (kind)
 	{
 		case ESceneSelection::kDirectionalLight: return scene.hasDirectionalLight();
-		case ESceneSelection::kPointLight: return selected_light_index_ < scene.getPointLights().size();
-		case ESceneSelection::kAreaLight: return selected_light_index_ < scene.getAreaLights().size();
+		case ESceneSelection::kPointLight: return selected_light_index_ < scene.getStandalonePointLights().size();
+		case ESceneSelection::kAreaLight: return selected_light_index_ < scene.getStandaloneAreaLights().size();
 		case ESceneSelection::kEnvironment: return !scene.getEnvironmentPath().empty();
 		case ESceneSelection::kFog: return scene.hasFog();
 		case ESceneSelection::kCamera: return scene.hasCamera();
 		case ESceneSelection::kTerrain: return scene.getTerrain() != nullptr;
+		case ESceneSelection::kGroup: return scene.findGroup(selected_group_) != nullptr;
 		case ESceneSelection::kLevel: return true;
 		case ESceneSelection::kNone: return false;
 	}
@@ -1858,7 +2042,8 @@ bool EditorWorkspace::hasSceneObject(const scene::Scene& scene, ESceneSelection 
 bool EditorWorkspace::chooseSkyEnvironment(scene::Scene& scene)
 {
 	namespace fs = std::filesystem;
-	const fs::path selected = browseSceneAsset(L"HDR environment (*.hdr)\0*.hdr\0", L"Choose HDR environment");
+	const wchar_t* filter = active_level_path_.extension() == ".bscene" ? L"Boreal HDR (*.btex)\0*.btex\0" : L"HDR environment (*.hdr)\0*.hdr\0";
+	const fs::path selected = browseSceneAsset(filter, L"Choose HDR environment");
 	if (selected.empty())
 	{
 		return false;
@@ -1867,7 +2052,8 @@ bool EditorWorkspace::chooseSkyEnvironment(scene::Scene& scene)
 	environment_error_.clear();
 	std::error_code error;
 	const fs::path source = fs::canonical(selected, error);
-	if (error || asset::loadHdrImage(utility::translateWStringToString(source.wstring())).pixels.empty())
+	if (error || asset::loadEnvironmentImage(asset::assetPathText(source)).pixels.empty() ||
+		(active_level_path_.extension() == ".bscene" && !asset::inspectEnvironmentAsset(source)))
 	{
 		environment_error_ = "Could not load the selected HDR environment.";
 		return false;
@@ -1884,6 +2070,11 @@ bool EditorWorkspace::chooseSkyEnvironment(scene::Scene& scene)
 	const fs::path relative = source.lexically_relative(data_root);
 	if (relative.empty() || *relative.begin() == L"..")
 	{
+		if (active_level_path_.extension() == ".bscene")
+		{
+			environment_error_ = "Select an HDR texture inside the project data folder.";
+			return false;
+		}
 		const fs::path environment_directory = fs::weakly_canonical(data_root / L"environments", error);
 		const fs::path relative_directory = environment_directory.lexically_relative(data_root);
 		if (error || relative_directory.empty() || *relative_directory.begin() == L"..")
@@ -1925,21 +2116,123 @@ bool EditorWorkspace::chooseSkyEnvironment(scene::Scene& scene)
 }
 
 
+void EditorWorkspace::drawOutlinerHeader()
+{
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const float font = ImGui::GetFontSize();
+	const float width = std::max(1.f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize);
+	const float minimum = std::min(5.f * font, width * 0.5f);
+	const float maximum = width - std::min(3.5f * font, width * 0.5f);
+	float split = std::clamp(width * outliner_name_ratio_, minimum, maximum);
+	const float grip = kSplitterWidth * dpi_scale_;
+	ImGui::SetCursorScreenPos({ origin.x + split - grip * 0.5f, origin.y });
+	ImGui::InvisibleButton("Resize Outliner columns", { grip, font });
+	split = updateLayoutSplit(L"OutlinerNamePermille", outliner_name_ratio_, outliner_drag_start_,
+		ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.f).x, width, minimum, maximum);
+	const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemActive();
+	if (hovered)
+	{
+		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+	}
+	const float x = origin.x + std::round(split);
+	outliner_type_x_ = x + 0.5f * font;
+	auto* draw = ImGui::GetWindowDrawList();
+	const auto color = ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
+	draw->AddText(origin, color, "Name");
+	draw->AddLine({ x, origin.y }, { x, origin.y + font }, ImGui::GetColorU32(hovered ? ImGuiCol_SeparatorHovered : ImGuiCol_TextDisabled), 2.f);
+	draw->AddText({ outliner_type_x_, origin.y }, color, "Type");
+}
+
+
+bool EditorWorkspace::drawOutlinerRow(const char* id, const char* name, const char* type, ImGuiTreeNodeFlags flags, std::string_view parent) const
+{
+	const std::string_view full(name);
+	const bool shorten = !parent.empty() && full.starts_with(parent) && full.size() > parent.size() + 1 && full[parent.size()] == '_';
+	const char* label = shorten ? name + parent.size() + 1 : name;
+	const float font = ImGui::GetFontSize();
+	const float width = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
+	const float type_width = ImGui::CalcTextSize(type).x;
+	const float label_x = ImGui::GetCursorScreenPos().x + ImGui::GetTreeNodeToLabelSpacing();
+	const float name_width = outliner_type_x_ - label_x - font;
+	const bool show_type = type_width > 0.f && name_width >= font;
+	const float space = show_type ? name_width : width;
+	const bool truncate = ImGui::CalcTextSize(label).x > space;
+	const char* end = nullptr;
+	if (truncate)
+		ImGui::GetFont()->CalcTextSizeA(font, std::max(1.f, space - ImGui::CalcTextSize("...").x), 0.f, label, nullptr, &end);
+
+	// The ImGui item owns the entire row, including the type caption and drop target.
+	const bool open = ImGui::TreeNodeEx(id, flags | ImGuiTreeNodeFlags_SpanAvailWidth,
+		"%.*s%s", end ? static_cast<int>(end - label) : -1, label, truncate ? "..." : "");
+	if (show_type && ImGui::IsItemVisible())
+	{
+		const float y = ImGui::GetItemRectMin().y;
+		ImGui::GetWindowDrawList()->AddText({ outliner_type_x_, y }, ImGui::GetColorU32(ImGuiCol_Text, 0.75f), type);
+	}
+	if (shorten || truncate || !show_type || label_x + width - outliner_type_x_ < type_width) ImGui::SetItemTooltip("%s  (%s)", name, type);
+	return open;
+}
+
+
 void EditorWorkspace::drawObjectSidebar(scene::Scene& scene, bool playing)
 {
-	const float outliner_height = std::max(1.0f, ImGui::GetContentRegionAvail().y * 0.45f);
-	ImGui::BeginChild("Outliner", ImVec2(0.0f, outliner_height), ImGuiChildFlags_Borders);
+	const float available = ImGui::GetContentRegionAvail().y;
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 5.f * dpi_scale_, 2.f * dpi_scale_ });
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 6.f * dpi_scale_, 4.f * dpi_scale_ });
+	const float grip = kSplitterWidth * dpi_scale_;
+	const float height = std::max(2.f, available - grip - 2.f * ImGui::GetStyle().ItemSpacing.y);
+	const float minimum = std::min(8.f * ImGui::GetFontSize(), height * 0.5f);
+	const float maximum = height - std::min(5.f * ImGui::GetFontSize(), height * 0.5f);
+	const float automatic = std::clamp(available - 350.f * dpi_scale_, available * .34f, available * .45f);
+	float ratio = outliner_height_ratio_ > 0.f ? outliner_height_ratio_ : std::clamp(automatic, minimum, maximum) / height;
+	const float outliner_height = std::floor(std::clamp(height * ratio, minimum, maximum));
+	ImGui::BeginChild("Outliner", ImVec2(0.f, outliner_height), ImGuiChildFlags_Borders);
 	ImGui::BeginDisabled(playing);
-	const std::shared_ptr<scene::StaticMeshActor> selected_actor = drawOutliner(scene);
+	const bool selected = !selection_.expired() || scene_selection_ != ESceneSelection::kNone;
+	const size_t count = scene_selection_ == ESceneSelection::kGroup ? 1 + additional_models_.size() : size_t(selected);
+	drawSidebarHeader("Outliner", count ? std::format("{} selected", count) : std::string{});
+	ImGui::SetNextItemWidth(-1.f);
+	ImGui::InputTextWithHint("##outliner_search", "Search Outliner", outliner_search_.data(), outliner_search_.size());
+	drawOutlinerHeader();
+	ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, ImGui::GetFontSize());
+	ImGui::BeginChild("Hierarchy");
+	const auto selected_actor = drawOutliner(scene);
+	ImGui::EndChild();
+	ImGui::PopStyleVar();
 	ImGui::EndDisabled();
 	ImGui::EndChild();
 
+	ImGui::InvisibleButton("Resize Outliner and Details", { std::max(1.f, ImGui::GetContentRegionAvail().x), grip });
+	const float drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.f).y;
+	updateLayoutSplit(L"OutlinerHeightPermille", ratio, outliner_drag_start_, drag, height, minimum, maximum);
+	if (ImGui::IsItemActive() || ImGui::IsItemDeactivated())
+	{
+		outliner_height_ratio_ = ratio;
+	}
+	const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemActive();
+	if (hovered)
+	{
+		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+	}
+	const ImVec2 left = ImGui::GetItemRectMin();
+	const ImVec2 right = ImGui::GetItemRectMax();
+	const float y = std::floor((left.y + right.y) * 0.5f);
+	auto* draw = ImGui::GetWindowDrawList();
+	draw->AddLine({ left.x, y }, { right.x, y }, ImGui::GetColorU32(hovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator));
+	const float center = (left.x + right.x) * 0.5f;
+	const float handle = ImGui::GetFontSize();
+	draw->AddLine({ center - handle, y }, { center + handle, y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), 2.f);
+
 	ImGui::BeginChild("Details", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-	ImGui::SeparatorText("Details");
+	drawSidebarHeader("Details", asset::assetPathText(active_level_path_.stem()));
 	ImGui::BeginDisabled(playing);
 	if (selected_actor)
 	{
-		drawDetails(*selected_actor);
+		ImGui::PushID(selected_actor.get());
+		ImGui::PushID(static_cast<int>(selected_node_index_));
+		drawDetails(scene, *selected_actor);
+		ImGui::PopID();
+		ImGui::PopID();
 	}
 	else if (scene_selection_ != ESceneSelection::kNone)
 	{
@@ -1950,7 +2243,15 @@ void EditorWorkspace::drawObjectSidebar(scene::Scene& scene, bool playing)
 		ImGui::TextDisabled("Select an object in Outliner.");
 	}
 	ImGui::EndDisabled();
+	ImGui::PopStyleVar(2);
 	ImGui::EndChild();
+}
+
+
+void EditorWorkspace::chooseModelImport()
+{
+	import_source_ = browseSceneAsset(L"Model files (*.glb;*.gltf;*.obj;*.fbx)\0*.glb;*.gltf;*.obj;*.fbx\0", L"Import model");
+	import_error_.clear();
 }
 
 
@@ -1960,7 +2261,8 @@ void EditorWorkspace::drawPlacementSidebar(scene::Scene& scene)
 	if (ImGui::Button("Choose Model..."))
 	{
 		const std::wstring directory = data_root_.wstring();
-		const std::filesystem::path path = browseSceneAsset(kModelPickerFilter, L"Choose a model to place", directory.c_str());
+		const wchar_t* filter = active_level_path_.extension() == ".bscene" ? L"Boreal meshes and models\0*.bmesh;*.bmodel\0" : kModelPickerFilter;
+		const std::filesystem::path path = browseSceneAsset(filter, L"Choose a model to place", directory.c_str());
 		if (!path.empty())
 		{
 			loadPlacementModel(scene, path);
@@ -1989,13 +2291,45 @@ void EditorWorkspace::drawPlacementSidebar(scene::Scene& scene)
 bool EditorWorkspace::loadPlacementModel(scene::Scene& scene, const std::filesystem::path& path)
 {
 	const std::string filename = utility::translateWStringToString(path.stem().wstring());
-	std::shared_ptr<scene::StaticMeshActor> model = scene::SceneLoader::createModelActor(scene.getResourceManager(),
-		utility::translateWStringToString(path.wstring()), filename);
+	if (!_wcsicmp(path.extension().c_str(), L".bmodel"))
+	{
+		placement_error_ = "Cannot load model or one of its mesh dependencies.";
+		const auto id = asset::inspectModelAsset(path);
+		if (!id) return false;
+		if (!asset_index_ || !asset_index_->registry.find(id->guid))
+		{
+			placement_error_ = "Refresh the Asset Browser and select a model in this project.";
+			return false;
+		}
+		const auto branch = scene::loadModelBranch(asset_index_->registry, id->guid, scene.getResourceManager());
+		if (!branch) return false;
+		// Only the viewport ghost is flattened. Lights become active on placement.
+		std::vector<scene::MeshSlot> slots;
+		for (const auto& actor : branch->getStaticMeshActors())
+		{
+			for (auto slot : actor->getMeshRenderer().getMeshSlots())
+			{
+				slot.local_transform = actor->getTransform().toMatrix4x4() * slot.local_transform;
+				slot.model_node_index = asset::ModelNode::kNoParent;
+				slots.push_back(std::move(slot));
+			}
+		}
+		placement_model_ = std::make_shared<scene::StaticMeshActor>(filename);
+		placement_model_->setMeshSlots(std::move(slots));
+		placement_asset_ = id->guid;
+		placement_preview_visible_ = false;
+		placement_waiting_for_cursor_move_ = false;
+		placement_error_.clear();
+		return true;
+	}
+	const auto key = prepareEditorModel(scene, data_root_, path, active_level_path_.extension() == ".bscene");
+	auto model = key.empty() ? nullptr : scene::SceneLoader::createModelActor(scene.getResourceManager(), key, filename);
 	if (!model)
 	{
 		placement_error_ = "Could not load model: " + utility::translateWStringToString(path.filename().wstring());
 		return false;
 	}
+	placement_asset_ = {};
 	placement_model_ = std::move(model);
 	placement_preview_visible_ = false;
 	placement_waiting_for_cursor_move_ = false;
@@ -2038,7 +2372,25 @@ void EditorWorkspace::updateObjectPlacement(scene::Scene& scene, const scene::Ca
 
 void EditorWorkspace::placeModel(scene::Scene& scene, const math::Vector3& position)
 {
-	const std::shared_ptr<scene::StaticMeshActor> actor = std::static_pointer_cast<scene::StaticMeshActor>(placement_model_->clone());
+	if (placement_asset_.isValid())
+	{
+		if (!asset_index_) return;
+		math::Transform world;
+		world.position = position;
+		const auto placement = editor::placeModel(asset_index_->registry, placement_asset_, scene, world, placement_error_);
+		if (!placement) return;
+		gesture_open_ = false;
+		recordEdit("Place Model", [placement](scene::Scene& target) { placement->undo(target); },
+			[placement](scene::Scene& target) { placement->apply(target); });
+		selected_group_ = placement->groups.front().id;
+		outliner_.model_roots.insert(selected_group_);
+		outliner_.model_families[selected_group_] = placement_asset_;
+		reveal_selection_ = true;
+		selectSceneItem(ESceneSelection::kGroup);
+		outliner_search_.fill(0);
+		return;
+	}
+	const std::shared_ptr<scene::StaticMeshActor> actor = placement_model_->duplicate();
 	ASSERT_MSG_RETURN_VOID(actor, "Could not clone the placement model");
 	const size_t index = scene.getStaticMeshActors().size();
 	actor->setPosition(position);
@@ -2066,11 +2418,12 @@ void EditorWorkspace::placeModel(scene::Scene& scene, const math::Vector3& posit
 void EditorWorkspace::drawFoliageSidebar(scene::Scene& scene)
 {
 	ImGui::SeparatorText("Grass");
-	if (ImGui::Button("Choose Grass Model..."))
+	if (ImGui::Button(active_level_path_.extension() == ".bscene" ? "Choose Grass Mesh..." : "Choose Grass Model..."))
 	{
 		const std::wstring directory = data_root_.wstring();
-		const std::filesystem::path path = browseSceneAsset(L"Model files (*.glb;*.gltf;*.obj)\0*.glb;*.gltf;*.obj\0",
-			L"Choose a grass model", directory.c_str());
+		const wchar_t* filter = active_level_path_.extension() == ".bscene" ? kBinaryMeshFilter :
+			L"Model files (*.glb;*.gltf;*.obj)\0*.glb;*.gltf;*.obj\0";
+		const std::filesystem::path path = browseSceneAsset(filter, L"Choose a grass model", directory.c_str());
 		if (!path.empty())
 		{
 			loadFoliageModel(scene, path);
@@ -2126,7 +2479,17 @@ bool EditorWorkspace::loadFoliageModel(scene::Scene& scene, const std::filesyste
 		foliage_error_ = "Choose a grass model inside the project data folder.";
 		return false;
 	}
-	const std::string asset_path = utility::translateWStringToString(relative.generic_wstring());
+	std::string asset_path = asset::assetPathText(relative);
+	if (active_level_path_.extension() == ".bscene")
+	{
+		const auto key = prepareEditorModel(scene, root, source, true);
+		if (key.empty())
+		{
+			foliage_error_ = "Cannot resolve the binary grass model.";
+			return false;
+		}
+		asset_path = asset::assetPathText(asset::assetPath(key).lexically_relative(root));
+	}
 	const std::shared_ptr<const scene::FoliageLayer>& current = scene.getFoliage();
 	if (current && current->model && current->model_path == asset_path)
 	{
@@ -2310,7 +2673,7 @@ void EditorWorkspace::drawTerrainSidebar(scene::Scene& scene)
 			ImGui::TextWrapped("%s", picking_flatten_height_ ? "Click the terrain to pick its height. Esc cancels." :
 				"Click or drag to sculpt. Esc cancels the stroke.");
 		}
-		drawTerrainMaterial(scene);
+		if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) drawTerrainMaterial(scene);
 	}
 }
 
@@ -2431,15 +2794,12 @@ void EditorWorkspace::applyTerrainEdit(const char* label, scene::Scene& scene, s
 
 void EditorWorkspace::drawTerrainMaterial(scene::Scene& scene)
 {
-	if (!ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen))
-	{
-		return;
-	}
-
 	if (ImGui::Button("Choose Material..."))
 	{
 		namespace fs = std::filesystem;
-		const fs::path selected = browseSceneAsset(L"glTF material (*.gltf;*.glb)\0*.gltf;*.glb\0", L"Choose terrain material");
+		const bool binary = active_level_path_.extension() == ".bscene";
+		const wchar_t* filter = binary ? L"Boreal material (*.bmat)\0*.bmat\0" : L"glTF material (*.gltf;*.glb)\0*.gltf;*.glb\0";
+		const fs::path selected = browseSceneAsset(filter, L"Choose terrain material");
 		if (!selected.empty())
 		{
 			std::error_code error;
@@ -2453,8 +2813,22 @@ void EditorWorkspace::drawTerrainMaterial(scene::Scene& scene)
 			else
 			{
 				scene::TerrainMaterial material = scene.getTerrainMaterial();
-				material.asset_path = utility::translateWStringToString(source.generic_wstring());
-				applyTerrainMaterial(scene, material);
+				if (binary)
+				{
+					const auto product = asset::readMaterialAsset(source);
+					asset::AssetRegistry registry;
+					if (!product || !registry.scan(root, asset::EScanMode::kReadOnly, false) ||
+						!prepareTerrainMaterial(registry, product->id, scene, material))
+					{
+						terrain_material_error_ = "Choose an opaque metallic-roughness material with valid texture references.";
+					}
+					else applyTerrainMaterial(scene, material);
+				}
+				else
+				{
+					material.asset_path = asset::assetPathText(source);
+					applyTerrainMaterial(scene, material);
+				}
 			}
 		}
 	}
@@ -2475,10 +2849,15 @@ void EditorWorkspace::drawTerrainMaterial(scene::Scene& scene)
 	}
 	else
 	{
-		const std::filesystem::path asset_path(utility::translateStringToWString(current.asset_path));
-		const std::string asset_name = utility::translateWStringToString(asset_path.filename().wstring());
-		ImGui::TextWrapped("%s", asset_name.c_str());
-		ImGui::SetItemTooltip("%s", current.asset_path.c_str());
+		std::filesystem::path display_path = asset::assetPath(current.asset_path);
+		if (asset_index_ && active_level_path_.extension() == ".bscene")
+		{
+			const auto& products = asset_index_->registry.materialProducts();
+			const auto product = products.find(scene::terrainMaterialProductId(display_path));
+			if (product != products.end()) display_path = product->second;
+		}
+		ImGui::TextWrapped("%s", asset::assetPathText(display_path.filename()).c_str());
+		ImGui::SetItemTooltip("%s", asset::assetPathText(display_path).c_str());
 
 		std::array<char, 32> tile_text{};
 		std::format_to_n(tile_text.data(), tile_text.size() - 1, "{:.2f}", current.tile_size_meters);
@@ -2520,7 +2899,7 @@ void EditorWorkspace::applyTerrainMaterial(scene::Scene& scene, const scene::Ter
 	}
 	if (!scene.setTerrainMaterial(material))
 	{
-		terrain_material_error_ = "Could not load an opaque PBR material from the selected glTF.";
+		terrain_material_error_ = "Could not load the selected opaque PBR material.";
 		return;
 	}
 
@@ -2682,18 +3061,23 @@ void EditorWorkspace::updateTerrainTool(scene::Scene& scene, const scene::Camera
 }
 
 
-bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Camera& camera)
+bool EditorWorkspace::drawGizmo(scene::Scene& scene, scene::StaticMeshActor* actor, const scene::Camera& camera)
 {
+	const auto* group = actor ? nullptr : scene.findGroup(selected_group_);
+	if (!actor && !group) return false;
 	const ImVec2 image_min = ImGui::GetItemRectMin();
 	const ImVec2 image_max = ImGui::GetItemRectMax();
 	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
 	draw_list.PushClipRect(image_min, image_max, true);
 	ImGuizmo::SetDrawlist(&draw_list);
 	ImGuizmo::SetRect(image_min.x, image_min.y, image_max.x - image_min.x, image_max.y - image_min.y);
-	ImGuizmo::PushID(&actor);
+	ImGuizmo::PushID(actor ? static_cast<const void*>(actor) : static_cast<const void*>(group));
 
-	math::Transform transform = actor.getTransform();
+	math::Transform transform = actor ? actor->getTransform() : group->world;
 	math::Transform gizmo_transform = transform;
+	const auto bounds = group && outliner_.model_roots.contains(group->id) ? modelBounds(scene) : math::AABB{};
+	if (bounds.isValid()) gizmo_transform.position = bounds.center();
+	const auto center_offset = gizmo_transform.position - transform.position;
 	ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
 	if (gizmo_operation_ == EGizmoOperation::kRotate)
 	{
@@ -2710,7 +3094,10 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 		: math::Vector3(1.0f, 1.0f, 1.0f);
 	math::Matrix4x4 matrix = gizmo_transform.toMatrix4x4();
 	static_assert(math::conventions::kMatrixLayout == math::conventions::MatrixLayout::ColumnMajor);
-	const ImGuizmo::MODE mode = operation == ImGuizmo::SCALE ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+	// Grid handles constrain world axes. Keep that constraint when snapping.
+	const bool local_axes = local_space_ && (actor ? actor->getParentId() : group->parent_id).isValid() &&
+		!(snap_to_grid_ && operation == ImGuizmo::TRANSLATE);
+	const ImGuizmo::MODE mode = operation == ImGuizmo::SCALE || local_axes ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
 	const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
 	const bool changed = manipulateGizmo(camera, operation, mode, matrix, grid_step);
 	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
@@ -2723,7 +3110,7 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 		switch (gizmo_operation_)
 		{
 		case EGizmoOperation::kMove:
-			transform.position = { matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3) };
+			transform.position = math::Vector3{ matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3) } - center_offset;
 			break;
 		case EGizmoOperation::kRotate:
 		{
@@ -2742,8 +3129,29 @@ bool EditorWorkspace::drawGizmo(scene::StaticMeshActor& actor, const scene::Came
 			break;
 		}
 		}
-		actor.setTransform(transform);
-		recordActorTransform(before, transform, true);
+		if (actor)
+		{
+			actor->setTransform(transform);
+			recordActorTransform(before, transform, true);
+		}
+		else
+		{
+			if (operation == ImGuizmo::SCALE)
+			{
+				float uniform = before.scale.x;
+				for (float axis : { transform.scale.x, transform.scale.y, transform.scale.z })
+				{
+					if (std::abs(axis - before.scale.x) > std::abs(uniform - before.scale.x)) uniform = axis;
+				}
+				transform.scale = { uniform, uniform, uniform };
+			}
+			if (bounds.isValid() && operation != ImGuizmo::TRANSLATE)
+			{
+				const auto local_center = before.rotation.conjugate().rotateVector(center_offset) / before.scale.x;
+				transform.position = bounds.center() - transform.transformDirection(local_center);
+			}
+			transformSelection(scene, before, transform, true);
+		}
 	}
 
 	return active;
@@ -2889,44 +3297,135 @@ bool EditorWorkspace::drawModelNodeGizmo(scene::StaticMeshActor& actor, const sc
 }
 
 
-void EditorWorkspace::drawPointLightGuides(const scene::Scene& scene, const scene::Camera& camera) const
+bool EditorWorkspace::drawLightGuides(scene::Scene& scene, const scene::Camera& camera, bool interactive)
 {
-	const size_t selected = scene_selection_ == ESceneSelection::kPointLight ? selected_light_index_ : scene.getPointLights().size();
-	render::drawPointLightGuides(*ImGui::GetWindowDrawList(), scene, camera.getViewProjectionMatrix(),
-		ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), dpi_scale_, selected, true);
+	auto& draw = *ImGui::GetWindowDrawList();
+	const auto minimum = ImGui::GetItemRectMin();
+	const auto maximum = ImGui::GetItemRectMax();
+	const auto& vp = camera.getViewProjectionMatrix();
+	const float scale = dpi_scale_;
+	const auto actor = selection_.lock();
+	const auto points = scene.getPointLights();
+	const auto areas = scene.getAreaLights();
+	size_t selected_point = SIZE_MAX;
+	bool picked = false;
+	auto marker = [&](const auto& light, size_t index, ESceneSelection kind)
+	{
+		const bool selected = (scene_selection_ == kind && selected_light_index_ == index) ||
+			(actor && actor->getObjectId() == light.identity.object_id && selected_component_ == light.identity.component_id);
+		if (selected && kind == ESceneSelection::kPointLight) selected_point = index;
+		ImVec2 p;
+		if (!projectViewportPosition(vp, light.position, minimum, maximum, p)) return;
+		const auto color = ImGui::ColorConvertFloat4ToU32({ light.color.x, light.color.y, light.color.z, light.enabled ? 1.f : .45f });
+		const auto mouse = ImGui::GetMousePos();
+		const float dx = mouse.x - p.x, dy = mouse.y - p.y;
+		if (!picked && interactive && dx * dx + dy * dy <= 81.f * scale * scale && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			const auto& actors = scene.getStaticMeshActors();
+			const auto owner = std::find_if(actors.begin(), actors.end(), [&](const auto& item)
+			{
+				return item->getObjectId() == light.identity.object_id;
+			});
+			if (owner == actors.end()) selectSceneItem(kind, index);
+			else
+			{
+				selectActor(*owner);
+				selected_component_ = light.identity.component_id;
+			}
+			gizmo_operation_ = EGizmoOperation::kMove;
+			reveal_selection_ = true;
+			outliner_search_.fill(0);
+			picked = true;
+		}
+		if (!selected)
+		{
+			draw.AddCircleFilled(p, 5.f * scale, IM_COL32(22, 22, 22, 225));
+			draw.AddCircleFilled(p, 4.f * scale, color);
+			return;
+		}
+		const auto gold = IM_COL32(255, 211, 100, 255);
+		const ImVec2 bulb(p.x, p.y - 5.f * scale);
+		draw.AddCircleFilled(bulb, 9.f * scale, IM_COL32(25, 25, 28, 245));
+		draw.AddCircleFilled(bulb, 7.f * scale, color);
+		draw.AddCircle(bulb, 7.f * scale, gold, 24, 2.f * scale);
+		for (int row = 0; row < 3; ++row)
+		{
+			const float y = p.y + (4 + 3 * row) * scale;
+			draw.AddLine({ p.x - (4 - row) * scale, y }, { p.x + (4 - row) * scale, y }, gold, 2.f * scale);
+		}
+	};
+	for (size_t i = 0; i < points.size(); ++i) marker(points[i], i, ESceneSelection::kPointLight);
+	for (size_t i = 0; i < areas.size(); ++i) marker(areas[i], i, ESceneSelection::kAreaLight);
+	if (selected_point != SIZE_MAX) render::drawPointLightGuides(draw, scene, vp, minimum, maximum, scale, selected_point, true, false);
+	return picked;
 }
 
 
-bool EditorWorkspace::drawPointLightGizmo(scene::PointLight& light, const scene::Camera& camera)
+bool EditorWorkspace::drawPositionGizmo(scene::Scene& scene, const scene::Camera& camera)
 {
-	const ImVec2 minimum = ImGui::GetItemRectMin();
-	const ImVec2 maximum = ImGui::GetItemRectMax();
-	ImDrawList& draw_list = *ImGui::GetWindowDrawList();
-	draw_list.PushClipRect(minimum, maximum, true);
-	ImGuizmo::SetDrawlist(&draw_list);
-	ImGuizmo::SetRect(minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y);
-	ImGuizmo::PushID(&light);
-	math::Matrix4x4 matrix = math::Matrix4x4::identity();
-	matrix.at(0, 3) = light.position.x;
-	matrix.at(1, 3) = light.position.y;
-	matrix.at(2, 3) = light.position.z;
-	const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
-	const bool changed = manipulateGizmo(camera, ImGuizmo::TRANSLATE, ImGuizmo::WORLD, matrix, grid_step);
-	const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
-	ImGuizmo::PopID();
-	draw_list.PopClipRect();
-
-	const math::Vector3 before = light.position;
-	const math::Vector3 after(matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3));
-	if (changed && before != after && isFinite({ after.x, after.y, after.z }))
+	const auto move = [&](math::Vector3 position, auto apply)
 	{
-		light.position = after;
-		const size_t index = selected_light_index_;
-		recordEdit("Move Point Light",
-			[index, before](scene::Scene& target) { target.getPointLights()[index].position = before; },
-			[index, after](scene::Scene& target) { target.getPointLights()[index].position = after; }, canMergeTransform(true));
+		const ImVec2 minimum = ImGui::GetItemRectMin();
+		const ImVec2 maximum = ImGui::GetItemRectMax();
+		ImDrawList& draw_list = *ImGui::GetWindowDrawList();
+		draw_list.PushClipRect(minimum, maximum, true);
+		ImGuizmo::SetDrawlist(&draw_list);
+		ImGuizmo::SetRect(minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y);
+		ImGuizmo::PushID(static_cast<int>(selected_light_index_));
+		math::Matrix4x4 matrix = math::Matrix4x4::identity();
+		matrix.at(0, 3) = position.x;
+		matrix.at(1, 3) = position.y;
+		matrix.at(2, 3) = position.z;
+		const float grid_step = snap_to_grid_ ? kGridSteps[grid_snap_step_index_] : 0.0f;
+		const bool changed = manipulateGizmo(camera, ImGuizmo::TRANSLATE, ImGuizmo::WORLD, matrix, grid_step);
+		const bool active = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
+		ImGuizmo::PopID();
+		draw_list.PopClipRect();
+		const math::Vector3 after(matrix.at(0, 3), matrix.at(1, 3), matrix.at(2, 3));
+		if (changed && position != after && isFinite({ after.x, after.y, after.z })) apply(after);
+		return active;
+	};
+	if (scene_selection_ == ESceneSelection::kCamera && scene.hasCamera())
+	{
+		const auto before = scene.getCamera();
+		return move(before.getPosition(), [&](const auto& position)
+		{
+			auto after = before;
+			after.setLookAt(position, before.getTarget() + (position - before.getPosition()), before.getUp());
+			scene.getCamera() = after;
+			recordEdit("Move Camera", [before](scene::Scene& target) { target.getCamera() = before; },
+				[after](scene::Scene& target) { target.getCamera() = after; }, canMergeTransform(true));
+		});
 	}
-	return active;
+	const auto light_gizmo = [&](auto light)
+	{
+		return move(light.position, [&](const auto& position)
+		{
+			const auto before = light;
+			light.position = position;
+			if (scene.updateLight(light))
+				recordEdit("Move Light", [before](scene::Scene& target) { target.updateLight(before); },
+					[light](scene::Scene& target) { target.updateLight(light); }, canMergeTransform(true));
+		});
+	};
+	if (scene_selection_ == ESceneSelection::kPointLight)
+	{
+		const auto lights = scene.getStandalonePointLights();
+		return selected_light_index_ < lights.size() && light_gizmo(lights[selected_light_index_]);
+	}
+	if (scene_selection_ == ESceneSelection::kAreaLight)
+	{
+		const auto lights = scene.getStandaloneAreaLights();
+		return selected_light_index_ < lights.size() && light_gizmo(lights[selected_light_index_]);
+	}
+	if (const auto actor = selection_.lock(); actor && selected_component_.isValid())
+	{
+		if (auto* point = actor->getComponent<scene::PointLightComponent>(); point && point->getComponentId() == selected_component_)
+			return light_gizmo(point->getWorldLight());
+		if (auto* area = actor->getComponent<scene::AreaLightComponent>(); area && area->getComponentId() == selected_component_)
+			return light_gizmo(area->getWorldLight());
+	}
+	return false;
 }
 
 
@@ -3096,9 +3595,6 @@ bool EditorWorkspace::drawCameraGuide(const scene::Camera& scene_camera, const s
 
 std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Scene& scene)
 {
-	ImGui::SeparatorText("Outliner");
-	ImGui::SetNextItemWidth(-1.0f);
-	ImGui::InputTextWithHint("##outliner_search", "Search Outliner", outliner_search_.data(), outliner_search_.size());
 	const bool searching = outliner_search_[0] != '\0';
 	const std::vector<std::shared_ptr<scene::StaticMeshActor>>& actors = scene.getStaticMeshActors();
 	std::shared_ptr<scene::StaticMeshActor> selected_actor = selection_.lock();
@@ -3109,13 +3605,89 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		selected_node_index_ = asset::ModelNode::kNoParent;
 	}
 
-	if (ImGui::Button("Add Object"))
+	const bool binary = active_level_path_.extension() == ".bscene";
+	const bool can_remove = selected_actor && !selected_component_.isValid() && selected_node_index_ == asset::ModelNode::kNoParent;
+	bool create_group = false;
+	bool place_model = false;
+	bool add_mesh = false;
+	bool import_scene = false;
+	bool remove = selected_actor && remove_actor_.lock() == selected_actor;
+	remove_actor_.reset();
+	if (ImGui::BeginPopupContextWindow("Outliner actions", ImGuiPopupFlags_MouseButtonRight))
 	{
-		ImGui::OpenPopup("AddSceneObject");
+		if (binary) place_model = ImGui::MenuItem("Add Model...");
+		add_mesh = ImGui::MenuItem(binary ? "Add Mesh..." : "Add Model...");
+		if (!binary) import_scene = ImGui::MenuItem("Add Model with Camera and Light...");
+		if (ImGui::BeginMenu("Add Object"))
+		{
+			drawAddSceneObjectMenu(scene);
+			ImGui::EndMenu();
+		}
+		ImGui::BeginDisabled(scene.getPointLights().size() >= scene::kMaxPointLights);
+		if (ImGui::MenuItem("Add Point Light"))
+		{
+			const scene::Camera& camera = scene.getCamera();
+			const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
+			const size_t index = scene.getStandalonePointLights().size();
+			const std::shared_ptr<scene::PointLight> placed = std::make_shared<scene::PointLight>();
+			placed->position = camera.getPosition() + forward * 2.0f;
+			scene.insertLight(*placed);
+			gesture_open_ = false;
+			recordEdit("Add Point Light", [placed](scene::Scene& target) { target.removeLight(placed->identity); },
+				[placed](scene::Scene& target) { target.insertLight(*placed); });
+			selectSceneItem(ESceneSelection::kPointLight, index);
+		}
+		ImGui::EndDisabled();
+		if (ImGui::MenuItem("Add Area Light"))
+		{
+			const scene::Camera& camera = scene.getCamera();
+			const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
+			const size_t index = scene.getStandaloneAreaLights().size();
+			const std::shared_ptr<scene::AreaLight> placed = std::make_shared<scene::AreaLight>();
+			placed->position = camera.getPosition() + forward * 2.0f;
+			scene.insertLight(*placed);
+			gesture_open_ = false;
+			recordEdit("Add Area Light", [placed](scene::Scene& target) { target.removeLight(placed->identity); },
+				[placed](scene::Scene& target) { target.insertLight(*placed); });
+			selectSceneItem(ESceneSelection::kAreaLight, index);
+		}
+		ImGui::Separator();
+		create_group = ImGui::MenuItem("New Transform Group");
+		if (ImGui::MenuItem("New Folder")) requestFolderDialog(0, false);
+		if (scene_selection_ == ESceneSelection::kGroup && outliner_.model_roots.contains(selected_group_))
+		{
+			if (ImGui::MenuItem("Model Actions...")) model_menu_ = true;
+		}
+		else remove = ImGui::MenuItem("Remove Selected", nullptr, false, can_remove);
+		ImGui::EndPopup();
 	}
-	if (ImGui::BeginPopup("AddSceneObject"))
+	if (create_group)
 	{
-		drawAddSceneObjectMenu(scene);
+		group_name_.fill(0);
+		ImGui::OpenPopup("Create Transform Group");
+	}
+	if (ImGui::BeginPopup("Create Transform Group"))
+	{
+		ImGui::InputText("Name", group_name_.data(), group_name_.size());
+		ImGui::BeginDisabled(!group_name_[0]);
+		if (ImGui::Button("Create"))
+		{
+			const auto id = asset::Guid::generate();
+			if (id)
+			{
+				const scene::TransformGroup group{ *id, group_name_.data(), {}, {} };
+				if (scene.addGroup(group))
+				{
+					gesture_open_ = false;
+					recordEdit("Create Group", [group](scene::Scene& target) { target.removeEmptyGroup(group.id); },
+						[group](scene::Scene& target) { target.addGroup(group); });
+					selected_group_ = group.id;
+					selectSceneItem(ESceneSelection::kGroup);
+					ImGui::CloseCurrentPopup();
+				}
+			}
+		}
+		ImGui::EndDisabled();
 		ImGui::EndPopup();
 	}
 	if (!environment_error_.empty())
@@ -3123,9 +3695,35 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		ImGui::TextWrapped("%s", environment_error_.c_str());
 	}
 
-	if (ImGui::Button("Add Model...") || add_model_requested_ || add_model_with_camera_and_light_requested_)
+	if (active_level_path_.extension() == ".bscene")
 	{
-		const std::filesystem::path path = browseSceneAsset(kModelPickerFilter, L"Add model to scene");
+		if (place_model)
+		{
+			const auto path = browseSceneAsset(L"Boreal model (*.bmodel)\0*.bmodel\0", L"Place model", data_root_.c_str());
+			if (!path.empty())
+			{
+				if (!asset_index_)
+				{
+					auto index = std::make_shared<AssetFileIndex>();
+					index->scan(data_root_, asset::EScanMode::kReadOnly);
+					asset_index_ = std::move(index);
+				}
+				if (loadPlacementModel(scene, path))
+				{
+					place_objects_active_ = true;
+					debug_view_ = render::EDebugRenderView::kFinal;
+					isolate_selected_mesh_ = false;
+					gesture_open_ = false;
+					model_error_.clear();
+				}
+				else model_error_ = placement_error_;
+			}
+		}
+	}
+	if (add_mesh || import_scene)
+	{
+		const wchar_t* filter = active_level_path_.extension() == ".bscene" ? kBinaryMeshFilter : kModelPickerFilter;
+		const std::filesystem::path path = browseSceneAsset(filter, L"Add model to scene");
 		if (!path.empty())
 		{
 			const std::string filename = utility::translateWStringToString(path.filename().wstring());
@@ -3133,10 +3731,11 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 			const scene::DirectionalLight previous_light = scene.getDirectionalLight();
 			const bool had_camera = scene.hasCamera();
 			const bool had_light = scene.hasDirectionalLight();
-			const scene::EModelImportMode mode = add_model_with_camera_and_light_requested_
+			const scene::EModelImportMode mode = import_scene
 				? scene::EModelImportMode::kIncludeCameraAndLight : scene::EModelImportMode::kModelOnly;
-			scene::ModelImportResult imported = scene::SceneLoader::addModel(scene,
-				utility::translateWStringToString(path.wstring()), utility::translateWStringToString(path.stem().wstring()), mode);
+			const auto key = prepareEditorModel(scene, data_root_, path, active_level_path_.extension() == ".bscene");
+			scene::ModelImportResult imported;
+			if (!key.empty()) imported = scene::SceneLoader::addModel(scene, key, asset::assetPathText(path.stem()), mode);
 			if (imported.actor)
 			{
 				selected_actor = std::move(imported.actor);
@@ -3185,10 +3784,7 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		}
 	}
 
-	ImGui::SameLine();
-	const bool can_remove = selected_actor && selected_node_index_ == asset::ModelNode::kNoParent;
-	ImGui::BeginDisabled(!can_remove);
-	if ((ImGui::Button("Remove") || remove_requested_) && can_remove)
+	if (remove && can_remove)
 	{
 		const auto actor_position = std::find(actors.begin(), actors.end(), selected_actor);
 		const size_t index = static_cast<size_t>(actor_position - actors.begin());
@@ -3210,18 +3806,11 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 		selected_node_index_ = asset::ModelNode::kNoParent;
 		selected_actor.reset();
 	}
-	ImGui::EndDisabled();
-	ImGui::SameLine();
-	if (ImGui::Button("New Folder"))
-	{
-		requestFolderDialog(0, false);
-	}
 	if (!model_error_.empty())
 	{
 		ImGui::TextWrapped("%s", model_error_.c_str());
 	}
 
-	ImGui::Separator();
 	ImGui::PushID(active_scene_name_.c_str());
 	ImGui::PushID(searching ? 1 : 0);
 	ImGuiTreeNodeFlags level_flags = ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
@@ -3233,7 +3822,7 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 	{
 		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 	}
-	const bool level_open = ImGui::TreeNodeEx("##level", level_flags, "%s", scene.getName().c_str());
+	const bool level_open = drawOutlinerRow("##level", scene.getName().c_str(), "Scene", level_flags);
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 	{
 		selection_.reset();
@@ -3251,20 +3840,23 @@ std::shared_ptr<scene::StaticMeshActor> EditorWorkspace::drawOutliner(scene::Sce
 	drawLightingFolder(scene);
 	if (scene.hasCamera() && matchesOutlinerSearch("Camera", outliner_search_.data()))
 	{
-		drawSceneItem("Camera", ESceneSelection::kCamera);
+		drawSceneItem("Camera", ESceneSelection::kCamera, 0, scene.getCamera().getType() == scene::ECameraType::kFps ? "FPS" : "Base");
 	}
 	if (scene.getTerrain() && matchesOutlinerSearch("Terrain", outliner_search_.data()))
 	{
-		drawSceneItem("Terrain", ESceneSelection::kTerrain);
+		drawSceneItem("Terrain", ESceneSelection::kTerrain, 0, std::format("{:.0f} m", scene.getTerrain()->getSizeMeters()).c_str());
 	}
+	ImGui::Separator();
 	if (searching || reveal_selection_)
 	{
 		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 	}
+
 	const bool models_open = ImGui::TreeNodeEx("Models", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
 	acceptActorDrop(0);
 	if (models_open)
 	{
+		drawGroups(scene);
 		drawModelFolder(actors, 0, matchesOutlinerSearch("Models", outliner_search_.data()));
 
 		ImGui::TreePop();
@@ -3330,9 +3922,13 @@ void EditorWorkspace::focusSelection(const scene::Scene& scene, scene::Camera& c
 			bounds = math::AABB::fromCenterExtent(pivot, { 0.25f, 0.25f, 0.25f });
 		}
 	}
-	else if (scene_selection_ == ESceneSelection::kPointLight && selected_light_index_ < scene.getPointLights().size())
+	else if (scene_selection_ == ESceneSelection::kGroup)
 	{
-		const scene::PointLight& light = scene.getPointLights()[selected_light_index_];
+		bounds = modelBounds(scene);
+	}
+	else if (scene_selection_ == ESceneSelection::kPointLight && selected_light_index_ < scene.getStandalonePointLights().size())
+	{
+		const auto light = scene.getStandalonePointLights()[selected_light_index_];
 		const float radius = std::max(light.radius, 0.1f);
 		bounds = math::AABB::fromCenterExtent(light.position, { radius, radius, radius });
 	}
@@ -3346,7 +3942,8 @@ void EditorWorkspace::focusSelection(const scene::Scene& scene, scene::Camera& c
 		const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
 		const float vertical_half_fov = camera.getFovY() * 0.5f;
 		const float horizontal_half_fov = std::atan(std::tan(vertical_half_fov) * camera.getAspect());
-		const float radius = actor ? std::max(bounds.extent().length(), 0.1f) : std::max(bounds.extent().x, 0.1f);
+		const bool use_diagonal = actor || scene_selection_ == ESceneSelection::kGroup;
+		const float radius = std::max(use_diagonal ? bounds.extent().length() : bounds.extent().x, 0.1f);
 		const float distance = std::max(radius * 1.1f / std::sin(std::min(vertical_half_fov, horizontal_half_fov)),
 			radius + camera.getNearPlane());
 		const math::Vector3 center = bounds.center();
@@ -3358,6 +3955,182 @@ void EditorWorkspace::focusSelection(const scene::Scene& scene, scene::Camera& c
 }
 
 
+void EditorWorkspace::drawGroups(scene::Scene& scene)
+{
+
+	if (scene.getGroups().empty()) return;
+	const std::string_view query(outliner_search_.data());
+	const auto points = scene.getStandalonePointLights();
+	const auto areas = scene.getStandaloneAreaLights();
+	struct Branch
+	{
+		std::vector<const scene::TransformGroup*> children;
+		std::vector<std::shared_ptr<scene::StaticMeshActor>> actors;
+		std::vector<size_t> points;
+		std::vector<size_t> areas;
+		bool visible = false;
+		bool reveal = false;
+	};
+	std::map<asset::Guid, Branch> tree;
+	for (const auto& group : scene.getGroups()) tree[group.parent_id].children.push_back(&group);
+	for (const auto& actor : scene.getStaticMeshActors())
+	{
+		if (actor->getParentId().isValid()) tree[actor->getParentId()].actors.push_back(actor);
+	}
+	for (size_t i = 0; i < points.size(); ++i) tree[points[i].parent_id].points.push_back(i);
+	for (size_t i = 0; i < areas.size(); ++i) tree[areas[i].parent_id].areas.push_back(i);
+
+	const auto selected_actor = selection_.lock();
+	const auto mark = [&](auto& self, asset::Guid id, bool show_all) -> void
+	{
+		auto& branch = tree[id];
+		branch.visible = show_all;
+		for (const auto* group : branch.children)
+		{
+			self(self, group->id, show_all || matchesOutlinerSearch(group->name, query));
+			branch.visible |= tree[group->id].visible;
+			if (reveal_selection_ && isGroupSelected(group->id))
+				branch.reveal = true;
+			branch.reveal |= tree[group->id].reveal;
+		}
+		if (!show_all)
+		{
+			std::erase_if(branch.actors, [&](const auto& actor) { return !matchesActor(*actor, query); });
+			std::erase_if(branch.points, [&](size_t i) { return !matchesOutlinerSearch("Point Light " + std::to_string(i + 1), query); });
+			std::erase_if(branch.areas, [&](size_t i) { return !matchesOutlinerSearch("Area Light " + std::to_string(i + 1), query); });
+		}
+		branch.visible |= !branch.actors.empty() || !branch.points.empty() || !branch.areas.empty();
+		if (reveal_selection_ && std::find(branch.actors.begin(), branch.actors.end(), selected_actor) != branch.actors.end())
+			branch.reveal = true;
+	};
+	mark(mark, {}, matchesOutlinerSearch("Models", query));
+
+	const auto draw = [&](auto& self, asset::Guid parent) -> void
+	{
+		const auto& children = tree.at(parent).children;
+		std::set<asset::Guid> shown;
+		for (const auto* group : children)
+		{
+			const auto& branch = tree.at(group->id);
+			if (!branch.visible) continue;
+			const bool model = outliner_.model_roots.contains(group->id);
+			const auto family = outliner_.model_families.find(group->id);
+			if (family != outliner_.model_families.end())
+			{
+				if (!shown.insert(family->second).second) continue;
+				std::vector<const scene::TransformGroup*> members;
+				for (const auto* candidate : children)
+				{
+					const auto other = outliner_.model_families.find(candidate->id);
+					if (other != outliner_.model_families.end() && other->second == family->second) members.push_back(candidate);
+				}
+				if (members.size() > 1)
+				{
+					ImGui::PushID(family->second.toString().c_str());
+					const auto* record = asset_index_ ? asset_index_->registry.find(family->second) : nullptr;
+					const auto label = record ? asset::assetPathText(record->relative_path.stem()) : members.front()->name;
+					const auto selected = [this](const scene::TransformGroup* item) { return item->id == selected_group_; };
+					if (!query.empty() || (reveal_selection_ && std::ranges::any_of(members, selected)))
+						ImGui::SetNextItemOpen(true);
+					if (drawOutlinerRow("##family", label.c_str(), std::format("x{}", members.size()).c_str(), 0))
+					{
+						for (size_t i = 0; i < members.size(); ++i)
+						{
+							const auto* item = members[i];
+							if (!tree.at(item->id).visible) continue;
+							const bool active = isGroupSelected(item->id);
+							ImGui::PushID(item->id.toString().c_str());
+							drawOutlinerRow("##instance", item->name.c_str(), std::format("#{}", i + 1).c_str(),
+								kOutlinerLeaf | (active ? ImGuiTreeNodeFlags_Selected : 0));
+							if (ImGui::IsItemClicked())
+							{
+								selectGroup(item->id, ImGui::GetIO().KeyCtrl);
+							}
+							if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) selectGroup(item->id, false);
+							if (item->id == selected_group_ && active && reveal_selection_) { ImGui::SetScrollHereY(); reveal_selection_ = false; }
+							ImGui::PopID();
+						}
+						ImGui::TreePop();
+					}
+					ImGui::PopID();
+					continue;
+				}
+			}
+			const bool selected = isGroupSelected(group->id);
+			ImGui::PushID(group->id.toString().c_str());
+			if (!query.empty() || branch.reveal) ImGui::SetNextItemOpen(true);
+			const auto flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
+				(selected ? ImGuiTreeNodeFlags_Selected : 0);
+			const bool leaf = branch.children.empty() && branch.actors.empty() && branch.points.empty() && branch.areas.empty();
+			const bool open = drawOutlinerRow("##pivot", group->name.c_str(), model ? "Model" : "Group",
+				flags | (leaf ? kOutlinerLeaf : 0));
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) selectGroup(group->id, false);
+			if (selected && selected_group_ == group->id && reveal_selection_)
+			{
+				ImGui::SetScrollHereY();
+				reveal_selection_ = false;
+			}
+			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+			{
+				gesture_open_ = false;
+				selectGroup(group->id, ImGui::GetIO().KeyCtrl);
+			}
+			if (open && !leaf)
+			{
+				self(self, group->id);
+				for (const auto& actor : branch.actors) drawOutlinerActor(actor, {}, group->name);
+				for (size_t i : branch.points)
+					drawSceneItem(("Point Light " + std::to_string(i + 1)).c_str(), ESceneSelection::kPointLight, i);
+				for (size_t i : branch.areas)
+					drawSceneItem(("Area Light " + std::to_string(i + 1)).c_str(), ESceneSelection::kAreaLight, i);
+				ImGui::TreePop();
+			}
+			ImGui::PopID();
+		}
+	};
+	draw(draw, {});
+}
+
+
+void EditorWorkspace::drawParent(scene::Scene& scene, asset::Guid child, asset::Guid parent)
+{
+	const auto* current = scene.findGroup(parent);
+	if (scene.getGroups().empty()) return;
+	if (ImGui::BeginCombo("Parent", current ? current->name.c_str() : "World"))
+	{
+		const auto choose = [&](asset::Guid next, const char* name)
+		{
+			ImGui::PushID(next.toString().c_str());
+			if (ImGui::Selectable(name, next == parent) && next != parent && scene.setParent(child, next))
+			{
+				gesture_open_ = false;
+				recordEdit("Change Parent", [child, parent](scene::Scene& target) { target.setParent(child, parent); },
+					[child, next](scene::Scene& target) { target.setParent(child, next); });
+			}
+			ImGui::PopID();
+		};
+		choose({}, "World");
+		for (const auto& group : scene.getGroups())
+		{
+			auto* node = &group;
+			while (node && node->id != child) node = scene.findGroup(node->parent_id);
+			if (!node) choose(group.id, group.name.c_str());
+		}
+		ImGui::EndCombo();
+	}
+}
+
+
+bool EditorWorkspace::drawTransformSpace(asset::Guid parent)
+{
+	if (!parent.isValid()) return false;
+	if (ImGui::RadioButton("Local", local_space_)) local_space_ = true;
+	ImGui::SameLine();
+	if (ImGui::RadioButton("World", !local_space_)) local_space_ = false;
+	return local_space_;
+}
+
+
 void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 {
 	const std::string_view query(outliner_search_.data());
@@ -3365,8 +4138,8 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 	const bool show_directional = scene.hasDirectionalLight() && (show_all || matchesOutlinerSearch("Directional Light", query));
 	const bool show_sky = !scene.getEnvironmentPath().empty() && (show_all || matchesOutlinerSearch("Sky Environment", query));
 	const bool show_fog = scene.hasFog() && (show_all || matchesOutlinerSearch("Fog", query));
-	std::vector<scene::PointLight>& lights = scene.getPointLights();
-	std::vector<scene::AreaLight>& area_lights = scene.getAreaLights();
+	auto lights = scene.getStandalonePointLights();
+	auto area_lights = scene.getStandaloneAreaLights();
 	const auto find_visible_lights = [&](const char* prefix, size_t count)
 	{
 		std::vector<size_t> visible;
@@ -3386,10 +4159,12 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 	{
 		return;
 	}
+	ImGui::Separator();
 	if (!query.empty())
 	{
 		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 	}
+
 	if (!ImGui::TreeNodeEx("Lighting", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth))
 	{
 		return;
@@ -3397,75 +4172,37 @@ void EditorWorkspace::drawLightingFolder(scene::Scene& scene)
 
 	if (show_directional)
 	{
-		drawSceneItem("Directional Light", ESceneSelection::kDirectionalLight);
+		drawSceneItem("Directional Light", ESceneSelection::kDirectionalLight, 0, scene.getDirectionalLight().enabled ? "Sun" : "Off");
 	}
 	if (show_sky)
 	{
-		drawSceneItem("Sky Environment", ESceneSelection::kEnvironment);
+		drawSceneItem("Sky Environment", ESceneSelection::kEnvironment, 0, "HDR");
 	}
 	if (show_fog)
 	{
-		drawSceneItem("Fog", ESceneSelection::kFog);
+		drawSceneItem("Fog", ESceneSelection::kFog, 0, "Atmosphere");
 	}
 	for (const size_t index : visible_lights)
 	{
+		if (lights[index].parent_id.isValid()) continue;
 		const std::string label = "Point Light " + std::to_string(index + 1);
 		drawSceneItem(label.c_str(), ESceneSelection::kPointLight, index);
 	}
 	for (const size_t index : visible_area_lights)
 	{
+		if (area_lights[index].parent_id.isValid()) continue;
 		const std::string label = "Area Light " + std::to_string(index + 1);
 		drawSceneItem(label.c_str(), ESceneSelection::kAreaLight, index);
-	}
-	ImGui::BeginDisabled(lights.size() >= scene::kMaxPointLights);
-	if (ImGui::SmallButton("Add Point Light"))
-	{
-		const scene::Camera& camera = scene.getCamera();
-		const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
-		const size_t index = lights.size();
-		const std::shared_ptr<scene::PointLight> placed = std::make_shared<scene::PointLight>();
-		placed->position = camera.getPosition() + forward * 2.0f;
-		lights.push_back(*placed);
-		gesture_open_ = false;
-		recordEdit("Add Point Light", [placed](scene::Scene& target)
-			{
-				std::vector<scene::PointLight>& lights = target.getPointLights();
-				*placed = lights.back();
-				lights.pop_back();
-			},
-			[placed](scene::Scene& target) { target.getPointLights().push_back(*placed); });
-		selectSceneItem(ESceneSelection::kPointLight, index);
-	}
-	ImGui::EndDisabled();
-	ImGui::SameLine();
-	if (ImGui::SmallButton("Add Area Light"))
-	{
-		const scene::Camera& camera = scene.getCamera();
-		const math::Vector3 forward = math::normalize(camera.getTarget() - camera.getPosition());
-		const size_t index = area_lights.size();
-		const std::shared_ptr<scene::AreaLight> placed = std::make_shared<scene::AreaLight>();
-		placed->position = camera.getPosition() + forward * 2.0f;
-		area_lights.push_back(*placed);
-		gesture_open_ = false;
-		recordEdit("Add Area Light", [placed](scene::Scene& target)
-			{
-				std::vector<scene::AreaLight>& lights = target.getAreaLights();
-				*placed = lights.back();
-				lights.pop_back();
-			},
-			[placed](scene::Scene& target) { target.getAreaLights().push_back(*placed); });
-		selectSceneItem(ESceneSelection::kAreaLight, index);
 	}
 	ImGui::TreePop();
 }
 
 
-void EditorWorkspace::drawSceneItem(const char* label, ESceneSelection kind, size_t index)
+void EditorWorkspace::drawSceneItem(const char* label, ESceneSelection kind, size_t index, const char* type)
 {
-	constexpr ImGuiTreeNodeFlags kLeafFlags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
 	const bool indexed = kind == ESceneSelection::kPointLight || kind == ESceneSelection::kAreaLight;
 	const bool selected = scene_selection_ == kind && (!indexed || selected_light_index_ == index);
-	ImGui::TreeNodeEx(label, selected ? kLeafFlags | ImGuiTreeNodeFlags_Selected : kLeafFlags);
+	drawOutlinerRow(label, label, type, kOutlinerLeaf | (selected ? ImGuiTreeNodeFlags_Selected : 0));
 	if (selected && reveal_selection_)
 	{
 		ImGui::SetScrollHereY();
@@ -3480,6 +4217,9 @@ void EditorWorkspace::drawSceneItem(const char* label, ESceneSelection kind, siz
 
 void EditorWorkspace::selectSceneItem(ESceneSelection kind, size_t index)
 {
+	additional_models_.clear();
+	gesture_open_ = false;
+	selected_component_ = {};
 	selection_.reset();
 	selected_node_index_ = asset::ModelNode::kNoParent;
 	scene_selection_ = kind;
@@ -3488,7 +4228,7 @@ void EditorWorkspace::selectSceneItem(ESceneSelection kind, size_t index)
 	{
 		gizmo_operation_ = EGizmoOperation::kRotate;
 	}
-	else if (kind == ESceneSelection::kPointLight)
+	else if (kind == ESceneSelection::kPointLight || kind == ESceneSelection::kAreaLight || kind == ESceneSelection::kCamera)
 	{
 		gizmo_operation_ = EGizmoOperation::kMove;
 	}
@@ -3522,7 +4262,7 @@ void EditorWorkspace::drawModelFolder(const std::vector<std::shared_ptr<scene::S
 		{
 			ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 		}
-		const bool open = ImGui::TreeNodeEx("##folder", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", folder.label.c_str());
+		const bool open = drawOutlinerRow("##folder", folder.label.c_str(), "Folder", 0);
 		acceptActorDrop(child_id);
 		if (ImGui::BeginPopupContextItem("Folder actions"))
 		{
@@ -3548,9 +4288,9 @@ void EditorWorkspace::drawModelFolder(const std::vector<std::shared_ptr<scene::S
 	{
 		const auto folder = outliner_.actor_folders.find(actor);
 		const size_t actor_folder = folder == outliner_.actor_folders.end() ? 0 : folder->second;
-		if (actor_folder == folder_id)
+		if (actor_folder == folder_id && !actor->getParentId().isValid())
 		{
-			if (show_all || matchesOutlinerSearch(actor->getName(), query))
+			if (show_all || matchesActor(*actor, query))
 			{
 				drawOutlinerActor(actor, {});
 			}
@@ -3567,16 +4307,13 @@ void EditorWorkspace::drawModelFolder(const std::vector<std::shared_ptr<scene::S
 }
 
 
-void EditorWorkspace::drawOutlinerActor(const std::shared_ptr<scene::StaticMeshActor>& actor, std::span<const uint8_t> visible_nodes)
+void EditorWorkspace::drawOutlinerActor(const std::shared_ptr<scene::StaticMeshActor>& actor,
+	std::span<const uint8_t> visible_nodes, std::string_view parent_name)
 {
 	ImGui::PushID(actor.get());
 	const std::vector<asset::ModelNode>& nodes = actor->getModelNodes();
 	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
-	if (nodes.empty())
-	{
-		flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-	}
-	if (actor == selection_.lock() && selected_node_index_ == asset::ModelNode::kNoParent)
+	if (!selected_component_.isValid() && actor == selection_.lock() && selected_node_index_ == asset::ModelNode::kNoParent)
 	{
 		flags |= ImGuiTreeNodeFlags_Selected;
 	}
@@ -3585,7 +4322,7 @@ void EditorWorkspace::drawOutlinerActor(const std::shared_ptr<scene::StaticMeshA
 	{
 		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 	}
-	const bool open = ImGui::TreeNodeEx("##actor", flags, "%s", actor->getName().c_str());
+	const bool open = drawOutlinerRow("##actor", actor->getName().c_str(), "Mesh", flags, parent_name);
 	if (reveal_actor && selected_node_index_ == asset::ModelNode::kNoParent)
 	{
 		ImGui::SetScrollHereY();
@@ -3595,15 +4332,17 @@ void EditorWorkspace::drawOutlinerActor(const std::shared_ptr<scene::StaticMeshA
 	{
 		selectActor(actor);
 	}
-	if (ImGui::BeginDragDropSource())
+	if (!actor->getParentId().isValid() && ImGui::BeginDragDropSource())
 	{
 		const scene::StaticMeshActor* source = actor.get();
 		ImGui::SetDragDropPayload("BOREAL_OUTLINER_ACTOR", &source, sizeof(source), ImGuiCond_Once);
 		ImGui::TextUnformatted(actor->getName().c_str());
 		ImGui::EndDragDropSource();
 	}
-	if (ImGui::BeginPopupContextItem("Actor actions"))
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) selectActor(actor);
+	if (!actor->getParentId().isValid() && ImGui::BeginPopupContextItem("Actor actions"))
 	{
+		if (ImGui::MenuItem("Remove Selected")) remove_actor_ = actor;
 		if (ImGui::BeginMenu("Move to Folder"))
 		{
 			if (ImGui::MenuItem("Models"))
@@ -3631,8 +4370,26 @@ void EditorWorkspace::drawOutlinerActor(const std::shared_ptr<scene::StaticMeshA
 		}
 		ImGui::EndPopup();
 	}
-	if (open && !nodes.empty())
+	if (open)
 	{
+		const auto component = [&](const scene::ActorComponent* item, const char* name)
+		{
+			if (!item) return;
+			const auto id = item->getComponentId();
+			ImGui::PushID(id.toString().c_str());
+			const bool active = selected_component_ == id && actor == selection_.lock();
+			drawOutlinerRow("##component", name, "Component", kOutlinerLeaf | (active ? ImGuiTreeNodeFlags_Selected : 0));
+			if (ImGui::IsItemClicked())
+			{
+				selectActor(actor);
+				selected_component_ = id;
+				gizmo_operation_ = EGizmoOperation::kMove;
+			}
+			ImGui::PopID();
+		};
+		component(&actor->getMeshRenderer(), "Mesh Renderer");
+		component(actor->getComponent<scene::PointLightComponent>(), "Point Light");
+		component(actor->getComponent<scene::AreaLightComponent>(), "Area Light");
 		for (uint32_t node_index = 0; node_index < nodes.size(); ++node_index)
 		{
 			if (nodes[node_index].parent_index == asset::ModelNode::kNoParent)
@@ -3747,7 +4504,7 @@ void EditorWorkspace::drawModelNode(const std::shared_ptr<scene::StaticMeshActor
 	{
 		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 	}
-	const bool open = ImGui::TreeNodeEx("##node", flags, "%s", node.name.empty() ? "Unnamed node" : node.name.c_str());
+	const bool open = drawOutlinerRow("##node", node.name.empty() ? "Unnamed node" : node.name.c_str(), "Node", flags);
 	if (reveal_node && selected_node_index_ == node_index)
 	{
 		ImGui::SetScrollHereY();
@@ -3755,6 +4512,7 @@ void EditorWorkspace::drawModelNode(const std::shared_ptr<scene::StaticMeshActor
 	}
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 	{
+		selected_component_ = {};
 		selection_ = actor;
 		scene_selection_ = ESceneSelection::kNone;
 		selected_node_index_ = node_index;
@@ -3773,6 +4531,7 @@ void EditorWorkspace::drawModelNode(const std::shared_ptr<scene::StaticMeshActor
 
 void EditorWorkspace::selectActor(const std::shared_ptr<scene::StaticMeshActor>& actor)
 {
+	selected_component_ = {};
 	selection_ = actor;
 	scene_selection_ = ESceneSelection::kNone;
 	selected_node_index_ = asset::ModelNode::kNoParent;
@@ -3781,7 +4540,16 @@ void EditorWorkspace::selectActor(const std::shared_ptr<scene::StaticMeshActor>&
 }
 
 
-void EditorWorkspace::drawDetails(scene::StaticMeshActor& actor)
+bool EditorWorkspace::drawDetailsSection(const char* label, bool expanded)
+{
+	ImGui::Spacing();
+	ImGui::Separator();
+	return ImGui::TreeNodeEx(label, (expanded ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_SpanAvailWidth |
+		ImGuiTreeNodeFlags_NoTreePushOnOpen);
+}
+
+
+void EditorWorkspace::drawMobility(scene::StaticMeshActor& actor)
 {
 	const uint32_t node_index = selected_node_index_;
 	const bool inherited = node_index != asset::ModelNode::kNoParent &&
@@ -3811,110 +4579,349 @@ void EditorWorkspace::drawDetails(scene::StaticMeshActor& actor)
 		ImGui::SetItemTooltip("Movable prepares local BLAS for this object and its children in Compressed Wide BLAS/TLAS. "
 			"Changing mobility rebuilds the hierarchy.");
 	}
+}
 
+
+void EditorWorkspace::drawDetails(scene::Scene& scene, scene::StaticMeshActor& actor)
+{
 	if (selected_node_index_ != asset::ModelNode::kNoParent)
 	{
-		const asset::ModelNode& node = actor.getModelNodes()[selected_node_index_];
-		ImGui::TextUnformatted(node.name.empty() ? "Unnamed node" : node.name.c_str());
-		ImGui::Text("Meshes: %zu", node.mesh_indices.size());
-		const scene::ModelNodeTransformOverride before = actor.getModelNodeTransform(selected_node_index_);
-		scene::ModelNodeTransformOverride transform = before;
-		float position[] = { transform.position.x, transform.position.y, transform.position.z };
-		const math::Vector3& rotation_offset = transform.rotation_offset_degrees;
-		float rotation[] = { rotation_offset.x, rotation_offset.y, rotation_offset.z };
-		float scale[] = { transform.scale_multiplier.x, transform.scale_multiplier.y, transform.scale_multiplier.z };
-		bool changed = false;
-		ImGui::BeginDisabled(!actor.usesModelNodeTransforms());
-		if (ImGui::DragFloat3("Local position", position, 0.01f, 0.0f, 0.0f, "%.3f") && isFinite(position))
+		const auto& node = actor.getModelNodes()[selected_node_index_];
+		ImGui::TextDisabled("%s  /  Model Node", actor.getName().c_str());
+		ImGui::TextWrapped("%s", node.name.empty() ? "Unnamed node" : node.name.c_str());
+		if (drawDetailsSection("Local Transform"))
 		{
-			transform.position = { position[0], position[1], position[2] };
-			changed = true;
-		}
-		if (ImGui::DragFloat3("Rotation offset (deg)", rotation, 0.5f, 0.0f, 0.0f, "%.1f") && isFinite(rotation))
-		{
-			transform.rotation_offset_degrees = { rotation[0], rotation[1], rotation[2] };
-			changed = true;
-		}
-		if (ImGui::DragFloat3("Scale multiplier", scale, 0.01f, 0.0f, 0.0f, "%.3f") && isFinite(scale))
-		{
-			for (float& axis : scale)
+			const auto before = actor.getModelNodeTransform(selected_node_index_);
+			auto pose = before;
+			ImGui::BeginDisabled(!actor.usesModelNodeTransforms());
+			if (drawTransformFields(pose.position, pose.rotation_offset_degrees, pose.scale_multiplier, true))
 			{
-				axis = std::copysign(std::max(std::abs(axis), kMinScaleMagnitude), axis);
+				actor.setModelNodeTransform(selected_node_index_, pose);
+				recordNodeTransform(before, pose, false);
 			}
-			transform.scale_multiplier = { scale[0], scale[1], scale[2] };
-			changed = true;
+			ImGui::EndDisabled();
+			ImGui::TextDisabled("Rotation and scale are relative to import.");
 		}
-		ImGui::EndDisabled();
-		if (changed)
+		if (drawDetailsSection("Rendering", false)) drawMobility(actor);
+		if (drawDetailsSection("Import Data", false))
 		{
-			actor.setModelNodeTransform(selected_node_index_, transform);
-			recordNodeTransform(before, transform, false);
-		}
-		ImGui::SeparatorText("Local transform");
-		for (uint32_t row = 0; row < 4; ++row)
-		{
-			const math::Matrix4x4& matrix = node.local_transform;
-			ImGui::Text("%8.3f %8.3f %8.3f %8.3f", matrix[row][0], matrix[row][1], matrix[row][2], matrix[row][3]);
+			ImGui::Text("Meshes  %zu", node.mesh_indices.size());
+			ImGui::TextDisabled("Original local matrix");
+			const auto& matrix = node.local_transform;
+			for (uint32_t i = 0; i < 4; ++i)
+				ImGui::Text("%8.3f %8.3f %8.3f %8.3f", matrix[i][0], matrix[i][1], matrix[i][2], matrix[i][3]);
 		}
 		return;
 	}
 
-	ImGui::PushID(&actor);
-	ImGui::TextUnformatted(actor.getName().c_str());
-	ImGui::SeparatorText("Transform");
-	math::Transform transform = actor.getTransform();
-	if (transform.rotation != displayed_rotation_)
+	const auto target = selection_.lock();
+	const auto* parent = scene.findGroup(actor.getParentId());
+	const bool child = parent != nullptr;
+	if (!child || selected_component_.isValid() || actor.getComponent<scene::PointLightComponent>() ||
+		actor.getComponent<scene::AreaLightComponent>())
 	{
-		rotation_degrees_ = translateRotationToEulerDegrees(transform.rotation.toMatrix4x4());
-		displayed_rotation_ = transform.rotation;
+		ModelPlacement branch;
+		branch.meshes.push_back(target);
+		if (drawComponentTree(scene, branch, actor.getName().c_str(), selected_component_)) return;
 	}
+	else
+	{
+		ImGui::TextDisabled("%s  /  Mesh", parent->name.c_str());
+		const std::string_view name = actor.getName();
+		const size_t prefix = parent->name.size();
+		const bool repeated = name.starts_with(parent->name) && name.size() > prefix + 1 && name[prefix] == '_';
+		ImGui::TextWrapped("%s", actor.getName().c_str() + (repeated ? prefix + 1 : 0));
+		ImGui::SetItemTooltip("%s", actor.getName().c_str());
+		drawMeshBindings(scene, target);
+	}
+	if (drawDetailsSection("Transform"))
+	{
+		const bool local = drawTransformSpace(actor.getParentId());
+		const auto before = actor.getTransform();
+		auto pose = local ? scene.getLocalTransform(actor.getParentId(), before) : before;
+		if (pose.rotation != displayed_rotation_)
+		{
+			rotation_degrees_ = translateRotationToEulerDegrees(pose.rotation.toMatrix4x4());
+			displayed_rotation_ = pose.rotation;
+		}
+		const auto angles = rotation_degrees_;
+		if (drawTransformFields(pose.position, rotation_degrees_, pose.scale))
+		{
+			if (rotation_degrees_ != angles)
+			{
+				const auto& r = rotation_degrees_;
+				pose.rotation = math::Quaternion::fromEuler(math::radians(r.x), math::radians(r.y), math::radians(r.z));
+				displayed_rotation_ = pose.rotation;
+			}
+			actor.setTransform(local ? scene.getWorldTransform(actor.getParentId(), pose) : pose);
+			recordActorTransform(before, actor.getTransform(), false);
+		}
+	}
+	if (drawDetailsSection("Rendering", false)) drawMobility(actor);
+	if (!drawDetailsSection("Hierarchy", false)) return;
+	drawParent(scene, actor.getObjectId(), actor.getParentId());
+	const auto add = [&](auto light)
+	{
+		light.position = {};
+		if (const auto* component = actor.addLight(light))
+		{
+			const auto id = component->getLocalLight().identity;
+			gesture_open_ = false;
+			recordEdit("Add Light Component", [id](scene::Scene& target) { target.removeLight(id); },
+				[id, light](scene::Scene& target)
+				{
+					if (auto* owner = target.findActor(id.object_id)) owner->addLight(light);
+				});
+		}
+	};
+	if (ImGui::Button("Add Component")) ImGui::OpenPopup("Components");
+	if (ImGui::BeginPopup("Components"))
+	{
+		if (ImGui::MenuItem("Point Light", nullptr, false, !actor.getComponent<scene::PointLightComponent>() &&
+			scene.getPointLights().size() < scene::kMaxPointLights)) add(scene::PointLight{});
+		if (ImGui::MenuItem("Area Light", nullptr, false, !actor.getComponent<scene::AreaLightComponent>())) add(scene::AreaLight{});
+		ImGui::EndPopup();
+	}
+}
 
-	if (!ImGui::BeginTable("Transform properties", 4, ImGuiTableFlags_SizingStretchProp))
+template<class Light>
+void EditorWorkspace::drawLightProperties(scene::Scene& scene, Light light, bool attached)
+{
+	constexpr bool point = std::is_same_v<Light, scene::PointLight>;
+	const auto id = light.identity;
+	ImGui::PushID(id.component_id.toString().c_str());
+	ImGui::TextUnformatted(point ? "Point Light" : "Area Light");
+	if constexpr (!point) ImGui::TextDisabled("Rendering pending");
+
+	auto before = light;
+	const auto apply = [attached](scene::Scene& target, const Light& value)
+	{
+		if (!attached)
+		{
+			target.updateLight(value);
+			return;
+		}
+		auto* owner = target.findActor(value.identity.object_id);
+		if (!owner) return;
+		auto* component = owner->getComponent<scene::LightComponent<Light>>();
+		if (component && component->getComponentId() == value.identity.component_id) component->setLocalLight(value);
+	};
+	const auto edit = [&](bool changed, AxisEdit axis = {})
+	{
+		if (!changed) return;
+		const uint32_t item = axis.id ? axis.id : ImGui::GetItemID();
+		const bool merge = gesture_open_ && !gesture_gizmo_ && item && inspector_edit_item_ == item &&
+			!(axis.id ? axis.activated : ImGui::IsItemActivated());
+		apply(scene, light);
+		recordEdit(point ? "Edit Point Light" : "Edit Area Light",
+			[apply, before](scene::Scene& target) { apply(target, before); },
+			[apply, light](scene::Scene& target) { apply(target, light); }, merge);
+		before = light;
+		inspector_edit_item_ = item;
+		gesture_open_ = axis.id ? axis.active : ImGui::IsItemActive();
+		gesture_gizmo_ = false;
+	};
+	if (drawDetailsSection(attached ? "Local Transform" : "Transform"))
+	{
+		const bool local = !attached && drawTransformSpace(light.parent_id);
+		const auto parent = local ? light.parent_id : asset::Guid{};
+		if (beginTransformTable())
+		{
+			AxisEdit axis;
+			math::Transform pose;
+			pose.position = light.position;
+			if (local) pose = scene.getLocalTransform(parent, pose);
+			if (drawAxisRow("Position", pose.position, .05f, attached ? "Offset from owner" : "Position in scene units", &axis))
+			{
+				light.position = local ? scene.getWorldTransform(parent, pose).position : pose.position;
+				edit(true, axis);
+			}
+			if constexpr (!point)
+			{
+				auto angles = light.rotation_degrees;
+				const auto orientation = [&]
+				{
+					math::Transform result;
+					result.rotation = math::Quaternion::fromEuler(math::radians(angles.x), math::radians(angles.y), math::radians(angles.z));
+					return result;
+				};
+				if (local) angles = translateRotationToEulerDegrees(scene.getLocalTransform(parent, orientation()).rotation.toMatrix4x4());
+				if (drawAxisRow("Rotation", angles, .5f, "Rotation in degrees", &axis))
+				{
+					light.rotation_degrees = local ?
+						translateRotationToEulerDegrees(scene.getWorldTransform(parent, orientation()).rotation.toMatrix4x4()) : angles;
+					edit(true, axis);
+				}
+			}
+			ImGui::EndTable();
+		}
+	}
+	if (drawDetailsSection("Light"))
+	{
+		edit(ImGui::Checkbox("Enabled", &light.enabled));
+		edit(ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+		float color[] = { light.color.x, light.color.y, light.color.z };
+		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
+		{
+			light.color = { color[0], color[1], color[2] };
+			edit(true);
+		}
+		if constexpr (point)
+			edit(ImGui::DragFloat("Radius", &light.radius, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+		else
+		{
+			edit(ImGui::DragFloat("Width (m)", &light.width, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+			edit(ImGui::DragFloat("Height (m)", &light.height, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
+		}
+	}
+	if constexpr (point)
+	{
+		if (drawDetailsSection("Shadows", false))
+		{
+			edit(ImGui::Checkbox("Cast shadows", &light.casts_shadows));
+			if (light.casts_shadows)
+				edit(ImGui::DragFloat("Source radius", &light.source_radius, .01f, 0.f, 1000.f, "%.2f m", ImGuiSliderFlags_AlwaysClamp));
+		}
+	}
+	if (!drawDetailsSection("Hierarchy", false))
 	{
 		ImGui::PopID();
 		return;
 	}
-	ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-	ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-	ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-	ImGui::TableSetupColumn("Z", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-	ImGui::TableHeadersRow();
-
-	const math::Transform before = transform;
-	float position[] = { transform.position.x, transform.position.y, transform.position.z };
-	if (drawTransformRow("Position", position, "%.3f") && isFinite(position))
+	if (!attached)
 	{
-		transform.position = { position[0], position[1], position[2] };
+		drawParent(scene, id.object_id, light.parent_id);
+		if (const auto* owner = scene.findActor(id.object_id)) light.parent_id = owner->getParentId();
 	}
-
-	float rotation[] = { rotation_degrees_.x, rotation_degrees_.y, rotation_degrees_.z };
-	if (drawTransformRow("Rotation (deg)", rotation, "%.1f") && isFinite(rotation))
+	if (ImGui::Button(point ? "Remove Point Light" : "Remove Area Light") && scene.removeLight(id))
 	{
-		rotation_degrees_ = { rotation[0], rotation[1], rotation[2] };
-		transform.rotation = math::Quaternion::fromEuler(math::radians(rotation[0]), math::radians(rotation[1]), math::radians(rotation[2]));
-		displayed_rotation_ = transform.rotation;
+		const size_t index = selected_light_index_;
+		if (!attached) scene_selection_ = ESceneSelection::kNone;
+		gesture_open_ = false;
+		recordEdit("Remove Light", [attached, light, index](scene::Scene& target)
+			{
+				if (!attached) target.insertLight(light, index);
+				else if (auto* owner = target.findActor(light.identity.object_id)) owner->addLight(light);
+			},
+			[id](scene::Scene& target) { target.removeLight(id); });
 	}
-
-	float scale[] = { transform.scale.x, transform.scale.y, transform.scale.z };
-	if (drawTransformRow("Scale", scale, "%.3f") && isFinite(scale))
-	{
-		for (float& axis : scale)
-		{
-			axis = std::copysign(std::max(std::abs(axis), kMinScaleMagnitude), axis);
-		}
-		transform.scale = { scale[0], scale[1], scale[2] };
-	}
-	ImGui::EndTable();
 	ImGui::PopID();
-	actor.setTransform(transform);
-	recordActorTransform(before, transform, false);
 }
+
+
+template void EditorWorkspace::drawLightProperties(scene::Scene&, scene::PointLight, bool);
+template void EditorWorkspace::drawLightProperties(scene::Scene&, scene::AreaLight, bool);
+
+
+void EditorWorkspace::drawComponentTransform(scene::Scene& scene, const std::shared_ptr<scene::StaticMeshActor>& actor)
+{
+	const auto parent = actor->getParentId();
+	const auto before = actor->getTransform();
+	auto pose = parent.isValid() ? scene.getLocalTransform(parent, before) : before;
+	auto angles = translateRotationToEulerDegrees(pose.rotation.toMatrix4x4());
+	const auto previous_angles = angles;
+	if (!drawTransformFields(pose.position, angles, pose.scale)) return;
+	if (angles != previous_angles)
+		pose.rotation = math::Quaternion::fromEuler(math::radians(angles.x), math::radians(angles.y), math::radians(angles.z));
+	const auto after = parent.isValid() ? scene.getWorldTransform(parent, pose) : pose;
+	actor->setTransform(after);
+	recordEdit("Transform Component", [actor, before](scene::Scene&) { actor->setTransform(before); },
+		[actor, after](scene::Scene&) { actor->setTransform(after); }, canMergeTransform(false));
+}
+
 
 void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 {
 	ImGui::PushID(static_cast<int>(scene_selection_));
 	switch (scene_selection_)
 	{
+	case ESceneSelection::kGroup:
+	{
+		const auto id = selected_group_;
+		const auto* group = scene.findGroup(id);
+		if (!group) break;
+		const bool single = additional_models_.empty();
+		const auto branch = single && outliner_.model_roots.contains(id) ? captureModel(scene, id, false) : nullptr;
+		if (branch && !branch->groups.empty())
+		{
+			if (drawModelProperties(*branch, scene)) break;
+		}
+		else if (single)
+		{
+			ImGui::TextDisabled("Transform Group");
+			ImGui::TextWrapped("%s", group->name.c_str());
+		}
+		else ImGui::Text("%zu models selected", additional_models_.size() + 1);
+		if (drawDetailsSection("Transform"))
+		{
+			const bool local = single && drawTransformSpace(group->parent_id);
+			const auto before = group->world;
+			auto pose = local ? scene.getLocalTransform(group->parent_id, before) : before;
+			auto angles = translateRotationToEulerDegrees(pose.rotation.toMatrix4x4());
+			bool changed = false;
+			if (beginTransformTable())
+			{
+				changed = drawAxisRow("Position", pose.position, .02f, "Position in scene units");
+				if (drawAxisRow("Rotation", angles, .25f, "Rotation in degrees"))
+				{
+					pose.rotation = math::Quaternion::fromEuler(math::radians(angles.x), math::radians(angles.y), math::radians(angles.z));
+					changed = true;
+				}
+				ImGui::EndTable();
+			}
+			if (ImGui::DragFloat("Uniform scale", &pose.scale.x, 0.01f, 0.001f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+			{
+				pose.scale.z = pose.scale.y = pose.scale.x;
+				changed = true;
+			}
+			if (changed)
+			{
+				const auto after = local ? scene.getWorldTransform(group->parent_id, pose) : pose;
+				transformSelection(scene, before, after, false);
+			}
+		}
+		if (!single) break;
+		if (branch) drawModelRendering(scene, *branch);
+		if (!drawDetailsSection("Hierarchy", false)) break;
+		drawParent(scene, id, group->parent_id);
+		if (active_level_path_.extension() == ".bscene" && ImGui::Button("Save as Model..."))
+		{
+			model_save_error_.clear();
+			model_name_.fill(0);
+			if (group->name.size() < model_name_.size()) std::copy(group->name.begin(), group->name.end(), model_name_.begin());
+			ImGui::OpenPopup("Save Model");
+		}
+		if (ImGui::BeginPopup("Save Model"))
+		{
+			ImGui::TextWrapped("Asset Browser folder: %s", asset::assetPathText(data_root_ / asset_folder_).c_str());
+			ImGui::InputText("Name", model_name_.data(), model_name_.size());
+			if (ImGui::Button("Save .bmodel"))
+			{
+				const auto name = asset::assetPath(std::string(model_name_.data()) + ".bmodel");
+				if (!model_name_[0] || name.has_parent_path()) model_save_error_ = "Enter a file name without a path.";
+				else if (saveModel(data_root_, asset_folder_ / name, scene, id, model_save_error_))
+				{
+					asset_refresh_pending_ = true;
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			if (!model_save_error_.empty()) ImGui::TextWrapped("%s", model_save_error_.c_str());
+			ImGui::EndPopup();
+		}
+		if (ImGui::Button("Remove Empty Group"))
+		{
+			const auto removed = *group;
+			if (scene.removeEmptyGroup(id))
+			{
+				gesture_open_ = false;
+				recordEdit("Remove Group", [removed](scene::Scene& target) { target.addGroup(removed); },
+					[id](scene::Scene& target) { target.removeEmptyGroup(id); });
+				scene_selection_ = ESceneSelection::kNone;
+			}
+		}
+		ImGui::SetItemTooltip("Detach all children before deleting this group.");
+		break;
+	}
 	case ESceneSelection::kLevel:
 	{
 		ImGui::TextUnformatted(scene.getName().c_str());
@@ -3930,41 +4937,48 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 	{
 		ImGui::TextUnformatted("Directional Light");
 		scene::DirectionalLight& light = scene.getDirectionalLight();
-		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
-		const bool previous_sun_disk = scene.showsSunDisk();
-		bool show_sun_disk = previous_sun_disk;
-		if (ImGui::Checkbox("Show sun disk", &show_sun_disk))
+		if (drawDetailsSection("Transform") && beginTransformTable())
 		{
-			scene.setShowSunDisk(show_sun_disk);
-			recordEdit("Toggle Sun Disk",
-				[previous_sun_disk](scene::Scene& target) { target.setShowSunDisk(previous_sun_disk); },
-				[show_sun_disk](scene::Scene& target) { target.setShowSunDisk(show_sun_disk); });
-			scene_modified_ = true;
+			auto direction = light.direction_to_light;
+			if (drawAxisRow("Direction", direction, .01f, "World direction to the light") && direction.dot(direction) > .000001f)
+			{
+				light.direction_to_light = direction;
+				scene_modified_ = true;
+			}
+			ImGui::EndTable();
 		}
-		ImGui::SetItemTooltip("Show the sun in the sky at the light direction.");
-		math::Vector3 direction = light.direction_to_light;
-		if (drawVectorControl("Direction to light", direction, 0.01f) && direction.dot(direction) > 0.000001f)
+		if (drawDetailsSection("Light"))
 		{
-			light.direction_to_light = direction;
-			scene_modified_ = true;
+			scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
+			const bool previous_sun_disk = scene.showsSunDisk();
+			bool show_sun_disk = previous_sun_disk;
+			if (ImGui::Checkbox("Show sun disk", &show_sun_disk))
+			{
+				scene.setShowSunDisk(show_sun_disk);
+				recordEdit("Toggle Sun Disk",
+					[previous_sun_disk](scene::Scene& target) { target.setShowSunDisk(previous_sun_disk); },
+					[show_sun_disk](scene::Scene& target) { target.setShowSunDisk(show_sun_disk); });
+				scene_modified_ = true;
+			}
+			ImGui::SetItemTooltip("Show the sun in the sky at the light direction.");
+			scene_modified_ |= ImGui::Checkbox("Use lux", &light.use_lux);
+			if (light.use_lux)
+			{
+				scene_modified_ |= ImGui::DragFloat("Illuminance (lx)", &light.intensity, 1.0f, 0.0f);
+				light.intensity = std::max(light.intensity, 0.0f);
+			}
+			else
+			{
+				scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			}
+			float color[] = { light.color.x, light.color.y, light.color.z };
+			if (ImGui::ColorEdit3("Color", color) && isFinite(color))
+			{
+				light.color = { color[0], color[1], color[2] };
+				scene_modified_ = true;
+			}
 		}
-		scene_modified_ |= ImGui::Checkbox("Use lux", &light.use_lux);
-		if (light.use_lux)
-		{
-			scene_modified_ |= ImGui::DragFloat("Illuminance (lx)", &light.intensity, 1.0f, 0.0f);
-			light.intensity = std::max(light.intensity, 0.0f);
-		}
-		else
-		{
-			scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		}
-		float color[] = { light.color.x, light.color.y, light.color.z };
-		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
-		{
-			light.color = { color[0], color[1], color[2] };
-			scene_modified_ = true;
-		}
-		ImGui::SeparatorText("Shadows");
+		if (!drawDetailsSection("Shadows", false)) break;
 		int shadow_filter = static_cast<int>(light.shadow_filter);
 		if (ImGui::Combo("Shadow filter", &shadow_filter, "PCF\0PCSS\0Unfiltered\0"))
 		{
@@ -3974,174 +4988,161 @@ void EditorWorkspace::drawSceneDetails(scene::Scene& scene)
 		ImGui::SetItemTooltip("Unfiltered uses one point-sampled depth comparison.");
 		if (light.shadow_filter == scene::EShadowFilter::kPcss)
 		{
-			scene_modified_ |= ImGui::DragFloat("Light angular radius (deg)", &light.shadow_light_angular_radius_degrees,
+			scene_modified_ |= ImGui::DragFloat("Angular radius", &light.shadow_light_angular_radius_degrees,
 				0.05f, 0.0f, scene::kMaxShadowLightAngularRadiusDegrees, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-			ImGui::SetItemTooltip("Larger angles widen the penumbra. Zero uses PCF.");
+			ImGui::SetItemTooltip("Radius in degrees. Larger angles widen the penumbra. Zero uses PCF.");
 		}
 		break;
 	}
 	case ESceneSelection::kPointLight:
 	{
-		std::vector<scene::PointLight>& lights = scene.getPointLights();
-		if (selected_light_index_ >= lights.size())
-		{
-			scene_selection_ = ESceneSelection::kNone;
-			break;
-		}
-		ImGui::Text("Point Light %zu", selected_light_index_ + 1);
-		scene::PointLight& light = lights[selected_light_index_];
-		scene_modified_ |= ImGui::Checkbox("Enabled", &light.enabled);
-		const bool casts_shadows = light.casts_shadows;
-		if (ImGui::Checkbox("Cast shadows", &light.casts_shadows))
-		{
-			const size_t index = selected_light_index_;
-			const bool enabled = light.casts_shadows;
-			recordEdit("Toggle Point Light Shadows",
-				[index, casts_shadows](scene::Scene& target) { target.getPointLights()[index].casts_shadows = casts_shadows; },
-				[index, enabled](scene::Scene& target) { target.getPointLights()[index].casts_shadows = enabled; });
-			scene_modified_ = true;
-		}
-		scene_modified_ |= drawVectorControl("Position", light.position, 0.05f);
-		scene_modified_ |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		scene_modified_ |= ImGui::DragFloat("Radius", &light.radius, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (light.casts_shadows)
-		{
-			scene_modified_ |= ImGui::DragFloat("Source Radius (m)", &light.source_radius, 0.01f, 0.0f, 1000.0f, "%.2f",
-				ImGuiSliderFlags_AlwaysClamp);
-			ImGui::SetItemTooltip("Emitter radius for PCSS, limited by the light radius. Zero uses PCF.");
-		}
-		float color[] = { light.color.x, light.color.y, light.color.z };
-		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
-		{
-			light.color = { color[0], color[1], color[2] };
-			scene_modified_ = true;
-		}
-		if (ImGui::Button("Remove Point Light"))
-		{
-			const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(selected_light_index_);
-			const scene::PointLight removed = light;
-			lights.erase(lights.begin() + offset);
-			scene_selection_ = ESceneSelection::kNone;
-			gesture_open_ = false;
-			recordEdit("Remove Point Light", [offset, removed](scene::Scene& target)
-				{
-					std::vector<scene::PointLight>& lights = target.getPointLights();
-					lights.insert(lights.begin() + offset, removed);
-				},
-				[offset](scene::Scene& target)
-				{
-					std::vector<scene::PointLight>& lights = target.getPointLights();
-					lights.erase(lights.begin() + offset);
-				});
-		}
+		const auto lights = scene.getStandalonePointLights();
+		if (selected_light_index_ < lights.size()) drawLightProperties(scene, lights[selected_light_index_], false);
+		else scene_selection_ = ESceneSelection::kNone;
 		break;
 	}
 	case ESceneSelection::kAreaLight:
 	{
-		std::vector<scene::AreaLight>& lights = scene.getAreaLights();
-		if (selected_light_index_ >= lights.size())
-		{
-			scene_selection_ = ESceneSelection::kNone;
-			break;
-		}
-		const size_t index = selected_light_index_;
-		ImGui::PushID(static_cast<int>(index));
-		ImGui::Text("Area Light %zu", index + 1);
-		ImGui::TextDisabled("Rendering pending");
-		scene::AreaLight& light = lights[index];
-		scene::AreaLight before = light;
-		const auto record_change = [&](bool changed)
-		{
-			if (!changed)
-			{
-				return;
-			}
-
-			const uint32_t item = ImGui::GetItemID();
-			const bool merge = gesture_open_ && !gesture_gizmo_ && item != 0 && inspector_edit_item_ == item && !ImGui::IsItemActivated();
-			recordEdit("Edit Area Light",
-				[index, before](scene::Scene& target) { target.getAreaLights()[index] = before; },
-				[index, after = light](scene::Scene& target) { target.getAreaLights()[index] = after; }, merge);
-			before = light;
-			inspector_edit_item_ = item;
-			gesture_open_ = ImGui::IsItemActive();
-			gesture_gizmo_ = false;
-		};
-		record_change(ImGui::Checkbox("Enabled", &light.enabled));
-		record_change(drawVectorControl("Position", light.position, 0.05f));
-		record_change(drawVectorControl("Rotation (deg)", light.rotation_degrees, 0.5f));
-		record_change(ImGui::DragFloat("Width (m)", &light.width, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
-		record_change(ImGui::DragFloat("Height (m)", &light.height, 0.05f, 0.01f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
-		record_change(ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp));
-		float color[] = { light.color.x, light.color.y, light.color.z };
-		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
-		{
-			light.color = { color[0], color[1], color[2] };
-			record_change(true);
-		}
-		if (ImGui::Button("Remove Area Light"))
-		{
-			const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(selected_light_index_);
-			const scene::AreaLight removed = light;
-			lights.erase(lights.begin() + offset);
-			scene_selection_ = ESceneSelection::kNone;
-			gesture_open_ = false;
-			recordEdit("Remove Area Light", [offset, removed](scene::Scene& target)
-				{
-					std::vector<scene::AreaLight>& lights = target.getAreaLights();
-					lights.insert(lights.begin() + offset, removed);
-				},
-				[offset](scene::Scene& target)
-				{
-					std::vector<scene::AreaLight>& lights = target.getAreaLights();
-					lights.erase(lights.begin() + offset);
-				});
-		}
-		ImGui::PopID();
+		const auto lights = scene.getStandaloneAreaLights();
+		if (selected_light_index_ < lights.size()) drawLightProperties(scene, lights[selected_light_index_], false);
+		else scene_selection_ = ESceneSelection::kNone;
 		break;
 	}
 	case ESceneSelection::kEnvironment:
-	{
-		ImGui::TextUnformatted("Sky Environment");
-		const std::string& path = scene.getEnvironmentPath();
-		ImGui::TextWrapped("%s", path.c_str());
-		if (ImGui::Button("Choose HDR..."))
-		{
-			chooseSkyEnvironment(scene);
-		}
+		drawSkyDetails(scene);
+		break;
+	case ESceneSelection::kFog:
+		drawFogDetails(scene);
+		break;
+	case ESceneSelection::kCamera:
+		drawCameraDetails(scene.getCamera());
+		break;
+	case ESceneSelection::kTerrain:
+		drawTerrainDetails(scene);
+		break;
+	case ESceneSelection::kNone:
 		break;
 	}
-	case ESceneSelection::kFog:
+	ImGui::PopID();
+}
+
+
+void EditorWorkspace::drawSkyDetails(scene::Scene& scene)
+{
+	ImGui::TextUnformatted("Sky Environment");
+	if (drawDetailsSection("Environment Map"))
 	{
-		scene::FogSettings& fog = scene.getFog();
-		ImGui::TextUnformatted("Exponential Height Fog");
+		const auto path = asset::assetPath(scene.getEnvironmentPath());
+		const auto relative = path.lexically_normal().lexically_relative(data_root_.lexically_normal());
+		if (active_level_path_.extension() == ".bscene")
+		{
+			const auto* record = asset_index_ ? asset_index_->registry.find(relative) : nullptr;
+			const float width = std::max(1.f, std::min(ImGui::GetContentRegionAvail().x, 256.f * dpi_scale_));
+			const auto pos = ImGui::GetCursorScreenPos();
+			ImGui::Dummy({ width, width * .5f });
+			if (ImGui::IsItemVisible())
+			{
+				const asset::AssetId id{ record ? record->metadata.guid : asset::Guid{} };
+				if (record) requestPreview(id, record->relative_path, asset::EAssetType::kTexture);
+				const auto image = thumbnails_.find(id);
+				if (record && image != thumbnails_.end() && !image->second.empty())
+				{
+					// HDR thumbnails store the 2:1 panorama in the middle of a square.
+					preview::paint(image->second, { pos.x, pos.y - width * .25f }, width);
+				}
+				else
+				{
+					const bool pending = asset_scan_.valid() || asset_refresh_pending_ || (record && image == thumbnails_.end());
+					const char* message = pending ? "Loading HDR..." : "Preview unavailable";
+					auto* list = ImGui::GetWindowDrawList();
+					list->AddRectFilled(pos, ImGui::GetItemRectMax(), ImGui::GetColorU32(ImGuiCol_FrameBg), 4.f);
+					list->AddText({ pos.x + 6.f, pos.y + width * .25f - ImGui::GetFontSize() * .5f },
+						ImGui::GetColorU32(ImGuiCol_TextDisabled), message);
+				}
+			}
+		}
+		ImGui::TextWrapped("%s", asset::assetPathText(path.filename()).c_str());
+		ImGui::SetItemTooltip("%s", scene.getEnvironmentPath().c_str());
+		if (ImGui::Button("Choose HDR...") && chooseSkyEnvironment(scene)) asset_refresh_pending_ = true;
+		if (!environment_error_.empty()) ImGui::TextWrapped("%s", environment_error_.c_str());
+	}
+	if (drawDetailsSection("Lighting"))
+	{
+		const float before = scene.getDiffuseIblIntensity();
+		float intensity = before;
+		if (ImGui::DragFloat("Diffuse IBL", &intensity, .01f, 0.f, scene::kMaxDiffuseIblIntensity, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+		{
+			scene.setDiffuseIblIntensity(intensity);
+			const auto item = ImGui::GetItemID();
+			recordEdit("Change Diffuse IBL",
+				[before](scene::Scene& target) { target.setDiffuseIblIntensity(before); },
+				[intensity](scene::Scene& target) { target.setDiffuseIblIntensity(intensity); },
+				gesture_open_ && inspector_edit_item_ == item && !ImGui::IsItemActivated());
+			inspector_edit_item_ = item;
+			gesture_open_ = ImGui::IsItemActive();
+			gesture_gizmo_ = false;
+		}
+		ImGui::SetItemTooltip("Intensity of diffuse lighting from the environment map.");
+	}
+}
+
+
+void EditorWorkspace::drawFogDetails(scene::Scene& scene)
+{
+	ImGui::TextUnformatted("Exponential Height Fog");
+	ImGui::TextDisabled("Rendering pending");
+	auto& fog = scene.getFog();
+	if (drawDetailsSection("Fog"))
+	{
 		scene_modified_ |= ImGui::Checkbox("Enabled", &fog.enabled);
-		scene_modified_ |= ImGui::DragFloat("Density", &fog.density, 0.005f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-		scene_modified_ |= ImGui::DragFloat("Base Height", &fog.base_height, 0.1f);
-		scene_modified_ |= ImGui::DragFloat("Height Falloff", &fog.height_falloff, 0.005f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+		scene_modified_ |= ImGui::DragFloat("Density", &fog.density, .005f, 0.f, 10.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 		float color[] = { fog.color.x, fog.color.y, fog.color.z };
 		if (ImGui::ColorEdit3("Color", color) && isFinite(color))
 		{
 			fog.color = { color[0], color[1], color[2] };
 			scene_modified_ = true;
 		}
-		ImGui::TextDisabled("Fog rendering is pending.");
-		break;
 	}
-	case ESceneSelection::kCamera:
-		drawCameraDetails(scene.getCamera());
-		break;
-	case ESceneSelection::kTerrain:
-		ImGui::TextUnformatted("Terrain");
-		if (const scene::Terrain* terrain = scene.getTerrain())
+	if (drawDetailsSection("Height"))
+	{
+		scene_modified_ |= ImGui::DragFloat("Base height", &fog.base_height, .1f, 0.f, 0.f, "%.2f m");
+		scene_modified_ |= ImGui::DragFloat("Falloff", &fog.height_falloff, .005f, 0.f, 10.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	}
+}
+
+
+void EditorWorkspace::drawTerrainDetails(scene::Scene& scene)
+{
+	const auto* terrain = scene.getTerrain();
+	if (!terrain) return;
+	ImGui::TextUnformatted("Terrain");
+	if (drawDetailsSection("Dimensions") &&
+		ImGui::BeginTable("Terrain dimensions", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings))
+	{
+		const auto row = [](const char* name, const std::string& value)
 		{
-			drawTerrainDimensions(terrain->getChunksPerAxis());
-		}
-		break;
-	case ESceneSelection::kNone:
-		break;
+			ImGui::TableNextColumn();
+			ImGui::TextDisabled("%s", name);
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(value.c_str());
+		};
+		const auto size = terrain->getSizeMeters();
+		const auto chunks = terrain->getChunksPerAxis();
+		const auto samples = terrain->getSamplesPerAxis();
+		row("World size", std::format("{:.0f} x {:.0f} m", size, size));
+		row("Chunks", std::format("{} x {}", chunks, chunks));
+		row("Cell size", std::format("{:.2f} m", scene::Terrain::kCellSize));
+		row("Height samples", std::format("{} x {}", samples, samples));
+		ImGui::EndTable();
 	}
-	ImGui::PopID();
+	if (drawDetailsSection("Material")) drawTerrainMaterial(scene);
+	if (drawDetailsSection("Tools") && ImGui::Button("Open Terrain Editor"))
+	{
+		terrain_editor_active_ = true;
+		place_objects_active_ = false;
+		foliage_editor_active_ = false;
+		gesture_open_ = false;
+	}
 }
 
 
@@ -4154,33 +5155,31 @@ void EditorWorkspace::drawCameraDetails(scene::Camera& camera)
 	uint32_t edited_item = 0;
 	bool changed = false;
 	bool merge = false;
-	const auto track_edit = [&]()
+	const auto track_edit = [&](AxisEdit axis = {})
 	{
 		changed = true;
-		edited_item = ImGui::GetItemID();
-		merge = gesture_open_ && edited_item != 0 && inspector_edit_item_ == edited_item && !ImGui::IsItemActivated();
+		edited_item = axis.id ? axis.id : ImGui::GetItemID();
+		merge = gesture_open_ && edited_item != 0 && inspector_edit_item_ == edited_item &&
+			!(axis.id ? axis.activated : ImGui::IsItemActivated());
 	};
 
-	ImGui::TextUnformatted("Camera");
+	ImGui::TextUnformatted(fps ? "Camera  /  FPS" : "Camera");
 	math::Vector3 position = camera.getPosition();
 	math::Vector3 target = camera.getTarget();
 	math::Vector3 up = camera.getUp();
 	bool pose_changed = false;
-	if (drawVectorControl("Position", position, 0.05f))
+	if (drawDetailsSection("Transform") && beginTransformTable())
 	{
-		target += position - camera.getPosition();
-		pose_changed = true;
-		track_edit();
-	}
-	if (drawVectorControl("Look At", target, 0.05f))
-	{
-		pose_changed = true;
-		track_edit();
-	}
-	if (!fps && drawVectorControl("Up", up, 0.01f))
-	{
-		pose_changed = true;
-		track_edit();
+		AxisEdit axis;
+		if (drawAxisRow("Position", position, .05f, "World position", &axis))
+		{
+			target += position - camera.getPosition();
+			pose_changed = true;
+		}
+		pose_changed |= drawAxisRow("Look At", target, .05f, "Target in world coordinates", &axis);
+		if (!fps) pose_changed |= drawAxisRow("Up", up, .01f, "Camera up vector", &axis);
+		if (pose_changed) track_edit(axis);
+		ImGui::EndTable();
 	}
 	if (pose_changed)
 	{
@@ -4200,32 +5199,36 @@ void EditorWorkspace::drawCameraDetails(scene::Camera& camera)
 		}
 	}
 
-	float fov_degrees = math::degrees(camera.getFovY());
-	if (ImGui::DragFloat("Vertical FOV", &fov_degrees, 0.25f, 1.0f, 179.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp) &&
-		std::isfinite(fov_degrees))
+	if (drawDetailsSection("Projection"))
 	{
-		camera.setFovY(math::radians(fov_degrees));
-		track_edit();
+		float fov_degrees = math::degrees(camera.getFovY());
+		if (ImGui::DragFloat("Vertical FOV", &fov_degrees, 0.25f, 1.0f, 179.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp) &&
+			std::isfinite(fov_degrees))
+		{
+			camera.setFovY(math::radians(fov_degrees));
+			track_edit();
+		}
+		float near_plane = camera.getNearPlane();
+		float far_plane = camera.getFarPlane();
+		const auto is_valid_clip_range = [](float near_plane, float far_plane)
+		{
+			return near_plane > 0.0f && far_plane > near_plane && std::isfinite((far_plane / (far_plane - near_plane)) * near_plane);
+		};
+		if (ImGui::DragFloat("Near Clip", &near_plane, 0.01f, 0.0f, 0.0f, "%.3f m") &&
+			near_plane >= 0.001f && is_valid_clip_range(near_plane, far_plane))
+		{
+			camera.setNearFar(near_plane, far_plane);
+			track_edit();
+		}
+		if (ImGui::DragFloat("Far Clip", &far_plane, 1.0f, 0.0f, 0.0f, "%.2f m") &&
+			is_valid_clip_range(camera.getNearPlane(), far_plane))
+		{
+			camera.setNearFar(camera.getNearPlane(), far_plane);
+			track_edit();
+		}
 	}
-	float near_plane = camera.getNearPlane();
-	float far_plane = camera.getFarPlane();
-	const auto is_valid_clip_range = [](float near_plane, float far_plane)
-	{
-		return near_plane > 0.0f && far_plane > near_plane && std::isfinite((far_plane / (far_plane - near_plane)) * near_plane);
-	};
-	if (ImGui::DragFloat("Near Clip", &near_plane, 0.01f, 0.0f, 0.0f, "%.3f m") &&
-		near_plane >= 0.001f && is_valid_clip_range(near_plane, far_plane))
-	{
-		camera.setNearFar(near_plane, far_plane);
-		track_edit();
-	}
-	if (ImGui::DragFloat("Far Clip", &far_plane, 1.0f, 0.0f, 0.0f, "%.2f m") &&
-		is_valid_clip_range(camera.getNearPlane(), far_plane))
-	{
-		camera.setNearFar(camera.getNearPlane(), far_plane);
-		track_edit();
-	}
-	if (fps && ImGui::DragFloat("Move Speed", &speed, 0.1f, 0.0f, kMaxCameraSpeed, "%.2f m/s", ImGuiSliderFlags_AlwaysClamp) &&
+	if (fps && drawDetailsSection("Movement", false) &&
+		ImGui::DragFloat("Move Speed", &speed, 0.1f, 0.0f, kMaxCameraSpeed, "%.2f m/s", ImGuiSliderFlags_AlwaysClamp) &&
 		std::isfinite(speed))
 	{
 		static_cast<scene::FpsCamera&>(camera).setMoveSpeed(speed);

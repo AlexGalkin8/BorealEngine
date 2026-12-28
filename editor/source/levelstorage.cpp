@@ -1,6 +1,10 @@
 #include "levelstorage.h"
+#include "assetfiles.hpp"
 
 #include <engine/asset/scenereferences.h>
+#include <engine/asset/scenegeometry.h>
+#include <engine/scene/resourcemanager.h>
+#include <engine/scene/sceneproducts.h>
 #include <engine/core/utility/utility.h>
 #include <engine/math/math_utils.h>
 #include <engine/scene/scene.h>
@@ -28,6 +32,85 @@ namespace
 {
 
 using Json = nlohmann::ordered_json;
+
+
+std::filesystem::path levelDataRoot(const std::filesystem::path& path)
+{
+	const auto folder = path.parent_path();
+	return folder.filename() == "scenes" && path.extension() == ".bscene" ?
+		folder.parent_path() : folder.parent_path().parent_path();
+}
+
+
+Json readBinary(const std::filesystem::path& path, asset::AssetId& id)
+{
+	const auto scene = asset::readSceneAsset(path);
+	if (!scene) return nullptr;
+	id = scene->id;
+	auto data = Json::from_cbor(scene->document, true, false);
+	if (!data.is_object() || !data.contains("settings") || !data["settings"].is_object() ||
+		!data.contains("library") || !data["library"].is_object()) return nullptr;
+	return data;
+}
+
+
+bool writeGeometryReference(Json& entry, const std::filesystem::path& path)
+{
+	if (path.parent_path().filename() != "cooked") return false;
+	if (const auto ref = asset::MeshReference::parse(path.filename()))
+	{
+		entry["asset_id"] = ref->mesh.guid.toString();
+		entry["mesh_id"] = ref->mesh.sub_id;
+		entry["material_id"] = ref->material;
+		return true;
+	}
+	const auto guid = asset::Guid::parse(asset::assetPathText(path.filename()));
+	if (!guid) return false;
+	entry["asset_id"] = guid->toString();
+	entry.erase("mesh_id");
+	entry.erase("material_id");
+	return true;
+}
+
+
+bool saveBinary(const std::filesystem::path& path, asset::AssetId id, Json& settings, const Json& original, std::string& error)
+{
+	asset::AssetRegistry registry;
+	if (!registry.scan(levelDataRoot(path), asset::EScanMode::kReadOnly, false))
+	{
+		error = "Could not index binary assets. Check missing or duplicate IDs.";
+		return false;
+	}
+	Json library = Json::object();
+	const auto retain = [&](const Json& entry)
+	{
+		if (entry.contains("mesh_id")) return;
+		const auto key = entry.value("asset_id", std::string{});
+		if (original.at("library").contains(key)) library[key] = original.at("library").at(key);
+	};
+	for (const auto& entry : settings["models"]) retain(entry);
+	if (settings.contains("foliage")) retain(settings["foliage"]);
+	settings.erase("environment");
+	settings.erase("scene_path");
+	for (auto& entry : settings["models"])
+	{
+		entry.erase("path");
+		entry.erase("name");
+	}
+	for (const auto* layer : { "terrain_material", "terrain_cover", "foliage" })
+	{
+		if (!settings.contains(layer)) continue;
+		auto& entry = settings[layer];
+		entry.erase("asset");
+	}
+	const auto bytes = Json::to_cbor(Json{ { "settings", settings }, { "library", library } });
+	if (!scene::resolveSceneProducts(registry, { id, bytes }))
+	{
+		error = "Unresolved or invalid binary scene dependencies.";
+		return false;
+	}
+	return asset::writeSceneAsset(path, id, bytes, asset::ECompressionPolicy::kMaximum);
+}
 
 
 Json readJson(const std::filesystem::path& path)
@@ -62,9 +145,9 @@ Json writeVector(const math::Vector3& value)
 
 std::optional<std::string> getDataRelativePath(const std::filesystem::path& level_path, const std::string& asset_path)
 {
-	// Level files live at <data root>/scenes/<level>/<level>.json.
+	// Binary and legacy levels share the same directory layout.
 	std::error_code error;
-	const std::filesystem::path data_root = std::filesystem::weakly_canonical(level_path.parent_path().parent_path().parent_path(), error);
+	const std::filesystem::path data_root = std::filesystem::weakly_canonical(levelDataRoot(level_path), error);
 	if (error)
 	{
 		return std::nullopt;
@@ -164,7 +247,9 @@ math::Vector3 translateRotationToEulerDegrees(const math::Matrix4x4& matrix)
 bool createLevelFile(const std::filesystem::path& path, const std::string& name)
 {
 	std::error_code error;
-	if (!std::filesystem::create_directories(path.parent_path(), error))
+	const bool created_folder = std::filesystem::create_directories(path.parent_path(), error);
+	if (error) return false;
+	if (std::filesystem::exists(path, error) || error)
 	{
 		return false;
 	}
@@ -175,11 +260,17 @@ bool createLevelFile(const std::filesystem::path& path, const std::string& name)
 	document["models"] = Json::array();
 	document["camera"] = nullptr;
 	document["directional_light"] = nullptr;
-	if (replaceJson(path, document))
+	if (path.extension() == ".bscene")
+	{
+		const auto guid = asset::Guid::generate();
+		const auto bytes = Json::to_cbor(Json{ { "settings", document }, { "library", Json::object() } });
+		if (guid && asset::writeSceneAsset(path, { *guid }, bytes, asset::ECompressionPolicy::kMaximum)) return true;
+	}
+	else if (replaceJson(path, document))
 	{
 		return true;
 	}
-	std::filesystem::remove(path.parent_path(), error);
+	if (created_folder) std::filesystem::remove(path.parent_path(), error);
 	return false;
 }
 
@@ -187,12 +278,24 @@ bool createLevelFile(const std::filesystem::path& path, const std::string& name)
 OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene::Scene& scene)
 {
 	OutlinerLayout layout;
-	const Json document = readJson(path);
+	asset::AssetId id;
+	const auto binary = path.extension() == ".bscene" ? readBinary(path, id) : Json(nullptr);
+	if (path.extension() == ".bscene" && !binary.is_object()) return layout;
+	const Json document = binary.is_object() ? binary["settings"] : readJson(path);
 	if (!scene::getSceneFormatError(document).empty())
 	{
 		return layout;
 	}
 	rememberReferences(layout, scene, document);
+	for (const auto& group : document.value("transform_groups", Json::array()))
+	{
+		if (!group.is_object() || !group.contains("editor_model") || group["editor_model"] != true) continue;
+		const auto id = asset::Guid::parse(group.value("object_id", ""));
+		if (!id || !scene.findGroup(*id)) continue;
+		layout.model_roots.insert(*id);
+		if (group.contains("editor_family") && group["editor_family"].is_string())
+			layout.model_families[*id] = asset::Guid::parse(group["editor_family"].get<std::string>()).value_or(*id);
+	}
 	const Json folders = document.value("outliner_folders", Json::array());
 	if (folders.is_array())
 	{
@@ -234,31 +337,10 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 }
 
 
-bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, OutlinerLayout& outliner, std::string& error_message)
+static bool writeObjects(Json& document, const std::filesystem::path& path, const scene::Scene& scene,
+	const OutlinerLayout& outliner, bool binary, std::string& error_message)
 {
-	// The file may have been replaced by a newer editor since the level was opened.
-	Json document = readJson(path);
-	error_message = scene::getSceneFormatError(document);
-	if (!error_message.empty() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
-	{
-		return false;
-	}
-	scene::stampSceneVersion(document);
-
-	const auto root = path.parent_path().parent_path().parent_path();
-	if (document.contains("environment"))
-	{
-		const auto id = outliner.asset_ids.find({ "environment", scene.getEnvironmentPath() });
-		if (id != outliner.asset_ids.end())
-		{
-			document["environment_id"] = id->second;
-		}
-		else if (!stampReference(document, "environment_id", asset::assetPath(scene.getEnvironmentPath()),
-			asset::EAssetType::kTexture, error_message))
-		{
-			return false;
-		}
-	}
+	const auto root = levelDataRoot(path);
 	Json models = Json::array();
 	for (const std::shared_ptr<scene::StaticMeshActor>& actor : scene.getStaticMeshActors())
 	{
@@ -286,6 +368,20 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 			entry["node_transforms"] = "gltf";
 		}
 		const auto& source = instance.getMesh().resource_path;
+		const auto& mesh = instance.getMesh();
+		const auto& mesh_slots = instance.getMeshRenderer().getMeshSlots();
+		if (binary && mesh.mesh_product.sub_id && !mesh_slots.empty() && mesh_slots.front().role == scene::EMeshRole::kMeshDecal)
+			entry["render_role"] = "mesh_decal";
+		else
+			entry.erase("render_role");
+		if (binary && mesh.mesh_product.sub_id)
+		{
+			entry["asset_id"] = mesh.mesh_product.guid.toString();
+			entry["mesh_id"] = mesh.mesh_product.sub_id;
+			entry["material_id"] = mesh.material_product;
+			entry.erase("node_transforms");
+		}
+		else if (binary && !writeGeometryReference(entry, asset::assetPath(source))) return false;
 		if (!entry.contains("asset_id") && !source.empty())
 		{
 			const auto relative = getDataRelativePath(path, source);
@@ -298,6 +394,10 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 		entry.erase("import_directional_light");
 		const math::Transform& transform = instance.getTransform();
 		entry["actor_name"] = instance.getName();
+		entry["object_id"] = instance.getObjectId().toString();
+		if (instance.getParentId().isValid()) entry["parent_id"] = instance.getParentId().toString();
+		else entry.erase("parent_id");
+		entry["component_id"] = instance.getMeshRenderer().getComponentId().toString();
 		entry["mobility"] = instance.getMobility() == scene::EMobility::kMovable ? "movable" : "static";
 		entry.erase("movable_nodes");
 		for (uint32_t node : instance.getMovableNodes())
@@ -334,6 +434,320 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 	}
 
 	document["models"] = std::move(models);
+	document.erase("transform_groups");
+	for (const auto& group : scene.getGroups())
+	{
+		const auto& rotation = group.world.rotation;
+		Json entry{
+			{ "object_id", group.id.toString() },
+			{ "name", group.name },
+			{ "position", writeVector(group.world.position) },
+			{ "rotation_xyzw", { rotation.x, rotation.y, rotation.z, rotation.w } },
+			{ "scale", group.world.scale.x }
+		};
+		if (outliner.model_roots.contains(group.id)) entry["editor_model"] = true;
+		if (const auto it = outliner.model_families.find(group.id); it != outliner.model_families.end())
+			entry["editor_family"] = it->second.toString();
+		if (group.parent_id.isValid()) entry["parent_id"] = group.parent_id.toString();
+		document["transform_groups"].push_back(std::move(entry));
+	}
+	Json point_lights = Json::array();
+	const auto write_point = [&](const scene::PointLight& light, bool attached)
+	{
+		point_lights.push_back({
+			{ attached ? "owner_id" : "object_id", light.identity.object_id.toString() },
+			{ "component_id", light.identity.component_id.toString() },
+			{ "enabled", light.enabled },
+			{ "casts_shadows", light.casts_shadows },
+			{ "position", writeVector(light.position) },
+			{ "color", writeVector(light.color) },
+			{ "intensity", light.intensity },
+			{ "radius", light.radius },
+			{ "source_radius", light.source_radius }
+		});
+		if (light.parent_id.isValid()) point_lights.back()["parent_id"] = light.parent_id.toString();
+	};
+	Json area_lights = Json::array();
+	const auto write_area = [&](const scene::AreaLight& light, bool attached)
+	{
+		area_lights.push_back({
+			{ attached ? "owner_id" : "object_id", light.identity.object_id.toString() },
+			{ "component_id", light.identity.component_id.toString() },
+			{ "enabled", light.enabled },
+			{ "position", writeVector(light.position) },
+			{ "rotation_degrees", writeVector(light.rotation_degrees) },
+			{ "color", writeVector(light.color) },
+			{ "width", light.width },
+			{ "height", light.height },
+			{ "intensity", light.intensity }
+		});
+		if (light.parent_id.isValid()) area_lights.back()["parent_id"] = light.parent_id.toString();
+	};
+	for (const auto& light : scene.getStandalonePointLights()) write_point(light, false);
+	for (const auto& light : scene.getStandaloneAreaLights()) write_area(light, false);
+	for (const auto& actor : scene.getStaticMeshActors())
+	{
+		if (const auto* point = actor->getComponent<scene::PointLightComponent>()) write_point(point->getLocalLight(), true);
+		if (const auto* area = actor->getComponent<scene::AreaLightComponent>()) write_area(area->getLocalLight(), true);
+	}
+	document["point_lights"] = std::move(point_lights);
+	document["area_lights"] = std::move(area_lights);
+	return true;
+}
+
+
+// Collect parent first even if a user reparented a previously created group.
+static std::vector<scene::TransformGroup> collectBranch(const scene::Scene& level, asset::Guid id)
+{
+	const auto* root = level.findGroup(id);
+	if (!root) return {};
+	std::vector<scene::TransformGroup> result{ *root };
+	result.front().parent_id = {};
+	for (size_t i = 0; i < result.size(); ++i)
+	{
+		for (const auto& child : level.getGroups())
+		{
+			if (child.parent_id == result[i].id) result.push_back(child);
+		}
+	}
+	return result;
+}
+
+
+std::shared_ptr<ModelPlacement> captureModel(const scene::Scene& scene, asset::Guid root, bool duplicate)
+{
+	const auto* source = scene.findGroup(root);
+	if (!source) return {};
+	auto result = std::make_shared<ModelPlacement>();
+	result->groups = collectBranch(scene, root);
+	result->groups.front().parent_id = source->parent_id;
+	std::map<asset::Guid, asset::Guid> remap;
+	for (auto& group : result->groups)
+	{
+		const auto original = group.id;
+		if (duplicate)
+		{
+			group.id = asset::Guid::generate().value();
+			if (original != root) group.parent_id = remap.at(group.parent_id);
+		}
+		remap[original] = group.id;
+	}
+	scene::Scene copy("Duplicate");
+	if (duplicate)
+	{
+		for (auto group : result->groups)
+		{
+			if (group.id == result->groups.front().id) group.parent_id = {};
+			if (!copy.addGroup(group)) return {};
+		}
+	}
+	for (const auto& actor : scene.getStaticMeshActors())
+	{
+		const auto parent = remap.find(actor->getParentId());
+		if (parent == remap.end()) continue;
+		auto mesh = duplicate ? actor->duplicate() : actor;
+		if (!mesh) return {};
+		if (duplicate)
+		{
+			copy.addActor(mesh);
+			if (!copy.setParent(mesh->getObjectId(), parent->second)) return {};
+		}
+		result->meshes.push_back(mesh);
+	}
+	const auto collect = [&](const auto& lights, auto& destination)
+	{
+		for (auto light : lights)
+		{
+			if (!remap.contains(light.parent_id)) continue;
+			if (duplicate) light.identity = {};
+			light.parent_id = remap.at(light.parent_id);
+			destination.push_back(light);
+		}
+	};
+	collect(scene.getStandalonePointLights(), result->points);
+	collect(scene.getStandaloneAreaLights(), result->areas);
+	return result;
+}
+
+
+bool saveModel(const std::filesystem::path& root, const std::filesystem::path& relative, const scene::Scene& level,
+	asset::Guid group, std::string& error)
+{
+	error = "Choose an unused .bmodel name in an existing project folder.";
+	if (relative.extension() != ".bmodel" || !validNewAssetPath(root, relative)) return false;
+	scene::Scene branch("Model");
+	error = "Invalid hierarchy or unsupported component.";
+	for (const auto& node : collectBranch(level, group))
+	{
+		if (!branch.addGroup(node)) return false;
+	}
+	for (const auto& mesh : level.getStaticMeshActors())
+	{
+		if (!branch.findGroup(mesh->getParentId())) continue;
+		auto copy = mesh->clone();
+		if (!copy) return false;
+		branch.addActor(copy);
+	}
+	for (const auto& light : level.getStandalonePointLights())
+	{
+		if (branch.findGroup(light.parent_id) && !branch.insertLight(light)) return false;
+	}
+	for (const auto& light : level.getStandaloneAreaLights())
+	{
+		if (branch.findGroup(light.parent_id) && !branch.insertLight(light)) return false;
+	}
+	if (!branch.setGroupTransform(group, {})) return false;
+
+	Json settings = Json::object();
+	error = "Select a group containing individual .bmesh placements.";
+	if (branch.getStaticMeshActors().empty() || !writeObjects(settings, root / relative, branch, {}, true, error)) return false;
+	for (auto& entry : settings["models"])
+	{
+		if (!entry.contains("mesh_id")) return false;
+		entry.erase("path");
+		entry.erase("name");
+	}
+	const auto bytes = Json::to_cbor(Json{ { "settings", settings }, { "library", Json::object() } });
+	const auto guid = asset::Guid::generate();
+	asset::AssetRegistry registry;
+	error = "Cannot resolve model dependencies or component IDs.";
+	if (!guid || !registry.scan(root, asset::EScanMode::kReadOnly, false) ||
+		!scene::resolveSceneProducts(registry, { { *guid }, bytes })) return false;
+
+	// Publish without replacement even when another editor creates the same file during validation.
+	const auto path = root / relative;
+	const auto staging = path.parent_path() / (guid->toString() + ".bmodel");
+	error = "Could not publish model. Check the destination name and permissions.";
+	if (!asset::writeModelAsset(staging, { *guid }, bytes)) return false;
+	if (!MoveFileW(staging.c_str(), path.c_str()))
+	{
+		std::error_code ignored;
+		std::filesystem::remove(staging, ignored);
+		return false;
+	}
+	error.clear();
+	return true;
+}
+
+
+bool ModelPlacement::apply(scene::Scene& level) const
+{
+	size_t count = points.size();
+	for (const auto& mesh : meshes)
+	{
+		if (mesh->getComponent<scene::PointLightComponent>()) ++count;
+		if (level.findActor(mesh->getObjectId()) || level.findGroup(mesh->getObjectId())) return false;
+	}
+	if (level.getPointLights().size() + count > scene::kMaxPointLights) return false;
+	for (const auto& node : groups) if (level.findGroup(node.id) || level.findActor(node.id)) return false;
+	for (const auto& light : points) if (level.findActor(light.identity.object_id)) return false;
+	for (const auto& light : areas) if (level.findActor(light.identity.object_id)) return false;
+	for (const auto& node : groups)
+	{
+		if (!level.addGroup(node))
+		{
+			undo(level);
+			return false;
+		}
+	}
+	for (const auto& mesh : meshes) level.addActor(mesh);
+	const auto insert = [&](const auto& light) { return level.insertLight(light); };
+	if (!std::ranges::all_of(points, insert) || !std::ranges::all_of(areas, insert))
+	{
+		undo(level);
+		return false;
+	}
+	return true;
+}
+
+
+void ModelPlacement::undo(scene::Scene& level) const
+{
+	for (const auto& light : points) level.removeLight(light.identity);
+	for (const auto& light : areas) level.removeLight(light.identity);
+	for (const auto& mesh : meshes) level.removeActor(mesh);
+	for (auto it = groups.rbegin(); it != groups.rend(); ++it) level.removeEmptyGroup(it->id);
+}
+
+
+std::shared_ptr<ModelPlacement> placeModel(const asset::AssetRegistry& registry, asset::Guid id, scene::Scene& level,
+	const math::Transform& world, std::string& error)
+{
+	error = "Invalid model, missing dependencies or unsupported transform.";
+	auto branch = scene::loadModelBranch(registry, id, level.getResourceManager());
+	if (!branch) return {};
+	const auto root = std::ranges::find_if(branch->getGroups(), [](const auto& group) { return !group.parent_id.isValid(); });
+	if (root == branch->getGroups().end() || !branch->setGroupTransform(root->id, world)) return {};
+	auto placement = std::make_shared<ModelPlacement>();
+	placement->groups = collectBranch(*branch, root->id);
+	placement->meshes = branch->getStaticMeshActors();
+	placement->points = branch->getStandalonePointLights();
+	placement->areas = branch->getStandaloneAreaLights();
+	if (!placement->apply(level))
+	{
+		error = "Could not place model. Check the point light limit and object IDs.";
+		return {};
+	}
+	error.clear();
+	return placement;
+}
+
+
+bool prepareTerrainMaterial(const asset::AssetRegistry& registry, asset::AssetId id, scene::Scene& level, scene::TerrainMaterial& material)
+{
+	asset::LoadedModelData model;
+	if (!asset::loadMaterialAsset(registry, id, model) || model.materials.empty() || !scene::isTerrainMaterialSupported(model.materials.front()))
+	{
+		return false;
+	}
+
+	material.asset_path = asset::assetPathText(registry.root() / asset::assetPath(scene::terrainMaterialProductPath(id)));
+	const std::string key = scene::ResourceManager::terrainMaterialResourceKey(material.asset_path);
+	level.getResourceManager().registerCookedModel(key, id, std::move(model));
+	return true;
+}
+
+
+bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, OutlinerLayout& outliner, std::string& error_message)
+{
+	// The file may have been replaced by a newer editor since the level was opened.
+	const bool binary = path.extension() == ".bscene";
+	asset::AssetId scene_id;
+	const auto original_data = binary ? readBinary(path, scene_id) : Json(nullptr);
+	if (binary && !original_data.is_object())
+	{
+		error_message = "Cannot read the original binary scene.";
+		return false;
+	}
+	Json document = binary ? original_data["settings"] : readJson(path);
+	error_message = scene::getSceneFormatError(document);
+	if (!error_message.empty() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
+	{
+		return false;
+	}
+	scene::stampSceneVersion(document);
+
+	const auto root = levelDataRoot(path);
+	if (document.contains("environment"))
+	{
+		const auto id = outliner.asset_ids.find({ "environment", scene.getEnvironmentPath() });
+		if (id != outliner.asset_ids.end())
+		{
+			document["environment_id"] = id->second;
+		}
+		else if (binary)
+		{
+			const auto sky = asset::inspectEnvironmentAsset(asset::assetPath(scene.getEnvironmentPath()));
+			if (!sky) return false;
+			document["environment_id"] = sky->guid.toString();
+		}
+		else if (!stampReference(document, "environment_id", asset::assetPath(scene.getEnvironmentPath()),
+			asset::EAssetType::kTexture, error_message))
+		{
+			return false;
+		}
+	}
+	if (!writeObjects(document, path, scene, outliner, binary, error_message)) return false;
 	if (const scene::Terrain* terrain = scene.getTerrain())
 	{
 		Json samples = Json::array();
@@ -522,34 +936,6 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 		stored_fog = nullptr;
 	}
 
-	Json point_lights = Json::array();
-	for (const scene::PointLight& light : scene.getPointLights())
-	{
-		point_lights.push_back({
-			{ "enabled", light.enabled },
-			{ "casts_shadows", light.casts_shadows },
-			{ "position", writeVector(light.position) },
-			{ "color", writeVector(light.color) },
-			{ "intensity", light.intensity },
-			{ "radius", light.radius },
-			{ "source_radius", light.source_radius }
-		});
-	}
-	document["point_lights"] = std::move(point_lights);
-	Json area_lights = Json::array();
-	for (const scene::AreaLight& light : scene.getAreaLights())
-	{
-		area_lights.push_back({
-			{ "enabled", light.enabled },
-			{ "position", writeVector(light.position) },
-			{ "rotation_degrees", writeVector(light.rotation_degrees) },
-			{ "color", writeVector(light.color) },
-			{ "width", light.width },
-			{ "height", light.height },
-			{ "intensity", light.intensity }
-		});
-	}
-	document["area_lights"] = std::move(area_lights);
 	const auto stamp_layer = [&](const char* key, const std::string& source)
 	{
 		if (!document.contains(key))
@@ -557,6 +943,16 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 			return true;
 		}
 		auto& layer = document[key];
+		if (binary)
+		{
+			const std::filesystem::path file = asset::assetPath(source);
+			if (std::string_view(key) == "foliage") return writeGeometryReference(layer, file);
+			const asset::AssetId material = scene::terrainMaterialProductId(file);
+			if (!material.isValid()) return false;
+			layer["asset_id"] = material.guid.toString();
+			layer["material_id"] = material.sub_id;
+			return true;
+		}
 		const auto id = outliner.asset_ids.find({ key, source });
 		if (id != outliner.asset_ids.end())
 		{
@@ -573,34 +969,47 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 	{
 		return false;
 	}
-	if (!asset::getOrCreateAssetMetadata(path, asset::EAssetType::kScene, error_message))
+	error_message = scene::getIdentityError(document);
+	if (!error_message.empty()) return false;
+	if (binary)
 	{
-		return false;
+		if (!saveBinary(path, scene_id, document, original_data, error_message))
+		{
+			if (error_message.empty()) error_message = "Could not save binary scene or resolve its model assets.";
+			return false;
+		}
 	}
-	// Refuse ambiguous references before committing an otherwise valid scene to disk.
-	if (asset::hasSceneReferences(document))
+	else
 	{
-		if (!asset::resolveSceneReferences(document, root, error_message))
+		if (!asset::getOrCreateAssetMetadata(path, asset::EAssetType::kScene, error_message))
 		{
 			return false;
 		}
-		std::error_code ec;
-		const auto project = std::filesystem::current_path(ec);
-		for (Json& entry : document["models"])
+		// Refuse ambiguous references before committing an otherwise valid scene to disk.
+		if (asset::hasSceneReferences(document))
 		{
-			if (!ec && entry.contains("asset_id"))
+			if (!asset::resolveSceneReferences(document, root, error_message))
 			{
-				const auto relative = asset::assetPath(entry["path"].get<std::string>()).lexically_relative(project);
-				if (!relative.empty() && *relative.begin() != L"..")
+				return false;
+			}
+			std::error_code ec;
+			const auto project = std::filesystem::current_path(ec);
+			for (Json& entry : document["models"])
+			{
+				if (!ec && entry.contains("asset_id"))
 				{
-					entry["path"] = asset::assetPathText(relative);
+					const auto relative = asset::assetPath(entry["path"].get<std::string>()).lexically_relative(project);
+					if (!relative.empty() && *relative.begin() != L"..")
+					{
+						entry["path"] = asset::assetPathText(relative);
+					}
 				}
 			}
 		}
-	}
-	if (!replaceJson(path, document))
-	{
-		return false;
+		if (!replaceJson(path, document))
+		{
+			return false;
+		}
 	}
 
 	rememberReferences(outliner, scene, document);
