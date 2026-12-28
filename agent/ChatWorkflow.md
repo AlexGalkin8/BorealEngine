@@ -9,6 +9,15 @@ checks and remaining limitations. Keep shader responsibilities from agent/AGENTS
 Request independent review against a specific commit/range or clearly identified
 working-tree snapshot. Do not treat unreviewed work as reviewed.
 
+## Rendering research chat
+
+Use the [starter prompt](research/starter-prompt.md) and [research index](research/README.md).
+Investigate requested techniques, check the current renderer and record evidence,
+uncertainties and a proposed experiment under `agent/research/<topic>/`. Send Main
+a short recommendation with links to the study and its sources. Main decides
+whether to schedule a prototype. Keep implementation and Git operations outside
+this research role.
+
 ## Independent review chat
 
 Inspect agent/AGENTS.md, the relevant task, actual diff and owning code independently.

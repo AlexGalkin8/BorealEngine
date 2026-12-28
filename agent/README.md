@@ -17,9 +17,10 @@ It does not contain automatically launched agents. Write all materials in Englis
 | [Roadmap.md](Roadmap.md) | Proposed milestones and acceptance criteria |
 | [TechnologyRoadmap.md](TechnologyRoadmap.md) | Rendering and infrastructure experiments with comparison criteria |
 | [RenderingReferences.md](RenderingReferences.md) | Recurring engine references and public rendering publications |
+| [Rendering research](research/README.md) | Topic studies, primary sources and the [chat starter prompt](research/starter-prompt.md) |
 | [EditorRoadmap.md](EditorRoadmap.md) | Uncommitted editor plan, dependencies and acceptance checks for E1–E10 |
 | [CppStyle.md](CppStyle.md) | C++ conventions and local exceptions |
-| [ChatWorkflow.md](ChatWorkflow.md) | Development, independent review, devlog and Git/GitHub roles |
+| [ChatWorkflow.md](ChatWorkflow.md) | Development, rendering research, independent review, devlog and Git/GitHub roles |
 | [decisions](decisions/README.md) | Accepted architectural decisions and rationale |
 | [tasks](tasks/README.md) | Tasks, verification and continuation points |
 | [reviews](reviews/README.md) | Significant source reviews |

@@ -57,7 +57,7 @@ code.
 
 ## Project materials
 
-Four dedicated chats handle development, independent review, devlog/X publishing and Git/GitHub.
+Dedicated chats handle development, rendering research, independent review, devlog/X publishing and Git/GitHub.
 Follow [ChatWorkflow](ChatWorkflow.md) for responsibilities and handoffs.
 
 Start with [agent/README.md](README.md).
