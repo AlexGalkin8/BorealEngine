@@ -69,7 +69,7 @@
     <ClCompile Include="source\levelsave.cpp" />
     <ClInclude Include="source\levelsave.h" />
     <None Include="BorealTerrain.borealproject" />
-    <None Include="data\**\*.json" />
+    <None Include="config\*.json;data\**\*.json;data\**\*.bscene;data\**\*.bmat;data\**\*.btex;data\**\*.bmesh" />
   </ItemGroup>
   <Import Project="$(BorealEngineDirectory)\buildconfiguration.props" />
   <Import Project="$(BorealEngineDirectory)\version.props" />

@@ -16,7 +16,7 @@ Set-Location .\samples\borealterrain
 ```
 
 Open **F1 > Scene > terrain_play** to start at ground level. The
-[input configuration](data/input.json) binds **F** to a crater at the camera
+[input configuration](config/input.json) binds **F** to a crater at the camera
 aim point. In the standalone game, **F5** saves a checkpoint, **F8** restarts
 the level and **F9** restores its checkpoint. The sample ignores these actions
 while a level switch is pending.
@@ -37,7 +37,7 @@ changes from Play with **Play > Stop and Keep Terrain Changes**, then
 3. Change **Tile Size (m)** and press **Enter** to apply it. Undo/Redo restores the previous material and size.
 4. Save the level and switch away and back. The material asset path and tile size should be restored. Dig a trench or place a crater across the terrain center to check that the pattern stays aligned across chunks.
 
-The maps in `data/materials/soil` are from [Dirt by Charlotte Baglioni, Poly Haven](https://polyhaven.com/a/dirt), released under CC0. The sample uses the 1K diffuse and OpenGL normal maps and the packed occlusion, roughness and metallic map.
+The maps in `import/materials/soil` are from [Dirt by Charlotte Baglioni, Poly Haven](https://polyhaven.com/a/dirt), released under CC0. The sample uses the 1K diffuse and OpenGL normal maps and the packed occlusion, roughness and metallic map.
 
 ## Expose soil under grass
 
@@ -59,7 +59,7 @@ The two layers have separate tile sizes. The grass maps come from
 
 ## Paint grass
 
-1. Open **Tools > Foliage** and choose `data/models/grass_tuft/grass_tuft.gltf` with **Choose Grass Model...**.
+1. Open **Tools > Foliage**. Each binary level embeds its grass hierarchy and references the same mesh products. Use **Choose Grass Mesh...** to select a `.bmesh`.
 2. Set the brush radius, density, and scale variation. Drag across the terrain, then release to apply the stroke.
 3. Paint a bare-soil trail with **Terrain Editor > Paint Cover**, then paint grass across it. The bare part of the trail stays clear.
 4. Enable **Erase** to remove grass. Each painted or erased stroke has one Undo and Redo operation. Save and reopen the level to restore the foliage layer.

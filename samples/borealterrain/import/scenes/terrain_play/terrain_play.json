@@ -33,10 +33,12 @@
   },
   "terrain_material": {
     "asset": "materials/soil/soil.gltf",
+    "asset_id": "4264dbda-b2b0-433b-8bfb-ffcf952b6959",
     "tile_size_meters": 2.0
   },
   "terrain_cover": {
     "asset": "materials/grass/grass.gltf",
+    "asset_id": "e9638579-6f92-4255-a635-f2458237cf0e",
     "tile_size_meters": 2.0
   },
   "exposure_ev": 0.0,
