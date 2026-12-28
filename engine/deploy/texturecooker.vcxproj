@@ -43,6 +43,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="texturecooker.cpp" />
+    <ClCompile Include="materialcooker.cpp" />
+    <ClCompile Include="scenecooker.cpp" />
+    <ClInclude Include="scenecooker.hpp" />
+    <ClInclude Include="materialcooker.hpp" />
   </ItemGroup>
   <Import Project="..\buildconfiguration.props" />
   <Import Project="..\version.props" />

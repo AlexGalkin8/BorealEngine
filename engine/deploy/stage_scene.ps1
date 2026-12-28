@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputRoot,
     [Parameter(Mandatory = $true)][string]$TextureCooker,
     [string]$SceneName,
-    [string]$SceneList
+    [string]$SceneList,
+    [string]$LegacyBackupRoot,
+    [switch]$Encrypt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -130,6 +132,11 @@ function Write-PackageJson([string]$Path, $Document) {
 
 function Get-LevelForPackage([string]$SceneName) {
     $scene_folder = "scenes/$SceneName"
+    if ([IO.File]::Exists((Join-Path $source_data "scenes/$SceneName.bscene")) -or
+        [IO.File]::Exists((Join-Path $source_data "$scene_folder/$SceneName.bscene"))) {
+        $binary_levels.Add($SceneName)
+        return
+    }
     $scene_path = Join-Path $source_data "$scene_folder/$SceneName.json"
     Require-File $scene_path 'level file'
     $scene = Read-JsonFile $scene_path
@@ -152,6 +159,16 @@ function Get-LevelForPackage([string]$SceneName) {
         if ($engineVersion) {
             $scene | Add-Member -NotePropertyName engine_version -NotePropertyValue $engineVersion
         }
+    }
+    # Keep path validation for both output formats. Only legacy levels publish source dependencies.
+    $files = @{}
+    $cook = $scene.models -is [array] -and (!$scene.environment -or $scene.environment_id) -and
+        [IO.File]::Exists("$scene_path.meta")
+    foreach ($entry in $scene.models) {
+        if (!$entry.asset_id) { $cook = $false }
+    }
+    foreach ($layer in 'terrain_material', 'terrain_cover', 'foliage') {
+        if ($scene.$layer -and !$scene.$layer.asset_id) { $cook = $false }
     }
     # Resolve IDs before relocating assets. Packaged scenes use the resulting package-local paths.
     if ($scene.PSObject.Properties['environment_id'] -or
@@ -239,11 +256,17 @@ function Get-LevelForPackage([string]$SceneName) {
         $scene.environment = "$scene_folder/environment/$([IO.Path]::GetFileName($environment))"
         $files[$scene.environment] = $environment
     }
-    return $scene
+    if ($cook) {
+        $cooked_levels.Add($SceneName)
+    } else {
+        Write-Warning "Level '$SceneName' requires legacy source staging (missing GUIDs)."
+        foreach ($file in $files.GetEnumerator()) { $package_files[$file.Key] = $file.Value }
+        $scenes[$SceneName] = $scene
+    }
 }
 
 function Write-PackageData([string]$Destination) {
-    foreach ($file in $files.GetEnumerator()) {
+    foreach ($file in $package_files.GetEnumerator()) {
         $destination_file = Join-Path $Destination $file.Key
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination_file)) | Out-Null
         if (-not [string]::Equals($file.Value, [IO.Path]::GetFullPath($destination_file), [StringComparison]::OrdinalIgnoreCase)) {
@@ -254,23 +277,59 @@ function Write-PackageData([string]$Destination) {
     foreach ($name in $scenes.Keys) {
         Write-PackageJson (Join-Path $Destination "scenes/$name/$name.json") $scenes[$name]
     }
-    Write-PackageJson (Join-Path $Destination 'settings.json') $settings
 
+    if ($binary_levels.Count) {
+        & $TextureCooker --stage-products $source_data $Destination @binary_levels
+        if ($LASTEXITCODE) { throw 'Cannot resolve the selected binary levels or their dependencies.' }
+        if ($binary_levels.Count -eq $level_names.Count) { return }
+    }
+    foreach ($name in $cooked_levels) {
+        & $TextureCooker --scene $source_data $name $Destination
+        if ($LASTEXITCODE -ne 0) { throw "Failed to cook binary scene '$name'." }
+        Require-File (Join-Path $Destination "scenes/$name.bscene") 'cooked scene'
+    }
+
+    # Reopen the staged selection through the runtime loader and prepare remaining source textures.
     & $TextureCooker $Destination @level_names
     if ($LASTEXITCODE -ne 0) {
         throw "Texture cooker failed for Deploy levels '$($level_names -join ', ')' with exit code $LASTEXITCODE."
     }
 }
 
+function Move-DeployDirectory([string]$Source, [string]$Destination) {
+    # Windows can briefly hold files open after cooking. Never overwrite a conflicting destination.
+    for ($attempt = 0; ; ++$attempt) {
+        try {
+            [IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -ge 5 -or $code -notin 5, 32, 33 -or [IO.Directory]::Exists($Destination)) {
+                throw
+            }
+            Start-Sleep -Milliseconds (50 * ($attempt + 1))
+        }
+    }
+}
+
 function Replace-PackageData {
-    $source_root = [IO.Path]::GetFullPath($source_data).TrimEnd('\', '/')
-    $destination_root = [IO.Path]::GetFullPath($output_data).TrimEnd('\', '/')
-    if (($source_root + '\').StartsWith($destination_root + '\', [StringComparison]::OrdinalIgnoreCase) -or
-        ($destination_root + '\').StartsWith($source_root + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Deploy data must be staged outside the source data directory: $output_data"
+    foreach ($source in $source_data, $config_dir) {
+        $source_root = [IO.Path]::GetFullPath($source).TrimEnd('\', '/') + '\'
+        foreach ($destination in $output_data, $output_config) {
+            $destination_root = [IO.Path]::GetFullPath($destination).TrimEnd('\', '/') + '\'
+            if ($source_root.StartsWith($destination_root, [StringComparison]::OrdinalIgnoreCase) -or
+                $destination_root.StartsWith($source_root, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Deploy output must stay outside project data and configuration: $destination"
+            }
+        }
     }
     $marker = '.boreal-deploy-project'
-    if ([IO.Directory]::Exists($output_data) -and -not [IO.File]::Exists((Join-Path $output_data $marker))) {
+    if ([IO.Directory]::Exists($output_config) -and ![IO.File]::Exists((Join-Path $output_config $marker))) {
+        throw "Cannot replace config without a Deploy project marker: $output_config"
+    }
+    $migrate = [IO.Directory]::Exists($output_data) -and ![IO.File]::Exists((Join-Path $output_data $marker))
+    if ($migrate -and (!$LegacyBackupRoot -or ![IO.File]::Exists((Join-Path $output_data 'settings.json')) -or
+        ![IO.File]::Exists((Join-Path $output_data "scenes/$SceneName/$SceneName.json")))) {
         throw "Cannot replace data without a Deploy project marker: $output_data"
     }
 
@@ -279,23 +338,57 @@ function Replace-PackageData {
     $scratch = Join-Path $output_dir ('.deploy-data-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($scratch) | Out-Null
     $staging = Join-Path $scratch 'data'
+    $staging_config = Join-Path $scratch 'config'
+    $previous_config = Join-Path $scratch 'previous-config'
     $previous = Join-Path $scratch 'previous'
+    if ($migrate) {
+        [IO.Directory]::CreateDirectory($LegacyBackupRoot) | Out-Null
+        $previous = Join-Path $LegacyBackupRoot ([Guid]::NewGuid().ToString('N'))
+    }
     $can_remove_scratch = $true
     try {
-        Write-PackageData $staging
+        if ($scenes.Count -eq 0 -and ($cooked_levels.Count -or $binary_levels.Count)) {
+            $loose = Join-Path $scratch 'loose'
+            Write-PackageData $loose
+            [IO.Directory]::CreateDirectory($staging) | Out-Null
+            $flags = @()
+            if ($Encrypt) { $flags += '--encrypt' }
+            & $TextureCooker --pack $loose (Join-Path $staging 'content.pak') @flags
+            if ($LASTEXITCODE) { throw 'Cannot build content.pak. Encryption requires BOREAL_PAK_KEY_FILE (32 bytes).' }
+            [IO.File]::WriteAllText((Join-Path $staging '.pak-required'), 'BPAK')
+            & $TextureCooker --verify-package $staging @level_names
+            if ($LASTEXITCODE) { throw 'Unable to reload packaged scenes.' }
+        } else {
+            if ($Encrypt) { throw 'Encryption requires GUIDs for every level.' }
+            Write-PackageData $staging
+        }
+        [IO.Directory]::CreateDirectory($staging_config) | Out-Null
+        Write-PackageJson (Join-Path $staging_config 'settings.json') $settings
+        Copy-Item -LiteralPath $input_path -Destination $staging_config
+        [IO.File]::WriteAllText((Join-Path $staging_config $marker), "Boreal Deploy Project")
         [IO.File]::WriteAllText((Join-Path $staging $marker), "Boreal Deploy Project")
         if ([IO.Directory]::Exists($output_data)) {
-            [IO.Directory]::Move($output_data, $previous)
+            Move-DeployDirectory $output_data $previous
             $can_remove_scratch = $false
         }
+        $published_data = $false
         try {
-            [IO.Directory]::Move($staging, $output_data)
-            $can_remove_scratch = $true
-        } catch {
-            if ([IO.Directory]::Exists($previous)) {
-                [IO.Directory]::Move($previous, $output_data)
-                $can_remove_scratch = $true
+            if ([IO.Directory]::Exists($output_config)) {
+                Move-DeployDirectory $output_config $previous_config
+                $can_remove_scratch = $false
             }
+            Move-DeployDirectory $staging $output_data
+            $published_data = $true
+            Move-DeployDirectory $staging_config $output_config
+            $can_remove_scratch = $true
+            if ($migrate) { Write-Output "Preserved old Deploy data in $previous" }
+        } catch {
+            if ($published_data) { Move-DeployDirectory $output_data $staging }
+            if ([IO.Directory]::Exists($previous_config)) { Move-DeployDirectory $previous_config $output_config }
+            if ([IO.Directory]::Exists($previous)) {
+                Move-DeployDirectory $previous $output_data
+            }
+            $can_remove_scratch = $true
             throw
         }
     } finally {
@@ -308,7 +401,10 @@ function Replace-PackageData {
 try {
     $project_dir = [IO.Path]::GetFullPath($ProjectRoot)
     $output_data = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'data'
-    $settings_path = Join-Path $project_dir 'data/settings.json'
+    $output_config = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'config'
+    $config_dir = Join-Path $project_dir 'config'
+    if (!(Test-Path -LiteralPath (Join-Path $config_dir 'settings.json'))) { $config_dir = Join-Path $project_dir 'data' }
+    $settings_path = Join-Path $config_dir 'settings.json'
     Require-File $settings_path 'settings file'
     Require-File $TextureCooker 'texture cooker'
     $settings = Read-JsonFile $settings_path
@@ -331,35 +427,33 @@ try {
     }
 
     $source_data = Join-Path $project_dir $engine_settings.data_root_path
-    $files = @{}
+    $package_files = @{}
+    $binary_levels = [Collections.Generic.List[string]]::new()
+    $cooked_levels = [Collections.Generic.List[string]]::new()
     $scenes = @{}
     foreach ($name in $level_names) {
         if ($name -notmatch '\A[\p{L}\p{N}_-][\p{L}\p{N} _-]*\z' -or $name.EndsWith(' ')) {
             throw "Invalid Deploy level name: '$name'"
         }
-        $scenes[$name] = Get-LevelForPackage $name
+        Get-LevelForPackage $name
     }
 
     $input_name = $engine_settings.input_config_name
     if (-not $input_name) {
         $input_name = 'input'
     }
-    if ($input_name -ne [IO.Path]::GetFileName($input_name)) {
+    if ($input_name -eq 'settings' -or $input_name -ne [IO.Path]::GetFileName($input_name)) {
         throw "Invalid input configuration name: '$input_name'"
     }
-    $input_path = Join-Path $source_data "$input_name.json"
+    $input_path = Join-Path $config_dir "$input_name.json"
+    if (![IO.File]::Exists($input_path)) { $input_path = Join-Path $source_data "$input_name.json" }
     Require-File $input_path 'input configuration'
-    $files["$input_name.json"] = $input_path
 
     $engine_settings.data_root_path = 'data'
     $engine_settings.default_scene_name = $SceneName
     $engine_settings.input_config_name = $input_name
     $settings | Add-Member -NotePropertyName engine -NotePropertyValue $engine_settings -Force
-    if ($SceneList) {
-        Replace-PackageData
-    } else {
-        Write-PackageData $output_data
-    }
+    Replace-PackageData
     Write-Output "Staged Deploy levels '$($level_names -join ', ')' in '$output_data'. Startup level: '$SceneName'."
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

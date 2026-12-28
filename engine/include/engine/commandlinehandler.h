@@ -25,7 +25,7 @@ class CommandLineHandler
 public:
 	struct StartupOptions
 	{
-		std::wstring settings_file_path = L"data/settings.json";
+		std::wstring settings_file_path;
 #ifndef BOREAL_DEPLOY
 		render::FrameCaptureSettings frame_capture;
 		std::wstring tracy_executable;
