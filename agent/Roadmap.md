@@ -22,20 +22,48 @@ checks in [task 083](tasks/083-engine-release.md).
 - [x] Connect asset handles, importers, dependencies and derived data to scene loading and Deploy.
 - [x] Add a basic [Asset Browser](../docs/assets.md) and test path-based scene migration on a Cornell Box copy.
 - [x] Verify Asset Browser filtering, refresh, placement, save and reopening after relocation on a Cornell Box copy.
+- [x] Embed imported hierarchies in scene schema 3 and support independent mesh placement, save, reload and selective Deploy.
 - [x] Independently review the asset system and fix registry, reference persistence, cache and Deploy issues.
 - [x] Validate prepared texture and LOD payloads and serialize publication of identical cache keys.
 - [x] Protect incompatible [terrain checkpoints](../docs/file-formats.md#player-checkpoints) and newer terrain schemas from overwrite.
 - [x] Verify BBTS v1, project and scene compatibility and recovery of BC, LOD, DXIL and PSO caches.
 - [x] Automate [Radeon Rays preparation and staging](../docs/build.md#optional-ray-tracing-and-denoising) and verify a clean Showcase Release x64 build.
+- [x] Cook standalone [2D Texture Assets](../docs/cooked-assets.md) and verify all mip levels through D3D12 readback.
+- [x] Write `.btex` textures with per-mip LZ4 and Zstd compression and optional editor metadata. Read legacy `.basset` v1 and v2.
+- [x] Cook LOD0 primitives as `.bmesh`, resolve by product ID and verify D3D12 vertex and index readback.
 - [ ] Freeze final project and scene files from the release candidate.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
 
 ## Asset follow-up after v0.1.0
 
-- [ ] Asset hot reload, streaming and packaged archives.
+- [x] Cook [materials](../docs/cooked-assets.md#cook-a-material-library) as `.bmat` and resolve embedded and external texture views by asset ID.
+- [x] Cook [static mesh scenes](../docs/cooked-assets.md#cook-and-load-a-scene) and load all dependencies by GUID without source files.
+- [x] Integrate GUID-based static scene cooking into [Deploy](../docs/build.md#select-levels) and validate staged selections before publication.
+- [x] Extend binary scene cooking to terrain and foliage.
+- [x] Share editable .bscene levels between Editor and runtime and package referenced products without source reimport.
+- [x] Add source texture thumbnails and on-demand model vertex previews in the Asset Browser.
+- [x] Package GUID-based levels into [Deploy archives](../docs/cooked-assets.md#deploy-archives) without model sources or editor metadata.
+- [ ] Audit the final distribution for shader sources, including runtime Radeon Rays kernels.
+- [x] Add optional Deploy encryption for the archive index and independently
+  readable data blocks after compression. Evaluate AES-256-GCM with a unique
+  nonce per key and block, including across builds. Authenticate block identity
+  and verify each block before decompression.
+- [x] Define build and runtime key provisioning and rotation. Keep keys out of
+  source control, logs and package manifests. Document client-side protection limits.
+- [x] Smoke-test Showcase startup from isolated encrypted and plain packages without model sources.
+  Compare all product bytes, test random reads and reject incorrect or missing keys and damaged records.
+- [ ] Visually check packaged scenes and browser previews and compare GPU mip readback against the loose products.
+- [ ] Asset hot reload and streaming.
 - [ ] Material authoring and a graphical dependency viewer.
 - [ ] Evaluate a shared derived data cache for team builds.
+
+## Debug Menu follow-up
+
+- [ ] Expose per-pass denoiser settings in Advanced. Start with Direct Sky RELAX
+  controls for AntiFirefly, diffuse prepass radius, accumulation frames and
+  à-trous iterations. Support restoring defaults and resetting the affected
+  history so that comparisons use the new settings.
 
 ## Current implementation snapshot
 
@@ -61,6 +89,12 @@ are uncommitted plans. The [backlog](tasks/Backlog.md) tracks priorities, and
 the [technology roadmap](TechnologyRoadmap.md) lists research candidates.
 
 ## Editor development
+
+- [x] [Persistent IDs](tasks/055-editor-object-identity.md) for mesh placements, point lights and area lights in binary scenes.
+- [x] [Scene transform groups](../docs/editor.md#build-a-lamp-with-transform-groups) with mesh and point light children, local/world editing and binary persistence.
+- [x] [Mesh and light components](../docs/scenes.md#light-components) with local offsets, world snapshots and editor controls. Area light rendering remains pending.
+- [x] [Reusable .bmodel assets](../docs/editor.md#save-and-place-a-reusable-model) with assembled previews and editable copies across levels.
+- [ ] [Linked model instances](tasks/073-editor-prefabs.md), sparse overrides, conflict handling and packaging.
 
 The [editor roadmap](EditorRoadmap.md) tracks the work following the M5
 baseline. Project and level management, viewport picking, transform gizmos,

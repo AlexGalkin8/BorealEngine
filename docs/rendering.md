@@ -1,7 +1,7 @@
 # Rendering a frame
 
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
-standalone sample, press **F1** and open **Render → Render Graph** to see which
+standalone sample, press **F1** and open **Render в†’ Render Graph** to see which
 passes ran, why others were skipped, and which textures they produced.
 
 ## Shader sources
@@ -13,7 +13,7 @@ is equivalent to `engine:/lighting/direct/deferred_lighting.hlsl`.
 | Root | Debug and Release | Deploy |
 | --- | --- | --- |
 | `engine:/` | `shaders` beside the executable, otherwise [engine/shaders](../engine/shaders/) found by walking its ancestors | Embedded DXIL by default, staged sources for project includes or the runtime opt-out |
-| `project:/` | `shaders` beside the project's settings file, usually `data/shaders` | `project-shaders` beside the executable |
+| `project:/` | `shaders` under the project data root, usually `data/shaders` | `project-shaders` beside the executable |
 | `vendor:/` | `shader-includes` beside the executable | Same, when staged by the SDK |
 
 For example, request `project:/effects/glow` to compile `data/shaders/effects/glow.hlsl`.
@@ -48,8 +48,8 @@ next to the executable takes precedence over the development checkout.
 
 The [permutation registry](../engine/source/render/source/shaderpermutation.cpp)
 describes the supported combinations shared by the passes and the offline tool.
-The registry covers all 62 engine HLSL files. The complete set has 227 stage
-variants (43 vertex, 39 pixel and 145 compute). Register each new source with
+The registry covers all 65 engine HLSL files. The complete set has 247 stage
+variants (46 vertex, 42 pixel and 159 compute). Register each new source with
 the combinations its pass actually requests. The generator checks source
 coverage, and the CPU test verifies IDs and define normalization.
 
@@ -82,8 +82,8 @@ to override the SDK executable.
 
 Inspect `engine/build/obj/render/x64/Deploy/shadermake/permutations.cfg` for all
 registered jobs and IDs. Each Deploy build compiles the full list to detect
-changes in include precedence. The packer embeds 190 stages in the render
-library. The remaining 37 cover the editor, previews, debug output and GPU
+changes in include precedence. The packer embeds 206 stages in the render
+library. The remaining 41 cover the editor, previews, debug output and GPU
 instrumentation. They are checked during the build and omitted from Deploy.
 ShaderMake adds native 16-bit type support at SM 6.6. Check shader layouts and
 instructions before adding a shader that uses minimum-precision types.
@@ -301,6 +301,7 @@ When changing these headers, exercise both closest-hit and any-hit queries.
    and G-buffer. When both passes run, optional Hi-Z culling filters the
    frustum result against a farthest-depth pyramid. If filtering fails,
    the frustum result remains available. Terrain and foliage use direct draws.
+   [Deferred Decals](#mesh-decals) blends marked mesh layers into the base color before lighting.
 3. [Lighting](../engine/source/render/source/passes/lighting/lighting.cpp)
    selects the active lighting paths, prepares shadows and visibility, then
    shades opaque pixels into an `RGBA16_FLOAT` HDR target. It resolves
@@ -537,7 +538,7 @@ changes and fallback paths. Repeated the Sponza to Cornell Box to Sponza
 transition on a single renderer. No graph access issues or D3D12 validation
 messages were reported. All tracked allocations were released at teardown.
 The largest change in mean green channel versus the previous graph was
-0.039 on a 0–255 scale. This check can miss localized visual changes.
+0.039 on a 0вЂ“255 scale. This check can miss localized visual changes.
 
 | Scene | Median compile (ms) | Logical / physical at 1080p | Reused capacity (MiB) |
 | --- | ---: | ---: | ---: |
@@ -547,7 +548,7 @@ The largest change in mean green channel versus the previous graph was
 | PBR materials | 0.0175 | 52 / 46 | 160.50 |
 
 Medians include all 32 sampled configurations at 960 and 1920 pixels wide.
-Capacity uses the initial 1920×1080 FXAA configuration. Keep compiling each
+Capacity uses the initial 1920Г—1080 FXAA configuration. Keep compiling each
 frame until measured costs justify caching layouts across changes to imports,
 histories and pass options. The resource manager smoke test also exercises
 dead producers, guard skips, UAV ordering, invalid bindings and RGB readback
@@ -602,13 +603,13 @@ It clears all seven color targets even when G-buffer drawing is disabled.
 
 | Target | Format | Shader output |
 |---|---|---|
-| 0 · Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
-| 1 · Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
-| 2 · Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
-| 3 · Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
-| 4 · Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W is zero. |
-| 5 · Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and −1 for unlit surfaces. |
-| 6 · Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
+| 0 В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
+| 1 В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
+| 2 В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
+| 3 В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
+| 4 В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W marks hits that need directional shading. |
+| 5 В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and в€’1 for unlit surfaces. |
+| 6 В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
 
 Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
 against the [shared MRT layout and encoder](../engine/shaders/geometry/gbuffer.hlsli)
@@ -623,9 +624,44 @@ to distinguish explicit reflectance from the metallic workflow.
 The [space transforms](../engine/shaders/common/space_transform.hlsli) reconstruct
 world position from pixel center, depth and the inverse view-projection matrix.
 
+## Mesh decals
+
+A single mesh binding in a .bscene or .bmodel can opt into the
+`"render_role": "mesh_decal"` path. Omitting the field keeps the standard
+surface path. Intel Sponza uses it on three floor overlays. Other BLEND
+meshes retain their original rendering behavior.
+
+[Deferred Decals](../engine/source/render/source/passes/geometry/meshdecalpass.cpp)
+runs on Direct after the G-buffer. It reconstructs each lit receiver's world
+position and checks the geometric normal against shallow LOD0 triangle
+prisms. The [spatial index](../engine/source/render/source/passes/geometry/meshdecalgrid.cpp)
+uses 25 cm cells and a 5 cm projection depth. Each mesh binding contributes
+at most once per point, with the closest projection winning. Use separate
+bindings for intentional overlapping layers. Bindings composite in scene order.
+
+The [shader](../engine/shaders/geometry/mesh_decals.hlsl) blends linear
+base color into the sRGB attachment. It preserves coverage alpha, depth,
+motion and all other material outputs. SSR and screen GI already consume
+the resolved color. The overlay itself casts no shadows.
+
+[Ray Hit Lighting](../engine/shaders/raytracing/ray_material.hlsli) uses the
+same [world-space query](../engine/shaders/geometry/mesh_decal_query.hlsli)
+for Software GI and Software Specular, including surfaces outside the camera
+view. It uses the unbiased hit and geometric normal. The incoming ray cone,
+decal UV gradients and texture dimensions determine the mip. Composite the
+linear layer over the textured or constant base color before deriving F0
+and diffuse reflectance. Full BRDF continuation sampling uses that material
+too. Shared incident lighting remains independent of the local decal.
+Sky misses and shadow queries bypass material evaluation.
+
+The graph uploads a changed grid once. Raster, primary shading and bounce
+passes read the same three buffers and texture table in register space 4.
+A grid revision change rejects stale ray lighting history. Scenes without
+decals select shaders without these bindings or lookups.
+
 ## Lighting and visibility
 
-The PBR path evaluates a Cook–Torrance BRDF with GGX, Smith masking and
+The PBR path evaluates a CookвЂ“Torrance BRDF with GGX, Smith masking and
 Schlick Fresnel. For metallic-roughness materials, reflectance at normal
 incidence interpolates from 0.04 to the base color as metallic increases.
 Specular anti-aliasing uses the larger of material roughness and filtered
@@ -645,7 +681,7 @@ See the [BRDF](../engine/shaders/lighting/brdf.hlsli),
 
 ## Indirect diffuse and reflections
 
-Open **Render → Passes → Indirect Diffuse** to choose a GI method. Its
+Open **Render в†’ Passes в†’ Indirect Diffuse** to choose a GI method. Its
 **Rays** tab reports per-stage counters for software tracing.
 
 | Method | Where the indirect signal comes from |
@@ -660,15 +696,28 @@ later to the frame list fall outside this set. Pixel GI can share primary
 hits with the Radeon Rays sky pass. Its filter choices include temporal
 bilateral filtering, NRD REBLUR and NRD RELAX.
 
+The screen source lacks ray-dependent GGX highlights. Both hybrid screen
+tracing and hit reprojection keep the BVH path for metallic surfaces, explicit
+specular materials and roughness below 0.5. Rough dielectrics can still use
+the diffuse screen approximation. Unlit hits return base color in software
+reflections and terminate diffuse paths. The hit cache skips entries where
+a nearby hit could require a point shadow test that the producer skipped.
+
+The [GI signal range](../engine/shaders/lighting/denoising/radiance_range.hlsli)
+reserves four stops for bright samples in FP16 history and NRD inputs.
+Filtering uses linear radiance divided by 16. Resolve restores scene units
+before writing the material-weighted result. Sky RELAX uses the same scale.
+Raw sky and ambient occlusion stay in their original units.
+
 BorealShowcase enables both screen-space reflections (SSR) and software
 specular tracing with SSR fallback. In hybrid mode an early SSR hit with
 at least 95% confidence can skip a software ray. The composite adjusts the
 specular IBL already in the HDR image to account for the available reflection
-signal. In **Render → Debug view → Reflection Sources**, red shows the SSR
+signal. In **Render в†’ Render Targets в†’ Views в†’ Reflection Sources**, red shows the SSR
 weight, green the software contribution weight and blue the remaining IBL
 weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 
-See [sample settings](../samples/borealshowcase/data/settings.json),
+See [sample settings](../samples/borealshowcase/config/settings.json),
 [GI selection](../engine/source/engine/source/debugmenu.cpp),
 [software tracing](../engine/source/render/source/passes/lighting/diffuse/raytracedgi.cpp),
 [SSGI composition](../engine/shaders/lighting/diffuse/ssgi_composite.hlsl) and
@@ -716,7 +765,21 @@ shared by diffuse and specular tracing.
 | Point shadow filter | Unfiltered | PCF | PCSS |
 | FXAA search steps per side | 4 | 6 | 8 |
 
-Pixel GI presets use one ray per receiver and one diffuse bounce. Presets
+Pixel GI presets use one ray per receiver. Low and Medium use one diffuse
+bounce. High uses two for Software GI so a sunlit floor can illuminate a
+wall and the wall can illuminate shaded tiles. When SSGI fallback is selected,
+all presets keep one bounce to preserve that path.
+
+With two or more bounces, **Full BRDF Bounces** samples both cosine and GGX
+directions and merges the sky into the path. The shared hit lighting cache
+stores visibility and incident light for a cosine direction before applying
+the hit material. Nearby hits on the same triangle reconstruct the direction
+and apply their own BRDF and sampling weight. GGX continuations stay private,
+even when a reflection reuses shadow visibility. The sky bounce cache can
+share the terminal sky visibility of cosine rays within a batch and sample
+index. A key mismatch falls back to an independent trace.
+
+The Advanced controls still allow manual bounce selection. Presets
 target the configured methods, including disabled passes. They preserve
 enable flags, denoisers, BVH, scene lights, exposure and the selected AA method.
 The sun filter limit only reduces filtering for the current render. FXAA steps
@@ -731,7 +794,7 @@ Under [PostprocessSettings](../engine/include/engine/render/rendersettings.h),
 and `tone_mapping.enabled` gates tone mapping, FXAA and automatic metering.
 Use `setTaaImplementation()` to switch raster and compute pipelines at runtime.
 
-**Render → Anti-aliasing** offers Off, FXAA and TAA. The
+**Render в†’ Anti-aliasing** offers Off, FXAA and TAA. The
 [AntiAliasing subsystem](../engine/source/render/source/passes/postprocess/antialiasing.cpp)
 owns both passes and resets temporal history and jitter when TAA is bypassed.
 TAA uses depth and
@@ -748,11 +811,42 @@ darkening rates. The first valid reading initializes the history. See the
 [exposure checks](../agent/tasks/032-auto-exposure.md) for reset and resize
 behavior. The output shader maps exposed color with `x / (1 + x)` and
 encodes sRGB. FXAA runs after tone mapping.
-The **HDR lighting (clipped SDR)** view clamps the HDR signal for display.
+The **HDR Lighting (Clipped)** view clamps the HDR signal for display.
 
-Use **Direct Only**, **Diffuse IBL Only** and **Indirect Only** to isolate
-lighting. Debug views can change which passes run. Return to **Final** before
-comparing timings in **Engine → Profile Stats** or taking a
+### Debug render targets
+
+Open **Render в†’ Render Targets в†’ Views** in Showcase or **View в†’ Render Target** in the
+editor. **Final** restores the normal pipeline. The same camera and manual
+exposure make the lighting comparisons easier to interpret.
+
+| Group | What to inspect |
+| --- | --- |
+| G-Buffer | Logarithmic depth, base color, world and geometric normals, original and filtered roughness, metallic, stored specular RGB, emissive, material occlusion and motion vectors. |
+| Occlusion and Shadows | Screen-space AO, the directional shadow map and CSM visibility. Material occlusion comes from the G-buffer and is separate from screen-space AO. |
+| Direct Lighting | **Direct Only** isolates local and directional lights. **Render > Environment > Sky Intensity** scales HDRI samples before filtering. Compare **Diffuse Sky Raw** and **Diffuse Sky HDR** to inspect the filter. **Diffuse IBL Only** also includes material response. |
+| Indirect Diffuse | Compare **Software GI Raw** with **Indirect Only** using Software GI. Both include the receiver material and spatial resolve. Raw uses the current frame before denoising. **Sky Bounce Only** isolates reflected sky light. **SSGI Raw** shows the screen-space estimate. |
+| Reflections | SSR hit coordinates and sampled color, reflection sources and indirect specular contribution. |
+
+Showcase also exposes **Frame Resources** for the first point shadow map,
+SSGI source, specular IBL and response, software specular radiance, TAA color
+and adapted exposure. Availability follows the resources of the last frame.
+Select **Final** and enable the source pass if a resource is unavailable.
+The sky views require Diffuse Sky HDR. With RELAX off, both sky views show
+the same signal. Both views retain hybrid screen occlusion when it is active
+in Final. Lower trace resolutions still require spatial reconstruction.
+The texture strip and Views share the depth, normal and motion visualizations.
+The editor draws the selection outline on the final image after postprocessing,
+keeping the overlay out of exposure metering and temporal history.
+
+For a RenderDoc comparison, use RGB with a 0вЂ“1 range and no display gamma.
+Color texture previews, both sky views, raw GI views, base color, emissive
+and material specular bypass exposure, tone mapping and sRGB encoding.
+The UNORM output clips values outside this range. Use Pixel Inspector on
+the texture strip for unclipped values. Final and isolated lighting
+contributions retain their display transforms.
+
+Debug views can change which passes run. Return to **Final** before
+comparing timings in **Engine в†’ Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the
@@ -802,6 +896,19 @@ order, geometry buffers, filtered indices, LOD and cluster budget, the
 compressed shared path can reuse bottom-level structures (BLAS) and update
 the top-level structure (TLAS) for a transform edit. Moving a formerly
 static mesh can change the partition and require a full build.
+
+The editor viewport prepares opaque and masked meshes as local instances
+up front. Moving a model with the gizmo then updates the TLAS and the
+affected GPU surfaces without changing authored mobility. This can increase
+BLAS count and preparation cost. Standalone rendering keeps the authored
+partition. Mirrored winding changes and geometry layout changes can still
+require a full build.
+
+Transform refits advance the geometry revision for world-space caches, but
+keep the history revision for diffuse GI, specular and diffuse sky. Rebuilding
+the hierarchy advances both. During gradual sun rotation NRD switches to
+shorter accumulation. A direction jump above 15 degrees in one frame, a sun
+gain change or toggling sun shadows restarts the traced lighting history.
 
 In **Details > Mobility**, mark a mesh actor or an imported model node
 **Movable** before its first build to keep its geometry in local BLAS.

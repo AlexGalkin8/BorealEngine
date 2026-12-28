@@ -1,6 +1,8 @@
 # 055 — Stable object IDs, renaming and duplication
 
-Status: planned. Priority: P0. Stage: E2.
+Status: in progress. Priority: P0. Stage: E2.
+
+Mesh placements, point lights and area lights now persist object and component IDs in existing scene records. See [binary level checks](../../editor/tests/binarylevelcheck.cpp). Outliner rename, duplication gestures and gizmo space selection remain open.
 
 ## Starting point
 

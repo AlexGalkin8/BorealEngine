@@ -104,8 +104,8 @@ msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy 
 
 Launch `samples/borealshowcase/build/bin/x64/Deploy/BorealShowcase.exe`.
 The [Showcase project](../samples/borealshowcase/BorealShowcase.vcxproj)
-stages [the motion preset](../samples/borealshowcase/deploy/motion_vectors_settings.json)
-as `data/settings.json`. It starts in `motion_vectors`. Press **F6** to
+stages [the motion preset](../samples/borealshowcase/config/motion_vectors_settings.json)
+as `config/settings.json`. It starts in `motion_vectors`. Press **F6** to
 switch to `test_pbr_material`. This package omits the large Sponza dataset.
 
 ### Upgrading a staged shader directory
@@ -123,18 +123,41 @@ one level. The second packages both rooms with the sphere scene selected
 at startup. Quote the pipe-separated argument in PowerShell.
 
 ```powershell
-msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=cornell_box
-msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=cornell_box_spheres '/p:BorealDeployLevels=cornell_box|cornell_box_spheres'
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=motion_vectors
+msbuild samples/borealshowcase/BorealShowcase.slnx /m:1 /p:Configuration=Deploy /p:Platform=x64 /p:BorealDeployScene=cornell_box_spheres '/p:BorealDeployLevels=motion_vectors|cornell_box_spheres'
 ```
 
 The output directories under the game's `build/bin/x64/` are
-`Deploy-cornell_box/` and `DeployProject/`, respectively. Include the startup
+`Deploy-motion_vectors/` and `DeployProject/`, respectively. Include the startup
 level in the selection. With no overrides, generated games package their
 configured startup level. The editor offers the same [packaging workflow](editor.md).
 
-The [staging script](../engine/deploy/stage_scene.ps1) resolves model paths,
-copies dependencies, rewrites the packaged JSON and invokes the
-[texture cooker](../engine/deploy/texturecooker.cpp) for compressed mip chains.
+The [staging script](../engine/deploy/stage_scene.ps1) validates the selected
+levels and invokes the [asset cooker](../engine/deploy/texturecooker.cpp).
+For each .bscene, Deploy resolves the [binary products](cooked-assets.md#cook-and-load-a-scene)
+by ID and copies their original bytes, including LODs embedded in the mesh.
+This path does not import models, recompress textures or
+regenerate LODs. Source assets and sidecars are optional. Settings and
+input remain JSON in the config directory beside data. Legacy GUID-based JSON scenes still use the cooker.
+Fully cooked selections publish [content.pak](cooked-assets.md#deploy-archives)
+and a .pak-required marker. The cooker reads all blocks and reloads each
+scene from that archive before replacing the previous selection. Path-based
+levels or missing GUIDs select legacy loose staging with a warning for the
+affected levels. A failed cook stops the build.
+
+Set /p:BorealEncryptPak=true for encrypted Deploy builds. Supply the key
+through BOREAL_PAK_KEY_FILE at build and launch. Encryption rejects a mixed
+legacy selection.
+
+Deploy publishes the marked data and config directories together. If publishing
+config fails, staging restores the previous data directory. Rebuilding
+with fewer levels removes stale products. Existing unmarked multi-level output
+is protected. For older single-level and default Showcase packages with recognizable
+settings and a startup scene, the first migration preserves the previous data
+under the project's intermediate `legacy-data/` directory. Review this backup
+before cleaning intermediates. Run `engine/tests/asset/check_deploy.ps1` after
+building Showcase Deploy to test publication, failure recovery and mixed formats.
+
 Selected-level staging accepts GLB, glTF and OBJ. Referenced buffers, images
 and material libraries must stay within the model directory. Convert FBX
 assets to a supported package format first. Terrain materials and cover use

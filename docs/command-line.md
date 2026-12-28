@@ -6,7 +6,7 @@ project's settings through its project browser.
 
 | Command | Behavior |
 |---|---|
-| `--settings <path>` | Selects a settings file in any configuration. The default is `data/settings.json`. |
+| `--settings <path>` | Selects a settings file in any configuration. The default is `config/settings.json`. |
 | `--tool <name> [options]` | Selects one tool in Debug or Release. See [RenderDoc and PIX](gpu-capture-tools.md) or [Tracy](tools.md#tracy). |
 
 Debug and Release resolve relative settings paths and `data_root_path` from
@@ -21,8 +21,8 @@ The first command selects the material sphere grid. The second enables
 RenderDoc with the standard sample settings.
 
 ```powershell
-.\build\bin\x64\Debug\BorealShowcase.exe --settings 'data/pbr_materials_test_settings.json'
-.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc --settings 'data/settings.json'
+.\build\bin\x64\Debug\BorealShowcase.exe --settings 'config/motion_vectors_settings.json'
+.\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc --settings 'config/settings.json'
 ```
 
 ## Parsing and errors

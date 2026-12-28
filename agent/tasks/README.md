@@ -2,7 +2,8 @@
 
 See the [prioritized backlog](Backlog.md) for candidate work by stage, the
 [roadmap](../Roadmap.md) for milestones and the [editor roadmap](../EditorRoadmap.md)
-for E1–E10 dependencies and starting points.
+for E1–E10 dependencies and starting points. Track cross-panel work in the
+[Editor UX and reliability checklist](../EditorRoadmap.md#editor-ux-and-reliability).
 
 This index reflects `1204218` and the working tree. The editor roadmap and
 tasks 052–076 are **uncommitted plans**. Task 040 also contains uncommitted
@@ -96,6 +97,7 @@ revisions tested there. For current commands and controls, see the
 | [090 — Foliage Editor](090-foliage-editor.md) | Planned. P1 · E8/M7. Extend current brush with multi-species placement, filters, region fill and manual overrides. |
 | [091 — Vegetation Asset Editor](091-vegetation-asset-editor.md) | Planned. P1 · E8/M7 for species assets; P2 for procedural generation. Reusable plant settings and preview. |
 | [092 — Biome Editor and seeded distribution](092-biome-editor.md) | Planned. P2 · E8/M7. Generate mixed-species regions while preserving manual edits. |
+| [093 — Deferred decals and ray hit materials](093-deferred-decals.md) | In progress. Intel Sponza base color implemented for raster and all software ray surface hits. GPU and reference comparisons pending. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

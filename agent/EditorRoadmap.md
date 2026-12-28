@@ -14,11 +14,85 @@ for the basic workflow.
 | Area | Available today | Remaining limitation |
 |---|---|---|
 | Projects and levels | [Project browser](../editor/source/projectbrowser.cpp), project generation, level switching, save prompts, Play and packaging | The Play host uses sample-specific callbacks. A missing model can prevent opening the level. |
-| Editing | [Outliner and viewport](../editor/source/editorworkspace.cpp), folders, imported nodes, search, picking, isolation, transform gizmos, translation snap and edit history | Selection is singular. Some light, exposure, fog and folder changes bypass undo. |
+| Editing | [Outliner and viewport](../editor/source/editorworkspace.cpp), folders, imported nodes, search, picking, isolation, transform gizmos, translation snap and edit history | Ctrl-click selects multiple model roots. Shift-range selection is pending. Some light, exposure, fog and folder changes bypass undo. |
 | Content | [Level storage](../editor/source/levelstorage.cpp) retains instance transforms and node overrides. Import supports GLB, glTF, OBJ and FBX. | External paths can be machine-specific. [Selected-level staging](../engine/deploy/stage_scene.ps1) supports GLB, glTF and OBJ. Mesh material overrides need an authoring path. |
 | Rendering | [Viewport debug views](../engine/include/engine/render/renderer.h), light and camera guides, shadow coverage and [shader hot reload](../docs/tools.md#shader-hot-reload) | Full [pass controls and profiling](../engine/source/engine/source/debugmenu.cpp) live in the standalone host. Area lights and fog have saved properties with rendering pending. |
 | Terrain | [033](tasks/033-heightmap-terrain.md) provides terrain authoring. [039](tasks/039-level-population-tools.md) provides terrain placement and a separate paint/erase foliage mode with a single grass model, density and scale variation. | Cover assignment, placement on meshes, multiple material and foliage layers, species assets, area fill and road authoring remain open. |
 | Environment | [HDR environment selection](../editor/source/editorworkspace.cpp), directional light and fog settings are available in the workspace and persisted through [level storage](../editor/source/levelstorage.cpp). | A reusable Environment Asset, common environment window, daily timeline, weather presets, spatial maps and controls for future atmosphere/cloud/wind systems are planned. |
+
+## Editor UX and reliability
+
+**Current focus: Editor UX.** The renderer refactor, Render Graph, threading,
+Debug Menu and build versioning provide the foundation. The core asset and
+component workflows are in place. The checklist below tracks work across the
+existing stages. Unchecked items are planned, not additional release gates.
+
+**Next UI change:** introduce one set of vector icons for the Outliner,
+Details, Asset Browser and viewport toolbar. Start with object types in the
+Outliner. Check legibility at different DPI settings and retain text tooltips.
+
+### Outliner (E2)
+
+- [x] Resize the sidebar, Name/Type columns and Outliner/Details split independently.
+  Restore all three after restart. See the [layout guide](../docs/editor.md#inspect-models-in-outliner).
+- [ ] High — distinguish models, meshes, lights, cameras and folders with icons.
+- [ ] High — toggle viewport visibility with an eye icon without changing runtime visibility.
+- [ ] High — restore expanded branches per level using stable object identities.
+- [ ] Medium — lock objects against selection and movement.
+- [ ] Medium — filter by object type alongside the existing name search.
+- [ ] Medium — Shift-select a contiguous range of visible rows alongside Ctrl selection.
+- [ ] Low — add Expand All and Collapse All.
+- [ ] Low — show object and instance counts.
+
+Use [055](tasks/055-editor-object-identity.md) for identity and
+[056](tasks/056-editor-multi-selection.md) for selection behavior.
+
+### Details (E1, E2, E4)
+
+- [ ] Reset individual properties to their defaults.
+- [ ] Copy and paste a transform.
+- [ ] Edit shared properties across a selection, show mixed values and undo each edit in one step.
+- [ ] Remember expanded and collapsed sections.
+- [ ] Search properties by name.
+- [ ] Pin Details to an object while the viewport selection changes.
+
+### Viewport (E2, E6, E7)
+
+- [ ] Switch gizmo orientation between World and Local.
+- [ ] Switch the manipulation origin between Pivot and Center.
+- [ ] Alt-drag to duplicate and move a selection as one undoable action.
+- [ ] Add an orientation cube for axis-aligned camera views.
+- [ ] Save and recall [camera bookmarks](tasks/063-editor-camera-bookmarks.md).
+- [ ] Maximize the viewport with a shortcut and restore the previous layout.
+
+### Asset Browser (E3)
+
+- [ ] Adjust thumbnail size.
+- [ ] Switch between tile and list views.
+- [ ] Inspect asset dependencies and referring assets.
+- [ ] List potentially unused resources across project levels for manual review.
+- [ ] After the [browser workflow](tasks/058-editor-content-browser.md) is complete,
+  drag assets into the viewport for [placement](tasks/067-editor-blockout.md).
+
+### Editing safety and preferences (E1, E3)
+
+- [ ] Add autosave and recovery of the latest complete snapshot after a crash.
+- [ ] Add Save As for levels and verify that the original remains intact
+  ([054](tasks/054-editor-save-recovery.md)).
+- [ ] Add an Undo/Redo history window with the current and saved revisions
+  ([053](tasks/053-editor-edit-history.md)).
+- [ ] Check asset references before opening a level and packaging a project.
+  Report the broken reference and its owner ([057](tasks/057-editor-asset-validation.md)).
+- [ ] Reset Layout restores panel sizes and column splits without editing scene data.
+- [ ] Collect user-specific settings in Editor Preferences.
+
+### Path to v0.1.0
+
+1. Finish the editor UX pass and verify editing safety and recovery.
+2. Audit the editor and asset workflows, run an independent review and resolve release blockers.
+3. Record final performance measurements with fixed scenes and camera positions.
+4. Follow the [release checklist](Roadmap.md#boreal-engine-v010) for the format freeze,
+   clean builds, scene regressions, packaged startup and the tagged Editor and Showcase release.
 
 ## What to start next
 

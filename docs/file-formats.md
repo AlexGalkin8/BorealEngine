@@ -66,7 +66,7 @@ engine\build\assetcheck.exe engine\build\asset-test-%RANDOM%
 | Materials and foliage | Imported model materials use their source asset format. Terrain material and cover references, tiling, foliage asset and placement data belong to the scene. |
 | [Terrain](../engine/include/engine/scene/terrain.h) | Independent nested `terrain.version`. Version 1 is flat, 2 adds sparse height samples and 3 adds coverage data. The editor selects the representation from the data. |
 | [Terrain checkpoint](../samples/borealterrain/source/levelsave.cpp) | Binary `BBTS` version 1 stores terrain and camera state. This is player data. Preserve it on incompatibility. |
-| [Mesh LODs](../engine/source/core/source/meshlod.cpp) | Derived `.lod` files in the v3 namespace. Validate the BDDC envelope, counts, errors and indices. |
+| [Mesh LODs](cooked-assets.md#mesh-schema-2) | Mesh schema 2 embeds simplified index buffers and local errors. Schema 1 loads as LOD0 only. The v3 BDDC cache is local to source import. |
 | [Prepared textures](../engine/source/core/source/texturepreparation.cpp) | Derived BC mip data keyed by `bc-directxtex-v2` with BDDC checks. Repackage cooked assets when changing the cache contract. |
 | [DXIL](../engine/source/render/source/interface/d3d12/d3d12shadercache.cpp) and [PSOs](../engine/source/render/source/interface/d3d12/d3d12pipelinecache.cpp) | Runtime caches use `BorealDXIL01` and `BORLPSO1` signatures and checksums. PSO reuse also depends on the adapter. [ShaderMake](../engine/tools/shadermake/main.cpp) produces build artifacts separately. |
 | [Debug layout](../engine/source/engine/source/debug/layout.cpp) and [recent projects](../editor/source/projectbrowser.cpp) | Local ImGui settings and a text list of paths. Neither has an authored content schema. |
@@ -96,7 +96,7 @@ terrain versions 1 through 3 and refusal to overwrite newer nested versions.
 
 Build Editor in x64 Release with profiling enabled. From the repository root
 in an x64 Visual Studio developer command prompt, use a fresh scratch folder.
-Expected error logs exercise invalid scene versions. The test checks that
+Expected error logs exercise invalid scene versions and malformed model references. The test checks that
 the rejected inputs survive unchanged.
 
 ```bat
@@ -106,6 +106,7 @@ if not exist "%CHECK%" mkdir "%CHECK%"
 cl /nologo /std:c++20 /EHsc /MD /O1 /Gy /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_RELEASE /DBOREAL_PROFILING /DNOMINMAX ^
   /Iengine\include /Iengine\third_party\tinygltf\source editor\tests\fileformatcheck.cpp ^
   /Fo"%CHECK%\fileformatcheck.obj" /Fe"%CHECK%\fileformatcheck.exe" /link /LTCG ^
+  editor\build\obj\x64\Release\assetfiles.obj ^
   editor\build\obj\x64\Release\levelstorage.obj editor\build\obj\x64\Release\projectdescriptor.obj ^
   engine\build\lib\engine\x64\Release\engine.lib engine\build\assimp\install\release\lib\assimp.lib ^
   user32.lib ole32.lib uuid.lib shell32.lib

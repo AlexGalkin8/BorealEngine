@@ -21,7 +21,8 @@ skips the editor. See the [build guide](build.md) for prerequisites.
 
 ## Navigate the viewport
 
-Hold the right mouse button over the image to fly with the project's camera
+Left-click a model to select it. Right-click a model to open its actions.
+Drag or hold the right mouse button over the image to fly with the project's camera
 bindings. Turn the mouse wheel while holding it to adjust travel speed.
 Drag the sidebar divider to resize the viewport. The editor camera moves
 independently of the level camera used for Play.
@@ -29,44 +30,180 @@ independently of the level camera used for Play.
 Select a model, point light or camera and press **F** to frame it. Use
 **View > Render Target** to inspect a buffer and return to **Final** for
 viewport picking and object placement. **View > Isolate Selected Mesh** limits
-the preview to your selection. **Camera Guide**, **Light Guides** and
+the preview to your selection. **View > Camera** groups camera speed, the guide and scene camera settings.
+Use **Tools > Reload Shaders** to rebuild changed shaders. Select a light
+marker or scene camera and use Move to translate it. **Light Guides** and
 **Shadow Coverage** help position the camera and lights.
 
 ## Browse project assets
 
 Choose **Tools > Asset Browser** to index the current data directory in the
-background. The first scan writes missing `.meta` files. Keep them alongside
-the sources in version control. Search by name, type or GUID, inspect
-dependencies and choose **Place model** to start viewport placement.
+background. Binary levels use a read-only scan. Double-click a mesh to inspect its
+geometry and use **Place mesh** to position a single primitive.
+Double-click a material to follow its texture references. Legacy source projects
+still create missing import metadata.
 On levels with terrain, click the terrain to place the model. Otherwise the
 pivot follows the nearest opaque mesh under the cursor or the ground plane
 when the ray misses. Press **Esc** to finish. Saving updates the browser index.
 Use **Refresh** after changing files outside the editor.
-See [project assets](assets.md) before moving existing content.
+Use [the right-click menu](assets.md#organize-binary-assets) to create folders,
+rename, move or recoverably delete binary assets. Search spans all folders.
 
 ## Author a level
 
 1. Choose **Scene > New Level...** or **Scene > Open Level**. The current level
    stays open if the switch fails.
-2. Choose **Scene > Add Model...** to keep the existing camera and lighting.
-   **Add Model with Camera and Light...** also applies supported camera and
-   directional light data from the file. The default Assimp build accepts GLB,
-   glTF, OBJ and FBX. The TinyGLTF build accepts GLB and glTF.
+2. Right-click in **Outliner**, choose **Add Mesh...** and select a project `.bmesh`. The editor
+   resolves the default material. You can also use **Place mesh**
+   in the Asset Browser. Cameras and lights are stored on the scene. For a
+   legacy JSON level, the source importer still supports model files.
 3. Select a model in the viewport or expand its hierarchy in **Outliner**.
-   Search by name, create folders and use **Move to Folder** to organize models.
+   Search stays above the scrolling tree. The right side of each row shows
+   the object type, instance number or camera mode. Hover over shortened names
+   to see the full name. Search still matches the full name.
+   Create folders and use **Move to Folder** to organize models.
    Edit transforms in **Details** or use Move, Rotate and Scale. Grid spacing
-   and the translation snap step are independent.
-4. Use **Scene > Add Object** for a directional light, fog, a sky environment
-   or a camera. Under **Outliner > Lighting**, add point or area lights. The
+   and the translation snap step are independent. Snapping starts disabled.
+   Ctrl-click model roots in the viewport or Outliner to toggle individual
+   models. Transform the selection with a shared gizmo. Undo restores all
+   affected models. Mesh and material changes in Details affect only the
+   selected placement and offer products from its source asset.
+   In **Details**, select the root for placement and mobility, a light for
+   lighting controls, or a mesh renderer for its local transform and asset
+   bindings. Click a mesh or material thumbnail to enlarge it. Use the
+   dropdown beneath each thumbnail to change the binding. Hover over an
+   entry for a larger preview. Material spheres approximate the base color,
+   normal, roughness and metallic maps under fixed studio lighting.
+4. Right-click in **Outliner** and choose **Add Object** for a directional light, fog, a sky environment
+   or a camera. Use the same context menu for point and area lights. The
    editor saves area-light and fog properties. Rendering both effects is pending.
+   Select **Sky Environment** to preview the HDR panorama on binary levels,
+   replace it with **Choose HDR...**, or adjust **Lighting > Diffuse IBL**.
+   Fog groups color and density separately from base height and falloff.
+   Selecting **Terrain** shows grid dimensions and ground material controls.
+   **Tools > Open Terrain Editor** in Details opens the sculpting tools.
 5. Use **Edit** to see which operation is available for **Undo** (**Ctrl+Z**)
    or **Redo** (**Ctrl+Y** or **Ctrl+Shift+Z**). Choose **Scene > Save Level**
    (**Ctrl+S**) to write the level. **Set as Startup Level** updates the project
    settings. See [Scenes](scenes.md) for file locations and model paths.
 
 The editor prompts for unsaved changes when switching levels or closing.
-**Scene > Delete Level** renames the selected JSON file to `.json.deleted`
+**Scene > Delete Level** appends `.deleted` to the level filename
 and keeps the assets. The open and startup levels are protected.
+
+## Import and edit a model
+
+1. In a binary project, open **Asset Browser** and choose the destination folder.
+   **Import...** accepts GLB, glTF, OBJ and FBX. Choose a new folder name, scale
+   and pivot (base, center or source origin). Materials with textures and point
+   lights are optional. Meshes include their prepared LODs. The importer resolves
+   the new products before publishing the folder and never replaces a folder.
+2. Right-click the resulting `.bmodel` and choose **Open in Model Editor**.
+   Inspect the geometry preview, choose meshes and materials from the same import,
+   and edit transforms, mobility and lights. Save updates the asset for future
+   placements. Existing level objects keep their own values.
+3. Choose **Place model** in the browser or **Add Model...** in Outliner.
+   Place the object in the viewport and exit Place Objects mode. Click any opaque
+   part to select the complete model. The gizmo is centered on its world bounds.
+   The selection overlay blends the hidden part over foreground surfaces.
+4. Click the selected model again for **Duplicate**, **Rename**, **Focus** and
+   **Delete**. Their shortcuts are Ctrl+D, F2, F and Delete. Duplicating copies
+   component values and assigns new identities. Siblings from one model share an
+   expandable Outliner row, while each placement keeps its own world transform.
+   This grouping does not introduce an extra transform parent.
+
+## Inspect models in Outliner
+
+Drag the divider beside the viewport to resize **Outliner** and **Details** together.
+The editor saves the width in `%LOCALAPPDATA%\BorealEditor\layout.ini` when you
+release the divider and restores it across projects using the current DPI scale.
+Drag the horizontal divider between **Outliner** and **Details** to redistribute
+the sidebar height. The editor restores this proportion when you reopen a project.
+Drag the divider between **Name** and **Type** in the Outliner header to adjust
+the column proportions. The editor remembers the split independently of the sidebar width.
+
+Open **intel_sponza > Models > 1st_floor > arch_stones_01**. Select the blue
+model row to move its entire branch. Expand it to select a mesh, then choose
+**Mesh Renderer** to inspect its material. Attached lights open their own
+properties. Search keeps the matching path visible, including parent groups.
+
+In **village_street > Models > Lighting**, expand the Street Lamp family to
+select one of 22 independent lamps. Each placement pairs a frame and glass.
+The source model lives at `models/village_street/lighting/street_lamp.bmodel`.
+The glass retains its original material. There is no extra point light.
+Under **Buildings**, each house includes its own roof, facade and windows.
+
+In **test_pbr_material > Models**, expand a material category such as
+**Roughness** and select a sphere. Labels and the platform have their own
+model roots, so moving a sample leaves the rest of the chart in place.
+
+**Add Model...** starts viewport placement of a .bmodel. Each placement owns
+its objects and component IDs. The editor_model flag only marks the root in
+Outliner. The level needs no model file at runtime. Meshes from the same
+source share a material and texture table during level loading.
+
+## Build a lamp with transform groups
+
+1. In **Outliner**, use **Right-click > New Transform Group** twice to create StreetLamp
+   and Head. Leave StreetLamp at the origin. Set Head's Y position to 3 m,
+   then choose StreetLamp under **Details > Hierarchy > Parent**.
+2. Place a pole mesh and select StreetLamp as its parent. Parent two more
+   mesh placements and a point light to Head. In **Local**, set an offset
+   of 1 m on X for the light so its motion is easy to see.
+3. Rotate Head by 180 degrees around Y. The light and both child meshes
+   move with it. The pole stays still. Move StreetLamp to move all parts.
+4. Save and reopen the level. To detach a child without moving it, choose
+   **World** in the parent list. Only empty groups can be removed.
+
+Select a model root for its uniform scale and pose. Its component tree opens
+on the root the first time you select a model. Use **Rendering** to change
+mobility across the model and **Hierarchy** for parenting and export.
+For lights, **Transform** shows only the relevant axes. **Light** contains
+color, intensity and shape. Point and directional lights have separate
+**Shadows** settings. For the scene camera, **Projection** contains vertical
+FOV and clipping distances. FPS cameras also have **Movement** settings.
+
+For a child mesh, select its object in Outliner. **Transform** switches between
+local and world coordinates. Drag an axis field or Ctrl-click to type a value.
+**Rendering** contains mobility. **Hierarchy** contains the parent picker and
+component actions. For imported nodes, **Import Data** shows the original
+local matrix separately from editable offsets.
+Groups use positive uniform scale to keep rotated descendants free of shear.
+Grid snapping keeps translation handles aligned with world axes. Point lights
+inherit position, retaining their radius and intensity. Existing Outliner
+folders only organize objects. Parenting determines the transform hierarchy.
+
+### Attach light components to the lamp
+
+Select the housing mesh itself in Outliner. In **Details > Hierarchy**, use
+**Add Component** to add a **Point Light**. Select it in the component tree and set **Local Transform > Position** to
+(0, -0.2, 0) and intensity to 12. Add **Area Light** on the same mesh to
+edit its size and local orientation. Area lights are authoring data only.
+
+Rotate Head and check that the point marker follows the housing. If the
+standalone light from the previous example is still present it remains a
+separate source. Remove it if the lamp should emit only once. Save, reopen
+and inspect the housing. Removing a light component preserves the mesh
+and the other component. Undo restores the removed component.
+
+### Save and place a reusable model
+
+1. Open a binary level. In the Asset Browser, navigate to the destination
+   folder. In the Outliner select the StreetLamp transform group.
+2. Choose **Details > Hierarchy > Save as Model...**, enter StreetLamp and click
+   **Save .bmodel**. Choose a new name for each export. The group must
+   contain at least one directly placed .bmesh. Imported level hierarchies
+   cannot be exported as a single mesh.
+3. Open another binary level in the same project. Double-click the model
+   tile in the Asset Browser to show its details, then click **Place model**.
+   Move the pointer over the viewport. Click to place each copy, then press
+   Esc. The preview shows the meshes. Lights activate when placed.
+4. Select each new root to move the assembly. Undo and redo operate on one
+   placement. Save the destination level normally.
+
+Copies share mesh and material assets. Each placed hierarchy has its own
+object and component IDs. Changing or removing the source .bmodel has no
+effect on placed copies. Keep the referenced meshes and materials available.
 
 ## Terrain and placement
 

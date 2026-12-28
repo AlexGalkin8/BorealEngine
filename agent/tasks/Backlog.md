@@ -68,7 +68,8 @@ avoid unnecessary shader work. Tasks 081 and 082 can progress independently.
 
 ## M5 — Debug UI and minimal editor
 
-The [editor roadmap](../EditorRoadmap.md) replaces the original draft E labels.
+See the [Editor UX and reliability checklist](../EditorRoadmap.md#editor-ux-and-reliability)
+for panel priorities, shared icons, editing safety and the release sequence.
 The existing workspace includes viewport picking, an Outliner, transform
 gizmos, translation snap, partial undo, save/load, Play and packaging.
 The tasks below extend that baseline. Start 053 and 057 independently.
