@@ -67,6 +67,8 @@
   </Folder>
   <Folder Name="/shaders/editor/">
     <File Path="shaders/editor/editor_grid.hlsl" />
+    <File Path="shaders/editor/selection.hlsl" />
+    <File Path="shaders/editor/outline.hlsl" />
   </Folder>
   <Folder Name="/shaders/foliage/">
     <File Path="shaders/foliage/foliage_transform.hlsli" />
@@ -77,6 +79,8 @@
     <File Path="shaders/geometry/gbuffer.hlsli" />
     <File Path="shaders/geometry/gbuffer_common.hlsli" />
     <File Path="shaders/geometry/gbuffer_material.hlsli" />
+    <File Path="shaders/geometry/mesh_decal_query.hlsli" />
+    <File Path="shaders/geometry/mesh_decals.hlsl" />
     <File Path="shaders/geometry/indexed_geometry_draw.hlsli" />
     <File Path="shaders/geometry/masked_mesh_depth.hlsli" />
     <File Path="shaders/geometry/mesh_material.hlsli" />
@@ -210,6 +214,7 @@
     <File Path="shaders/shared/culling.hlsli" />
     <File Path="shaders/shared/diffuse.hlsli" />
     <File Path="shaders/shared/geometry.hlsli" />
+    <File Path="shaders/shared/mesh_decals.hlsli" />
     <File Path="shaders/shared/gi_lighting.hlsli" />
     <File Path="shaders/shared/lighting.hlsli" />
     <File Path="shaders/shared/material.hlsli" />

@@ -8,9 +8,7 @@
 namespace render {
 #else
 #include "shared/types.hlsli"
-
-typedef uint EDebugRenderView;
-typedef uint ETaaDebugView;
+#include "shared/debug_views.hlsli"
 #endif
 
 static const ShaderUint kExposureBins = 64;
@@ -44,6 +42,8 @@ struct ToneMappingConstants
     EDebugRenderView debug_view;
     ETaaDebugView taa_debug_view;
     ShaderUint auto_exposure_enabled;
+    float near_plane;
+    float far_plane;
 };
 
 #ifdef __cplusplus

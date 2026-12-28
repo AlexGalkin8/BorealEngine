@@ -48,6 +48,26 @@ void PostprocessPass::invalidateExposureHistory()
 
 namespace {
 
+const ITexture& debugSource(const FrameContext& frame, const LightingResult& lighting)
+{
+#ifndef BOREAL_DEPLOY
+	const auto gbuffer = frame.resources.getGBuffer();
+	switch (frame.settings.debug_view)
+	{
+	case EDebugRenderView::kGeometricNormal: return gbuffer.geometric_normal;
+	case EDebugRenderView::kEmissive:
+	case EDebugRenderView::kMaterialOcclusion: return gbuffer.emissive;
+	case EDebugRenderView::kMaterialSpecular: return gbuffer.specular;
+	case EDebugRenderView::kDiffuseSkyRaw:
+	case EDebugRenderView::kDiffuseSkyHdr:
+		return lighting.debug.sky_irradiance ? *lighting.debug.sky_irradiance : frame.resources.black();
+	default: break;
+	}
+#endif
+	return lighting.postprocess_color;
+}
+
+
 PostprocessInputs makeInputs(const FrameContext& frame, const LightingResult& lighting)
 {
 	const auto gbuffer = frame.resources.getGBuffer();
@@ -122,7 +142,7 @@ bool PostprocessPass::addPasses(FrameGraph& targets, const FrameContext& frame, 
 			params.auto_exposure = result.exposure.adapted;
 			if (settings.tone_mapping.enabled) result.tone_mapped_color = &destination;
 		}
-		const auto& hdr = !resolve && result.temporal_color ? *result.temporal_color : lighting->postprocess_color;
+		const auto& hdr = !resolve && result.temporal_color ? *result.temporal_color : debugSource(frame, *lighting);
 		tone_mapping_->record(context.commands, makeInputs(frame, *lighting), hdr, destination, params);
 	})) return false;
 

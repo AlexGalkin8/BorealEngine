@@ -39,6 +39,9 @@
     <ClInclude Include="source\debug\passsettings.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\raytracing.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="source\debug\widgets.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
@@ -93,6 +96,9 @@
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\passsettings.cpp">
+      <Filter>source\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="source\debug\raytracing.cpp">
       <Filter>source\debug</Filter>
     </ClCompile>
     <ClCompile Include="source\debug\profilestats.cpp">

@@ -8,6 +8,9 @@
 
 namespace render {
 
+class ICommandList;
+class ITexture;
+
 class ITextureReadback : public utility::NonCopyable
 {
 public:
@@ -18,6 +21,8 @@ public:
 	};
 
 	// Retain the buffer until the copy fence completes, then pair a successful map with unmap.
+	// A single texel from a copy-source RGBA8 output into a 1x1 RGBA8 readback.
+	virtual bool copyPixelFrom(ICommandList& commands, const ITexture& source, uint32_t x, uint32_t y) = 0;
 	virtual Mapping map() = 0;
 	virtual void unmap() = 0;
 

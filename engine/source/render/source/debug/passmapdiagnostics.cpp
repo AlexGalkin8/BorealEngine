@@ -14,6 +14,10 @@
 #include <engine/render/interface/buffer.h>
 #include <engine/render/interface/texture.h>
 #include <engine/scene/scene.h>
+#include <engine/render/interface/renderdevice.h>
+#include <algorithm>
+#include <cstring>
+#include <utility>
 
 
 namespace render {
@@ -33,39 +37,38 @@ using State = ERenderPassStatus;
 using PassMapTextures = std::array<const ITexture*, kPassMapResourceCount>;
 
 
-PassMapTextures collectTextures(const PassMapFrameInputs& frame, Resource reflection_color)
+PassMapTextures collectTargets(const FrameContext& frame, const LightingResult& lighting)
 {
-	const auto& gbuffer = frame.context.resources.getGBuffer();
-	const auto& paths = frame.lighting.paths;
-	const auto& debug = frame.lighting.debug;
+	const auto& gbuffer = frame.resources.getGBuffer();
+	const auto& paths = lighting.paths;
+	const auto& debug = lighting.debug;
 	PassMapTextures textures{};
 	const auto add_texture = [&textures](Resource id, const ITexture* texture)
 	{
 		textures[static_cast<size_t>(id)] = texture;
 	};
-	add_texture(Resource::kPostprocessInput, &frame.lighting.postprocess_color);
-	add_texture(Resource::kTemporalColor, frame.postprocess.temporal_color);
-	add_texture(Resource::kAutoExposure, frame.postprocess.exposure.adapted);
-	add_texture(Resource::kToneMappedColor, frame.postprocess.tone_mapped_color);
+	add_texture(Resource::kPostprocessInput, &lighting.postprocess_color);
 	add_texture(Resource::kDepth, &gbuffer.depth);
 	add_texture(Resource::kGBufferAlbedo, &gbuffer.base_color);
 	add_texture(Resource::kGBufferNormal, &gbuffer.normal);
 	add_texture(Resource::kGBufferMaterial, &gbuffer.material);
 	add_texture(Resource::kGBufferMotion, &gbuffer.motion);
-	add_texture(Resource::kShadowVisibility, frame.lighting.shadows.visibility());
-	add_texture(Resource::kPointShadowDepth, frame.lighting.shadows.points.maps.front().texture);
-	add_texture(Resource::kSsao, frame.lighting.ao.visibility);
+	add_texture(Resource::kGBufferGeometricNormal, &gbuffer.geometric_normal);
+	add_texture(Resource::kGBufferEmissive, &gbuffer.emissive);
+	add_texture(Resource::kGBufferSpecular, &gbuffer.specular);
+	add_texture(Resource::kShadowVisibility, lighting.shadows.visibility());
+	add_texture(Resource::kPointShadowDepth, lighting.shadows.points.maps.front().texture);
+	add_texture(Resource::kSsao, lighting.ao.visibility);
 	add_texture(Resource::kDiffuseSkyIrradiance, debug.sky_irradiance);
 	add_texture(Resource::kSsgiSource, debug.deferred.getSsgiSourceLighting());
 	add_texture(Resource::kLightingHdr, &debug.lighting_hdr);
-	add_texture(Resource::kSsgiIndirect, paths.use_ssgi && !frame.lighting.plan.show_ssgi_raw ? &debug.indirect_diffuse.screenOutput(false) : nullptr);
+	add_texture(Resource::kSsgiIndirect, paths.use_ssgi && !lighting.plan.show_ssgi_raw ? &debug.indirect_diffuse.screenOutput(false) : nullptr);
 	add_texture(Resource::kSsgiRaw, paths.use_ssgi ? &debug.indirect_diffuse.screenOutput(true) : nullptr);
 	add_texture(Resource::kSoftwareGiIndirect, debug.software_gi_output);
 	add_texture(Resource::kReflectionHits, debug.reflection_hits);
 	add_texture(Resource::kSoftwareSpecular, debug.software_specular);
 	add_texture(Resource::kSpecularIbl, debug.deferred.getSpecularIbl());
 	add_texture(Resource::kSpecularResponse, debug.deferred.getSpecularResponse());
-	add_texture(reflection_color, debug.reflection_composite);
 
 	return textures;
 }
@@ -119,7 +122,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 	}
 	const ITexture& texture = *textures[index];
 	using Mode = PassResourcePreview::Mode;
-	Mode mode = Mode::kHdr;
+	Mode mode = PassMapDiagnostics::previewMode(preview_resource);
 	math::Vector2 depth_range{ frame.context.view.camera.getNearPlane(), frame.context.view.camera.getFarPlane() };
 	if (isDepthTextureFormat(texture.getDesc().format))
 	{
@@ -138,7 +141,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 	{
 		mode = Mode::kLdr;
 	}
-	preview.draw(*commands, texture, output_target, mode, depth_range);
+	preview.draw(*commands, texture, output_target, mode, depth_range, textures[static_cast<size_t>(Resource::kGBufferAlbedo)]);
 }
 
 
@@ -331,6 +334,14 @@ void recordPostprocessConnections(PassMapFrameGraph& graph, const RenderPassFram
 		switch (debug_view)
 		{
 		case View::kAlbedo: hdr_input = Resource::kGBufferAlbedo; break;
+		case View::kDepth: hdr_input = Resource::kDepth; break;
+		case View::kGeometricNormal: hdr_input = Resource::kGBufferGeometricNormal; break;
+		case View::kEmissive:
+		case View::kMaterialOcclusion: hdr_input = Resource::kGBufferEmissive; break;
+		case View::kMaterialSpecular: hdr_input = Resource::kGBufferSpecular; break;
+		case View::kDiffuseSkyRaw:
+		case View::kDiffuseSkyHdr: hdr_input = Resource::kDiffuseSkyIrradiance; break;
+		case View::kFilteredRoughness:
 		case View::kWorldNormal: hdr_input = Resource::kGBufferNormal; break;
 		case View::kRoughness:
 		case View::kMetallic: hdr_input = Resource::kGBufferMaterial; break;
@@ -416,7 +427,8 @@ void recordConnections(PassMapFrameGraph& graph, const RenderPassFrameStatus& st
 		{
 			graph.write(Pass::kGBuffer, { Resource::kDepth });
 		}
-		graph.write(Pass::kGBuffer, { Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial, Resource::kGBufferMotion });
+		graph.write(Pass::kGBuffer, { Resource::kGBufferAlbedo, Resource::kGBufferNormal, Resource::kGBufferMaterial,
+			Resource::kGBufferMotion, Resource::kGBufferGeometricNormal, Resource::kGBufferEmissive, Resource::kGBufferSpecular });
 	}
 	if (frame.lighting.shadows.visibility())
 	{
@@ -580,6 +592,24 @@ bool PassMapDiagnostics::initialize(IRenderDevice& device, IPipelineStateManager
 }
 
 
+PassResourcePreview::Mode PassMapDiagnostics::previewMode(EPassMapResource resource)
+{
+	using Mode = PassResourcePreview::Mode;
+	switch (resource)
+	{
+	case Resource::kDepth: return Mode::kDepth;
+	case Resource::kSsao:
+	case Resource::kShadowVisibility: return Mode::kVisibility;
+	case Resource::kGBufferNormal: return Mode::kWorldNormal;
+	case Resource::kGBufferGeometricNormal: return Mode::kEncodedNormal;
+	case Resource::kGBufferMotion: return Mode::kMotion;
+	case Resource::kGBufferAlbedo: return Mode::kAlbedo;
+	case Resource::kGBufferMaterial: return Mode::kLdr;
+	default: return Mode::kHdr;
+	}
+}
+
+
 // Extend only the selected intermediate beyond its ordinary last consumer.
 // The regular frame dependencies already cover G-buffer, HDR and lighting outputs.
 void PassMapDiagnostics::readPreview(RenderGraphBuilder& builder, FrameGraph& targets, const PostprocessResult& postprocess,
@@ -609,13 +639,146 @@ void PassMapDiagnostics::readPreview(RenderGraphBuilder& builder, FrameGraph& ta
 }
 
 
+bool PassMapDiagnostics::addTargetPreviews(FrameGraph& targets, GpuResourceManager& manager, const FrameContext& frame,
+	const std::optional<LightingResult>& lighting, std::vector<IRenderer::TargetPreview>& previews)
+{
+	RenderGraph& graph = targets.graph;
+	struct PreviewDraw
+	{
+		GraphTextureHandle source;
+		GraphTextureHandle target;
+		Resource id;
+		const char* label;
+	};
+	std::vector<PreviewDraw> draws;
+	draws.reserve(19);
+	const auto add = [&](Resource id, const char* label, std::optional<GraphTextureHandle> source)
+	{
+		if (!source) return;
+		UniqueTexture& image = target_images_[static_cast<size_t>(id)];
+		if (!image) image = manager.createUniqueTexture({ 192, 108, 1, 1, kBackBufferFormat, true });
+		if (!image) return;
+		const GraphTextureHandle target = graph.importTexture(std::string("Preview ") + label, *image);
+		draws.push_back({ *source, target, id, label });
+	};
+	add(Resource::kLightingHdr, "Lighting HDR", targets.hdr);
+	add(Resource::kDiffuseSkyIrradiance, "Diffuse Sky HDR", targets.indirect_outputs[0]);
+	add(Resource::kSoftwareGiIndirect, "Software GI", targets.indirect_outputs[2]);
+	add(Resource::kSsgiRaw, "SSGI Raw", targets.indirect_outputs[1]);
+	add(Resource::kSsgiSource, "SSGI Source", targets.ssgi_source);
+	add(Resource::kSsao, "Ambient Occlusion", targets.ambient_occlusion);
+	add(Resource::kShadowVisibility, "Shadow Visibility", targets.shadow_visibility);
+	add(Resource::kSoftwareSpecular, "Software Specular", targets.indirect_outputs[3]);
+	add(Resource::kReflectionHits, "SSR Hits", targets.reflection_hits);
+	add(Resource::kSpecularIbl, "Specular IBL", targets.reflection_ibl);
+	add(Resource::kSpecularResponse, "Specular Response", targets.reflection_response);
+	add(Resource::kDepth, "Depth", targets.depth);
+	add(Resource::kGBufferAlbedo, "Base Color", targets.colors[0]);
+	add(Resource::kGBufferNormal, "World Normal", targets.colors[1]);
+	add(Resource::kGBufferMaterial, "Material", targets.colors[2]);
+	add(Resource::kGBufferMotion, "Motion", targets.colors[3]);
+	add(Resource::kGBufferGeometricNormal, "Geometric Normal", targets.colors[4]);
+	add(Resource::kGBufferEmissive, "Emissive", targets.colors[5]);
+	add(Resource::kGBufferSpecular, "Specular", targets.colors[6]);
+
+	if (draws.empty()) return true;
+	return graph.addPass("Render target previews", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(targets.scene_color);
+		for (const PreviewDraw& draw : draws)
+		{
+			builder.read(draw.source, EResourceState::kShaderResource);
+			builder.write(draw.target, EResourceState::kRenderTarget);
+			builder.finish(draw.target, EResourceState::kShaderResource);
+		}
+		builder.setSideEffect();
+	}, [this, draws, &frame, &lighting, &previews](RenderGraphContext& context)
+	{
+		// Conditional passes can reserve a transient without ever writing it.
+		const PassMapTextures textures = collectTargets(frame, *lighting);
+		const auto& camera = frame.view.camera;
+		for (const PreviewDraw& draw : draws)
+		{
+			const ITexture* source = textures[static_cast<size_t>(draw.id)];
+			if (!source || source != context.tryGetTexture(draw.source)) continue;
+			ITexture& target = context.getTexture(draw.target);
+			preview_->draw(context.commands, *source, target, previewMode(draw.id),
+				{ camera.getNearPlane(), camera.getFarPlane() }, textures[static_cast<size_t>(Resource::kGBufferAlbedo)]);
+			previews.push_back({ draw.id, draw.label, source->getName(), &target });
+		}
+	});
+}
+
+
+void PassMapDiagnostics::releaseTargetPreviews(GpuResourceManager& manager)
+{
+	DeferredReleaseQueue& releases = manager.deferredReleases();
+	const FenceValue last_use = releases.lastSubmission();
+	for (UniqueTexture& image : target_images_)
+	{
+		if (image) releases.retire(std::move(image), last_use);
+	}
+}
+
+
+void PixelInspector::collect(IRenderDevice& device, std::optional<IRenderer::PixelSample>& result)
+{
+	if (!fence || !device.isDirectQueueComplete(fence)) return;
+	fence = 0;
+	const bool output = pending.resource == EPassMapResource::kNone;
+	auto& buffer = output ? display : raw;
+	const auto mapping = buffer->map();
+	if (!mapping.data) return;
+	if (output)
+	{
+		for (size_t i = 0; i < 4; ++i) pending.rgba[i] = static_cast<float>(mapping.data[i]) / 255.f;
+	}
+	else std::memcpy(pending.rgba, mapping.data, sizeof(pending.rgba));
+	buffer->unmap();
+	result = pending;
+}
+
+
+void PixelInspector::sample(const PassResourcePreview& preview, ICommandList& commands, const ITexture& source, const ITexture& output)
+{
+	// Match the preview shader's aspect fit and the 3x2 layout of cube faces.
+	const bool cube = source.getDesc().cube;
+	pending.width = source.getWidth();
+	pending.height = source.getHeight();
+	const float aspect = float(pending.width) / pending.height * (cube ? 1.5f : 1.f);
+	const float display_aspect = float(output.getWidth()) / output.getHeight();
+	const float u = (cursor.x - 0.5f) / (std::min)(aspect / display_aspect, 1.f) + 0.5f;
+	const float v = (cursor.y - 0.5f) / (std::min)(display_aspect / aspect, 1.f) + 0.5f;
+	if (u < 0 || v < 0 || u >= 1 || v >= 1)
+	{
+		pending.width = 0;
+		return;
+	}
+	const uint32_t width = pending.width * (cube ? 3 : 1);
+	const uint32_t height = pending.height * (cube ? 2 : 1);
+	const auto x = static_cast<uint32_t>(u * width);
+	const auto y = static_cast<uint32_t>(v * height);
+	pending.x = x % pending.width;
+	pending.y = y % pending.height;
+	if (cube) pending.face = static_cast<int>(3 * (y / pending.height) + x / pending.width);
+	preview.draw(commands, source, *texel, PassResourcePreview::Mode::kPixel, { (x + 0.5f) / width, (y + 0.5f) / height });
+}
+
+
 void PassMapDiagnostics::record(const PassMapFrameInputs& frame, EPassMapResource preview, ITexture& output_target, ICommandList* commands)
 {
 	const Resource reflection_color = frame.lighting.plan.show_reflection_sources ? Resource::kReflectionSources :
 		(frame.lighting.plan.show_software_specular ? Resource::kSoftwareSpecularContribution : Resource::kOpaqueColor);
-	const auto textures = collectTextures(frame, reflection_color);
+	PassMapTextures textures = collectTargets(frame.context, frame.lighting);
+	textures[static_cast<size_t>(reflection_color)] = frame.lighting.debug.reflection_composite;
+	textures[static_cast<size_t>(Resource::kTemporalColor)] = frame.postprocess.temporal_color;
+	textures[static_cast<size_t>(Resource::kAutoExposure)] = frame.postprocess.exposure.adapted;
+	textures[static_cast<size_t>(Resource::kToneMappedColor)] = frame.postprocess.tone_mapped_color;
 	recordResources(resources, frame, textures);
 	previewTexture(*preview_, frame, preview, textures, output_target, commands);
+	const size_t index = static_cast<size_t>(preview);
+	if (inspector.sampling && commands && index < textures.size() && textures[index])
+		inspector.sample(*preview_, *commands, *textures[index], output_target);
 	recordStatuses(statuses, frame);
 	recordConnections(graph, statuses, frame, reflection_color);
 }

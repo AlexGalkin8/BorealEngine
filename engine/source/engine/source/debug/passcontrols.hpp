@@ -139,9 +139,13 @@ inline void resetRenderPass(render::RenderPassSettings& settings, render::ERende
 		settings.shadows.point_pcss = defaults.shadows.point_pcss;
 		settings.shadows.point_strength_percent = defaults.shadows.point_strength_percent;
 		break;
-	case Pass::kSsao: settings.ambient_occlusion = defaults.ambient_occlusion; break;
+	case Pass::kSsao:
+		settings.ambient_occlusion = defaults.ambient_occlusion;
+		settings.denoising.ao = defaults.denoising.ao;
+		break;
 	case Pass::kPointLightCulling: settings.direct.tiled_point_lights = defaults.direct.tiled_point_lights; break;
 	case Pass::kDeferredLighting:
+		settings.denoising.sky = defaults.denoising.sky;
 		settings.direct.enabled = defaults.direct.enabled;
 		specular.anti_aliasing = defaults.indirect_specular.anti_aliasing;
 		diffuse.sky_visibility = defaults.indirect_diffuse.sky_visibility;
@@ -152,6 +156,10 @@ inline void resetRenderPass(render::RenderPassSettings& settings, render::ERende
 	case Pass::kSsgi:
 	case Pass::kSoftwareGi:
 	{
+		settings.denoising.gi_reblur = defaults.denoising.gi_reblur;
+		settings.denoising.gi_relax = defaults.denoising.gi_relax;
+		settings.denoising.bilateral_samples = defaults.denoising.bilateral_samples;
+		settings.denoising.bilateral_moving_samples = defaults.denoising.bilateral_moving_samples;
 		const auto sky = diffuse;
 		diffuse = defaults.indirect_diffuse;
 		diffuse.sky_visibility = sky.sky_visibility;
@@ -168,6 +176,7 @@ inline void resetRenderPass(render::RenderPassSettings& settings, render::ERende
 		specular.ssr_max_trace_distance = defaults.indirect_specular.ssr_max_trace_distance;
 		break;
 	case Pass::kSoftwareSpecular:
+		settings.denoising.specular = defaults.denoising.specular;
 		specular.software_specular = defaults.indirect_specular.software_specular;
 		specular.ssr_fallback = defaults.indirect_specular.ssr_fallback;
 		specular.resolution = defaults.indirect_specular.resolution;

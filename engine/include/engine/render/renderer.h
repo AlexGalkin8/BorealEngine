@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 
 namespace scene {
@@ -122,6 +123,33 @@ public:
 	virtual const RenderPassFrameStatus& getPassFrameStatus() const = 0;
 	virtual const PassMapResourceInfos& getPassMapResourceInfos() const = 0;
 	virtual const PassMapFrameGraph& getPassMapFrameGraph() const = 0;
+	struct PixelSample
+	{
+		EPassMapResource resource = EPassMapResource::kNone;
+		EDebugRenderView view = EDebugRenderView::kFinal;
+		uint32_t x = 0, y = 0, width = 0, height = 0;
+		int face = -1;
+		float rgba[4]{};
+	};
+
+	void inspectPixel(std::optional<math::Vector2> uv)
+	{
+		pixel_uv_ = uv;
+		if (!uv) pixel_sample_.reset();
+	}
+	const std::optional<PixelSample>& getPixelSample() const { return pixel_sample_; }
+
+	struct TargetPreview
+	{
+		EPassMapResource resource;
+		const char* label;
+		std::string name;
+		const ITexture* image;
+	};
+
+	void setTargetViewerEnabled(bool enabled) { target_viewer_enabled_ = enabled; }
+	std::span<const TargetPreview> getTargetPreviews() const { return target_previews_; }
+
 	EPassMapResource getPassResourcePreview() const { return pass_resource_preview_; }
 	const ITexture* requestGraphThumbnail(const std::string& name)
 	{
@@ -155,6 +183,10 @@ protected:
 	bool ray_trace_stats_enabled_ = false;
 	bool bvh_traversal_stats_enabled_ = false;
 
+	std::optional<math::Vector2> pixel_uv_;
+	std::optional<PixelSample> pixel_sample_;
+	bool target_viewer_enabled_ = false;
+	std::vector<TargetPreview> target_previews_;
 	std::string thumbnail_request_;
 	std::string thumbnail_ready_;
 	const ITexture* thumbnail_texture_ = nullptr;

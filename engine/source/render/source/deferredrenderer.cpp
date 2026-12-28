@@ -145,6 +145,8 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 
 	if (!passes_.postprocess->addPasses(targets, frame, lighting, postprocess, output, delta_seconds, fxaa)) return false;
 #ifndef BOREAL_DEPLOY
+	// Blend viewport decorations into the display image after exposure, temporal accumulation and FXAA.
+	if (!editor_.addSelectionPass(targets, frame.prepared.draws, frame.view.camera, geometry.lod_view)) return false;
 	thumbnail_ready_.clear();
 	if (!thumbnail_request_.empty())
 	{
@@ -175,6 +177,16 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 			}
 		}
 	}
+	target_previews_.clear();
+	if (target_viewer_enabled_)
+	{
+		if (!pass_map_.addTargetPreviews(targets, render_device_.getResourceManager(), frame, lighting, target_previews_))
+			return false;
+	}
+	else
+	{
+		pass_map_.releaseTargetPreviews(render_device_.getResourceManager());
+	}
 	const auto read_frame = [&](RenderGraphBuilder& builder)
 	{
 		builder.read(targets.output);
@@ -186,12 +198,45 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 		if (targets.point_masks) builder.read(*targets.point_masks);
 		builder.setSideEffect();
 	};
-	if (getPassResourcePreview() != EPassMapResource::kNone)
+	auto& inspector = pass_map_.inspector;
+	inspector.sampling = false;
+	inspector.copied = false;
+	std::optional<GraphTextureHandle> pixel;
+	const bool inspect_output = getPassResourcePreview() == EPassMapResource::kNone;
+	if (target_viewer_enabled_ && pixel_uv_ && !inspector.fence)
+	{
+		inspector.pending = {};
+		inspector.pending.resource = getPassResourcePreview();
+		inspector.pending.view = frame.settings.debug_view;
+		inspector.cursor = *pixel_uv_;
+		auto& manager = render_device_.getResourceManager();
+		if (inspect_output)
+		{
+			if (!inspector.display)
+			{
+				auto footprint = manager.createUniqueTexture({ 1, 1, 1, 1, kBackBufferFormat, true });
+				if (footprint) inspector.display = render_device_.createTextureReadback(*footprint);
+			}
+			if (inspector.display) pixel = targets.output;
+		}
+		else
+		{
+			if (!inspector.texel) inspector.texel = manager.createUniqueTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA32_Float, true });
+			if (inspector.texel && !inspector.raw) inspector.raw = render_device_.createTextureReadback(*inspector.texel);
+			if (inspector.raw)
+			{
+				pixel = graph.importTexture("Inspector texel", *inspector.texel);
+				inspector.sampling = true;
+			}
+		}
+	}
+	if (!inspect_output)
 	{
 		if (!graph.addPass("Pass resource preview", [&](RenderGraphBuilder& builder)
 		{
 			read_frame(builder);
 			PassMapDiagnostics::readPreview(builder, targets, postprocess, getPassResourcePreview());
+			if (pixel) builder.write(*pixel, EResourceState::kRenderTarget);
 			builder.write(targets.output, EResourceState::kRenderTarget);
 			builder.finish(targets.output, output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource);
 		}, [&](RenderGraphContext& context)
@@ -203,6 +248,34 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 	{
 		recordPassMap(frame, geometry, *lighting, postprocess, output_target, nullptr);
 	})) return false;
+	if (pixel && !graph.addPass("Pixel inspector readback", [&](RenderGraphBuilder& builder)
+	{
+		builder.read(*pixel, EResourceState::kCopySrc);
+		if (inspect_output)
+		{
+			// The copy owns the final transition back to the presentation state.
+			builder.write(*pixel);
+			builder.finish(*pixel, output == ERenderOutput::kBackBuffer ? EResourceState::kPresent : EResourceState::kShaderResource);
+		}
+		builder.setSideEffect();
+	}, [this, &inspector, handle = *pixel, inspect_output](RenderGraphContext& context)
+	{
+		auto& sample = inspector.pending;
+		const auto& source = context.getTexture(handle);
+		if (inspect_output)
+		{
+			sample.width = source.getWidth();
+			sample.height = source.getHeight();
+			sample.x = static_cast<uint32_t>(inspector.cursor.x * sample.width);
+			sample.y = static_cast<uint32_t>(inspector.cursor.y * sample.height);
+			inspector.copied = inspector.display->copyPixelFrom(context.commands, source, sample.x, sample.y);
+		}
+		else if (sample.width)
+		{
+			render_device_.copyTextureToReadback(context.commands, source, *inspector.raw);
+			inspector.copied = true;
+		}
+	})) return false;
 #endif
 	return graph.executeFrame(recording);
 }
@@ -210,6 +283,9 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 
 void DeferredRenderer::beginFrame()
 {
+#ifndef BOREAL_DEPLOY
+	pass_map_.inspector.collect(render_device_, pixel_sample_);
+#endif
 	render_device_.getResourceManager().deferredReleases().collect();
 }
 
@@ -275,6 +351,9 @@ void DeferredRenderer::endFrame(const FrameContext& frame)
 	{
 		last_frame_fence_ = frame_fence;
 	}
+#ifndef BOREAL_DEPLOY
+	if (pass_map_.inspector.copied) pass_map_.inspector.fence = frame_fence;
+#endif
 	passes_.recordSubmission(frame_fence);
 	transient_pool_.recordSubmission(frame_fence);
 	render_view_.endFrame(frame.view);

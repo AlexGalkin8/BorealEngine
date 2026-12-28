@@ -24,6 +24,7 @@ public:
 
 	void copyFrom(ICommandList& commands, const ITexture& texture);
 
+	bool copyPixelFrom(ICommandList& commands, const ITexture& source, uint32_t x, uint32_t y) override;
 	Mapping map() override;
 	void unmap() override;
 

@@ -101,8 +101,8 @@ float DebugMenu::getUiScale(uint32_t width, uint32_t height) const
 
 bool DebugMenu::hasVisibleInterface() const
 {
-	return visible_ || directional_light_.isVisible(false) || point_lights_.isVisible(false) ||
-		profile_stats_.isVisible(false) || pass_map_.isVisible(false) ||
+	return visible_ || target_viewer_ || directional_light_.isVisible(false) || point_lights_.isVisible(false) ||
+		profile_stats_.isVisible(false) || pass_map_.isVisible(false) || ray_tracing_.isVisible(false) ||
 		std::any_of(pass_windows_.begin(), pass_windows_.end(), [](const WindowState& window) { return window.isVisible(false); });
 }
 
@@ -118,6 +118,9 @@ void DebugMenu::toggle()
 void DebugMenu::clearTimingHistory()
 {
 	pass_map_frame_.history.clear();
+#ifdef BOREAL_PROFILING
+	ray_tracing_.frames.clear();
+#endif
 	pass_map_.plot.reset();
 	for (WindowState& window : pass_windows_) window.plot.reset();
 }
@@ -154,6 +157,8 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
 	const DebugWindowStyle window_style(render::ImGuiBackend::getFontForScale(graph_fonts_.label));
 	const bool resetting = visible_ && confirmReset(renderer);
+	drawTargetViewer(renderer, menu_height);
+	drawRayTracing(scene, renderer);
 	drawLightControls(scene);
 #ifdef BOREAL_PROFILING
 	const bool detailed = detailed_timings_enabled_;
@@ -176,6 +181,7 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 #ifdef BOREAL_PROFILING
 bool DebugMenu::hasVisiblePassProfile() const
 {
+	if (ray_tracing_.isVisible(visible_)) return true;
 	for (size_t index = 0; index < pass_windows_.size(); ++index)
 	{
 		if ((kPasses[index].gpu_path || kPasses[index].pass == Pass::kGlobalIllumination) && pass_windows_[index].isVisible(visible_))
@@ -195,7 +201,7 @@ constexpr ImU32 kMenuMint = IM_COL32(117, 223, 194, 255);
 constexpr ImU32 kMenuMuted = IM_COL32(161, 183, 202, 255);
 
 
-enum class EMenuIcon { kGraph, kPasses, kView, kQuality, kEdges, kLights, kEnvironment, kModel };
+enum class EMenuIcon { kGraph, kRayTracing, kPasses, kView, kQuality, kEdges, kLights, kEnvironment, kModel };
 
 
 void drawMenuIcon(ImDrawList& draw, ImVec2 origin, EMenuIcon icon)
@@ -208,6 +214,12 @@ void drawMenuIcon(ImDrawList& draw, ImVec2 origin, EMenuIcon icon)
 		line(3, 9, 13, 4);
 		line(3, 9, 13, 14);
 		for (auto center : { point(3, 9), point(13, 4), point(13, 14) }) draw.AddCircleFilled(center, 2.4f, kMenuAccent);
+		break;
+	case EMenuIcon::kRayTracing:
+		line(1, 4, 8, 14);
+		line(8, 14, 16, 2);
+		line(1, 15, 16, 15);
+		draw.AddCircleFilled(point(8, 14), 2.4f, kMenuAccent);
 		break;
 	case EMenuIcon::kPasses:
 		for (float y : { 4.f, 9.f, 14.f })
@@ -397,6 +409,285 @@ void DebugMenu::drawUiMenu()
 }
 
 
+using View = render::EDebugRenderView;
+
+struct FramePreview
+{
+	const char* label;
+	Resource resource;
+};
+
+static constexpr FramePreview kFramePreviews[] = {
+	{ "Point Shadow Map (First Light)", Resource::kPointShadowDepth },
+	{ "SSGI Source", Resource::kSsgiSource },
+	{ "Specular IBL", Resource::kSpecularIbl },
+	{ "Specular Response", Resource::kSpecularResponse },
+	{ "Software Specular Radiance", Resource::kSoftwareSpecular },
+	{ "TAA Color", Resource::kTemporalColor },
+	{ "Auto Exposure", Resource::kAutoExposure },
+};
+
+
+static const char* debugViewName(const render::IRenderer& renderer)
+{
+	const auto resource = renderer.getPassResourcePreview();
+	if (resource == Resource::kNone)
+	{
+		for (const auto& view : render::kDebugRenderViews)
+			if (view.mode == renderer.getRenderSettings().debug_view) return view.label;
+	}
+	for (const auto& item : renderer.getTargetPreviews())
+		if (item.resource == resource) return item.label;
+	if (resource == Resource::kDiffuseSkyIrradiance) return "Diffuse Sky HDR";
+	for (const auto& item : kFramePreviews)
+		if (item.resource == resource) return item.label;
+	return "Frame Resource";
+}
+
+
+const char* unavailableView(View view, const render::IndirectDiffuseSettings& diffuse)
+{
+	switch (view)
+	{
+	case View::kDiffuseSkyRaw:
+	case View::kDiffuseSkyHdr: return diffuse.sky_visibility ? nullptr : "Diffuse Sky HDR";
+	case View::kSoftwareGiRaw: return diffuse.enabled && diffuse.software_gi ? nullptr : "Software GI";
+	case View::kSsgiRaw: return diffuse.enabled && diffuse.ssgi ? nullptr : "SSGI";
+	case View::kSoftwareGiSkyBounce:
+	case View::kIndirectOnly: return diffuse.enabled ? nullptr : "Indirect Diffuse";
+	default: return nullptr;
+	}
+}
+
+
+static void stepDebugView(render::IRenderer& renderer, bool forward)
+{
+	const auto& settings = renderer.getRenderSettings();
+	const auto& views = render::kDebugRenderViews;
+	constexpr size_t count = std::size(render::kDebugRenderViews);
+	size_t index = 0;
+	for (size_t i = 0; i < count; ++i)
+		if (views[i].mode == settings.debug_view) index = i;
+
+	// Frame resources depend on the previous frame. Only cycle stable view IDs.
+	for (size_t i = 0; i < count; ++i)
+	{
+		index = (index + (forward ? 1 : count - 1)) % count;
+		if (!unavailableView(views[index].mode, settings.passes.indirect_diffuse))
+		{
+			renderer.setDebugView(views[index].mode);
+			break;
+		}
+	}
+}
+
+
+static void drawTargetLabel(const render::IRenderer& renderer, float top, float left = 0.f)
+{
+	if (renderer.getRenderSettings().debug_view == View::kFinal && renderer.getPassResourcePreview() == Resource::kNone) return;
+	std::string caption = debugViewName(renderer);
+	for (const auto& item : renderer.getTargetPreviews())
+	{
+		if (item.resource == renderer.getPassResourcePreview())
+		{
+			caption += " (" + item.name + ")";
+			break;
+		}
+	}
+	const char* label = caption.c_str();
+	const auto origin = ImGui::GetMainViewport()->Pos;
+	const float pad = ImGui::GetFontSize() * 0.45f;
+	const ImVec2 pos{ origin.x + left + pad, origin.y + top + pad };
+	const auto size = ImGui::CalcTextSize(label);
+	auto* draw = ImGui::GetBackgroundDrawList();
+	draw->AddRectFilled(pos, { pos.x + size.x + 2 * pad, pos.y + size.y + 2 * pad }, IM_COL32(14, 23, 32, 230), 4.f);
+	draw->AddText({ pos.x + pad, pos.y + pad }, kMenuMint, label);
+}
+
+
+void DebugMenu::updateDebugView(render::IRenderer& renderer)
+{
+	const auto& io = ImGui::GetIO();
+	if (!io.WantTextInput && io.KeyMods == ImGuiMod_None && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+	{
+		if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) renderer.setDebugView(View::kFinal);
+		else if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) stepDebugView(renderer, false);
+		else if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) stepDebugView(renderer, true);
+	}
+	renderer.setTargetViewerEnabled(target_viewer_);
+	if (!target_viewer_) renderer.inspectPixel(std::nullopt);
+	if (!hasVisibleInterface()) drawTargetLabel(renderer, 0.f);
+}
+
+
+static void drawDebugViews(render::IRenderer& renderer)
+{
+	const auto& settings = renderer.getRenderSettings();
+	const auto preview = renderer.getPassResourcePreview();
+	const auto draw = [&](const render::DebugRenderViewEntry& view)
+	{
+		const bool selected = settings.debug_view == view.mode && preview == Resource::kNone;
+		const char* missing = unavailableView(view.mode, settings.passes.indirect_diffuse);
+		if (ImGui::MenuItem(view.label, nullptr, selected, !missing)) renderer.setDebugView(view.mode);
+		if (selected) ImGui::SetItemDefaultFocus();
+		if (missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Enable %s to inspect this signal.", missing);
+		else if (view.hint) ImGui::SetItemTooltip("%s", view.hint);
+	};
+
+	for (const auto& view : render::kDebugRenderViews)
+	{
+		if (view.section) ImGui::SeparatorText(view.section);
+		draw(view);
+	}
+
+	ImGui::SeparatorText("Frame Resources");
+	const auto& resources = renderer.getPassMapResourceInfos();
+	for (const auto& [label, resource] : kFramePreviews)
+	{
+		const bool available = resources[static_cast<size_t>(resource)].isTexture();
+		if (ImGui::MenuItem(label, nullptr, preview == resource, available))
+			renderer.setPassResourcePreview(resource);
+		if (preview == resource) ImGui::SetItemDefaultFocus();
+		if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Not produced in this frame. Check Final and the source pass.");
+	}
+}
+
+
+static void drawPixelInspector(render::IRenderer& renderer, bool enabled, float top)
+{
+	const auto* viewport = ImGui::GetMainViewport();
+	const ImVec2 mouse = ImGui::GetMousePos();
+	const float x = mouse.x - viewport->Pos.x;
+	const float y = mouse.y - viewport->Pos.y;
+	const auto size = viewport->Size;
+	if (!enabled || ImGui::GetIO().WantCaptureMouse || x < 0 || y < top || x >= size.x || y >= size.y)
+	{
+		renderer.inspectPixel(std::nullopt);
+		return;
+	}
+
+	const math::Vector2 cursor{ (std::floor(x) + 0.5f) / size.x, (std::floor(y) + 0.5f) / size.y };
+	renderer.inspectPixel(cursor);
+	const auto& sample = renderer.getPixelSample();
+	if (!sample || sample->resource != renderer.getPassResourcePreview() ||
+		sample->view != renderer.getRenderSettings().debug_view) return;
+
+	// Never label an older asynchronous sample as the texel now under the mouse.
+	const bool output = sample->resource == Resource::kNone;
+	const bool cube = sample->face >= 0;
+	const uint32_t width = sample->width * (cube ? 3 : 1);
+	const uint32_t height = sample->height * (cube ? 2 : 1);
+	const float scale = output ? 1.f : (width * size.y) / (height * size.x);
+	const float u = (cursor.x - 0.5f) / (std::min)(scale, 1.f) + 0.5f;
+	const float v = (cursor.y - 0.5f) / (std::min)(1.f / scale, 1.f) + 0.5f;
+	if (u < 0 || v < 0 || u >= 1 || v >= 1) return;
+	const auto tx = static_cast<uint32_t>(u * width);
+	const auto ty = static_cast<uint32_t>(v * height);
+	if (tx % sample->width != sample->x || ty % sample->height != sample->y ||
+		(cube && static_cast<int>(3 * (ty / sample->height) + tx / sample->width) != sample->face)) return;
+
+	if (ImGui::BeginTooltip())
+	{
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kMenuMint), "%s", debugViewName(renderer));
+		ImGui::TextDisabled("%s   %u x %u", output ? "Display" : "Source", sample->width, sample->height);
+		ImGui::Text("X %u   Y %u", sample->x, sample->y);
+		if (cube) ImGui::Text("Face %d", sample->face);
+		ImGui::Separator();
+		const auto& color = sample->rgba;
+		if (sample->resource == Resource::kDepth || sample->resource == Resource::kPointShadowDepth)
+			ImGui::Text("Depth  %.8f", color[0]);
+		else if (sample->resource == Resource::kShadowVisibility || sample->resource == Resource::kSsao)
+			ImGui::Text("Visibility  %.6f", color[0]);
+		else
+		{
+			ImGui::Text("R  %.6f    G  %.6f", color[0], color[1]);
+			ImGui::Text("B  %.6f    A  %.6f", color[2], color[3]);
+		}
+		ImGui::EndTooltip();
+	}
+}
+
+
+void DebugMenu::drawTargetViewer(render::IRenderer& renderer, float top)
+{
+	renderer.setTargetViewerEnabled(target_viewer_);
+	if (!target_viewer_)
+	{
+		drawTargetLabel(renderer, top);
+		return;
+	}
+
+	const auto* viewport = ImGui::GetMainViewport();
+	const float em = ImGui::GetFontSize();
+	const float margin = em * 0.6f;
+	const float width = (std::min)(em * 13.f, viewport->Size.x * 0.42f);
+	const float height = (std::max)(1.f, viewport->Size.y - top - 2 * margin);
+	ImGui::SetNextWindowPos({ viewport->Pos.x + margin, viewport->Pos.y + top + margin });
+	ImGui::SetNextWindowSize({ width, height });
+	ImGui::SetNextWindowBgAlpha(0.95f);
+	constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
+	if (ImGui::Begin("##TargetViewer", nullptr, flags))
+	{
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kMenuMint), "Render Targets");
+		ImGui::SameLine();
+		ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().WindowPadding.x);
+		if (ImGui::SmallButton("X"))
+		{
+			target_viewer_ = false;
+			renderer.setTargetViewerEnabled(false);
+			renderer.setDebugView(View::kFinal);
+		}
+		ImGui::SetItemTooltip("Close and return to Final");
+		ImGui::Checkbox("Pixel Inspector", &pixel_inspector_);
+		if (ImGui::Button("Final   F4")) renderer.setDebugView(View::kFinal);
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(-1.f);
+		if (ImGui::BeginCombo("##Signals", "Views", ImGuiComboFlags_HeightLarge))
+		{
+			drawDebugViews(renderer);
+			ImGui::EndCombo();
+		}
+		ImGui::Separator();
+		if (target_viewer_ && ImGui::BeginChild("##Thumbnails"))
+		{
+			if (renderer.getTargetPreviews().empty()) ImGui::TextDisabled("Preparing previews...");
+			for (const auto& item : renderer.getTargetPreviews())
+			{
+				const bool active = renderer.getPassResourcePreview() == item.resource;
+				const float w = (std::max)(1.f, ImGui::GetContentRegionAvail().x);
+				const float h = w * 9.f / 16.f;
+				const float inset = em * 0.35f;
+				const float wrap = (std::max)(1.f, w - 2.f * inset);
+				const std::string name = "(" + item.name + ")";
+				const float name_height = ImGui::CalcTextSize(name.c_str(), nullptr, false, wrap).y;
+				const auto pos = ImGui::GetCursorScreenPos();
+				if (ImGui::InvisibleButton(item.label, { w, h + em * 1.6f + name_height }))
+					renderer.setPassResourcePreview(item.resource);
+				if (!ImGui::IsItemVisible()) continue;
+				const bool hover = ImGui::IsItemHovered();
+				auto* draw = ImGui::GetWindowDrawList();
+				const auto end = ImGui::GetItemRectMax();
+				draw->AddRectFilled(pos, end, active ? IM_COL32(25, 73, 74, 255) : IM_COL32(30, 43, 55, 255), 4.f);
+				draw->AddImage(reinterpret_cast<ImTextureID>(item.image), pos, { end.x, pos.y + h });
+				if (active || hover) draw->AddRect(pos, end, active ? kMenuMint : IM_COL32(135, 173, 198, 255), 4.f);
+				draw->AddText({ pos.x + inset, pos.y + h + em * 0.25f },
+					active ? kMenuMint : ImGui::GetColorU32(ImGuiCol_Text), item.label);
+				draw->AddText(ImGui::GetFont(), em, { pos.x + inset, pos.y + h + em * 1.3f },
+					IM_COL32(169, 191, 207, 255), name.c_str(), nullptr, wrap);
+				if (hover) ImGui::SetTooltip("%s (%s)", item.label, item.name.c_str());
+			}
+		}
+		if (target_viewer_) ImGui::EndChild();
+	}
+	ImGui::End();
+	drawTargetLabel(renderer, top, margin + width);
+	drawPixelInspector(renderer, target_viewer_ && pixel_inspector_, top);
+}
+
+
 float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, MenuRequest& request)
 {
 	const render::RenderSettings& render_settings = renderer.getRenderSettings();
@@ -464,6 +755,9 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 			const auto graph_pos = ImGui::GetCursorScreenPos();
 			pass_map_.drawMenuItem(kRenderGraphWindowName);
 			drawMenuIcon(*ImGui::GetWindowDrawList(), graph_pos, EMenuIcon::kGraph);
+			const auto ray_pos = ImGui::GetCursorScreenPos();
+			ray_tracing_.drawMenuItem(kRayTracingWindowName);
+			drawMenuIcon(*ImGui::GetWindowDrawList(), ray_pos, EMenuIcon::kRayTracing);
 			if (beginRenderOption("Passes", EMenuIcon::kPasses))
 			{
 				for (size_t index = 0; index < pass_windows_.size(); ++index)
@@ -475,24 +769,18 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 				}
 				ImGui::EndMenu();
 			}
-			const char* view_name = "Resource";
-			if (renderer.getPassResourcePreview() == Resource::kNone)
+			if (beginRenderOption("Denoisers", EMenuIcon::kEdges))
 			{
-				for (const auto& view : render::kDebugRenderViews)
-					if (view.mode == render_settings.debug_view) view_name = view.label;
-			}
-			if (beginRenderOption("Debug view", EMenuIcon::kView, view_name))
-			{
-				for (const render::DebugRenderViewEntry& view : render::kDebugRenderViews)
-				{
-					const bool selected = render_settings.debug_view == view.mode && renderer.getPassResourcePreview() == Resource::kNone;
-					if (ImGui::MenuItem(view.label, nullptr, selected))
-					{
-						renderer.setDebugView(view.mode);
-					}
-				}
+				drawDenoisers(renderer);
 				ImGui::EndMenu();
 			}
+			const auto targets_pos = ImGui::GetCursorScreenPos();
+			if (ImGui::MenuItemEx("Render Targets", "    ", nullptr, target_viewer_))
+			{
+				target_viewer_ = !target_viewer_;
+				if (!target_viewer_) renderer.setDebugView(View::kFinal);
+			}
+			drawMenuIcon(*ImGui::GetWindowDrawList(), targets_pos, EMenuIcon::kView);
 			ImGui::Separator();
 			if (beginRenderOption("Render quality", EMenuIcon::kQuality, quality_name))
 			{
@@ -528,12 +816,7 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 			}
 			if (beginRenderOption("Environment", EMenuIcon::kEnvironment))
 			{
-				float intensity = scene.getDiffuseIblIntensity();
-				if (ImGui::SliderFloat("Diffuse IBL intensity", &intensity, 0.0f, scene::kMaxDiffuseIblIntensity,
-					"%.2f", ImGuiSliderFlags_AlwaysClamp))
-				{
-					scene.setDiffuseIblIntensity(intensity);
-				}
+				drawSkyIntensity(scene);
 				ImGui::EndMenu();
 			}
 

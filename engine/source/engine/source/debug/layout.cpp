@@ -176,6 +176,53 @@ template<class Settings, class Visit>
 static void visitRenderOptions(Settings& current, const render::RenderSettings& previous, Visit visit)
 {
 	visit("LightingModel", current.lighting_model, previous.lighting_model, 0, 2);
+	const auto profile = [&](const char* prefix, auto& value, const render::NrdTuning& old, bool reblur, bool rays)
+	{
+		// Only the read-only save path can skip unchanged profiles. Restore starts with equal values.
+		if constexpr (std::is_const_v<Settings>)
+			if (value == old) return;
+		const auto field = [&](const char* name, auto& target, auto before, double low = 0, double high = 1)
+		{
+			visit(std::format("denoising.{}.{}", prefix, name).c_str(), target, before, low, high);
+		};
+		field("history", value.history, old.history, 0, reblur ? 63 : 255);
+		field("fast", value.fast_history, old.fast_history, 0, value.history);
+		field("fix", value.history_fix, old.history_fix, 0, 3);
+		field("sigma", value.clamp_sigma, old.clamp_sigma, 1, 3);
+		field("prepass", value.prepass_radius, old.prepass_radius, 0, 100);
+		field("anti_firefly", value.anti_firefly, old.anti_firefly);
+		if (reblur)
+		{
+			field("stabilization", value.stabilization, old.stabilization, 0, 63);
+			field("firefly_scale", value.firefly_scale, old.firefly_scale, 1, 3);
+			field("max_radius", value.max_radius, old.max_radius, 0, 100);
+			field("min_radius", value.min_radius, old.min_radius, 0, value.max_radius);
+			field("plane_distance", value.plane_distance, old.plane_distance, .001, .1);
+			field("antilag", value.antilag_sigma, old.antilag_sigma, .1, 10);
+		}
+		else
+		{
+			field("iterations", value.iterations, old.iterations, 2, 8);
+			field("luminance", value.luminance, old.luminance, .1, 10);
+			field("depth", value.depth_threshold, old.depth_threshold, .0001, .05);
+			field("normal", value.normal_power, old.normal_power, .1, 64);
+		}
+		if (rays)
+		{
+			field("responsive", value.responsive, old.responsive);
+			field("moving", value.moving_history, old.moving_history, 0, 63);
+			field("moving_fast", value.moving_fast, old.moving_fast, 0, 63);
+		}
+	};
+	auto& filters = current.passes.denoising;
+	const auto& previous_filters = previous.passes.denoising;
+	profile("gi_reblur", filters.gi_reblur, previous_filters.gi_reblur, true, true);
+	profile("gi_relax", filters.gi_relax, previous_filters.gi_relax, false, true);
+	profile("specular", filters.specular, previous_filters.specular, true, true);
+	profile("sky", filters.sky, previous_filters.sky, false, false);
+	profile("ao", filters.ao, previous_filters.ao, false, false);
+	visit("denoising.bilateral", filters.bilateral_samples, previous_filters.bilateral_samples, 0, 256);
+	visit("denoising.bilateral_moving", filters.bilateral_moving_samples, previous_filters.bilateral_moving_samples, 0, 256);
 	visit("AmbientOcclusion", current.ambient_occlusion, previous.ambient_occlusion, 0, 2);
 	visit("TaaImplementation", current.taa_implementation, previous.taa_implementation, 0, 1);
 
@@ -241,6 +288,7 @@ static void visitRenderOptions(Settings& current, const render::RenderSettings& 
 		visit("indirect_diffuse.sky_bounce", value.sky_bounce, old.sky_bounce);
 		visit("indirect_diffuse.merge_sky_bounces", value.merge_sky_bounces, old.merge_sky_bounces);
 		visit("indirect_diffuse.rays_per_pixel", value.rays_per_pixel, old.rays_per_pixel, 1, 16);
+		visit("indirect_diffuse.brdf_bounces", value.brdf_bounces, old.brdf_bounces);
 		visit("indirect_diffuse.bounces", value.bounces, old.bounces, 1, 6);
 		visit("indirect_diffuse.resolution", value.resolution, old.resolution, 0, 16);
 		visit("indirect_diffuse.denoiser", value.denoiser, old.denoiser, 0, 2);
@@ -390,6 +438,8 @@ void DebugMenu::resetSettings(render::IRenderer& renderer, bool all)
 	clear(point_lights_, "Point lights");
 	clear(profile_stats_, "Profile Stats", "Frame Timing");
 	clear(pass_map_, kRenderGraphWindowName, "Settings");
+	ray_tracing_ = {};
+	resetWindowLayout(kRayTracingWindowName);
 	for (const auto& entry : kRenamedWindows) ImGui::ClearWindowSettings(entry.first);
 	resetWindowLayout("###Graph node inspector");
 	for (size_t i = 0; i < pass_windows_.size(); ++i)
@@ -398,6 +448,11 @@ void DebugMenu::resetSettings(render::IRenderer& renderer, bool all)
 	pass_map_navigation_.fit_pending = true;
 	pass_map_frame_ = {};
 	resetProfileView();
+	target_viewer_ = false;
+	pixel_inspector_ = false;
+	renderer.setTargetViewerEnabled(false);
+	renderer.inspectPixel(std::nullopt);
+	renderer.setDebugView(all ? initial_settings_.debug_view : render::EDebugRenderView::kFinal);
 	simple_memory_open_ = false;
 	memory_peak_ = false;
 	resource_filter_[0] = 0;
@@ -420,7 +475,6 @@ void DebugMenu::resetSettings(render::IRenderer& renderer, bool all)
 		renderer.setTaaImplementation(initial_settings_.taa_implementation);
 		renderer.setLightingModel(initial_settings_.lighting_model);
 		renderer.setPassSettings(passes);
-		renderer.setDebugView(initial_settings_.debug_view);
 		renderer.setRayTraceStatsEnabled(false);
 	}
 	ImGui::MarkIniSettingsDirty();
@@ -541,6 +595,19 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 			return;
 		}
 		WindowState& window = *static_cast<WindowState*>(entry);
+		if (entry == &menu.ray_tracing_)
+		{
+			auto& rays = menu.ray_tracing_;
+			if (line.starts_with("Counters=")) rays.counters = line == "Counters=1";
+			if (line.starts_with("Previews=")) rays.previews = line == "Previews=1";
+			if (line.starts_with("Collapsed="))
+			{
+				int mask = 0;
+				const auto end = line.data() + line.size();
+				const auto parsed = std::from_chars(line.data() + 10, end, mask);
+				if (parsed.ec == std::errc{} && parsed.ptr == end && mask >= 0 && mask < 16) rays.collapsed = mask;
+			}
+		}
 		if (entry == &menu.point_lights_)
 		{
 			if (line.starts_with("Positions=")) menu.show_point_light_positions_ = line == "Positions=1";
@@ -588,6 +655,9 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		const auto write_window = [output, &menu](const char* name, const WindowState& window)
 		{
 			output->appendf("[%s][%s]\nOpen=%d\nPinned=%d\n", kDebugLayoutSettingsType, name, window.open, window.open && window.pinned);
+			if (&window == &menu.ray_tracing_)
+				output->appendf("Counters=%d\nPreviews=%d\nCollapsed=%d\n",
+					menu.ray_tracing_.counters, menu.ray_tracing_.previews, menu.ray_tracing_.collapsed);
 			if (&window == &menu.point_lights_)
 				output->appendf("Positions=%d\nRadius=%d\nGuide=%d\n", menu.show_point_light_positions_,
 					menu.show_point_light_radius_, menu.point_light_guide_number_);
@@ -601,6 +671,7 @@ void DebugMenu::configureLayout(const std::string& settings_file_name)
 		write_window("Directional light", menu.directional_light_);
 		write_window("Point lights", menu.point_lights_);
 		write_window(kRenderGraphWindowName, menu.pass_map_);
+		write_window(kRayTracingWindowName, menu.ray_tracing_);
 		writePassMapSettings(menu.pass_map_navigation_, *output);
 		write_window("Profile Stats", menu.profile_stats_);
 		for (size_t index = 0; index < menu.pass_windows_.size(); ++index)
@@ -642,6 +713,7 @@ DebugMenu::WindowState* DebugMenu::findWindowState(std::string_view name)
 		{ "Directional light", &directional_light_ },
 		{ "Point lights", &point_lights_ },
 		{ kRenderGraphWindowName, &pass_map_ },
+		{ kRayTracingWindowName, &ray_tracing_ },
 		{ "Pass Map", &pass_map_ },
 		{ "Profile Stats", &profile_stats_ },
 	};

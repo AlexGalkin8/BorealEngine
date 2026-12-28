@@ -14,7 +14,7 @@
 
 namespace render {
 
-static_assert(sizeof(ToneMappingConstants) == 4 * sizeof(uint32_t));
+static_assert(sizeof(ToneMappingConstants) == 6 * sizeof(uint32_t));
 
 
 std::unique_ptr<ToneMappingPass> ToneMappingPass::create(IPipelineStateManager& pipeline_state_manager)
@@ -40,14 +40,16 @@ ToneMappingPass::ToneMappingPass(IPipelineState& pipeline_state)
 void ToneMappingPass::record(ICommandList& commands, const PostprocessInputs& inputs, const ITexture& color_hdr, ITexture& output,
 	const ToneMappingParams& params) const
 {
-	const ToneMappingConstants constants{ params.exposure, params.debug_view, params.taa_debug_view, params.auto_exposure != nullptr };
+	const ToneMappingConstants constants{ params.exposure, params.debug_view, params.taa_debug_view, params.auto_exposure != nullptr,
+		inputs.near_plane, inputs.far_plane };
 	commands.setRenderTarget(output);
 	commands.setPipelineState(pipeline_state_);
 	commands.setFullscreenViewport(output);
 	commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&color_hdr),
 		DescriptorResource::textureSRV(&inputs.albedo), DescriptorResource::textureSRV(&inputs.world_normal),
 		DescriptorResource::textureSRV(&inputs.material), DescriptorResource::textureSRV(&inputs.ambient_occlusion),
-		DescriptorResource::textureSRV(&inputs.shadow_debug_source), DescriptorResource::textureSRV(&inputs.motion_vectors),
+		DescriptorResource::textureSRV(params.debug_view == EDebugRenderView::kDepth ? &inputs.depth : &inputs.shadow_debug_source),
+		DescriptorResource::textureSRV(&inputs.motion_vectors),
 		DescriptorResource::textureSRV(params.auto_exposure ? params.auto_exposure : &color_hdr),
 		DescriptorResource::textureSRV(&inputs.reflection_hits) });
 	commands.setGraphicsRoot32BitConstants(1, sizeof(ToneMappingConstants) / sizeof(uint32_t), &constants);

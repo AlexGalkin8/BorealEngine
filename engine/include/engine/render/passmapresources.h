@@ -55,6 +55,9 @@ enum class EPassMapResource : uint8_t
 	kAutoExposure,
 	kToneMappedColor,
 	kDiffuseSkyIrradiance,
+	kGBufferGeometricNormal,
+	kGBufferEmissive,
+	kGBufferSpecular,
 	kCount,
 };
 

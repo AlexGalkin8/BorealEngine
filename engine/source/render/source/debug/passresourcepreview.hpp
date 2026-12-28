@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../../shaders/shared/debug_views.hlsli"
+
 #include <engine/math/vector.h>
 
 #include <cstdint>
@@ -18,19 +20,12 @@ class ICommandList;
 class PassResourcePreview
 {
 public:
-	enum class Mode : uint32_t
-	{
-		kHdr,
-		kDepth,
-		kExposure,
-		kLdr,
-		kEncodedNormal,
-	};
+	using Mode = EPassPreviewMode;
 
 	static std::unique_ptr<PassResourcePreview> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 
 	void draw(ICommandList& commands, const ITexture& texture, ITexture& output, Mode mode,
-		math::Vector2 depth_range) const;
+		math::Vector2 depth_range, const ITexture* base_color = nullptr) const;
 
 private:
 	PassResourcePreview(IRenderDevice& device, IPipelineState& preview_2d, IPipelineState& preview_cube);
@@ -38,6 +33,8 @@ private:
 	IRenderDevice& render_device_;
 	IPipelineState& preview_2d_;
 	IPipelineState& preview_cube_;
+	IPipelineState* pixel_2d_ = nullptr;
+	IPipelineState* pixel_cube_ = nullptr;
 };
 
 }  // namespace render

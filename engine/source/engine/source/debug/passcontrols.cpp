@@ -93,7 +93,7 @@ static void setConfiguredGiMethod(render::IRenderer& renderer, RenderPassSetting
 	settings.indirect_diffuse.ssgi_fallback = method == GiMethod::kSsgiWithSoftwareGi;
 
 	const DebugView view = renderer.getRenderSettings().debug_view;
-	if (view == DebugView::kSsgiRaw || view == DebugView::kSoftwareGiSkyBounce)
+	if (view == DebugView::kSsgiRaw || view == DebugView::kSoftwareGiRaw || view == DebugView::kSoftwareGiSkyBounce)
 	{
 		renderer.setDebugView(DebugView::kIndirectOnly);
 	}

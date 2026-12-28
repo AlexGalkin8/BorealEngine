@@ -3,6 +3,7 @@
 #include <engine/core/utility/profiler.h>
 #include <engine/render/rendersettings.h>
 #include "debug/passmap.hpp"
+#include "debug/raytracing.hpp"
 #include "renderquality.hpp"
 
 #include <map>
@@ -36,8 +37,9 @@ public:
 		const std::string& active_scene_name);
 
 	void configureGui(const std::string& settings_file_name, render::IRenderer& renderer);
+	void updateDebugView(render::IRenderer& renderer);
 	bool hasVisibleInterface() const;
-	bool isOpen() const { return visible_; }
+	bool isOpen() const { return visible_ || target_viewer_; }
 	void toggle();
 	float getUiScale(uint32_t width, uint32_t height) const;
 	bool shouldPauseOnFocusLost() const { return pause_on_focus_lost_; }
@@ -91,6 +93,7 @@ private:
 
 private:
 	void clearTimingHistory();
+	void drawRayTracing(scene::Scene& scene, render::IRenderer& renderer);
 	void drawLightControls(scene::Scene& scene);
 	void drawProfileStats(const render::IRenderer& renderer, float menu_height);
 	bool isProfileAdvanced() const;
@@ -128,6 +131,9 @@ private:
 	static constexpr int kMaximumScale = 200;
 	bool auto_scale_ = true;
 	int manual_scale_percent_ = 100;
+	void drawTargetViewer(render::IRenderer& renderer, float top);
+	bool target_viewer_ = false;
+	bool pixel_inspector_ = false;
 	bool visible_ = false;
 	bool show_point_light_positions_ = false;
 	bool show_point_light_radius_ = false;
@@ -135,6 +141,7 @@ private:
 	bool detailed_timings_enabled_ = true;
 	WindowState directional_light_;
 	WindowState point_lights_;
+	RayTracingWindow ray_tracing_;
 	WindowState pass_map_;
 	PassMapNavigation pass_map_navigation_;
 	PassMapFrameState pass_map_frame_;

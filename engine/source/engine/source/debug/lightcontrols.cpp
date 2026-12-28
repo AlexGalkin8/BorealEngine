@@ -24,7 +24,7 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bo
 	prepareLightWindow(460.f);
 	if (beginPinnableWindow("Point lights", is_open, pinned))
 	{
-		std::vector<scene::PointLight>& lights = scene.getPointLights();
+		auto lights = scene.getPointLights();
 		if (ImGui::Checkbox("Show positions", &show_positions)) ImGui::MarkIniSettingsDirty();
 		ImGui::SetItemTooltip("Show light positions. Left-click a marker in the viewport to toggle its light.");
 		ImGui::SameLine();
@@ -42,6 +42,7 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bo
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::SeparatorText(("Point light " + std::to_string(index + 1)).c_str());
 			scene::PointLight& light = lights[index];
+			const auto before = light;
 			ImGui::Checkbox("Enabled", &light.enabled);
 			ImGui::Checkbox("Cast shadows", &light.casts_shadows);
 			float position[] = { light.position.x, light.position.y, light.position.z };
@@ -61,11 +62,15 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bo
 				ImGui::DragFloat("Source Radius (m)", &light.source_radius, 0.01f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 				ImGui::SetItemTooltip("Emitter radius for PCSS, limited by the light radius. Zero uses PCF.");
 			}
+			if (before.enabled != light.enabled || before.casts_shadows != light.casts_shadows || before.position != light.position ||
+				before.color != light.color || before.intensity != light.intensity || before.radius != light.radius ||
+				before.source_radius != light.source_radius)
+				scene.updateLight(light);
 			const bool remove = ImGui::Button("Remove");
 			ImGui::PopID();
 			if (remove)
 			{
-				lights.erase(lights.begin() + index);
+				scene.removeLight(light.identity);
 				if (guide_light_number > static_cast<int>(index + 1))
 				{
 					--guide_light_number;
@@ -77,7 +82,7 @@ static void drawPointLights(scene::Scene& scene, bool& is_open, bool& pinned, bo
 		ImGui::BeginDisabled(lights.size() >= scene::kMaxPointLights);
 		if (ImGui::Button("Add point light"))
 		{
-			lights.emplace_back();
+			scene.insertLight(scene::PointLight{});
 		}
 		ImGui::EndDisabled();
 	}
@@ -126,13 +131,14 @@ void DebugMenu::drawLightControls(scene::Scene& scene)
 
 void DebugMenu::handleLightGuideClick(scene::Scene& scene)
 {
-	std::vector<scene::PointLight>& lights = scene.getPointLights();
-	if (!show_point_light_positions_ || lights.empty() || ImGui::GetIO().WantCaptureMouse ||
+	if (!show_point_light_positions_ || ImGui::GetIO().WantCaptureMouse ||
 		!ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right))
 	{
 		return;
 	}
 
+	auto lights = scene.getPointLights();
+	if (lights.empty()) return;
 	const ImGuiViewport& viewport = *ImGui::GetMainViewport();
 	const ImVec2 maximum(viewport.Pos.x + viewport.Size.x, viewport.Pos.y + viewport.Size.y);
 	const size_t selected = std::min(static_cast<size_t>(point_light_guide_number_), lights.size()) - 1;
@@ -141,6 +147,7 @@ void DebugMenu::handleLightGuideClick(scene::Scene& scene)
 	if (hit)
 	{
 		lights[*hit].enabled = !lights[*hit].enabled;
+		scene.updateLight(lights[*hit]);
 		point_light_guide_number_ = static_cast<int>(*hit + 1);
 	}
 }

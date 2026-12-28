@@ -105,27 +105,38 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	std::unique_ptr<Engine> engine = std::unique_ptr<Engine>(new Engine());
 
 #ifdef BOREAL_DEPLOY
-	const std::filesystem::path executable_dir(utility::getExecutableDirectory());
-	if (executable_dir.empty())
+	const std::filesystem::path project_root(utility::getExecutableDirectory());
+	if (project_root.empty())
 	{
 		LOG_ERROR("Startup", "Failed to resolve the executable directory.");
 		return nullptr;
 	}
-	const std::filesystem::path settings_path = executable_dir / utility::translateStringToWString(settings_file_name);
+#else
+	const auto project_root = std::filesystem::current_path();
+#endif
 	std::error_code error;
+	auto settings_path = project_root / utility::translateStringToWString(settings_file_name);
+	if (settings_file_name.empty())
+	{
+		settings_path = project_root / L"config/settings.json";
+		const auto legacy = project_root / L"data/settings.json";
+		if (!std::filesystem::exists(settings_path, error) && !error && std::filesystem::is_regular_file(legacy, error))
+		{
+			settings_path = legacy;
+		}
+	}
+#ifdef BOREAL_DEPLOY
 	if (!std::filesystem::is_regular_file(settings_path, error))
 	{
 		LOG_ERROR("Startup", "Settings file was not found: {}", utility::translateWStringToString(settings_path.wstring()));
 		return nullptr;
 	}
-	engine->settings_ = engine::loadSettingsFromFile(utility::translateWStringToString(settings_path.wstring()));
-#else
-	engine->settings_ = engine::loadSettingsFromFile(settings_file_name);
 #endif
+	engine->settings_ = engine::loadSettingsFromFile(utility::translateWStringToString(settings_path.wstring()));
 	ASSERT_MSG_RETURN_NULL(engine->settings_ != nullptr, "Failed to load settings file: %s", settings_file_name.c_str());
 
 #ifdef BOREAL_DEPLOY
-	const std::filesystem::path data_path = executable_dir / utility::translateStringToWString(engine->settings_->engine_settings.data_root_path);
+	const std::filesystem::path data_path = project_root / utility::translateStringToWString(engine->settings_->engine_settings.data_root_path);
 	engine->settings_->engine_settings.data_root_path = utility::translateWStringToString(data_path.wstring());
 #endif
 
@@ -138,10 +149,10 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	render_device_desc.enable_debug_validation_layer = false;
 #ifndef BOREAL_DEPLOY
 	render_device_desc.frame_capture = frame_capture;
-	const auto settings_path = std::filesystem::absolute(utility::translateStringToWString(settings_file_name));
-	render_device_desc.project_shader_directory = settings_path.parent_path() / L"shaders";
+	render_device_desc.project_shader_directory = std::filesystem::absolute(
+		utility::translateStringToWString(engine->settings_->engine_settings.data_root_path)) / L"shaders";
 #else
-	render_device_desc.project_shader_directory = executable_dir / L"project-shaders";
+	render_device_desc.project_shader_directory = project_root / L"project-shaders";
 #endif
 #ifdef BOREAL_PROFILING
 	render_device_desc.profiler = core::IProfiler::get();
@@ -168,7 +179,17 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	}
 #endif
 
-	engine->input_ = platform::IInput::create(engine->settings_->engine_settings.data_root_path,
+	const auto input_file = utility::translateStringToWString(engine->settings_->engine_settings.input_config_name) + L".json";
+	auto config_dir = settings_path.parent_path();
+	if (!std::filesystem::is_regular_file(config_dir / input_file, error))
+	{
+		config_dir = project_root / L"config";
+		if (!std::filesystem::is_regular_file(config_dir / input_file, error))
+		{
+			config_dir = utility::translateStringToWString(engine->settings_->engine_settings.data_root_path);
+		}
+	}
+	engine->input_ = platform::IInput::create(utility::translateWStringToString(config_dir.wstring()),
 		engine->settings_->engine_settings.input_config_name,
 		engine->window_->getHandle());
 	ASSERT_MSG_RETURN_NULL(engine->input_ != nullptr, "Failed to create input");
@@ -190,7 +211,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
 	}
 
-	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, &settings_file_name, viewport_host]()
+	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, &settings_path, viewport_host]()
 	{
 		if (viewport_host)
 		{
@@ -198,7 +219,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		}
 		else
 		{
-			engine->debug_menu_->configureGui(settings_file_name, *engine->renderer_);
+			engine->debug_menu_->configureGui(utility::translateWStringToString(settings_path.wstring()), *engine->renderer_);
 		}
 	});
 	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
@@ -874,6 +895,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 		renderer_->setRayTraceStatsEnabled(false);
 		if (!viewport_host_ && debug_menu_)
 		{
+			debug_menu_->updateDebugView(*renderer_);
 			if (debug_menu_->hasVisibleInterface())
 			{
 				const engine::DebugMenu::MenuRequest request = debug_menu_->draw(*current_scene_, *renderer_);

@@ -68,7 +68,9 @@ bool Exposure::addPasses(FrameGraph& targets, const ITexture* temporal, const Po
 		debug_view == EDebugRenderView::kSoftwareSpecularContribution ||
 		debug_view == EDebugRenderView::kDirectOnly || debug_view == EDebugRenderView::kDiffuseIblOnly ||
 		debug_view == EDebugRenderView::kIndirectOnly || debug_view == EDebugRenderView::kSoftwareGiSkyBounce ||
-		debug_view == EDebugRenderView::kSsgiRaw;
+		debug_view == EDebugRenderView::kSsgiRaw || debug_view == EDebugRenderView::kSoftwareGiRaw ||
+		debug_view == EDebugRenderView::kDiffuseSkyRaw || debug_view == EDebugRenderView::kDiffuseSkyHdr ||
+		debug_view == EDebugRenderView::kEmissive;
 	const bool final_color = settings.enabled && debug_view == EDebugRenderView::kFinal && !taa_debug;
 	frame = {};
 	frame.debug_lighting = expose_debug_lighting;

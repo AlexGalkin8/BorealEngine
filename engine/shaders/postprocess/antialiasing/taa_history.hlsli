@@ -1,16 +1,18 @@
 #ifndef BOREAL_TAA_HISTORY_HLSLI
 #define BOREAL_TAA_HISTORY_HLSLI
 
+#include "shared/debug_views.hlsli"
+
 // TAA stores rejection codes and accepted history weights in the unused history alpha channel.
 static const float kTaaNoHistory = -1.0;
 static const float kTaaHistoryOffScreen = -2.0;
 static const float kTaaHistoryDepthMismatch = -3.0;
 static const float kTaaClampedHistoryOffset = 2.0;
 
-float3 visualizeTaaHistory(float encoded_history, uint debug_view)
+float3 visualizeTaaHistory(float encoded_history, ETaaDebugView debug_view)
 {
     const bool history_clamped = encoded_history >= kTaaClampedHistoryOffset;
-    if (debug_view == 1)
+    if (debug_view == ETaaDebugView::kHistoryWeight)
     {
         const float weight = encoded_history - (history_clamped ? kTaaClampedHistoryOffset : 0.0);
         return saturate(weight).xxx;

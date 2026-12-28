@@ -47,6 +47,7 @@ public:
 	void applySceneInputs(RenderSceneInputs& inputs) const;
 	bool addPickingPass(FrameRecording& recording, FrameGraph& targets, const StaticMeshDrawList& draws, const scene::Camera& camera,
 		const MeshLodView& lod_view);
+	bool addSelectionPass(FrameGraph& targets, const StaticMeshDrawLists& draws, const scene::Camera& camera, const MeshLodView& lod_view);
 	bool hasWorldGrid() const { return viewport_ && !grid_unavailable_ && viewport_->settings.world_grid_spacing > 0.0f; }
 	void drawWorldGrid(ICommandList& commands, const scene::Camera& camera, ITexture& scene_color, ITexture& depth);
 
@@ -55,6 +56,8 @@ private:
 	IRenderDevice& device_;
 	IPipelineStateManager& pipelines_;
 	StaticMeshPipelines picking_;
+	StaticMeshPipelines selection_;
+	IPipelineState* outline_ = nullptr;
 	IPipelineState* grid_pipeline_ = nullptr;
 	bool grid_unavailable_ = false;
 	Viewport* viewport_ = nullptr;

@@ -56,6 +56,25 @@ void D3D12TextureReadback::copyFrom(ICommandList& commands, const ITexture& text
 }
 
 
+bool D3D12TextureReadback::copyPixelFrom(ICommandList& commands, const ITexture& texture, uint32_t x, uint32_t y)
+{
+	const auto& desc = texture.getDesc();
+	if (texture_desc_.width != 1 || texture_desc_.height != 1 || desc.format != ETextureFormat::kRGBA8_Unorm ||
+		desc.format != texture_desc_.format || desc.cube || desc.depth != 1 || x >= desc.width || y >= desc.height) return false;
+
+	D3D12_TEXTURE_COPY_LOCATION source = {};
+	source.pResource = static_cast<const D3D12Texture&>(texture).getResource();
+	source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	D3D12_TEXTURE_COPY_LOCATION destination = {};
+	destination.pResource = buffer_.get();
+	destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	destination.PlacedFootprint.Footprint = { DXGI_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, row_pitch_ };
+	const D3D12_BOX box{ x, y, 0, x + 1, y + 1, 1 };
+	static_cast<D3D12CommandList&>(commands).getD3D12CommandList()->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
+	return true;
+}
+
+
 ITextureReadback::Mapping D3D12TextureReadback::map()
 {
 	const D3D12_RANGE read_range = { 0, size_ };
