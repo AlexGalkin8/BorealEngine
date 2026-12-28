@@ -1,6 +1,7 @@
 #include "../source/levelstorage.h"
 
 #include <engine/asset/assetmanager.h>
+#include <engine/asset/scenereferences.h>
 #include <engine/core/asset/texturemips.h>
 #include <engine/core/asset/meshlod.h>
 #include <engine/scene/scene.h>
@@ -137,7 +138,16 @@ void run(const fs::path& scratch)
 	const fs::path scene_path = "scenes/cornell_box/cornell_box.json";
 	const fs::path model = "scenes/cornell_box/models/cornell_box.glb";
 	const fs::path environment = "environments/cornell_black.hdr";
-	for (const auto& path : { scene_path, model, environment })
+	// Keep the migration fixture path-based even though Showcase now uses GUIDs.
+	auto legacy = nlohmann::json::parse(std::ifstream(source / scene_path));
+	require(legacy.contains("environment_id") && legacy.at("models").at(0).contains("asset_id"), "Showcase GUIDs");
+	std::string resolution_error;
+	require(resolveSceneReferences(legacy, source, resolution_error, true), resolution_error);
+	require(fs::equivalent(legacy.at("models").at(0).at("path").get<std::string>(), source / model), "Showcase model GUID");
+	require(legacy.at("environment") == environment.generic_string(), "Showcase environment GUID");
+	legacy.at("models").at(0).erase("path");
+	std::ofstream("data" / scene_path) << legacy.dump(2);
+	for (const auto& path : { model, environment })
 	{
 		fs::copy_file(source / path, "data" / path);
 	}

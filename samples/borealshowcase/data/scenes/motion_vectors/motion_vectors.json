@@ -4,10 +4,11 @@
   "name": "motion_vectors",
   "scene_path": "motion_vectors",
   "models": [
-    { "name": "box.gltf", "position": [0, -0.15, 0], "scale": [7, 0.3, 5] },
-    { "name": "box.gltf", "position": [1.6, 0.6, 0.8], "scale": [1, 1.2, 1] },
+    { "name": "box.gltf", "asset_id": "30c0bd23-f869-42ed-97b5-9ac89f64f60d", "position": [0, -0.15, 0], "scale": [7, 0.3, 5] },
+    { "name": "box.gltf", "asset_id": "30c0bd23-f869-42ed-97b5-9ac89f64f60d", "position": [1.6, 0.6, 0.8], "scale": [1, 1.2, 1] },
     {
       "name": "box.gltf",
+      "asset_id": "30c0bd23-f869-42ed-97b5-9ac89f64f60d",
       "position": [0, 0.6, -0.8],
       "rotation_euler_degrees": [0, 25, 0],
       "translation_amplitude": [1.4, 0, 0],

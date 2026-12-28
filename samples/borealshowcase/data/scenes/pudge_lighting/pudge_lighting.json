@@ -4,10 +4,12 @@
   "name": "pudge_lighting",
   "scene_path": "pudge_lighting",
   "environment": "environments/village_sky.hdr",
+  "environment_id": "a9b751db-f87e-4673-82b9-d2f05a5c12c2",
   "sky_sun": "follow_light",
   "models": [
     {
       "name": "pudge.glb",
+      "asset_id": "1371d59b-301b-408c-9d80-0d0381538720",
       "position": [0.0, 0.0, 0.0],
       "scale": [1.0, 1.0, 1.0],
       "rotation_euler_degrees": [0.0, 0.0, 0.0]

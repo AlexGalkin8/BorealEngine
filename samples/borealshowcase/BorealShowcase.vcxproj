@@ -170,6 +170,7 @@
       <CornellBox Include="data\scenes\cornell_box\cornell_box.json;data\scenes\cornell_box\models\cornell_box.glb" />
       <CornellBox Include="data\scenes\cornell_box_spheres\cornell_box_spheres.json;data\scenes\cornell_box_spheres\models\cornell_box_spheres.glb" />
       <CornellBox Include="data\environments\cornell_black.hdr" />
+      <CornellBox Include="@(CornellBox->'%(Identity).meta')" />
     </ItemGroup>
     <Copy SourceFiles="@(CornellBox->'$(ProjectDir)%(Identity)')"
           DestinationFiles="@(CornellBox->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
@@ -177,6 +178,7 @@
   <Target Name="StageManyLights" AfterTargets="Build" Condition="'$(Configuration)' != 'Deploy'">
     <ItemGroup>
       <ManyLights Include="data\scenes\many_lights\many_lights.json;data\scenes\many_lights\models\light_gallery.gltf" />
+      <ManyLights Include="@(ManyLights->'%(Identity).meta')" />
     </ItemGroup>
     <Copy SourceFiles="@(ManyLights->'$(ProjectDir)%(Identity)')"
           DestinationFiles="@(ManyLights->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />

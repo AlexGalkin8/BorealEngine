@@ -4,12 +4,14 @@
   "name": "intel_sponza",
   "scene_path": "intel_sponza",
   "environment": "scenes/intel_sponza/environment/kloppenheim_05_sky_only_4k.hdr",
+  "environment_id": "4a039f27-d40d-436a-8200-f2223a6f9660",
   "sky_sun": "follow_light",
   "exposure_ev": 0.0,
   "diffuse_ibl_intensity": 0.2,
   "models": [
     {
       "name": "NewSponza_Main_glTF_003.gltf",
+      "asset_id": "64490d30-d126-4b04-bd1c-4e8e956bbf97",
       "node_transforms": "gltf"
     }
   ],

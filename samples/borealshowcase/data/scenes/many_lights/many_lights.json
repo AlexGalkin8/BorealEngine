@@ -4,11 +4,13 @@
   "name": "many_lights",
   "scene_path": "many_lights",
   "environment": "environments/cornell_black.hdr",
+  "environment_id": "4bbca03c-ab84-4b04-a54e-a0a0356cfc1f",
   "exposure_ev": 0.0,
   "diffuse_ibl_intensity": 0.0,
   "models": [
     {
       "name": "light_gallery.gltf",
+      "asset_id": "a7b1c812-4f91-46d1-86b5-32925cb931f1",
       "actor_name": "Light Gallery",
       "node_transforms": "gltf"
     }

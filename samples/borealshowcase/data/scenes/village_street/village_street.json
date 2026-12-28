@@ -4,11 +4,13 @@
   "name": "village_street",
   "scene_path": "village_street",
   "environment": "environments/village_cloudy_sky.hdr",
+  "environment_id": "f268d263-d989-48ec-87ca-31e07fe273a8",
   "exposure_ev": 0.0,
   "sky_sun": "follow_light",
   "models": [
     {
       "name": "after_the_rain..._-_vr__sound.glb",
+      "asset_id": "c1c195d2-2e71-455e-b5df-0e917baf2d4c",
       "node_transforms": "gltf",
       "scale": [0.25, 0.25, 0.25]
     }

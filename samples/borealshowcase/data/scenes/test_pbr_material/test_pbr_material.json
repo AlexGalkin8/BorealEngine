@@ -4,10 +4,12 @@
   "name": "test_pbr_material",
   "scene_path": "test_pbr_material",
   "environment": "environments/ue_test_pbr_atmosphere.hdr",
+  "environment_id": "22a55887-f69f-4ef0-8dab-a29787c4a95d",
   "exposure_ev": 1.0,
   "models": [
     {
       "name": "gltf-test-pbr-material/source/gltfTest_PBRMaterial.glb",
+      "asset_id": "0136886c-d1dd-4c1d-b509-fdb0c42ccad3",
       "node_transforms": "gltf",
       "scale": [5.0, 5.0, 5.0]
     }

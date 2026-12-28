@@ -4,9 +4,11 @@
   "name": "pbr_materials_test",
   "scene_path": "pbr_materials_test",
   "environment": "environments/material_studio.hdr",
+  "environment_id": "69a2d719-d477-40b7-9989-5d3b703b25a1",
   "models": [
     {
       "name": "pbr_materials_test.glb",
+      "asset_id": "999707e4-8e82-4057-98f9-1cd34be0f68e",
       "node_transforms": "gltf",
       "position": [22.87, -38.84, -15.71],
       "scale": [1.0, 1.0, 1.0],
