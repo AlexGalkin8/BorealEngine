@@ -1,5 +1,7 @@
 #include "dependencies.hpp"
 
+#include <engine/asset/sceneasset.h>
+
 #include "../../../third_party/tinygltf/source/json.hpp"
 
 #include <algorithm>
@@ -83,12 +85,78 @@ void collectDependencies(const AssetRegistry& registry, AssetRecord& record, std
 	}
 	const fs::path& path = record.relative_path;
 	const auto extension = path.extension().wstring();
+
 	// FBX dependency discovery requires the importer. The registry only indexes its source.
 	if (_wcsicmp(extension.c_str(), L".fbx") == 0)
 	{
 		return;
 	}
 	const auto report = [&](const std::string& message) { diagnostics.push_back(assetPathText(path) + ": " + message); };
+	const bool model = !_wcsicmp(extension.c_str(), L".bmodel");
+	if (model || !_wcsicmp(extension.c_str(), L".bscene"))
+	{
+		// Index direct references without decoding vertex buffers or texture payloads.
+		std::set<fs::path> paths;
+		const auto scene = model ? readModelAsset(registry.root() / path) : readSceneAsset(registry.root() / path);
+		if (!scene) return report("Invalid binary scene");
+		const Json data = Json::from_cbor(scene->document, true, false);
+		if (!data.contains("settings") || !data.contains("library")) return report("Invalid binary references");
+		const Json& settings = data.at("settings");
+		const Json& library = data.at("library");
+		if (!library.is_object() || !settings.contains("models") || !settings.at("models").is_array())
+			return report("Invalid binary references");
+
+		const auto add_product = [&](const auto& products, Guid guid, const Json& value, bool optional)
+		{
+			uint32_t slot = 0;
+			if (!readProductIndex(value, slot)) return false;
+			if (!slot) return optional;
+			const auto product = products.find(AssetId{ guid, slot });
+			if (product == products.end()) return false;
+			paths.insert(product->second);
+			return true;
+		};
+		const auto index_mesh = [&](const Json& entry)
+		{
+			const auto guid = readProductGuid(entry, "asset_id");
+			if (!guid) return false;
+			if (entry.contains("mesh_id"))
+			{
+				return entry.contains("material_id") && add_product(registry.meshProducts(), *guid, entry.at("mesh_id"), false) &&
+					add_product(registry.materialProducts(), *guid, entry.at("material_id"), true);
+			}
+			const auto hierarchy = library.find(guid->toString());
+			if (hierarchy == library.end() || !hierarchy->contains("meshes") || !hierarchy->contains("materials")) return false;
+			const Json& meshes = hierarchy->at("meshes");
+			const Json& materials = hierarchy->at("materials");
+			if (!meshes.is_array() || !materials.is_array()) return false;
+			for (const Json& sub : meshes)
+				if (!add_product(registry.meshProducts(), *guid, sub, false)) return false;
+			for (const Json& sub : materials)
+				if (!add_product(registry.materialProducts(), *guid, sub, true)) return false;
+			return true;
+		};
+		for (const Json& entry : settings.at("models"))
+			if (!index_mesh(entry)) return report("Missing or invalid mesh or material");
+		if (settings.contains("foliage") && !index_mesh(settings.at("foliage"))) return report("Invalid foliage");
+		if (settings.contains("environment_id"))
+		{
+			const auto id = readProductGuid(settings, "environment_id");
+			const auto* sky = id ? registry.find(*id) : nullptr;
+			if (!sky || sky->metadata.type != EAssetType::kTexture) return report("Missing environment");
+			paths.insert(sky->relative_path);
+		}
+		for (const char* layer : { "terrain_material", "terrain_cover" })
+		{
+			if (!settings.contains(layer)) continue;
+			const Json& entry = settings.at(layer);
+			const auto guid = readProductGuid(entry, "asset_id");
+			if (!guid || !entry.contains("material_id") || !add_product(registry.materialProducts(), *guid, entry.at("material_id"), false))
+				return report("Missing or invalid terrain material");
+		}
+		record.dependencies.assign(paths.begin(), paths.end());
+		return;
+	}
 	std::set<fs::path> dependencies;
 	const auto add = [&](const fs::path& candidate)
 	{

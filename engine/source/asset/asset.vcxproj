@@ -93,18 +93,36 @@
     <ClInclude Include="..\..\include\engine\asset\assetmanager.h" />
     <ClInclude Include="..\..\include\engine\asset\scenereferences.h" />
     <ClInclude Include="source\dependencies.hpp" />
+    <ClInclude Include="..\..\include\engine\asset\compression.h" />
+    <ClInclude Include="source\compression.hpp" />
+    <ClInclude Include="source\assetfile.hpp" />
+    <ClInclude Include="source\textureassetformat.hpp" />
+    <ClInclude Include="..\..\include\engine\asset\textureasset.h" />
     <ClInclude Include="..\..\include\engine\asset\assetmetadata.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\assetid.cpp" />
+    <ClCompile Include="source\assetfile.cpp" />
+    <ClCompile Include="source\compression.cpp" />
+    <ClCompile Include="source\textureasset.cpp" />
+    <ClCompile Include="source\textureassetformat.cpp" />
     <ClCompile Include="source\assetregistry.cpp" />
     <ClCompile Include="source\assetmanager.cpp" />
     <ClCompile Include="source\modelproducts.cpp" />
+    <ClCompile Include="source\meshasset.cpp" />
+    <ClCompile Include="source\materialasset.cpp" />
+    <ClCompile Include="source\scenegeometry.cpp" />
+    <ClInclude Include="..\..\include\engine\asset\scenegeometry.h" />
+    <ClCompile Include="source\sceneasset.cpp" />
+    <ClInclude Include="..\..\include\engine\asset\sceneasset.h" />
+    <ClInclude Include="..\..\include\engine\asset\materialasset.h" />
+    <ClInclude Include="..\..\include\engine\asset\meshasset.h" />
     <ClCompile Include="source\dependencies.cpp" />
     <ClCompile Include="source\assetmetadata.cpp" />
   </ItemGroup>
   <Import Project="..\..\buildconfiguration.props" />
   <Import Project="..\..\deploy.props" Condition="'$(Configuration)' == 'Deploy'" />
+  <Import Project="..\..\third_party\compression\compression.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <CodecRoot>$(MSBuildThisFileDirectory)..\..\build\compression</CodecRoot>
+    <CodecConfig Condition="'$(Configuration)' == 'Debug'">Debug</CodecConfig>
+    <CodecConfig Condition="'$(Configuration)' != 'Debug'">Release</CodecConfig>
+    <CodecLibrary>$(CodecRoot)\$(CodecConfig)\boreal_codecs.lib</CodecLibrary>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(CodecRoot)\zstd\lib;$(CodecRoot)\lz4\lib;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Lib>
+      <AdditionalDependencies>$(CodecLibrary);%(AdditionalDependencies)</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <CodecRequired Include="$(CodecLibrary);$(CodecRoot)\zstd\lib\zstd.h;$(CodecRoot)\lz4\lib\lz4.h;$(CodecRoot)\zstd-license.txt;$(CodecRoot)\lz4-license.txt" />
+  </ItemGroup>
+  <Target Name="CheckAssetCodecs">
+    <ItemGroup>
+      <CodecMissing Include="@(CodecRequired)" Condition="!Exists('%(CodecRequired.Identity)')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="BuildAssetCodecs" DependsOnTargets="CheckAssetCodecs" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)CMakeLists.txt"
+          Outputs="$(CodecRoot)\$(CodecConfig)\built.stamp;@(CodecMissing)">
+    <Exec Command="cmake -S &quot;$(MSBuildThisFileDirectory).&quot; -B &quot;$(CodecRoot)&quot; -G &quot;Visual Studio 18 2026&quot; -A x64" />
+    <Exec Command="cmake --build &quot;$(CodecRoot)&quot; --config $(CodecConfig) --target boreal_codecs --parallel 2" />
+    <Touch Files="$(CodecRoot)\$(CodecConfig)\built.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

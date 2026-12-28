@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 
 
 namespace asset {
@@ -15,7 +14,6 @@ struct LoadedModelData;
 struct LoadedPrimitiveData;
 
 inline constexpr size_t kMeshLodCount = 2;
-inline constexpr auto kPackagedMeshLodDirectory = "cooked-mesh-lods";
 
 struct MeshLod
 {
@@ -26,14 +24,7 @@ struct MeshLod
 
 using MeshLods = std::array<MeshLod, kMeshLodCount>;
 
-enum class EMeshLodPreparation
-{
-	kRuntime,
-	kCook,
-};
-
 bool canPrepareMeshLods(const LoadedModelData& model, const LoadedPrimitiveData& primitive);
-bool prepareMeshLods(const LoadedMeshData& mesh, MeshLods& lods, const std::filesystem::path& package_root,
-	EMeshLodPreparation preparation = EMeshLodPreparation::kRuntime);
+bool prepareMeshLods(const LoadedMeshData& mesh, MeshLods& lods);
 
 }  // namespace asset

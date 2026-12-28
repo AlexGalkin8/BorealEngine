@@ -19,6 +19,13 @@ struct AssetHandle
 	const T* operator->() const { return data.get(); }
 };
 
+// Cooked material indices refer to this local table. Its handles keep shared texture data alive.
+struct ResolvedMaterial
+{
+	LoadedMaterialData parameters;
+	std::vector<AssetHandle<LoadedTextureData>> textures;
+};
+
 // Aliasing handles pin the parent model. Ambiguous names are never resolved by array order.
 struct ModelProducts
 {
@@ -45,6 +52,7 @@ public:
 	explicit AssetManager(const AssetRegistry& registry) : registry_(registry) {}
 	AssetManager(AssetRegistry&&) = delete;
 	AssetHandle<LoadedPrimitiveData> loadMesh(AssetId id);
+	AssetHandle<ResolvedMaterial> loadMaterialWithTextures(AssetId id);
 	AssetHandle<LoadedMaterialData> loadMaterial(AssetId id);
 	AssetHandle<LoadedModelData> loadModel(AssetId id);
 	AssetHandle<LoadedHdrImage> loadEnvironment(AssetId id);
@@ -53,10 +61,13 @@ public:
 	static ModelImport splitModel(AssetId id, LoadedModelData data);
 
 	static LoadedModelData importModel(const std::string& path, bool defer_textures);
+	static std::optional<LoadedTextureData> importTexture(const std::filesystem::path& source, const AssetMetadata& metadata);
 	static LoadedModelData importMaterial(const std::string& path);
 
 private:
 	const AssetRegistry& registry_;
+	std::map<AssetId, std::weak_ptr<const ResolvedMaterial>> materials_;
+	std::map<AssetId, std::weak_ptr<const LoadedPrimitiveData>> meshes_;
 	std::map<AssetId, std::weak_ptr<const LoadedModelData>> models_;
 	std::map<AssetId, std::weak_ptr<const LoadedHdrImage>> environments_;
 	std::map<AssetId, std::weak_ptr<const LoadedTextureData>> textures_;

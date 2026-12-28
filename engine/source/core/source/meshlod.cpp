@@ -215,34 +215,23 @@ bool canPrepareMeshLods(const LoadedModelData& model, const LoadedPrimitiveData&
 }
 
 
-bool prepareMeshLods(const LoadedMeshData& mesh, MeshLods& lods, const std::filesystem::path& package_root, EMeshLodPreparation preparation)
+bool prepareMeshLods(const LoadedMeshData& mesh, MeshLods& lods)
 {
 	lods = {};
 	if (!canSimplifyMesh(mesh))
 	{
 		return false;
 	}
-	const bool cooking = preparation == EMeshLodPreparation::kCook;
-	const bool packaged = !package_root.empty();
-	if (cooking && !packaged)
-	{
-		return false;
-	}
-	const std::filesystem::path path = getCacheFile(mesh, packaged ? package_root : getCacheRoot());
+	const auto path = getCacheFile(mesh, getCacheRoot());
 	const auto cache_lock = derived::lockKey(path);
 	if (!path.empty() && readCache(path, mesh, lods))
 	{
 		return true;
 	}
-	if (packaged && !cooking)
-	{
-		return false;
-	}
 	generateLods(mesh, lods);
 	if (!path.empty())
 	{
-		const bool saved = writeCache(path, lods);
-		return !cooking || saved || readCache(path, mesh, lods);
+		writeCache(path, lods);
 	}
 	return true;
 }

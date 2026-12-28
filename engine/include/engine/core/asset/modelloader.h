@@ -2,6 +2,7 @@
 
 #include <engine/core/asset/assetallocator.h>
 #include <engine/core/asset/modelnode.h>
+#include <engine/core/asset/meshlod.h>
 
 #include <cstdint>
 #include <string>
@@ -100,6 +101,7 @@ struct LoadedPrimitiveData
 	uint32_t primitive_index = 0;
 	int32_t material_index = -1;
 	LoadedMeshData mesh_data;
+	MeshLods mesh_lods;
 };
 
 struct LoadedMeshInstance
