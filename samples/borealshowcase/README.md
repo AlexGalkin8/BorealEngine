@@ -2,20 +2,49 @@
 
 Use the [launch guide](../../docs/running-showcase.md) to build and run the
 sample. The following comparisons use Debug or Release, **F6** for the level
-menu and **F1** for the debug menu. The current [settings](data/settings.json)
+menu and **F1** for the debug menu. The current [settings](config/settings.json)
 select Intel Sponza, XeGTAO and hybrid reflections.
+
+## Runtime and authoring assets
+
+Editor, Showcase and Deploy share the binary levels in `data/scenes/<name>.bscene`.
+Save edits directly in Editor. Deploy copies only the selected levels and their dependencies.
+
+| Directory under `data/` | Contents |
+| --- | --- |
+| `scenes/` | Nine editable levels, one .bscene per level |
+| `models/` | One directory per model with its geometry, materials and textures |
+| `hdri/` | Sky and studio environments |
+| `ui/` | Loading screen and fonts |
+
+Each set contains mesh, material and optional texture products. Scenes store
+the hierarchy. Use **Place mesh** to reuse individual primitives. Each `.bmesh`
+contains the original geometry and any simplified index buffers. File names are
+for browsing. References use the GUID and sub-ID stored in the binary header.
+Move assets rather than copying them within the data root to avoid duplicate IDs.
+Debug and Release record staged asset paths in `showcase-assets.txt` in the intermediate directory.
+A later build moves stale tracked copies to `previous-assets/` there. Copies made
+before tracking began are outside the manifest and may need a clean output directory.
+
+The original import inputs under `authoring` are optional. To deliberately replace
+the edited levels from a source snapshot, build the Deploy cooker, back up your
+work and run `./engine/deploy/cook_scenes.ps1 -Projects borealshowcase -ImportRoot samples/borealshowcase/authoring -PublishShowcase`.
+Publication matches imported assets to current project paths by ID. An unknown
+product stops publication before replacement. Choose a project path for that
+product from the loose import output first. Only the matched files are replaced.
+Other levels and folders stay in place. The previous versions are in the build batch under `previous/`.
 
 ## Intel Sponza
 
 Git LFS stores the binary geometry, textures and HDR environments for the
 default level. If the checkout skipped large files, run this from the repository
-root before launching Showcase or opening it in the editor.
+root before opening the project. Only source reimport needs the original glTF and images.
 
 ```powershell
-git lfs pull --include="samples/borealshowcase/data/scenes/intel_sponza/**"
+git lfs pull --include="samples/borealshowcase/data/**"
 ```
 
-The [level](data/scenes/intel_sponza/intel_sponza.json) defines a comparison
+The [level](authoring/scenes/intel_sponza/intel_sponza.json) defines a comparison
 camera and directional light, uses the sky-only environment, and aligns the
 sun disk with the light. The default Deploy package uses a smaller level set.
 See [Build a Deploy package](../../docs/build.md#build-a-deploy-package).
@@ -31,15 +60,11 @@ pwsh -NoProfile -File .\samples\borealshowcase\install_intel_sponza.ps1 -Archive
 
 The archive supplies `kloppenheim_05_4k.hdr`. The level also needs
 `kloppenheim_05_sky_only_4k.hdr` from Git LFS. Keep both environment files
-when restoring the scene. See the [asset credits](data/scenes/intel_sponza/credits_license.txt).
+when restoring the scene. See the [asset credits](authoring/scenes/intel_sponza/credits_license.txt).
 
 ## Cornell Box
 
-Choose `cornell_box` or `cornell_box_spheres` from **Levels**. The presets
-share the same red and green walls, camera, ceiling light and manual exposure
-of 0 EV. The first has two matte blocks. The second has a matte sphere and a
-polished metal sphere. The ceiling panel is emissive, a point light supplies
-direct lighting, and both presets use a black HDR environment.
+Choose `cornell_box_spheres` from **Levels**. The scene uses a matte sphere, a polished metal sphere, a ceiling panel, a point light and a black HDR environment at 0 EV.
 
 In `cornell_box_spheres`, use these controls to isolate effects.
 

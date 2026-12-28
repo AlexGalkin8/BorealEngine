@@ -1,5 +1,9 @@
-samples/borealshowcase/data/scenes/village_street/models/after_the_rain..._-_vr__sound.glb filter=lfs diff=lfs merge=lfs -text
-samples/borealshowcase/data/scenes/intel_sponza/models/*.bin filter=lfs diff=lfs merge=lfs -text
-samples/borealshowcase/data/scenes/intel_sponza/models/textures/** filter=lfs diff=lfs merge=lfs -text
-samples/borealshowcase/data/scenes/intel_sponza/models/textures/**/*.meta -filter !diff !merge text eol=lf
-samples/borealshowcase/data/scenes/intel_sponza/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/data/**/*.btex filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/data/**/*.bmesh filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/data/**/*.bmat binary
+samples/borealshowcase/data/scenes/**/*.bscene binary
+samples/borealshowcase/authoring/scenes/village_street/models/after_the_rain..._-_vr__sound.glb filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/authoring/scenes/intel_sponza/models/*.bin filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/authoring/scenes/intel_sponza/models/textures/** filter=lfs diff=lfs merge=lfs -text
+samples/borealshowcase/authoring/scenes/intel_sponza/models/textures/**/*.meta -filter !diff !merge text eol=lf
+samples/borealshowcase/authoring/scenes/intel_sponza/environment/*.hdr filter=lfs diff=lfs merge=lfs -text

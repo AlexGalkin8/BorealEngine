@@ -1,5 +1,6 @@
 # Build outputs
 build/
+/.asset-trash/
 
 # Visual Studio files
 .vs/
@@ -10,4 +11,4 @@ build/
 *.tlog
 
 # Local level used for packaging checks
-/data/scenes/606/
+/authoring/scenes/606/

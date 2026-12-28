@@ -1,0 +1,19 @@
+{
+  "engine": [
+    { "data_root_path"    : "authoring"          },
+    { "default_scene_name": "intel_sponza"   },
+    { "input_config_name" : "input"         },
+    { "window_name"       : "Boreal Showcase"},
+    { "window_width"      : 1280            },
+    { "window_height"     : 720             }
+  ],
+
+  "renderer": [
+    { "render_width"  : 1280 },
+    { "render_height" : 720  },
+    { "ambient_occlusion": "xegtao" },
+    { "screen_space_reflections": true },
+    { "software_specular_reflections": true },
+    { "software_specular_ssr_fallback": true }
+  ]
+}

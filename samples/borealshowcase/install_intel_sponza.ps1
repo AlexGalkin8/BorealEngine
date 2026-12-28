@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$scene_directory = Join-Path $PSScriptRoot 'data/scenes/intel_sponza'
+$scene_directory = Join-Path $PSScriptRoot 'authoring/scenes/intel_sponza'
 $model_directory = Join-Path $scene_directory 'models'
 $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ArchivePath).Path)
 try {

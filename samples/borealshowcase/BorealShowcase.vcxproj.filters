@@ -44,47 +44,27 @@
     <None Include="data\ui\loading.rcss">
       <Filter>data\ui</Filter>
     </None>
-    <None Include="data\settings.json">
-      <Filter>data</Filter>
+    <None Include="config\motion_vectors_settings.json">
+      <Filter>config</Filter>
     </None>
-    <None Include="data\input.json">
-      <Filter>data</Filter>
+    <None Include="config\settings.json">
+      <Filter>config</Filter>
     </None>
-    <None Include="data\scenes\pbr_materials_test\pbr_materials_test.json">
+    <None Include="config\input.json">
+      <Filter>config</Filter>
+    </None>
+    <None Include="data\scenes\**\*.bscene">
       <Filter>data\scenes</Filter>
     </None>
-    <None Include="data\scenes\cornell_box\cornell_box.json">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\cornell_box\models\cornell_box.glb">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\cornell_box_spheres\cornell_box_spheres.json">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\cornell_box_spheres\models\cornell_box_spheres.glb">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\many_lights\many_lights.json">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\many_lights\models\light_gallery.gltf">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\environments\cornell_black.hdr">
-      <Filter>data\environments</Filter>
-    </None>
-    <None Include="data\scenes\pudge_lighting\pudge_lighting.json">
-      <Filter>data\scenes</Filter>
-    </None>
-    <None Include="data\scenes\test_pbr_material\test_pbr_material.json">
-      <Filter>data\scenes</Filter>
+    <None Include="data\**\*.bmesh;data\**\*.bmat;data\**\*.btex">
+      <Filter>data\assets</Filter>
     </None>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="project">
       <UniqueIdentifier>{3a5ab37d-d3c3-4b91-910b-2e4f67279b6a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="config" />
     <Filter Include="data">
       <UniqueIdentifier>{54adb81f-8204-49fb-82f5-1508d787f896}</UniqueIdentifier>
     </Filter>
@@ -97,7 +77,7 @@
     <Filter Include="data\scenes">
       <UniqueIdentifier>{d8c00f2f-c9ad-4384-9b24-45e3bfc70c5d}</UniqueIdentifier>
     </Filter>
-    <Filter Include="data\environments">
+    <Filter Include="data\assets">
       <UniqueIdentifier>{94a2de80-c7d7-46a5-bd56-f51496d6269a}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
