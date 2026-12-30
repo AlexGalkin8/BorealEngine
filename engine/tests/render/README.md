@@ -297,6 +297,32 @@ variant of `diffuse_primary` failed. Check the first two frames after a change
 and compare with a repeat of the control before attributing a difference to
 the fallback. Cache ownership can vary across runs.
 
+For the late diffuse fallback regression, run both commands below. The
+test flattens a single visible sphere in memory after configuring three
+surface hits. The BVH remains valid, but the diffuse pass rejects the
+shallow extent during preparation. The test restores the original
+transform and verifies that the continuation budget recovers.
+
+~~~powershell
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path --late-fallback
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path --late-fallback --cpu-validation
+~~~
+
+Both modes render on the GPU. The second uses the CPU-side D3D12 debug
+layer only. With Full resolution at 160 × 90, one sample, no compaction,
+no pairing and no lighting caches, the expected submitted ray counts are
+
+| Geometry | Sky | GI continuation | Specular continuation |
+| --- | --- | ---: | ---: |
+| Sphere | On | 43,200 | 43,200 |
+| Flat | On | 0 | 14,400 |
+| Flat | Off | 0 | 0 |
+| Sphere | Off | 28,800 | 28,800 |
+
+Each case also requires 14,400 primary reflection slots. A standalone
+reflection can still issue one terminal sky visibility test per slot.
+The counters include inactive slots and do not measure shading dispatches.
+
 For the shared primary window regression, run the same binary with the data
 root and `--batches`. It renders three offscreen frames at 512 × 288 with
 16 diffuse samples, three surface hits and paired reflections. It checks

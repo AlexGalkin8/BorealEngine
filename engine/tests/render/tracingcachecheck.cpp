@@ -319,7 +319,67 @@ void checkLightingSwitches(IRenderDevice& device, IRenderer& renderer, ITexture&
 }
 
 
-void checkPasses(IRenderDevice& device, const char* data, bool expect_fallback, bool batch_check, bool switches)
+void checkLateFallback(scene::Scene& scene, IRenderer& renderer, RenderPassSettings& passes, uint32_t pixels, const auto& render_frame)
+{
+	// A thin but non-degenerate mesh keeps the tracing scene valid. Only prepareDiffuse rejects its extent after graph declaration.
+	scene::StaticMeshActor* sphere = nullptr;
+	for (const auto& actor : scene.getStaticMeshActors())
+	{
+		const bool selected = actor->getName() == "sphere_mat_roughness_3";
+		actor->setVisible(selected);
+		if (selected) sphere = actor.get();
+	}
+	check(sphere != nullptr, "Missing roughness test sphere");
+	const auto original = sphere->getTransform();
+	auto flat = original;
+	flat.rotation = {};
+	flat.scale.z *= 0.0001f;
+
+	auto& diffuse = passes.indirect_diffuse;
+	diffuse.ssgi = diffuse.sky_visibility = false;
+	diffuse.bounces = 3;
+	diffuse.rays_per_pixel = 1;
+	diffuse.resolution = ESoftwareGiPixelResolution::kFull;
+	passes.indirect_specular.software_specular = true;
+	passes.indirect_specular.resolution = ESoftwareGiPixelResolution::kFull;
+	auto& tracing = passes.ray_tracing;
+	tracing.hit_lighting_cache = tracing.sky_bounce_cache = false;
+	tracing.compaction = ERayCompactionMode::kDisabled;
+	tracing.pair_gi_specular_primary_rays = tracing.pair_gi_specular_shadows = false;
+	renderer.setRayTraceStatsEnabled(true);
+	uint64_t last_frame = 0;
+	const auto verify = [&](bool thin, bool sky)
+	{
+		sphere->setTransform(thin ? flat : original);
+		scene.setDiffuseIblIntensity(sky ? 1.0f : 0.0f);
+		// Stats are read back on the next frame. Wait for the new configuration to replace the previous sample.
+		for (int i = 0; i < 3; ++i) render_frame();
+		const auto& status = renderer.getPassFrameStatus();
+		using Gi = EGlobalIlluminationMethod;
+		check(status.gi_method == (thin ? Gi::kNone : Gi::kSoftwarePixels), "Unexpected diffuse fallback");
+		check(status.reflection_method == EReflectionMethod::kSoftware, "Standalone software reflections unavailable");
+		check(renderer.getPassMapFrameGraph().recording.issues.empty(), "Fallback graph has resource issues");
+		const auto stats = renderer.getRayTraceStats();
+		check(stats && stats->frame > last_frame, "Missing current fallback counters");
+		last_frame = stats->frame;
+		const auto count = [&](ERayTraceStage stage) { return stats->stages[static_cast<size_t>(stage)].submitted; };
+		const auto gi = count(ERayTraceStage::kGiBounce);
+		const auto specular = count(ERayTraceStage::kSpecularBounce);
+		std::printf("Thin %d, sky %d, GI bounce rays %u, specular bounce rays %u\n", thin, sky, gi, specular);
+		// Full-resolution, unpaired traces submit one ray per pixel per segment, including the terminal sky any-hit.
+		const auto segments = (thin ? 0u : diffuse.bounces - 1) + (sky ? 1u : 0u);
+		check(count(ERayTraceStage::kSpecularPrimary) == pixels, "Unexpected primary reflection budget");
+		check(gi == (thin ? 0u : pixels * segments), "Unexpected GI continuation budget");
+		check(specular == pixels * segments, "Unexpected specular continuation budget");
+	};
+	verify(false, true);
+	verify(true, true);
+	verify(true, false);
+	verify(false, false);
+}
+
+
+void checkPasses(IRenderDevice& device, const char* data, std::string_view mode)
 {
 	auto scene = scene::SceneLoader::loadFromFile("test_pbr_material", data);
 	check(scene && scene->hasCamera(), "Test scene unavailable");
@@ -328,7 +388,7 @@ void checkPasses(IRenderDevice& device, const char* data, bool expect_fallback, 
 	scene->setHasDirectionalLight(true);
 	scene->getDirectionalLight().enabled = true;
 	check(scene->insertLight(scene::PointLight{}, 0), "Cannot add shadow source");
-	if (batch_check) return checkPrimaryBatches(device, *scene);
+	if (mode == "--batches") return checkPrimaryBatches(device, *scene);
 	RenderSettings settings{};
 	settings.render_width = 160;
 	settings.render_height = 90;
@@ -349,7 +409,9 @@ void checkPasses(IRenderDevice& device, const char* data, bool expect_fallback, 
 		device.waitForDirectQueue(resources.deferredReleases().lastSubmission());
 		resources.deferredReleases().collect();
 	};
-	if (switches) return checkLightingSwitches(device, *renderer, *output, passes, render_frame);
+	if (mode == "--switches") return checkLightingSwitches(device, *renderer, *output, passes, render_frame);
+	if (mode == "--late-fallback")
+		return checkLateFallback(*scene, *renderer, passes, settings.render_width * settings.render_height, render_frame);
 	const auto frame = [&](uint32_t expected)
 	{
 		render_frame();
@@ -424,7 +486,7 @@ void checkPasses(IRenderDevice& device, const char* data, bool expect_fallback, 
 		return ids;
 	};
 
-	if (expect_fallback)
+	if (mode == "--expect-fallback")
 	{
 		const auto initial = history(4, 4);
 		passes.indirect_diffuse.rays_per_pixel = 4;
@@ -491,12 +553,10 @@ int main(int argc, char** argv) try
 	const bool gpu_validation = available && !cpu_only;
 	check(device->getInfo().supports_indirect_geometry_bindings == !gpu_validation, "Unexpected geometry binding capability");
 	checkMemory(*device);
-	const bool expect_fallback = argc == 3 && std::string_view(argv[2]) == "--expect-fallback";
-	const bool batch_check = argc == 3 && std::string_view(argv[2]) == "--batches";
-	const bool switches = argc == 3 && std::string_view(argv[2]) == "--switches";
-	check(argc <= 2 || expect_fallback || batch_check || switches,
-		"Usage: tracingcachecheck [data-root [--expect-fallback|--batches|--switches]] [--cpu-validation]");
-	if (argc >= 2) checkPasses(*device, argv[1], expect_fallback, batch_check, switches);
+	const std::string_view mode = argc == 3 ? argv[2] : "";
+	check(argc <= 2 || mode == "--expect-fallback" || mode == "--batches" || mode == "--switches" || mode == "--late-fallback",
+		"Usage: tracingcachecheck [data-root [--expect-fallback|--batches|--switches|--late-fallback]] [--cpu-validation]");
+	if (argc >= 2) checkPasses(*device, argv[1], mode);
 	if (info)
 	{
 		for (uint64_t i = 0; i < info->GetNumStoredMessages(); ++i)
