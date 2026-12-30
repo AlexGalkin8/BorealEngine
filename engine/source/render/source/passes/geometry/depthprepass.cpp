@@ -26,7 +26,10 @@ std::unique_ptr<DepthPrepass> DepthPrepass::create(IRenderDevice& render_device,
 		configureGpuMeshConstants(depth);
 		depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 2 } });
 		GraphicsPipelineDesc indirect = depth;
-		configureIndirectMeshDraw(indirect);
+		if (render_device.getInfo().supports_indirect_geometry_bindings)
+		{
+			configureIndirectMeshDraw(indirect);
+		}
 		pass->gpu_instances_ = createStaticMeshPipelines(pipeline_state_manager, indirect, pass->gpu_opaque_) &&
 			createMaskedDepthPipelines(pipeline_state_manager, depth, pass->gpu_masked_, false, true);
 	}

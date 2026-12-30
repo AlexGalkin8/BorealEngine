@@ -110,8 +110,7 @@ static math::Matrix4x4 buildCascadeProjection(const scene::Camera& camera, const
 std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ShadowDepthPipelines depth_pipelines;
-	if (!createShadowDepthPipelines(pipeline_state_manager, kDirectionalShadowMapFormat,
-		render_device.getInfo().supports_unbounded_srv_tables, depth_pipelines))
+	if (!createShadowDepthPipelines(render_device, pipeline_state_manager, kDirectionalShadowMapFormat, depth_pipelines))
 	{
 		return nullptr;
 	}
@@ -131,7 +130,8 @@ std::unique_ptr<DirectionalShadowPass> DirectionalShadowPass::create(IRenderDevi
 	culling_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 4 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	culling_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, sizeof(CascadeCullConstants) / sizeof(uint32_t));
-	IPipelineState* culling_pipeline = pipeline_state_manager.createPipelineState(culling_desc);
+	IPipelineState* culling_pipeline = render_device.getInfo().supports_indirect_geometry_bindings
+		? pipeline_state_manager.createPipelineState(culling_desc) : nullptr;
 
 	IPipelineState* receiver_mask_pipeline = nullptr;
 	IPipelineState* translucent_receiver_pipeline = nullptr;

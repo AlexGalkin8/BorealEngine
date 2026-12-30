@@ -44,8 +44,7 @@ constexpr std::array<CubeFace, 6> kCubeFaces = {{
 std::unique_ptr<PointShadowPass> PointShadowPass::create(IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager)
 {
 	ShadowDepthPipelines depth_pipelines;
-	if (!createShadowDepthPipelines(pipeline_state_manager, kPointShadowMapFormat,
-		render_device.getInfo().supports_unbounded_srv_tables, depth_pipelines))
+	if (!createShadowDepthPipelines(render_device, pipeline_state_manager, kPointShadowMapFormat, depth_pipelines))
 	{
 		return nullptr;
 	}

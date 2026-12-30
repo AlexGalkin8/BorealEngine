@@ -88,7 +88,7 @@ std::unique_ptr<GBufferPass> GBufferPass::create(IRenderDevice& render_device, I
 	desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 0, 7 } });
 	desc.resource_layout_state[2] = RootParameter::makeConstants32Bits(1, sizeof(MaterialConstants) / sizeof(uint32_t));
 	pass->gpu_instances_ = createDepthVariants(pipeline_state_manager, desc, equal.gpu_meshes, write.gpu_meshes, EGBufferVariant::kInstances);
-	if (pass->gpu_instances_ && render_device.getInfo().supports_unbounded_srv_tables)
+	if (pass->gpu_instances_ && render_device.getInfo().supports_indirect_geometry_bindings && render_device.getInfo().supports_unbounded_srv_tables)
 	{
 		desc.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 3 } });
 		desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });

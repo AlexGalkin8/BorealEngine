@@ -93,7 +93,8 @@ std::unique_ptr<GpuMeshCullingPass> GpuMeshCullingPass::create(IRenderDevice& re
 	draw_commands_desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
 		DescriptorRange{ DescriptorType::kSRV, 0, 2 }, DescriptorRange{ DescriptorType::kUAV, 0, 1 } });
 	draw_commands_desc.resource_layout_state[1] = RootParameter::makeConstants32Bits(0, 1);
-	IPipelineState* draw_commands_pipeline = pipeline_state_manager.createPipelineState(draw_commands_desc);
+	IPipelineState* draw_commands_pipeline = render_device.getInfo().supports_indirect_geometry_bindings
+		? pipeline_state_manager.createPipelineState(draw_commands_desc) : nullptr;
 	return std::unique_ptr<GpuMeshCullingPass>(new GpuMeshCullingPass(render_device, *culling_pipeline, *scatter_pipeline,
 		*depth_sort_pipeline, draw_commands_pipeline));
 }

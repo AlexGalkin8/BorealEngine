@@ -78,7 +78,7 @@ bool ForwardTranslucencyPass::preparePipelines(IRenderDevice& render_device, IPi
 	{
 		return false;
 	}
-	if (render_device.getInfo().supports_unbounded_srv_tables)
+	if (render_device.getInfo().supports_indirect_geometry_bindings && render_device.getInfo().supports_unbounded_srv_tables)
 	{
 		desc.shader_state.addDefine(L"BOREAL_GPU_TRANSLUCENCY", L"1");
 		desc.rasterizer_state.cull_mode = ECullMode::kNone;
@@ -186,9 +186,9 @@ void ForwardTranslucencyPass::draw(ICommandList& commands, const StaticMeshDrawL
 	}
 
 	const FenceValue previous_use = lighting_fences_[lighting_slot_];
-	if (previous_use != 0 && !render_device_.isDirectQueueComplete(previous_use))
+	if (previous_use && !render_device_.isDirectQueueComplete(previous_use) && !render_device_.waitForDirectQueue(previous_use))
 	{
-		render_device_.waitForDirectQueue(previous_use);
+		return;
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
 	used_this_frame_ = true;

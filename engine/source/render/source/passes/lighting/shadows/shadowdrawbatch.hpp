@@ -87,8 +87,8 @@ private:
 	Frame* active_frame_ = nullptr;
 };
 
-bool createShadowDepthPipelines(IPipelineStateManager& pipeline_state_manager, ETextureFormat format, bool supports_texture_tables,
-	ShadowDepthPipelines& pipelines);
+bool createShadowDepthPipelines(const IRenderDevice& device, IPipelineStateManager& pipeline_state_manager,
+	ETextureFormat format, ShadowDepthPipelines& pipelines);
 void drawShadowDepth(ICommandList& commands, std::span<const StaticMeshDraw> draws, const math::Matrix4x4& view_projection,
 	const ShadowDepthPipelines& pipelines, const ShadowDrawBatchView& batch);
 

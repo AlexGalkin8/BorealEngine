@@ -88,7 +88,7 @@ bool ShadowDrawBatch::hasCachedBatch(uint64_t version, bool cull_cascades) const
 
 ShadowDrawBatchView ShadowDrawBatch::prepare(ICommandList& commands, std::span<const StaticMeshDraw> draws, uint64_t version, bool cull_cascades)
 {
-	if (draws.size() < 2 || draws.size() > UINT32_MAX)
+	if (!render_device_.getInfo().supports_indirect_geometry_bindings || draws.size() < 2 || draws.size() > UINT32_MAX)
 	{
 		return {};
 	}
@@ -238,8 +238,8 @@ bool ShadowDrawBatch::upload(ICommandList& commands, Frame& frame, std::span<con
 }
 
 
-bool createShadowDepthPipelines(IPipelineStateManager& pipeline_state_manager, ETextureFormat format, bool supports_texture_tables,
-	ShadowDepthPipelines& pipelines)
+bool createShadowDepthPipelines(const IRenderDevice& device, IPipelineStateManager& pipeline_state_manager,
+	ETextureFormat format, ShadowDepthPipelines& pipelines)
 {
 	GraphicsPipelineDesc depth{};
 	depth.shader_state.shader_name = "lighting/shadows/directional_shadow_depth";
@@ -254,13 +254,18 @@ bool createShadowDepthPipelines(IPipelineStateManager& pipeline_state_manager, E
 		return false;
 	}
 
+	if (!device.getInfo().supports_indirect_geometry_bindings)
+	{
+		return true;
+	}
+
 	depth.shader_state.addDefine(L"BOREAL_BATCHED_SHADOWS", L"1");
 	depth.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kViewProjectionWords + 1);
 	depth.resource_layout_state[1] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 5, 1 } });
 	depth.indirect_draw_index_root_parameter = 0;
 	depth.indirect_draw_index_root_offset = kViewProjectionWords;
 	createStaticMeshPipelines(pipeline_state_manager, depth, pipelines.indirect_opaque);
-	if (supports_texture_tables)
+	if (device.getInfo().supports_unbounded_srv_tables)
 	{
 		depth.shader_state.addDefine(L"ALPHA_MASKED", L"1");
 		depth.shader_state.shader_stages = EGraphicsShaderStage::kVertex | EGraphicsShaderStage::kPixel;

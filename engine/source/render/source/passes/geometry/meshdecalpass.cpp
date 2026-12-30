@@ -92,8 +92,19 @@ bool MeshDecalPass::prepare(const RenderSceneFrame& scene)
 	if (bindings_.cells_ && version_ == scene.snapshot_version && transforms_ == scene.draws.decal_transform_revision) return true;
 
 	PROFILE_CPU("Build mesh decal grid");
+	const auto fail = [&](std::string_view reason)
+	{
+		const PrepareFailure failure{ scene.snapshot_version, scene.draws.decal_transform_revision, reason };
+		if (prepare_failure_ != failure)
+		{
+			LOG_ERROR("Render", "Failed to prepare mesh decals for snapshot {} (transform revision {}). {}",
+				failure.version, failure.transforms, reason);
+			prepare_failure_ = failure;
+		}
+		return false;
+	};
 	if (!pipeline_) pipeline_ = createPipeline(pipelines_);
-	if (!pipeline_) return false;
+	if (!pipeline_) return fail("Pipeline creation failed.");
 
 	MeshDecalBindings next;
 	next.descriptors_.resize(kGridBuffers);
@@ -102,21 +113,23 @@ bool MeshDecalPass::prepare(const RenderSceneFrame& scene)
 	for (const auto& draw : scene.draws.decals)
 	{
 		const auto& mesh = draw.mesh;
-		if (!mesh.source_geometry || !mesh.base_color_texture || next.descriptors_.size() >= UINT32_MAX) return false;
+		if (!mesh.source_geometry) return fail("Missing source geometry.");
+		if (!mesh.base_color_texture) return fail("Missing base color texture.");
+		if (next.descriptors_.size() >= UINT32_MAX) return fail("Too many texture descriptors.");
 		const auto [it, added] = indices.try_emplace(mesh.base_color_texture, static_cast<uint32_t>(indices.size()));
 		if (added) next.descriptors_.push_back(DescriptorResource::textureSRV(mesh.base_color_texture));
 		sources.push_back({ *mesh.source_geometry, mesh.material, draw.world, it->second, draw.mirrored });
 	}
 
 	MeshDecalGrid grid;
-	if (!buildMeshDecalGrid(sources, grid)) return false;
+	if (!buildMeshDecalGrid(sources, grid)) return fail("Grid construction failed.");
 	if (!grid.triangles.empty())
 	{
 		next.constants_ = { static_cast<uint32_t>(grid.cells.size() - 1), grid.large_count };
 		next.cells_ = allocateGridBuffer(resources_, grid.cells, "MeshDecalCells");
 		next.references_ = allocateGridBuffer(resources_, grid.references, "MeshDecalReferences");
 		next.triangles_ = allocateGridBuffer(resources_, grid.triangles, "MeshDecalTriangles");
-		if (!next.cells_ || !next.references_ || !next.triangles_) return false;
+		if (!next.cells_ || !next.references_ || !next.triangles_) return fail("Grid buffer allocation failed.");
 		next.descriptors_[0] = DescriptorResource::bufferSRV(next.cells_.get());
 		next.descriptors_[1] = DescriptorResource::bufferSRV(next.references_.get());
 		next.descriptors_[2] = DescriptorResource::bufferSRV(next.triangles_.get());
@@ -139,6 +152,7 @@ void MeshDecalPass::retire()
 	releases.retire(std::move(bindings_.triangles_), last_use_);
 	bindings_ = {};
 	pending_ = {};
+	failed_upload_ = {};
 	last_use_ = 0;
 }
 
@@ -148,14 +162,12 @@ bool MeshDecalPass::addPasses(FrameGraph& frame, const FrameContext& inputs, boo
 	scheduled_ = false;
 	if (!enabled || inputs.prepared.draws.decals.empty())
 	{
+		prepare_failure_ = {};
 		if (bindings_.cells_) retire();
 		return true;
 	}
-	if (!prepare(inputs.prepared))
-	{
-		LOG_ERROR("Render", "Failed to prepare mesh decals");
-		return false;
-	}
+	if (!prepare(inputs.prepared)) return false;
+	prepare_failure_ = {};
 	if (!bindings_.cells_) return true;
 
 	// The upload is a producer for both paths, even if the raster consumer is culled.
@@ -193,13 +205,21 @@ bool MeshDecalPass::addPasses(FrameGraph& frame, const FrameContext& inputs, boo
 void MeshDecalPass::upload(ICommandList& commands)
 {
 	PROFILE_CPU("Upload mesh decals");
-	const auto upload_buffer = [&](IBuffer& buffer, const auto& data)
+	const auto upload_buffer = [&](IBuffer& buffer, const auto& data, std::string_view name)
 	{
-		return commands.uploadBuffer(buffer, data.data(), buffer.getDesc().size);
+		const size_t size = buffer.getDesc().size;
+		if (commands.uploadBuffer(buffer, data.data(), size)) return true;
+		if (failed_upload_ != name)
+		{
+			LOG_ERROR("Render", "Mesh decal upload failed for {} ({} bytes). Retrying next frame.", name, size);
+			failed_upload_ = name;
+		}
+		return false;
 	};
-	bindings_.ready_ = upload_buffer(*bindings_.cells_, pending_.cells) &&
-		upload_buffer(*bindings_.references_, pending_.references) && upload_buffer(*bindings_.triangles_, pending_.triangles);
-	if (!bindings_.ready_) LOG_ERROR("Render", "Mesh decal upload failed. Retrying next frame.");
+	bindings_.ready_ = upload_buffer(*bindings_.cells_, pending_.cells, "MeshDecalCells") &&
+		upload_buffer(*bindings_.references_, pending_.references, "MeshDecalReferences") &&
+		upload_buffer(*bindings_.triangles_, pending_.triangles, "MeshDecalTriangles");
+	if (bindings_.ready_) failed_upload_ = {};
 }
 
 

@@ -5,6 +5,7 @@
 #include "interface/gpuresourcemanager.h"
 
 #include <memory>
+#include <string_view>
 #include <vector>
 
 
@@ -58,6 +59,15 @@ private:
 	void record(ICommandList& commands, const FrameContext& inputs);
 
 private:
+	struct PrepareFailure
+	{
+		uint64_t version = 0;
+		uint64_t transforms = 0;
+		std::string_view reason;
+
+		bool operator==(const PrepareFailure&) const = default;
+	};
+
 	GpuResourceManager& resources_;
 	IPipelineStateManager& pipelines_;
 	IPipelineState* pipeline_ = nullptr;
@@ -66,6 +76,8 @@ private:
 	uint64_t revision_ = 0;
 	uint64_t version_ = 0;
 	uint64_t transforms_ = 0;
+	PrepareFailure prepare_failure_;
+	std::string_view failed_upload_;
 	FenceValue last_use_ = 0;
 	bool scheduled_ = false;
 };
