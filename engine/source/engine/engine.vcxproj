@@ -104,6 +104,7 @@
     <ClInclude Include="source\debugmenu.h" />
     <ClInclude Include="source\debug\frametimings.hpp" />
     <ClInclude Include="source\debug\passcontrols.hpp" />
+    <ClInclude Include="source\debug\renderoptions.hpp" />
     <ClInclude Include="source\debug\passmap.hpp" />
     <ClInclude Include="source\debug\gpumemorybreakdown.hpp" />
     <ClInclude Include="source\debug\passprofile.hpp" />

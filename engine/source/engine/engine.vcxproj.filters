@@ -24,6 +24,9 @@
     <ClInclude Include="source\debug\passcontrols.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>
+    <ClInclude Include="source\debug\renderoptions.hpp">
+      <Filter>source\debug</Filter>
+    </ClInclude>
     <ClInclude Include="source\debug\passmap.hpp">
       <Filter>source\debug</Filter>
     </ClInclude>

@@ -83,10 +83,11 @@ void DebugMenu::configureGui(const std::string& settings_file_name, render::IRen
 	render::ImGuiBackend::reserveFontScale(kPassMapMaximumZoom);
 	initial_settings_ = renderer.getRenderSettings();
 	configureLayout(settings_file_name);
-	auto settings = renderer.getRenderSettings().passes;
-	quality_preferences_.restore(settings, renderer.getRenderSettings().ambient_occlusion);
-	renderer.setPassSettings(settings);
-	if (!render_options_.empty()) restoreRenderOptions(renderer);
+	const auto settings = restoreRenderOptions(initial_settings_, render_options_, quality_preferences_);
+	if (settings.ambient_occlusion != initial_settings_.ambient_occlusion) renderer.setAmbientOcclusion(settings.ambient_occlusion);
+	if (settings.taa_implementation != initial_settings_.taa_implementation) renderer.setTaaImplementation(settings.taa_implementation);
+	if (settings.lighting_model != initial_settings_.lighting_model) renderer.setLightingModel(settings.lighting_model);
+	renderer.setPassSettings(settings.passes);
 }
 
 
@@ -167,11 +168,21 @@ DebugMenu::MenuRequest DebugMenu::draw(scene::Scene& scene, render::IRenderer& r
 #endif
 	drawPassMap(renderer, scene, quality_preferences_, pass_map_, pass_windows_, visible_, detailed,
 		pass_map_frame_, pass_map_navigation_, graph_fonts_);
+	// A pass can be turned off from several windows while its isolated output is still selected.
+	const auto view = render_settings.debug_view;
+	if (renderer.getPassResourcePreview() == render::EPassMapResource::kNone &&
+		unavailableView(view, render_settings.passes.indirect_diffuse) && !unavailableView(view, previous.passes.indirect_diffuse))
+	{
+		renderer.setDebugView(render::EDebugRenderView::kFinal);
+	}
 	if (quality_preferences_.discardOverrides(render_settings.passes, render_settings.ambient_occlusion))
 	{
 		ImGui::MarkIniSettingsDirty();
 	}
-	if (!resetting) rememberRenderOptions(renderer.getRenderSettings(), previous);
+	if (!resetting && rememberRenderOptions(render_options_, renderer.getRenderSettings(), previous))
+	{
+		ImGui::MarkIniSettingsDirty();
+	}
 	drawProfileStats(renderer, menu_height);
 	if (!hasVisibleInterface()) clearTimingHistory();
 	return request;

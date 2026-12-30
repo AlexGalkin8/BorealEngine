@@ -4,15 +4,13 @@
 #include <engine/render/rendersettings.h>
 #include <engine/render/shaderdiagnostics.h>
 #include <engine/render/interface/common.h>
-#include <engine/render/renderpassstatus.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
-#include <initializer_list>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -77,24 +75,6 @@ struct PassMapResourceInfo
 };
 
 using PassMapResourceInfos = std::array<PassMapResourceInfo, kPassMapResourceCount>;
-using PassMapPassMask = uint32_t;
-static_assert(kRenderPassCount <= 32);
-
-
-struct PassMapResourceAccess
-{
-	PassMapPassMask writers = 0;
-	PassMapPassMask readers = 0;
-	ERenderPass producer = ERenderPass::kCount;
-};
-
-
-struct PassMapConnection
-{
-	ERenderPass source;
-	ERenderPass target;
-	EPassMapResource resource;
-};
 
 
 struct GraphRecording
@@ -191,41 +171,6 @@ public:
 	std::shared_ptr<const core::GpuFrameDiagnostics> gpu;
 	RenderSettings settings;
 	GraphRecording recording;
-	std::span<const PassMapConnection> getConnections() const { return connections_; }
-	const PassMapResourceAccess& getAccess(EPassMapResource resource) const { return accesses_[static_cast<size_t>(resource)]; }
-
-	void reset()
-	{
-		accesses_.fill({});
-		connections_.clear();
-	}
-
-	void read(ERenderPass pass, std::initializer_list<EPassMapResource> resources)
-	{
-		for (EPassMapResource resource : resources)
-		{
-			PassMapResourceAccess& access = accesses_[static_cast<size_t>(resource)];
-			access.readers |= PassMapPassMask{ 1 } << static_cast<unsigned>(pass);
-			if (access.producer != ERenderPass::kCount && access.producer != pass)
-			{
-				connections_.push_back({ access.producer, pass, resource });
-			}
-		}
-	}
-
-	void write(ERenderPass pass, std::initializer_list<EPassMapResource> resources)
-	{
-		for (EPassMapResource resource : resources)
-		{
-			PassMapResourceAccess& access = accesses_[static_cast<size_t>(resource)];
-			access.writers |= PassMapPassMask{ 1 } << static_cast<unsigned>(pass);
-			access.producer = pass;
-		}
-	}
-
-private:
-	std::array<PassMapResourceAccess, kPassMapResourceCount> accesses_{};
-	std::vector<PassMapConnection> connections_;
 };
 
 }  // namespace render

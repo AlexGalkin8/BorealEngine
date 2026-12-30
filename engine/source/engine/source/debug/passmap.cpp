@@ -28,33 +28,10 @@ constexpr const char* kStages[] = { "Geometry", "Shadows", "Ambient occlusion", 
 	"Indirect specular", "Composition", "Postprocess" };
 
 
-Pass getOwner(const std::string& name, const render::PassMapFrameGraph& graph, const render::RenderPassFrameStatus& status)
+Stage stageFor(Pass pass, std::string_view node)
 {
-	if (name == "Forward translucency") return Pass::kForwardTranslucency;
-	if (name == "Postprocess") return Pass::kToneMapping;
-	if (name == "Resolve output") return Pass::kPostprocess;
-	if (name == "Ambient occlusion") return Pass::kSsao;
-	if (name == "Build shadow draw commands") return Pass::kDirectionalShadows;
-#ifdef BOREAL_PROFILING
-	for (const auto& pass : kPasses)
-	{
-		if (pass.pass != Pass::kPostprocess && matchesGraphPass(pass, graph.settings, status, name)) return pass.pass;
-	}
-#endif
-	for (const auto& pass : kPasses) if (name == pass.name) return pass.pass;
-	if (name.starts_with("Diffuse ") || name.starts_with("Indirect Diffuse")) return Pass::kGlobalIllumination;
-	if (name.starts_with("Specular ")) return Pass::kSoftwareSpecular;
-	if (name.starts_with("CSM ") || name == "DirectionalShadow") return Pass::kDirectionalShadows;
-	if (name.starts_with("PointShadow")) return Pass::kPointShadows;
-	if (name == "DeferredLighting") return Pass::kDeferredLighting;
-	if (name.starts_with("Exposure")) return Pass::kExposure;
-	if (name.ends_with(" TAA")) return Pass::kTaa;
-	return Pass::kCount;
-}
-
-
-Stage stageFor(Pass pass)
-{
+	if (pass == Pass::kCount && (node == "Inspector thumbnail" || node == "Render target previews" ||
+		node == "Pass resource preview" || node == "Pixel inspector readback")) return Post;
 	switch (pass)
 	{
 	case Pass::kDirectionalShadows:
@@ -162,9 +139,8 @@ Map buildMap(const render::PassMapFrameGraph& graph, const render::RenderPassFra
 		const auto& node = frame.nodes[i];
 		if (node.group) continue;
 		const auto index = map.cards.size();
-		const Pass method = getOwner(node.name, graph, status);
-		const Pass owner = isGiPass(method) ? Pass::kGlobalIllumination : method;
-		const Stage stage = stageFor(owner);
+		const Pass owner = getGraphPassOwner(node.name, graph.settings, status);
+		const Stage stage = stageFor(owner, node.name);
 		std::set<std::string_view> threads;
 		for (const auto& lane : node.recordings) threads.insert(lane.thread);
 		auto thread = threads.empty() ? std::string("--") : threads.size() > 1 ?
@@ -241,8 +217,14 @@ Map groupPasses(const Map& source, const Graph& graph, const PassMapNavigation& 
 }
 
 
-std::string groupName(const Card& card, const std::string& first)
+std::string cardName(const Card& card, const std::string& first)
 {
+	if (card.children.empty())
+	{
+		if (card.owner == Pass::kToneMapping) return "Tone mapping";
+		const auto slash = first.rfind('/');
+		return slash == std::string::npos ? first : first.substr(slash + 1);
+	}
 	if (card.owner == Pass::kGpuMeshCulling)
 		return first.starts_with("GPU occlusion") ? "Occlusion culling" : "Mesh culling";
 	if (card.stage == Diffuse)
@@ -1004,7 +986,7 @@ void wireDetails(const Wire& wire, const Map& map, const Graph& graph, bool prev
 	{
 		const auto& card = map.cards[index];
 		const auto& node = graph.nodes[card.node];
-		return std::format("{}  ({})", card.children.empty() ? node.name : groupName(card, node.name),
+		return std::format("{}  ({})", cardName(card, node.name),
 			card.mixed_queue ? "Mixed" : kGraphQueues[size_t(node.queue)]);
 	};
 	ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(wire.color), "%s  ->  %s",
@@ -1302,7 +1284,7 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 		const float center = x + kWidth*z/2;
 		text({ center, origin.y + 7*z }, title, 21, white, kStages[i], .5f);
 		const double ratio = map.frames ? col.gpu / map.duration : -1;
-		const auto total = map.frames ? std::format("{:.1f} ms · {:.0f}%", col.gpu / map.frames, ratio*100) : "--";
+		const auto total = map.frames ? std::format("{:.1f} ms Р’В· {:.0f}%", col.gpu / map.frames, ratio*100) : "--";
 		text({ center, origin.y + 31*z }, emphasis, 17, ImGui::GetColorU32(heat(ratio)), total, .5f);
 		draw.AddLine({ x, origin.y + 52*z }, { x+kWidth*z, origin.y + 52*z }, line, 2*z);
 	}
@@ -1456,8 +1438,7 @@ void canvas(Map& map, const Graph& graph, PassMapNavigation& nav, const GraphFon
 		draw.AddRect(card.pos, end, focus == i ? color : border, 4*z, 0, focus == i ? 2.f : 1.f);
 		draw.AddRectFilled(card.pos, at(3, kHeight), color, 3*z, ImDrawFlags_RoundCornersLeft);
 		draw.PushClipRect(at(5, 1), at(kWidth-5, kHeight-1), true);
-		auto name = !card.children.empty() ? groupName(card, node.name) : node.name == "Postprocess" ? std::string("Tone mapping") : node.name;
-		if (auto slash = name.rfind('/'); slash != std::string::npos) name.erase(0, slash+1);
+		auto name = cardName(card, node.name);
 		if (card.group_key.empty()) text(at(11, 11), number, 15, muted, std::format("{:02}", i+1));
 		else
 		{
@@ -1650,7 +1631,7 @@ void drawCanvasWindow(render::IRenderer& renderer, bool& open, bool& pinned, Pas
 		ImGui::TextDisabled("D %zu   C %zu   Copy %zu", queues[0], queues[1], queues[2]);
 	else if (available < 500.f * scale)
 		ImGui::TextDisabled("Direct %zu  Compute %zu  Copy %zu", queues[0], queues[1], queues[2]);
-	else ImGui::TextDisabled("%zu passes  ·  Direct %zu  ·  Compute %zu  ·  Copy %zu",
+	else ImGui::TextDisabled("%zu passes  Р’В·  Direct %zu  Р’В·  Compute %zu  Р’В·  Copy %zu",
 		queues[0] + queues[1] + queues[2], queues[0], queues[1], queues[2]);
 	ImGui::PopFont();
 	ImGui::Separator();

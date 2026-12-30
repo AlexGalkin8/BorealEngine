@@ -63,6 +63,7 @@ struct Metrics
 struct Row : Metrics
 {
 	TracePage owner = kCount;
+	bool paired = false;
 	const char* status = nullptr;
 };
 
@@ -157,6 +158,12 @@ TraceReport collectReport(RayTracingWindow& window, render::IRenderer& renderer,
 	const auto light = std::ranges::find_if(lights, [](const auto& p) { return p.enabled && p.intensity > 0 && p.radius > 0; });
 	const bool software = wasPassScheduled(passes.get(Pass::kSoftwareGi));
 
+	// A trace can be paired without a timestamp. Only link to a timing owner when one was measured.
+	const auto& pairing = passes.ray_pairing;
+	report[kSpecular].paired = pairing.primary == render::ERayPairingState::kPaired;
+	report[kSpecularSun].paired = pairing.sun == render::ERayPairingState::kPaired;
+	report[kSpecularPoint].paired = pairing.point == render::ERayPairingState::kPaired;
+
 	for (size_t i = 0; i < report.rows.size(); ++i)
 	{
 		const auto page = static_cast<TracePage>(i);
@@ -168,7 +175,7 @@ TraceReport collectReport(RayTracingWindow& window, render::IRenderer& renderer,
 			row.rays = counts.valid;
 		}
 		report.total.add(row);
-		if (row.owner != kCount) row.status = "Paired";
+		if (row.paired || row.owner != kCount) row.status = "Paired";
 		else if (row.measured || row.counted || page == kGeometry || page == kTraversal) continue;
 		else if (page == kSky)
 		{
@@ -272,7 +279,8 @@ void drawTree(RayTracingWindow& window, const TraceReport& report)
 		const float height = (header ? 1.8f : 1.65f) * em;
 		const auto pos = ImGui::GetCursorScreenPos();
 		const auto* status = header ? nullptr : report[page].status;
-		const bool inactive = status && !metrics.measured && !metrics.counted;
+		const bool paired = !header && report[page].paired;
+		const bool inactive = status && !paired && !metrics.measured && !metrics.counted;
 		const auto label = selected ? mint : inactive ? muted : text;
 		if (header) draw->AddRectFilled(pos, { pos.x + width, pos.y + height }, IM_COL32(33, 49, 64, 255));
 		ImGui::PushID(header ? -1 - group : static_cast<int>(page));
@@ -310,7 +318,7 @@ void drawTree(RayTracingWindow& window, const TraceReport& report)
 		{
 			const float status_x = pos.x + width - 0.5f * em - ImGui::CalcTextSize(status).x;
 			if (status_x > label_pos.x + ImGui::CalcTextSize(name).x + 0.5f * em)
-				draw->AddText({ status_x, label_pos.y }, muted, status);
+				draw->AddText({ status_x, label_pos.y }, paired ? mint : muted, status);
 		}
 		if (ImGui::IsItemHovered())
 		{
@@ -459,7 +467,9 @@ void drawTargets(TracePage page, render::IRenderer& renderer, RayTracingWindow& 
 			if (item == available.end() || !item->image) continue;
 			if (shown++) ImGui::SameLine();
 			const auto pos = ImGui::GetCursorScreenPos();
-			if (ImGui::InvisibleButton(item->label, { w, h + 1.5f * em })) window.preview = target;
+			ImGui::PushID(static_cast<int>(target));
+			if (ImGui::InvisibleButton("##thumbnail", { w, h + 1.5f * em })) window.preview = target;
+			ImGui::PopID();
 			const bool active = window.preview == target;
 			const bool hover = ImGui::IsItemHovered();
 			auto* draw = ImGui::GetWindowDrawList();
@@ -489,12 +499,21 @@ void drawTargets(TracePage page, render::IRenderer& renderer, RayTracingWindow& 
 		view("IBL", DebugView::kDiffuseIblOnly);
 		thumbnails({ Resource::kDiffuseSkyIrradiance, Resource::kGBufferNormal, Resource::kLightingHdr });
 	}
-	else if (page == kSsgi)
+	else if (page == kSsgi || (page == kGi && !renderer.getRenderSettings().passes.indirect_diffuse.software_gi))
 	{
-		const bool hybrid = renderer.getRenderSettings().passes.indirect_diffuse.software_gi;
-		view(hybrid ? "GI Raw" : "Raw", hybrid ? DebugView::kSoftwareGiRaw : DebugView::kSsgiRaw);
-		view("Indirect", DebugView::kIndirectOnly);
-		thumbnails({ Resource::kSsgiSource, Resource::kSsgiRaw, Resource::kSoftwareGiIndirect });
+		const auto& diffuse = renderer.getRenderSettings().passes.indirect_diffuse;
+		if (diffuse.usesScreenReuse())
+		{
+			view("GI Raw", DebugView::kSoftwareGiRaw);
+			view("Indirect", DebugView::kIndirectOnly);
+			thumbnails({ Resource::kSsgiSource, Resource::kSoftwareGiIndirect });
+		}
+		else
+		{
+			view("SSGI Raw", DebugView::kSsgiRaw);
+			view("Indirect", DebugView::kIndirectOnly);
+			thumbnails({ Resource::kSsgiSource, Resource::kSsgiRaw, Resource::kSsgiIndirect });
+		}
 	}
 	else if (page == kSsr)
 	{
@@ -583,7 +602,7 @@ void DebugMenu::drawRayTracing(scene::Scene& scene, render::IRenderer& renderer)
 					ImGui::MarkIniSettingsDirty();
 				}
 			}
-			else if (row.status) ImGui::TextColored(kElevatedMetricColor, "%s", row.status);
+			else if (row.status) ImGui::TextColored(row.paired ? kNormalMetricColor : kElevatedMetricColor, "%s", row.status);
 
 			ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.49f);
 			auto settings = renderer.getRenderSettings().passes;

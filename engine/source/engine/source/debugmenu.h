@@ -4,9 +4,8 @@
 #include <engine/render/rendersettings.h>
 #include "debug/passmap.hpp"
 #include "debug/raytracing.hpp"
-#include "renderquality.hpp"
+#include "debug/renderoptions.hpp"
 
-#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -100,8 +99,6 @@ private:
 	bool isProfileAdvanced() const;
 	void resetProfileView();
 	void setProfileAdvanced(bool advanced);
-	void rememberRenderOptions(const render::RenderSettings& current, const render::RenderSettings& previous);
-	void restoreRenderOptions(render::IRenderer& renderer);
 	void resetSettings(render::IRenderer& renderer, bool all);
 	bool confirmReset(render::IRenderer& renderer);
 	void configureLayout(const std::string& settings_file_name);
@@ -122,7 +119,7 @@ private:
 	ImFont* menu_item_font_ = nullptr;
 	std::string layout_ini_path_;
 	RenderQualityPreferences quality_preferences_;
-	std::map<std::string, std::string, std::less<>> render_options_;
+	RenderOptions render_options_;
 	EReset reset_request_ = EReset::kNone;
 	bool about_visible_ = false;
 	render::RenderSettings initial_settings_;

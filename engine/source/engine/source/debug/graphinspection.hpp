@@ -17,8 +17,6 @@ void drawGraphResources(const render::GraphRecording& graph, const render::Graph
 void drawGraphShaders(const render::GraphRecording& graph, const PassControls* pass, const render::RenderSettings& settings,
 	const render::RenderPassFrameStatus& status, const render::GraphRecording::Node* selected, DebugWindowState& window);
 #ifdef BOREAL_PROFILING
-bool matchesGraphPass(const PassControls& pass, const render::RenderSettings& settings,
-	const render::RenderPassFrameStatus& status, std::string_view node);
 void collectInspectionFrame(PassMapFrameState& state, const render::IRenderer& renderer);
 #endif
 
