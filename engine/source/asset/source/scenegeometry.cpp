@@ -3,6 +3,7 @@
 #include <engine/asset/meshasset.h>
 #include <engine/asset/sceneasset.h>
 #include <engine/asset/textureasset.h>
+#include <engine/core/utility/log.h>
 
 #include "../../../third_party/tinygltf/source/json.hpp"
 
@@ -31,6 +32,25 @@ bool readMatrix(const Json& data, math::Matrix4x4& matrix)
 }
 
 
+std::optional<LoadedPrimitiveData> readMeshProduct(const AssetRegistry& registry, AssetId id, ProductFiles* files)
+{
+	const auto product = registry.meshProducts().find(id);
+	if (product == registry.meshProducts().end())
+	{
+		LOG_ERROR("Assets", "Missing mesh {} / {}.", id.guid.toString(), id.sub_id);
+		return {};
+	}
+	auto mesh = readMeshAsset(registry.root() / product->second, id);
+	if (!mesh)
+	{
+		LOG_ERROR("Assets", "Invalid mesh '{}'.", assetPathText(product->second));
+		return {};
+	}
+	if (files) files->insert(product->second);
+	return mesh;
+}
+
+
 bool readMaterials(const AssetRegistry& registry, Guid guid, const Json& materials, LoadedModelData& model,
 	ProductFiles* files, bool standalone = false)
 {
@@ -47,10 +67,18 @@ bool readMaterials(const AssetRegistry& registry, Guid guid, const Json& materia
 			continue;
 		}
 		const auto product = registry.materialProducts().find(id);
-		if (product == registry.materialProducts().end()) return false;
+		if (product == registry.materialProducts().end())
+		{
+			LOG_ERROR("Assets", "Missing material {} / {}.", id.guid.toString(), id.sub_id);
+			return false;
+		}
 		if (files) files->insert(product->second);
 		auto material = readMaterialAsset(registry.root() / product->second);
-		if (!material || material->id != id) return false;
+		if (!material || material->id != id)
+		{
+			LOG_ERROR("Assets", "Invalid material '{}'.", assetPathText(product->second));
+			return false;
+		}
 		if (standalone) material->parameters.material_index = static_cast<uint32_t>(model.materials.size());
 		else if (material->parameters.material_index != model.materials.size()) return false;
 		for (size_t i = 0; i < material->textures.size(); ++i)
@@ -64,24 +92,37 @@ bool readMaterials(const AssetRegistry& registry, Guid guid, const Json& materia
 				if (texture_id.sub_id)
 				{
 					const auto texture = registry.textureProducts().find(texture_id);
-					if (texture == registry.textureProducts().end()) return false;
-					relative = texture->second;
+					if (texture != registry.textureProducts().end()) relative = texture->second;
 				}
 				else
 				{
 					const auto* record = registry.find(texture_id.guid);
-					if (!record || !isCookedTexture(record->relative_path)) return false;
-					relative = record->relative_path;
+					if (record && isCookedTexture(record->relative_path)) relative = record->relative_path;
+				}
+				if (relative.empty())
+				{
+					LOG_ERROR("Assets", "Material '{}' requires missing texture {} / {}.",
+						assetPathText(product->second), texture_id.guid.toString(), texture_id.sub_id);
+					return false;
 				}
 				if (files) files->insert(relative);
 				auto texture = readTextureAsset(registry.root() / relative, texture_id);
-				if (!texture) return false;
+				if (!texture)
+				{
+					LOG_ERROR("Assets", "Material '{}' references invalid texture '{}'.", assetPathText(product->second), assetPathText(relative));
+					return false;
+				}
 				texture->texture_index = static_cast<uint32_t>(it->second);
 				model.textures.push_back(std::move(*texture));
 			}
 			const auto& texture = model.textures[it->second];
 			const auto binding = kMaterialSlots[i];
-			if ((binding.srgb ? texture.srgb_mips : texture.linear_mips).pixels.empty()) return false;
+			if ((binding.srgb ? texture.srgb_mips : texture.linear_mips).pixels.empty())
+			{
+				LOG_ERROR("Assets", "Material '{}' requires {} mips for texture {} / {}.", assetPathText(product->second),
+					binding.srgb ? "sRGB" : "linear", texture_id.guid.toString(), texture_id.sub_id);
+				return false;
+			}
 			material->parameters.*binding.index = it->second;
 		}
 		model.materials.push_back(std::move(material->parameters));
@@ -108,10 +149,7 @@ bool readModel(const AssetRegistry& registry, Guid guid, const Json& data, Loade
 	{
 		AssetId id{ guid };
 		if (!readProductIndex(sub, id.sub_id)) return false;
-		const auto product = registry.meshProducts().find(id);
-		if (product == registry.meshProducts().end()) return false;
-		if (files) files->insert(product->second);
-		auto mesh = readMeshAsset(registry.root() / product->second, id);
+		auto mesh = readMeshProduct(registry, id, files);
 		if (!mesh || !primitives.emplace(mesh->mesh_index, mesh->primitive_index).second) return false;
 		if (mesh->material_index >= 0)
 		{
@@ -221,9 +259,8 @@ bool loadSceneMeshes(const AssetRegistry& registry, std::span<const MeshReferenc
 	std::map<uint32_t, int32_t> indices;
 	for (const auto& ref : refs)
 	{
-		const auto it = registry.meshProducts().find(ref.mesh);
-		if (ref.mesh.guid != guid || it == registry.meshProducts().end()) return false;
-		auto primitive = readMeshAsset(registry.root() / it->second, ref.mesh);
+		if (ref.mesh.guid != guid) return false;
+		auto primitive = readMeshProduct(registry, ref.mesh, files);
 		if (!primitive) return false;
 		primitive->material_index = -1;
 		if (ref.material)
@@ -239,7 +276,6 @@ bool loadSceneMeshes(const AssetRegistry& registry, std::span<const MeshReferenc
 			primitive->primitive_index = 0;
 		}
 		result.primitives.push_back(std::move(*primitive));
-		if (files) files->insert(it->second);
 	}
 	if (!readMaterials(registry, guid, materials, result, files, true)) return false;
 	model = std::move(result);

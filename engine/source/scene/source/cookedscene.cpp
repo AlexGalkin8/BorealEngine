@@ -1,6 +1,7 @@
 #include "cookedscene.hpp"
 
 #include <engine/asset/scenegeometry.h>
+#include <engine/core/utility/log.h>
 #include <engine/scene/sceneformat.h>
 
 
@@ -50,7 +51,12 @@ std::optional<CookedScene> readCookedScene(const asset::AssetRegistry& registry,
 	{
 		const auto id = asset::readProductGuid(settings, "environment_id");
 		const auto* record = id ? registry.find(*id) : nullptr;
-		if (!record || asset::inspectEnvironmentAsset(registry.root() / record->relative_path) != asset::AssetId{ *id }) return {};
+		if (!record || asset::inspectEnvironmentAsset(registry.root() / record->relative_path) != asset::AssetId{ *id })
+		{
+			LOG_ERROR("Assets", "Missing or invalid environment for scene {} (GUID {}).", product.id.guid.toString(),
+				id ? id->toString() : "invalid");
+			return {};
+		}
 		if (files) files->insert(record->relative_path);
 		settings["environment"] = asset::assetPathText(record->relative_path);
 	}

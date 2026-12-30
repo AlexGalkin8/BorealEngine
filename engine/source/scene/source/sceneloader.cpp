@@ -1274,6 +1274,7 @@ static std::unique_ptr<Scene> loadSceneFile(const std::string& scene_name, const
 		if (!registry.scan(root, asset::EScanMode::kReadOnly, false))
 		{
 			LOG_ERROR("Scene", "Could not index cooked assets in '{}'.", data_root_path);
+			for (const auto& issue : registry.diagnostics()) LOG_ERROR("Assets", "{}", issue);
 			return nullptr;
 		}
 		if (scene_id.isValid())

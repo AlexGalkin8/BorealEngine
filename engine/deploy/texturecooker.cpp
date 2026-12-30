@@ -174,7 +174,11 @@ static bool stageProducts(const std::filesystem::path& root, const std::filesyst
 {
 	namespace fs = std::filesystem;
 	asset::AssetRegistry registry;
-	if (!registry.scan(root, asset::EScanMode::kReadOnly, false)) return false;
+	if (!registry.scan(root, asset::EScanMode::kReadOnly, false))
+	{
+		for (const auto& issue : registry.diagnostics()) LOG_ERROR("Texture cooker", "{}", issue);
+		return false;
+	}
 	scene::SceneFiles files;
 	for (const auto* level : levels)
 	{
@@ -183,7 +187,11 @@ static bool stageProducts(const std::filesystem::path& root, const std::filesyst
 		const auto relative = asset::sceneRelativePath(root, name);
 		const auto scene = asset::readSceneAsset(registry.root() / relative);
 		if (!scene || !registry.find(scene->id.guid) || registry.find(scene->id.guid)->relative_path != relative ||
-			!scene::resolveSceneProducts(registry, *scene, &files)) return false;
+			!scene::resolveSceneProducts(registry, *scene, &files))
+		{
+			LOG_ERROR("Texture cooker", "Cannot stage scene '{}' and its dependencies.", asset::assetPathText(relative));
+			return false;
+		}
 		if (project)
 		{
 			const auto* previous = project->find(relative);

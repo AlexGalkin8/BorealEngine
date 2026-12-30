@@ -64,9 +64,10 @@ bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialText
 	if (!device) return false;
 	auto& resources = device->getResourceManager();
 	ResourceCache cache;
-	auto& commands = device->acquireCommandList(ECommandListType::kDirect, "Texture Asset Check");
+	ICommandList* commands = device->acquireCommandList(ECommandListType::kDirect, "Texture Asset Check");
+	if (!commands) return false;
 	const auto& mips = srgb ? texture.srgb_mips : texture.linear_mips;
-	auto gpu = cache.getOrCreateTexture(resources, texture, mips, srgb, commands);
+	auto gpu = cache.getOrCreateTexture(resources, texture, mips, srgb, *commands);
 	if (!gpu) return false;
 
 	// Use the native footprints for all levels, including the sub-block BC tail.
@@ -89,8 +90,8 @@ bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialText
 	native->GetCopyableFootprints(&desc, 0, desc.MipLevels, 0, layouts.data(), rows.data(), sizes.data(), &bytes);
 	auto readback = resources.createUniqueBuffer({ bytes, 0, 0, EBufferUsage::kCpuRead });
 	if (!readback) return false;
-	commands.requireTextureState(*gpu, EResourceState::kCopySrc);
-	auto* list = static_cast<D3D12CommandList&>(commands).getD3D12CommandList();
+	commands->requireTextureState(*gpu, EResourceState::kCopySrc);
+	auto* list = static_cast<D3D12CommandList*>(commands)->getD3D12CommandList();
 	for (UINT i = 0; i < desc.MipLevels; ++i)
 	{
 		D3D12_TEXTURE_COPY_LOCATION from{};
@@ -103,7 +104,7 @@ bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialText
 		to.PlacedFootprint = layouts[i];
 		list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 	}
-	device->submitCommandList(commands);
+	if (!device->submitCommandList(*commands)) return false;
 	const auto fence = device->executeCommandLists(ECommandListType::kDirect);
 	if (!fence.valid() || !device->waitForFence(fence)) return false;
 	std::vector<uint8_t> copy(bytes);
@@ -133,11 +134,12 @@ bool checkBuffer(render::IRenderDevice& device, render::EBufferUsage usage, std:
 	auto gpu = resources.createUniqueBuffer({ bytes.size(), 0, 0, usage });
 	auto readback = resources.createUniqueBuffer({ bytes.size(), 0, 0, EBufferUsage::kCpuRead });
 	if (!gpu || !readback) return false;
-	auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Mesh Asset Check");
-	if (!commands.uploadBuffer(*gpu, bytes.data(), bytes.size())) return false;
-	commands.requireBufferState(*gpu, EResourceState::kCopySrc);
-	commands.copyBufferToReadback(*gpu, *readback, bytes.size());
-	device.submitCommandList(commands);
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Mesh Asset Check");
+	if (!commands) return false;
+	if (!commands->uploadBuffer(*gpu, bytes.data(), bytes.size())) return false;
+	commands->requireBufferState(*gpu, EResourceState::kCopySrc);
+	commands->copyBufferToReadback(*gpu, *readback, bytes.size());
+	if (!device.submitCommandList(*commands)) return false;
 	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
 	std::vector<std::byte> copy(bytes.size());
 	return fence.valid() && device.waitForFence(fence) && readback->read(copy.data(), copy.size()) &&
