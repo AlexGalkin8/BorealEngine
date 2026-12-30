@@ -196,9 +196,17 @@ TextureHandle ResourceCache::getOrCreateTexture(
 		const ModelUploadTimer creation_timer(&ModelUploadTimings::texture_creation_ms);
 		resource = resources.createUniqueTexture(texture_desc, EGpuMemoryGroup::kMaterials);
 	}
-	ASSERT_MSG_RETURN_NULL(resource != nullptr, "Failed to create material texture");
+	if (!resource)
+	{
+		textures_.erase(key);
+		return {};
+	}
 	SET_RENDER_OBJECT_DEBUG_NAME(*resource, "Material {} [{}]", texture.name.empty() ? "texture" : texture.name, texture.texture_index);
-	resource->uploadPixels(mips.pixels.data(), static_cast<uint32_t>(mips.pixels.size()), &commands);
+	if (!resource->uploadPixels(mips.pixels.data(), static_cast<uint32_t>(mips.pixels.size()), &commands))
+	{
+		textures_.erase(key);
+		return {};
+	}
 	entry = resource;
 #ifndef BOREAL_DEPLOY
 	++counters_.texture_uploads;

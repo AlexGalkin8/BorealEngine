@@ -2,6 +2,7 @@
 
 #include "interface/gpuresourcemanager.h"
 
+#include <chrono>
 #include <string>
 #include <unordered_map>
 
@@ -32,6 +33,11 @@ private:
 		UniqueTexture radiance;
 		UniqueTexture diffuse_irradiance;
 		UniqueTexture specular_radiance;
+		bool source_unavailable = false;
+		std::chrono::steady_clock::time_point retry_at{};
+		std::chrono::seconds retry_delay{ 1 };
+
+		bool complete() const { return radiance && diffuse_irradiance && specular_radiance; }
 
 		EnvironmentTextures view() const
 		{

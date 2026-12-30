@@ -87,11 +87,13 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 			commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
 			if (!commands) return kInvalidFenceValue;
 		}
-		FileEntry prepared = prepareFile(std::move(upload.model), upload.textures, scene_resources.getPackagedTextureRoot(), *commands);
-		prepared.mesh_lods = std::move(upload.mesh_lods);
-		FileEntry& file = cache_.addModel(owner, path, std::move(prepared));
-		for (const asset::LoadedPrimitiveData& primitive : file.model->primitives)
+		// Record the whole model before publishing it. The lists retain already recorded copies on a failed attempt.
+		FileEntry file = prepareFile(upload.model, upload.textures, scene_resources.getPackagedTextureRoot(), *commands);
+		file.mesh_lods = std::move(upload.mesh_lods);
+		bool ready = file.model != nullptr;
+		for (const asset::LoadedPrimitiveData& primitive : upload.model->primitives)
 		{
+			if (!ready) break;
 			if (!primitive.mesh_data.vertices.empty() && !primitive.mesh_data.indices.empty())
 			{
 				if (!geometry)
@@ -99,9 +101,18 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 					geometry = render_device_.acquireCommandList(ECommandListType::kCopy, "Static geometry upload");
 					if (!geometry) return kInvalidFenceValue;
 				}
-				uploadMesh(makeMeshCacheKey(primitive.mesh_index, primitive.primitive_index), file, primitive, *geometry);
+				ready = uploadMesh(makeMeshCacheKey(primitive.mesh_index, primitive.primitive_index), file, primitive, *geometry) != nullptr;
 			}
 		}
+		if (!ready)
+		{
+			LOG_WARNING("Render", "Model upload incomplete for '{}'. Keeping the CPU payload for retry.", path);
+			upload.mesh_lods = std::move(file.mesh_lods);
+			scene_resources.retryModelUpload(path, std::move(upload));
+			continue;
+		}
+		cache_.addModel(owner, path, std::move(file));
+		upload.textures.clear();
 	}
 	if (!commands)
 	{
@@ -579,17 +590,17 @@ RenderMeshCache::FileEntry RenderMeshCache::prepareFile(std::shared_ptr<const as
 		{
 			PROFILE_CPU("Prepare material texture synchronously");
 			const ModelUploadTimer preparation_timer(&ModelUploadTimings::texture_preparation_ms);
-			asset::prepareMaterialTexture(texture, usage[index], package_root);
+			if (!asset::prepareMaterialTexture(texture, usage[index], package_root)) return {};
 		}
 		if (usage[index].srgb)
 		{
 			loaded_textures[index].srgb = cache_.getOrCreateTexture(resources_, texture, texture.srgb_mips, true, commands);
-			texture.srgb_mips = {};
+			if (!loaded_textures[index].srgb && !texture.srgb_mips.pixels.empty()) return {};
 		}
 		if (usage[index].usesLinear())
 		{
 			loaded_textures[index].linear = cache_.getOrCreateTexture(resources_, texture, texture.linear_mips, false, commands);
-			texture.linear_mips = {};
+			if (!loaded_textures[index].linear && !texture.linear_mips.pixels.empty()) return {};
 		}
 	}
 

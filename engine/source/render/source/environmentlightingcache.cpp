@@ -5,6 +5,8 @@
 #include <engine/asset/sceneasset.h>
 #include <engine/core/utility/log.h>
 
+#include <algorithm>
+
 
 namespace render {
 
@@ -20,17 +22,18 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		return {};
 	}
 
-	const auto [entry, inserted] = environment_textures_.try_emplace(path);
-	if (!inserted)
+	Entry& environment = environment_textures_[path];
+	if (environment.complete() || environment.source_unavailable || std::chrono::steady_clock::now() < environment.retry_at)
 	{
-		return entry->second.view();
+		return environment.view();
 	}
 
 	const asset::LoadedHdrImage image = asset::loadEnvironmentImage(path);
 	if (image.pixels.empty())
 	{
 		LOG_WARNING("Sky", "Failed to load HDR environment '{}'.", path);
-		return {};
+		environment.source_unavailable = true;
+		return environment.view();
 	}
 
 	const auto upload = [&](const ITexture::Desc& desc, const std::vector<float>& pixels, const char* name) -> UniqueTexture
@@ -43,7 +46,11 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		}
 
 		SET_RENDER_OBJECT_DEBUG_NAME(*texture, name);
-		texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size() * sizeof(float)));
+		if (!texture->uploadPixels(pixels.data(), static_cast<uint32_t>(pixels.size() * sizeof(float))))
+		{
+			LOG_WARNING("Sky", "Failed to upload {} for HDR environment '{}'.", name, path);
+			return nullptr;
+		}
 		return texture;
 	};
 
@@ -56,15 +63,21 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		return upload(desc, source.pixels, name);
 	};
 
-	Entry& environment = entry->second;
-	environment.radiance = upload_image(image, "SkyEnvironment");
-	environment.diffuse_irradiance = upload_image(buildDiffuseIrradiance(image), "DiffuseIrradiance");
+	// Published textures can still be referenced by earlier frames. Only fill missing slots.
+	if (!environment.radiance)
+	{
+		environment.radiance = upload_image(image, "SkyEnvironment");
+	}
+	if (!environment.diffuse_irradiance)
+	{
+		environment.diffuse_irradiance = upload_image(buildDiffuseIrradiance(image), "DiffuseIrradiance");
+	}
 
 	if (!specular_brdf_lut_)
 	{
 		specular_brdf_lut_ = upload_image(buildSpecularBrdfLut(), "SpecularBRDFLut");
 	}
-	if (specular_brdf_lut_)
+	if (specular_brdf_lut_ && !environment.specular_radiance)
 	{
 		const PrefilteredEnvironment specular = buildSpecularEnvironment(image);
 		ITexture::Desc cube_desc = {};
@@ -74,6 +87,12 @@ EnvironmentTextures EnvironmentLightingCache::getOrCreate(const std::string& pat
 		cube_desc.format = ETextureFormat::kRGBA32_Float;
 		cube_desc.cube = true;
 		environment.specular_radiance = upload(cube_desc, specular.pixels, "PrefilteredSpecularEnvironment");
+	}
+	if (!environment.complete())
+	{
+		// Avoid decoding and filtering an HDR image every frame during sustained GPU memory pressure.
+		environment.retry_at = std::chrono::steady_clock::now() + environment.retry_delay;
+		environment.retry_delay = std::min(environment.retry_delay * 2, std::chrono::seconds{ 30 });
 	}
 	return environment.view();
 }
