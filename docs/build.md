@@ -51,12 +51,33 @@ msbuild samples/borealterrain/BorealTerrain.slnx /restore /p:RestorePackagesConf
 | Application | Release executable | What to open |
 |---|---|---|
 | [Editor](editor.md) | `editor/build/bin/x64/Release/Editor.exe` | A `.borealproject` or a new project |
-| [BorealShowcase](running-showcase.md) | `samples/borealshowcase/build/bin/x64/Release/BorealShowcase.exe` | Intel Sponza, Cornell Box and material tests |
+| [BorealShowcase](running-showcase.md) | `samples/borealshowcase/build/bin/x64/Release/BorealShowcase.exe` | Intel Sponza, Village and material tests |
 | [BorealTerrain](../samples/borealterrain/README.md) | `samples/borealterrain/build/bin/x64/Release/BorealTerrain.exe` | Terrain editing and runtime deformation |
 
 For direct Debug or Release launches, use the sample project directory as
 the working directory to access all its levels. The Visual Studio projects
 set this automatically. The [scene guide](scenes.md) explains path resolution.
+
+### Diagnostics by configuration
+
+| Default | Debug | Release | Deploy |
+|---|---|---|---|
+| Engine profiling and automatic GPU resource names | On | On | Off |
+| D3D12 debug layer in the application | On | Off | Off |
+| Engine shaders | Runtime DXC, debug info | Runtime DXC, optimized with debug info | Optimized, embedded by ShaderMake |
+| Manual shader reload and capture backends | Available | Available | Omitted |
+
+Use `/p:BorealUseProfiling=false` and `/p:BorealUseDebugNames=false` independently
+in Debug or Release. Pass the same properties to all projects that share
+libraries. The first flag also disables job timeline names. The second skips
+automatic resource names and their formatting arguments. Explicit command
+list labels are still available for errors. These options leave development
+shader debug information intact.
+
+Tracy requires `/p:BorealUseTracy=true` and engine profiling. Only `core`
+compiles its client. Deploy excludes all three options and keeps warnings
+and errors from Radeon Rays when the SDK exposes `rrSetLogLevel`.
+See [shader packaging](rendering.md#shadermake-build) for the runtime DXC fallback.
 
 ## Dependency setup
 

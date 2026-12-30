@@ -10,6 +10,28 @@ See [GPU resources](../../../docs/gpu-resources.md) for the lifetime and
 upload rules and [Rendering a frame](../../../docs/rendering.md) for the
 passes that use the shared ray scene.
 
+## Diagnostics by configuration
+
+These checks run on the CPU without the engine libraries. The first verifies
+that an automatic name uses the assigned ID. With names disabled, it checks
+that formatting arguments are skipped and explicit labels still work.
+The second retires a failed timestamp submission alongside a valid one and
+checks destruction and reuse. `/Gy` and `/OPT:REF` remove unrelated GPU methods.
+
+~~~powershell
+$out = 'engine\build\checks\diagnostics'
+New-Item -ItemType Directory -Force $out | Out-Null
+$flags = '/nologo', '/std:c++20', '/EHsc', '/MD', '/DNOMINMAX', '/DBOREAL_RELEASE', '/DNDEBUG',
+    '/Iengine/include', '/Iengine/include/engine/render', '/Iengine/source/render/source', "/Fo$out\\"
+cl @flags /DUSE_DEBUG_NAMES engine/tests/render/renderobjectcheck.cpp /Fe"$out\names.exe"
+if ($LASTEXITCODE -eq 0) { & "$out\names.exe" }
+cl @flags /DBOREAL_DEPLOY engine/tests/render/renderobjectcheck.cpp /Fe"$out\deploy.exe"
+if ($LASTEXITCODE -eq 0) { & "$out\deploy.exe" }
+cl @flags /DBOREAL_PROFILING /Gy engine/tests/render/gputimingsubmissioncheck.cpp `
+    engine/source/render/source/debug/gpucommandlistprofiler.cpp /Fe"$out\timings.exe" /link /OPT:REF
+if ($LASTEXITCODE -eq 0) { & "$out\timings.exe" }
+~~~
+
 ## Mesh decals
 
 Build Release first. The fixture covers negative grid coordinates, mirrored
@@ -52,8 +74,8 @@ check has its own Debug Menu layout. Launch from the Showcase project root.
    units and render option. Check that a different settings path is isolated.
 2. Open **Timings** in two passes. Freeze a peak and set a baseline. Close
    one window and verify that the other can still inspect the selection.
-3. Cancel **UI в†’ Reset Layout** and verify the windows remain open.
-   Confirm it and verify that render options survive. Confirm **Tools в†’ Reset All
+3. Cancel **UI > Reset Layout** and verify the windows remain open.
+   Confirm it and verify that render options survive. Confirm **Tools > Reset All
    Settings**, restart and check that overrides and pins stay cleared.
    Change manual EV before each reset and verify it survives in the current
    scene. Exit before reopening the graph and check Fit to View on restart.
@@ -61,7 +83,7 @@ check has its own Debug Menu layout. Launch from the Showcase project root.
    `/p:BorealUseProfiling=false`, freeze the graph and check the frame ID
    in the inspector and menu bar. Restart with profiling and verify the
    preference is still disabled.
-4. Check **Auto** at 1920Г—1080 (100%), 2560Г—1440 (135%) and 3840Г—2160
+4. Check **Auto** at 1920×1080 (100%), 2560×1440 (135%) and 3840×2160
    (200%). Switch to **Manual** at 125%, resize and restart. Verify that
    **Reset Layout** keeps the scale and **Reset All Settings** restores Auto. Check the graph, a pass inspector and Profile Stats.
    At 200%, narrow the graph to 520 pixels and check Freeze and Resume.
@@ -72,7 +94,9 @@ check has its own Debug Menu layout. Launch from the Showcase project root.
 ## Render thread handoff
 
 Verify simultaneous work, snapshot isolation, early joins, error propagation
-and worker reuse without a GPU. Run from the repository root.
+and worker reuse without a GPU. The Release check also attempts a nested
+recording and verifies that the original handoff survives. Run from the
+repository root.
 
 ~~~powershell
 New-Item -ItemType Directory -Force engine/build/checks | Out-Null
@@ -87,6 +111,33 @@ Compare the Main Thread Game update zone inside Prepare next simulation
 with Render scene on Render Thread via CpuTimeline::getLatestFrame().
 Check the same transition with a frame-bound overlay and verify that no
 update is duplicated. See [task 088](../../../agent/tasks/088-render-thread.md).
+
+## Scene jobs and shutdown
+
+From an x64 Visual Studio Developer PowerShell, check that a failed job
+blocks activation, waits for sibling work and releases captured resources.
+The test covers failure both before and after the dependent job is registered,
+a successful retry and handles that outlive their manager. Two concurrent
+shutdown callers must both wait for accepted work and its dependents.
+Scheduling during shutdown must return an empty handle.
+
+~~~powershell
+$out = 'engine\build\checks'
+New-Item -ItemType Directory -Force $out | Out-Null
+cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /DBOREAL_RELEASE /Iengine/include `
+  engine/tests/render/scenejobscheck.cpp engine/source/core/source/jobmanager.cpp `
+  /Fo"$out\\" /Fe"$out\scenejobscheck.exe"
+if ($LASTEXITCODE -eq 0) { & "$out\scenejobscheck.exe" }
+~~~
+
+For [assetpreparationcheck.cpp](../scene/assetpreparationcheck.cpp) use the
+[pass lifetime check](#pass-lifetime-check) compiler and link flags with a
+matching Release library. Substitute the scene test's source and output names.
+The test never creates a graphics device. It checks a GPU cache hit, then
+submits a truncated RGBA texel and a valid one through `ResourceManager`.
+It also holds the only worker to test duplicate scheduling, early consumption,
+owner destruction, rejection of a later texture and rejection of the completion
+job. Expect a warning for `test-texel` and a successful exit.
 
 ## Parallel command recording
 
@@ -125,7 +176,9 @@ dxc -HV 2021 -T cs_6_6 -E computeShader -I engine/shaders -Fo "$env:TEMP\sharedh
 ## Lighting plan check
 
 Run this standalone check before changing GI fallback, reflection debug views,
-depth hierarchy selection or sky ray sharing. Replace `/DBOREAL_RELEASE` with
+depth hierarchy selection or sky ray sharing. The matrix covers standalone SSGI fallback,
+hybrid reuse, Sky Bounce, one to six surface hits, unavailable ray scenes, AO previews
+and shadow consumers in isolated views. Replace `/DBOREAL_RELEASE` with
 `/DBOREAL_DEPLOY` to check the shipping configuration.
 
 ```powershell
@@ -135,15 +188,342 @@ if ($LASTEXITCODE -eq 0) { & "$env:TEMP\lightingplancheck.exe" }
 
 A nonzero exit code identifies the failed check in the source.
 
+## Pass lifetime check
+
+Build BorealShowcase in Release x64 first. Run from the repository root in an x64
+Visual Studio Developer PowerShell. This D3D12 check uses an offscreen output and
+a scene with no meshes. It needs the Release shader dependencies and a hardware adapter.
+
+```powershell
+$out = 'engine\build\checks\passes'
+New-Item -ItemType Directory -Force $out | Out-Null
+$release = 'samples\borealshowcase\build\bin\x64\Release'
+foreach ($file in 'dxcompiler.dll','dxil.dll','NRD.dll','WinPixEventRuntime.dll','assimp.dll') {
+    Copy-Item -LiteralPath "$release\$file" -Destination $out -Force
+}
+cl /nologo /std:c++20 /EHsc /O2 /MD /DBOREAL_RELEASE /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNDEBUG /DNOMINMAX `
+    /Iengine/include /Iengine/include/engine/render /Iengine/source/render/source engine/tests/render/passlifetimecheck.cpp `
+    /Fo"$out\passlifetimecheck.obj" /Fe"$out\passlifetimecheck.exe" /link /LTCG /DEBUG:NONE /OPT:REF /OPT:ICF `
+    /LIBPATH:engine/build/lib/engine/x64/Release /LIBPATH:engine/packages/WinPixEventRuntime.1.0.240308001/bin/x64 `
+    engine.lib engine/build/assimp/install/release/lib/Assimp.lib d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib `
+    shell32.lib WinPixEventRuntime.lib ole32.lib gdi32.lib uuid.lib oleaut32.lib
+if ($LASTEXITCODE -eq 0) { & "$out\passlifetimecheck.exe" }
+```
+
+The check compares pass statuses with recorded shadow and AA nodes. It checks sparse
+point shadow slots, a zero cube budget, AO previews for all three methods, exposure
+and TAA history imports across a depth preview, resize and method switches. It waits
+for submission fences before counting textures. Exit code 0 means success.
+This test does not measure frame time or compare images.
+
+## Tracing cache check
+
+Build Release x64 and follow the [pass lifetime check](#pass-lifetime-check)
+above, substituting `tracingcachecheck` for `passlifetimecheck` in the compiler
+and executable paths. Run without arguments for the cache dependency matrix,
+buffer sizes, idle grace period, reuse and retirement behind a pending Direct
+fence. The test enables the D3D12 debug layer and GPU validation when available.
+
+For the optional offscreen scene check, stage the Radeon Rays runtime alongside
+the test executable and pass the Showcase data root from the repository root.
+
+```powershell
+Copy-Item -LiteralPath "$release\boreal-radeonrays.dll" -Destination $out -Force
+Copy-Item -LiteralPath "$release\radeonrays-kernels" -Destination $out -Recurse -Force
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path
+```
+
+The scene check renders `test_pbr_material` at 160 × 90 with the Showcase HDR
+environment. It switches reflections, BRDF continuation, separate sky sampling,
+single-hit tracing and disabled caches. Buffer totals include recently used
+tables within the grace period. Additional frames verify the legacy shadow-only request,
+the cache and CSM exclusions, paired shadows, primary pairing with and without the
+diffuse sky producer, and clearing all three statuses when switching back to Off.
+With NRD present, check local history IDs across sample count changes, full and
+half resolutions, and switches between REBLUR, temporal bilateral and RELAX.
+The extra bilateral textures must survive 29 unused submissions and retire
+on the 30th. Both inactive signals release their local textures. To exercise
+automatic fallback, stage a separate copy of the test without `NRD.dll` and
+append `--expect-fallback` after the data root. Both signals must allocate
+the bilateral pairs and retain them across sample count changes.
+
+For lighting switches, use the same executable with `--switches`. It renders
+38 frames without restarting the renderer. The sequence covers both caches,
+one and two surface hits, sky bounce, standalone and hybrid GI, SSR reuse,
+independent reflections, disabled methods and the return from three raw views.
+The test checks the effective methods, graph diagnostics and nonempty RGB
+on the first and following Final frames and on each raw view. It reads the
+display output, so use a separate linear HDR capture to measure radiance.
+
+~~~powershell
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path --switches
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path --switches --cpu-validation
+~~~
+
+Run these commands in separate processes with Windows Graphics Tools installed.
+The default check requests GPU-based validation through
+`IRenderDevice::CreationDesc::enable_debug_validation_layer`. D3D12 reports
+warning 1044 when `ExecuteIndirect` changes VB, IB or root bindings because
+GPU validation can lose track of implicit resource promotions. Depth and
+GBuffer bind geometry explicitly and use `DRAW_INDEXED` arguments from GPU
+culling. Shadows and translucency use their direct paths in this mode.
+
+The second command enables CPU validation only and exercises the normal
+packed indirect draws. On a wave-capable device the first frame must include
+`Batch arguments` in both runs and `Opaque Indirect Commands` only in the
+packed run. Confirm that the two runs report `GPU` and `CPU` validation.
+A run without the debug layer cannot establish validation coverage.
+Warnings and errors fail both checks.
+
+To check a failed initial shader compilation, stage a private copy of the
+Release executable with its dependencies and a sibling `shaders` directory.
+Work only in this copy. Before starting the process, prepend a conditional
+`#error` to one file under `shaders/lighting`. Test each row in a fresh process.
+
+| Shader file | Preprocessor condition | Expected with two hits, Full BRDF, caches enabled and SSR disabled |
+| --- | --- | --- |
+| `indirect/hit_lighting.hlsl` | `defined(SOFTWARE_GI_CONTINUE_BRDF) && defined(SOFTWARE_GI_BRDF_CACHE)` | Skip sky cache reuse, keep hit reuse |
+| `indirect/ray_generation.hlsl` | `defined(SOFTWARE_GI_BRDF_CACHE)` | Skip hit reuse, keep sky reuse |
+| `diffuse/software_gi_sky.hlsl` | `defined(SOFTWARE_GI_CLAIM_SKY_CACHE)` | Keep both caches on the Full BRDF path |
+| `diffuse/software_gi_pixel_history.hlsl` | `defined(SOFTWARE_GI_GENERATE_RAYS) && !defined(SOFTWARE_GI_SPECULAR)` | Fall back to SSGI, keep software reflections |
+| `diffuse/software_gi_pixel_history.hlsl` | `defined(SOFTWARE_GI_GENERATE_RAYS) && defined(SOFTWARE_GI_SPECULAR)` | Keep diffuse GI, skip software reflections |
+| `diffuse/diffuse_primary.hlsl` | `defined(SKY_GENERATE_RAYS)` or `1` | Use environment irradiance, keep both software paths |
+
+Enable both software paths, SSGI as the fallback and a nonzero sky. Compare
+linear scene color before tone mapping with the affected option disabled
+manually. Then restore the original shader and choose **Tools > Reload Shaders**.
+Verify the requested path recovers in the same process, including when every
+variant of `diffuse_primary` failed. Check the first two frames after a change
+and compare with a repeat of the control before attributing a difference to
+the fallback. Cache ownership can vary across runs.
+
+For the shared primary window regression, run the same binary with the data
+root and `--batches`. It renders three offscreen frames at 512 × 288 with
+16 diffuse samples, three surface hits and paired reflections. It checks
+the graph buffer sizes for a 14-sample window followed by two samples, the
+two secondary ray buffers and a single reusable secondary hit buffer per
+path. The counters must report 2,359,296 diffuse and 147,456 specular primary
+slots without another GI primary trace. These counts include inactive slots.
+
+~~~powershell
+& "$out\tracingcachecheck.exe" (Resolve-Path 'samples\borealshowcase\data').Path --batches
+~~~
+
+## Scene transition check
+
+Follow the [pass lifetime check](#pass-lifetime-check) build instructions with
+`scenetransitioncheck` in place of `passlifetimecheck`. Stage the Radeon Rays
+DLL and kernels as in the [tracing cache check](#tracing-cache-check).
+Run the executable with the Showcase data root from the repository root.
+
+~~~powershell
+$data = (Resolve-Path 'samples\borealshowcase\data').Path
+& "$out\scenetransitioncheck.exe" $data
+& "$out\scenetransitioncheck.exe" $data --dynamic
+& "$out\scenetransitioncheck.exe" $data --native-dynamic
+~~~
+
+The default route keeps one renderer alive across `test_pbr_material`,
+`directional_shadows`, `many_lights` and the return to `test_pbr_material`.
+Each stop checks three nonempty 160 × 90 frames, Render Graph diagnostics
+and TAA history imports. The first frame must start fresh. On return, cached
+models and textures must be reused if there were no evictions. The memory
+log separates D3D12MA allocations from backing blocks. These figures cover
+engine allocations and do not measure total process residency.
+
+`--repeat` runs the lightweight route for 20 rounds in the same process,
+sharing the end of one round with the start of the next. Compare the third
+frame of each visit to the same scene. Track upload allocations separately
+from default heap allocations. Command lists retain regular upload pages
+across resets.
+
+`--dynamic` moves a sphere, a point light and the sun on the PBR scene at
+160 × 90. `--native-dynamic` repeats this offscreen check at 1920 × 1080.
+Both modes require software tracing. They check the two shadow passes, AO
+scheduling with traced sky and irradiance, and history after a camera cut.
+For hard directional shadows, moving the sphere must change visibility at
+pixels with unchanged nonzero depth and unchanged world normal in the RGB8
+debug views. This excludes changes caused by the moving silhouette alone.
+Restoring the sphere and restoring the sun must each recover the original
+visibility image. The test switches between XeGTAO, compute SSAO and raster
+SSAO, rejects uniform masks, then switches from FXAA back to TAA and checks
+when history becomes readable. D3D12 warnings and errors fail the check
+when the debug layer is available.
+
+All routes check Render Graph control bindings against the recorded nodes.
+Shadow preparation follows the active shadow consumer. The tone mapping
+status must match the presence of its output texture. The recorded AO
+passes must agree with the reported AO status. The dynamic routes also
+switch to compute TAA debug output, disable tone mapping, exercise the
+lighting and G-buffer clears, select SSGI and SSR, then disable AO.
+The viewer test compares the center pixel of the base color preview and
+Final against readback from the corresponding frame (one RGB8 step per
+channel). Closing the viewer must remove its previews and pixel readback.
+
+For a separate startup fallback check, stage the default route in a private
+directory. Omit `boreal-radeonrays.dll` first, then provide the DLL without
+`radeonrays-kernels`. The renderer should identify the missing path in each
+case and use SSGI. Restore both and confirm Software GI on the PBR scene.
+Run each case in a fresh process.
+
+Use `--full` instead of `--dynamic` to run the scene route with `intel_sponza`
+and `village_street` as the first two stops. This loads the full scene assets
+even at the small output resolution. Use `--native` for the same route at
+1920 × 1080. Use `--native-repeat` to run three rounds at that resolution in one
+process. Compare returns to Sponza after all three scenes have entered the cache.
+Allow enough system and GPU memory. Each frame waits for readback, so this test
+checks correctness and memory use only.
+
+For a TAA allocation failure check, use a private diagnostic build of the
+dynamic PBR case. Before the first render, make `GpuResourceManager::createUniqueTexture`
+return an empty handle once for the first or fourth `kPostprocess` request.
+Use separate runs and check the first three frames with a stationary camera.
+Expect no live TAA targets and FXAA on the first frame, four history textures
+without previous imports on the second, and both previous imports on the third.
+The requested AA settings must stay unchanged. Repeat without tone mapping
+to confirm FXAA stays off. Compare the first readback against explicit FXAA
+and AA off. The normal executable uses the real allocator throughout.
+
 ## Render quality check
 
 Run the CPU check for preset round trips, shared pass budgets and preserved
-scene and camera settings. Release also checks per-pass resets. Use
+scene and camera settings. Release also checks per-pass resets, explicit hybrid selection,
+reflection paths and Debug Menu settings restored over a different startup method. Use
 /DBOREAL_DEPLOY to check preset logic without Debug Menu controls.
 
 ```powershell
 cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Fo"$env:TEMP\renderqualitycheck.obj" /Fe"$env:TEMP\renderqualitycheck.exe" engine\tests\render\renderqualitycheck.cpp
 if ($LASTEXITCODE -eq 0) { & "$env:TEMP\renderqualitycheck.exe" }
+```
+
+Run the profile check from the repository root. This checks the actual sample settings
+through the engine loader, including the requested window mode, trace grids, BRDF,
+compaction and SSR budget. It does not create a window or measure GPU time.
+
+```powershell
+$out = New-Item -ItemType Directory -Force 'engine\build\checks\profile'
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DUNICODE /D_UNICODE /DBOREAL_RELEASE `
+    /Iengine\include /Iengine\include\engine\core /Fo"$($out.FullName)\\" /Fe"$out\renderprofilecheck.exe" `
+    engine\tests\render\renderprofilecheck.cpp engine\source\engine\source\settings.cpp `
+    engine\source\core\source\utility.cpp engine\source\core\source\log.cpp user32.lib
+if ($LASTEXITCODE -eq 0) { & "$out\renderprofilecheck.exe" }
+```
+
+## D3D12 diagnostics check
+
+[d3d12diagnosticscheck.cpp](d3d12diagnosticscheck.cpp) injects HRESULT values
+at the macro boundary. It checks success including `S_FALSE`, failure returns,
+single evaluation, call-site logging, last-error preservation and Debug-only
+breaks. It also checks repeated idle wait failures, changes to the failing
+queues, recovery, out-of-memory throttling and removal detected during
+fence polling or Present in either order.
+The test supplies its own logger and counts breaks. It creates no device.
+Run from an x64 Visual Studio developer shell at the repository root.
+
+```powershell
+$out = New-Item -ItemType Directory -Force 'engine\build\checks\diagnostics'
+foreach ($config in 'DEBUG', 'RELEASE', 'DEPLOY') {
+    cl /nologo /std:c++20 /EHsc /DNOMINMAX /DUNICODE /D_UNICODE "/DBOREAL_$config" /Iengine\include `
+        /Iengine\include\engine\render /Iengine\include\engine\core /Iengine\source\render\source `
+        /Fo"$($out.FullName)\\" /Fe"$out\diagnostics.exe" engine\tests\render\d3d12diagnosticscheck.cpp `
+        engine\source\core\source\utility.cpp user32.lib
+    if ($LASTEXITCODE) { break }
+    & "$out\diagnostics.exe"
+    if ($LASTEXITCODE) { break }
+}
+```
+
+## D3D12 device removal check
+
+Run [deviceremovalcheck.cpp](deviceremovalcheck.cpp) in its own process.
+The test calls `ID3D12Device5::RemoveDevice` on its own idle device after
+submitting work to Direct, Compute and Copy. It checks the first observer,
+rejection of new work and allocations, deferred resource retention and
+three shutdown attempts. Include the same-queue join and empty submission
+because both can return early without issuing a D3D12 command. Run all six
+observers with and without the submission worker. Each process must report one removal HRESULT,
+print `PASS` and exit with code zero. This does not trigger a driver reset.
+
+Build Release x64 Showcase first. From a developer PowerShell at the repository root run
+
+```powershell
+$out = New-Item -ItemType Directory -Force 'engine\build\checks\device'
+cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MD /DBOREAL_RELEASE /DBOREAL_PROFILING /DUSE_DEBUG_NAMES /DNDEBUG /DNOMINMAX `
+    /Iengine/include /Iengine/include/engine/render /Iengine/source/render/source engine/tests/render/deviceremovalcheck.cpp `
+    /Fo"$out\check.obj" /Fe"$out\check.exe" /link /LTCG /LIBPATH:engine/build/lib/engine/x64/Release `
+    /LIBPATH:engine/packages/WinPixEventRuntime.1.0.240308001/bin/x64 engine.lib engine/build/assimp/install/release/lib/Assimp.lib `
+    d3d12.lib dxgi.lib dxguid.lib user32.lib advapi32.lib shell32.lib WinPixEventRuntime.lib ole32.lib gdi32.lib uuid.lib oleaut32.lib
+if ($LASTEXITCODE) { throw 'Device check build failed' }
+$release = Resolve-Path samples/borealshowcase/build/bin/x64/Release
+$env:PATH = "$release;$env:PATH"
+foreach ($mode in @('', '--threaded')) {
+    foreach ($first in @('', '--shutdown-first', '--poll-first', '--wait-first', '--join-first', '--empty-first')) {
+        $options = @(@($mode, $first) | Where-Object { $_ })
+        $log = & "$out\check.exe" @options 2>&1
+        $log
+        if ($LASTEXITCODE -or @($log | Select-String 'Device removed during').Count -ne 1) {
+            throw "Device check failed for $mode $first"
+        }
+    }
+}
+```
+
+The [camera check](../scene/cameracheck.cpp) validates finite view matrices
+and frustum planes, pose preservation and aliased inputs. Seven camera
+warnings are expected for the invalid poses.
+
+```powershell
+$out = New-Item -ItemType Directory -Force 'engine\build\checks\camera'
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DUNICODE /D_UNICODE /DNDEBUG /DBOREAL_DEPLOY /Iengine\include `
+    /Iengine\include\engine\scene /Iengine\include\engine\core /Fo"$($out.FullName)\\" `
+    /Fe"$out\camera.exe" engine\tests\scene\cameracheck.cpp engine\source\scene\source\camera.cpp `
+    engine\source\core\source\log.cpp engine\source\core\source\utility.cpp user32.lib
+if ($LASTEXITCODE -eq 0) { & "$out\camera.exe" }
+```
+
+## Render recovery check
+
+Run [renderrecoverycheck.cpp](renderrecoverycheck.cpp) from a developer shell.
+This CPU test uses fake output and fence timelines. It exercises failed
+submission, a pending scene, failed idle waits, missing back buffers,
+renderer rollback, retry limits and independent editor viewport sizing.
+The viewport checks use a synthetic clock for repeated allocation failures,
+a size change during the cooldown, recovery and cancellation.
+
+```powershell
+$out = New-Item -ItemType Directory -Force 'engine\build\checks\recovery'
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include `
+    /Fo"$($out.FullName)\\" /Fe"$out\recovery.exe" engine\tests\render\renderrecoverycheck.cpp
+if ($LASTEXITCODE -eq 0) { & "$out\recovery.exe" }
+```
+
+On D3D12, exercise window and editor viewport resize independently, followed by
+picking, a UI scale change, scene activation and shutdown. Check the debug
+layer for early releases. Use a disposable test scene for fault injection.
+A terminal submission failure ends the run. Do not expect device recreation.
+
+## Frame pacing check
+
+Check scheduler drift, recovery from missed deadlines, disabled pacing and a real 30 FPS
+timer interval. This CPU check has no upper time bound on a busy machine. Use PresentMon
+for display cadence and record foreground status separately.
+
+```powershell
+cl /nologo /std:c++20 /EHsc /DNOMINMAX /Iengine\include /Fo"$env:TEMP\framepacer.obj" /c engine\source\platform\source\framepacer.cpp
+if ($LASTEXITCODE -eq 0) {
+    cl /nologo /std:c++20 /EHsc /DNOMINMAX /Iengine\include /Fo"$env:TEMP\framepacercheck.obj" /Fe"$env:TEMP\framepacercheck.exe" engine\tests\render\framepacercheck.cpp "$env:TEMP\framepacer.obj"
+    if ($LASTEXITCODE -eq 0) { & "$env:TEMP\framepacercheck.exe" }
+}
+```
+
+After a Release x64 build, exercise the idle queue shortcut, previously observed messages,
+cross-thread sends, timers, close and quit with a message-only window.
+
+```powershell
+cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /DUNICODE /DBOREAL_RELEASE /Iengine\include `
+    /Fo"$env:TEMP\windowpumpcheck.obj" /Fe"$env:TEMP\windowpumpcheck.exe" engine\tests\render\windowpumpcheck.cpp `
+    engine\build\lib\platform\x64\Release\platform.lib engine\build\lib\core\x64\Release\core.lib user32.lib gdi32.lib /link /LTCG
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\windowpumpcheck.exe" }
 ```
 
 ## GPU resource manager smoke check
@@ -167,7 +547,7 @@ available for this PowerShell session and run the check.
 ```powershell
 $debugOutput = Resolve-Path samples/borealshowcase/build/bin/x64/Debug
 $env:PATH = "$debugOutput;$env:PATH"
-.\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/authoring/environments/studio_sky.hdr
+.\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/data/hdri/material_studio.btex
 ```
 
 The check exercises all six directed queue waits, same-queue ordering,
@@ -254,6 +634,19 @@ Wide BLAS/TLAS against the native SDK scene. It builds distinct geometry at zero
 and nonzero offsets in one resource, exercises world-space and mirrored
 local-space instances, single-instance scenes, alternate roots, sampled
 traversal, and validates memory accounting and wide arena compaction.
+The GI and specular bounce checks compare indexed closest-hit results against the
+native scene, including primitive IDs, barycentrics and original slot order at nonzero
+offsets. Full and inactive batches exercise the index limit and verify that both
+closest-hit and any-hit queries overwrite stale hits with misses for inactive slots.
+The indexed dispatch check reads back the count, dispatch dimensions and permutation
+for 0, 1, 127, 128, 129 and 262,401 active rays. It checks the 56 MiB shared
+stack limit, reuse and downsizing after 30 smaller submissions, zero fences
+and idle release. A separate 327,693-ray test crosses the dispatch limit
+with inactive slots, nonzero offsets and a partial last group. Direct, sorted
+and indexed queries must preserve hit IDs and visibility in the original order.
+A layered scene exercises pending BLAS siblings and compares the fused shared hit conversion
+and the SDK dispatch to CPU-translated primitive IDs. A truncated table rejects the missing
+primitive in closest-hit queries while any-hit rays still see its geometry.
 Each shared wide build gets its own copy of the binary arena because treelet
 optimization modifies the input in place. Single-triangle regressions check
 known closest and any hits for rays parallel or nearly parallel to an AABB
@@ -340,9 +733,10 @@ Repeat with `BOREAL_DEBUG` or `BOREAL_DEPLOY` in place of `BOREAL_RELEASE`.
 
 ## Shader permutations
 
-Run this CPU check to verify 65 sources and 247 unique stage IDs, order-independent
+Run this CPU check to verify 65 sources and 238 unique stage IDs, order-independent
 define sets, conflicting defines, invalid families, paired ray material
-variants with and without mesh decals and project isolation.
+variants with and without mesh decals, Wide BVH build and traversal keys,
+development-only filtering and project isolation.
 
 ```powershell
 New-Item -ItemType Directory -Force engine/build/checks/permutations | Out-Null
@@ -353,7 +747,14 @@ Pop-Location
 ```
 
 See [ShaderMake builds](../../../docs/rendering.md#shadermake-build)
-for Deploy. Check that all 247 stages compile and that 206 are embedded.
+for Deploy. Check that all 238 stages compile and the packer preserves 205 IDs.
+After building Deploy, repeat the CPU check with `/DBOREAL_COOKED_PERMUTATIONS`
+and `/I../../obj/render/x64/Deploy/shadermake` added to the compile command.
+This checks every ID against the generated header, including the absence of all
+33 development-only variants and shared storage for identical bytecode.
+It also checks the DXBC part table for a DXIL program and rejects reflection
+and embedded debug data.
+
 For a source-free smoke test build Showcase Deploy with
 `/p:BorealDeployScene=many_lights` in a clean output directory. Verify that
 no engine `shaders/` folder is needed. Keep the separate Radeon Rays runtime
@@ -407,12 +808,16 @@ Pop-Location
 Build [pipelinejobscheck.cpp](pipelinejobscheck.cpp) with the Release renderer
 and the same include paths and libraries as the pipeline key test above. Run
 from a build directory under the checkout with the D3D12 runtime and DXC
-available. The test sends eight identical compute PSO requests, checks that a
-deliberate DXC error preserves the native PSO, verifies recovery on the same
-logical handle and closes the device with a final reload pending. Keep pipeline
-jobs enabled. The check also exercises a nested single-worker group and holds
-all workers between a reload request and a second source edit to ensure a
-late compilation cannot replace the active PSO.
+available. The test first fails creation in an empty registry, repairs the source
+and checks that a clean reload signals a retry. Eight identical compute PSO
+requests must then share one wrapper. A compiler error or a second edit during
+compilation must preserve both the native PSO and the reload revision. The test
+also verifies recovery on the same handle, cancellation without publishing,
+retry of the same edit and shutdown with a pending reload. Keep pipeline jobs
+enabled. The check also exercises a nested single-worker group, conflicting
+dependency fingerprints across stages and repeated requests while workers are
+busy. An edit made after the last click must not be published by queued work.
+A stable second request must publish exactly once.
 
 1. Run Release Showcase with an isolated BOREAL_SHADER_CACHE_DIR, PSO library
    disabled and BOREAL_PIPELINE_JOBS=off. Run once with BOREAL_SHADER_CACHE=clear

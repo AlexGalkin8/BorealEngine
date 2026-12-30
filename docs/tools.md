@@ -16,8 +16,7 @@ for the working directory and runtime dependencies.
 ## Shader Hot Reload
 
 In a Debug or Release build, save your HLSL changes and choose **Tools > Reload Shaders**
-in the Showcase Debug Menu (**F1**). Boreal Editor keeps its own
-**Reload Shaders** button on the menu bar. Edit files under the executable's
+in Editor or in the Showcase Debug Menu (**F1**). Edit files under the executable's
 sibling shader directory if present, otherwise use the engine shader tree.
 
 The command requests a single check at the beginning of the next frame. There is
@@ -28,6 +27,15 @@ work to finish and can briefly pause rendering. On failure the previous pipeline
 stay active. Check **Output**, correct the files and click **Reload Shaders**
 again. Creating a missing include also counts as a change. Rebuild the application
 for changes to C++ bindings or pipeline layouts. Deploy excludes Hot Reload.
+
+Closing the application during a reload skips unclaimed pipelines and waits for
+compilers already working on a pipeline. The `ShaderReload` log reports how many
+pipelines were skipped. The discarded batch never replaces live pipelines.
+
+If a shader failed on first use, it has no active pipeline to replace. After a successful
+reload, Software GI, Software Specular and Diffuse Sky retry missing pipelines, even if
+no registered shader changed. The affected path can recover on its next use without
+restarting Showcase. A reload with no changes keeps complete paths and their history.
 
 ## Profiling builds
 
@@ -59,17 +67,24 @@ platform and Git revision. Hover over the revision to see the full hash or use
 Press **Esc** or **Close** to return to the workspace.
 
 Open **Render → Render Graph**. The single Frame canvas
-groups recorded GPU passes by stage. CPU-only groups and culled or guarded
-passes have no cards. Each card shows execution order, actual GPU queue,
-CPU recording thread or thread count, and times in milliseconds. The graph
-node named Postprocess appears as Tone mapping. Exposure histogram,
-Exposure, TAA and FXAA get their own cards when recorded.
+groups recorded GPU passes by stage. CPU-only groups, culled passes and
+passes skipped by a runtime guard have no cards. Each card shows execution
+order and GPU queue. Detailed timings add CPU recording threads and durations.
+The Postprocess card opens **Tone mapping** only when the frame produced
+tone-mapped color. Otherwise it opens **Postprocess**, including for a TAA
+debug output. Expand a group to inspect individual passes.
+
+**Build shadow draw commands** opens **Point shadows** on frames with only
+point shadows. When directional shadows run, the batch belongs to
+**Directional shadows** and its time is counted once. Mesh decal uploads
+and rasterization appear under **G-buffer**.
 
 - Zoom with the wheel, pan with the middle button and recenter with **Fit to View**.
 - Hover to see direct inputs (blue) and consumers (green). Right-click a
   card to lock or release focus. Click empty space to clear focus.
 - **All links** expands the reduced set of resource edges. Dashed **Sync**
-  edges indicate explicit waits between queues, not measured stall time.
+  edges indicate explicit waits between queues. They remain visible with
+  profiling compiled out. They do not measure stall duration.
 - Click a card to inspect its **Settings**, **Shaders**, **Timings** and
   **Resources**. Settings modify the live subsystem, even when inspecting
   a frozen frame. Use **Render > Passes** to re-enable disabled passes.
@@ -104,6 +119,56 @@ editable pass settings use a separate internal inspector. For Radeon Rays,
 open **Indirect Diffuse → Rays** to see the sampled frame number and ray
 counts by stage. **Traced** counts active rays after visibility reuse.
 **Clear** counts valid rays that missed geometry within their trace distance.
+
+### Lighting modes
+
+Open **Render → Passes → Indirect Diffuse** or **Render → Ray Tracing**. The mode selector
+shows the requested method. **Last frame** reports the path that ran. A debug output or an
+unavailable tracing scene can change that path.
+
+- **SSGI** uses screen-space tracing with optional temporal accumulation.
+- **Software GI** traces pixel rays. SSGI can serve as a fallback if the scene or a required GI
+  pipeline is unavailable. If only the GI pipeline fails, software reflections can still run.
+  They use the same single surface hit as when selecting SSGI manually.
+- Selecting **SSGI + Software GI** explicitly sets one surface bounce and enables **Sky Bounce**.
+  The bounce limit is shared with Software Specular. Increasing it or disabling Sky Bounce pauses
+  screen reuse. The menu preserves those settings until you choose to restore the hybrid requirements.
+
+**Reflection mode** controls both passes from either reflection window or the corresponding
+**Ray Tracing** stage. Choose **Off**, **SSR only**, **Software only**, **SSR + Software (reuse)**
+or **SSR + Software (separate)**. Reuse skips software rays for confident screen hits.
+Separate traces both paths before composition. The individual Render Graph switches retain
+that preference. Compare the selected mode with **Last frame** to see which paths ran.
+
+Turning off the source of the active diffuse raw view returns the viewport to **Final**.
+Diffuse Sky and GI can be inspected independently. Standalone software reflections use
+one surface hit. Enable Software GI to adjust the shared bounce count.
+
+Saved GI, SSR and AO methods determine which quality settings apply at startup. Manual values
+take precedence over presets. Changing a method leaves inactive methods' budgets intact.
+Fixed 1080p is available for diffuse rays only. Invalid saved reflection resolutions and sky
+distance overrides outside 1–500 m leave the selected preset or project value in place.
+
+**Ambient Occlusion** can report **Traced sky includes visibility**. The traced sky
+already accounts for occlusion. Select the AO target or its Render Graph preview
+to inspect the enabled AO method independently. **Debug output** marks a preview.
+**Diffuse IBL Only** and **Sky Bounce Only** omit the directional and point shadow
+maps used for direct lighting. Return to **Final** to inspect those passes together.
+
+### Ray tracing diagnostics
+
+In **Render → Ray Tracing → Shared → Traversal**, **Ray pairing** selects **Off**, **Primary**
+or **Primary + eligible shadows**. Existing projects and saved layouts still use both original
+switches. A shadow-only request implies primary pairing.
+
+**Pairing last frame** shows the recorded primary, sun and point batches independently of GPU
+counters and timings. **Paired** means both paths shared a trace call. For multiple diffuse
+windows, only the first includes paired specular rays. **Hit cache eligible**
+means the graph reserved separate shadow work because sharing was possible. It does not report
+a cache hit. Screen reprojection can also block shadow pairing. Sun CSM reuse leaves point
+pairing available. A skipped pair can still run separate visibility checks. The stage tree
+marks paired reflection stages even with counters off. Links to the shared timing appear
+when the profiler has a matching measurement.
 
 **Uncommitted working-tree change.** Both **Indirect Diffuse** and
 **Indirect Specular** expose a **BVH** tab for hierarchy memory and
@@ -166,12 +231,13 @@ completed frame interval in the last ten seconds. The values update twice per
 second, including while the five-second graph is frozen.
 
 - **Frame Timing** shows the same five-second history and Freeze control as
-  Simple. Click a plotted frame to inspect its Update, Render, UI, and Present
+  Simple. Click a plotted frame to inspect its Update, Render, UI, Pacing and Present
   CPU times. The selection stays visible when the graph moves on. Use **Clear**
   to dismiss it. The CPU table shows last, average, and peak main-thread times.
   **Reset Peaks** starts tracking each main-thread peak from its latest sample.
-  Before Present includes Update, Render, UI, and any additional frame work.
-  Present is measured separately and can include waits. The GPU table shows
+  CPU work includes Update, Render, UI and any additional work before the limiter.
+  Frame pacing measures the [optional frame limiter](command-line.md#fullscreen-software-tracing-check).
+  Present counts the swap-chain call separately and can include other waits. The GPU table shows
   average timed work per frame for Direct, Compute, and Copy.
   Hover over the colored markers above the plot for scene load and activation
   events, render-target resizes, and GPU captures started through the engine.

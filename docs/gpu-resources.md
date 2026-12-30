@@ -200,8 +200,16 @@ before replacing the font atlas. RmlUi can release geometry and textures
 during recording. The backend holds those owners until it knows the draw
 fence and then transfers them to the release queue.
 
-Each D3D12 upload page owns its buffer and unmaps it before destruction.
-Allocation views borrow the mapped range until the command list is recycled.
+D3D12 maps each CPU-writable UPLOAD buffer once during creation. A failed
+map rejects the buffer before any caller can publish it. The buffer owns
+the mapping until destruction. Upload pages borrow this address and their
+allocation views expire when the command list is recycled.
+
+When D3D12MA allocation or UPLOAD mapping fails on a live device, the
+diagnostic records the operation, heap type, resource description, HRESULT
+and local and non-local usage and budgets in MiB. The device reports at
+most one `E_OUTOFMEMORY` per second on this path. This limit only affects
+logging. A temporary allocation failure still allows subsequent requests.
 
 [RenderMeshCache](../engine/source/render/source/rendermeshcache.cpp) holds
 the shared terrain index buffer, per-chunk vertex buffers and foliage instance
@@ -397,6 +405,18 @@ Mesh culling, direct lighting, point light statistics, shadow drawing and
 forward translucency keep persistent or per-slot uploads, templates and
 readbacks. Slot owners check their fences before CPU reuse. Replacing shared
 mesh instance data retires the old buffer against its last submission.
+
+TAA allocates two color and two depth textures together on the first frame that
+needs them, before applying camera jitter. Allocation failure skips jitter and
+TAA for that frame. A depth preview invalidates the samples but keeps the storage.
+Disabling TAA, G-buffer or postprocessing, or selecting FXAA, retires the textures
+at the last submission fence. Changing an inactive TAA implementation allocates
+no history.
+
+The [offscreen lifetime check](../engine/tests/render/README.md#pass-lifetime-check)
+on an RTX 3070 Ti Laptop reported 50.625 MiB at 1920 × 1080, 5.625 MiB at 640 × 360
+and zero after switching to FXAA and collecting completed releases. These totals
+cover the four named allocations. The allocator may retain heap blocks for reuse.
 
 NRD owns its inputs, filtered output and both texture pools through
 `UniqueTexture`. Resize builds a replacement set and retires the previous
@@ -690,11 +710,12 @@ The [D3D12 swap chain](../engine/source/render/source/interface/d3d12/d3d12swapc
 drops its back-buffer references before `ResizeBuffers` and obtains fresh
 buffers afterward.
 
-On shutdown the engine stops its job manager and waits for the GPU. The
-D3D12 device waits again and drains deferred owners while the resource
-manager is live. It then releases pipeline states, queues and their
-lists, managed resources, descriptor heaps and the native device. The debug
-path can report live DXGI objects at teardown.
+On shutdown the engine joins the render thread, discards unclaimed shader
+replacements and waits for active compilers. It then drains the job manager
+and waits for the GPU. The D3D12 device waits again and drains deferred
+owners while the resource manager is live. It then releases pipeline states,
+queues and their lists, managed resources, descriptor heaps and the native
+device. The debug path can report live DXGI objects at teardown.
 
 When changing this code, run the [render checks](../engine/tests/render/README.md)
 and inspect resize, repeated level changes and shutdown with the debug layer.

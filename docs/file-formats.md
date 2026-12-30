@@ -92,6 +92,28 @@ constructs frozen v1 bytes independently of the writer for both map sizes.
 It redirects LOCALAPPDATA for the test process only. The scene checks include
 terrain versions 1 through 3 and refusal to overwrite newer nested versions.
 
+## Check project settings without a GPU
+
+The [startup settings test](../editor/tests/projectsettingscheck.cpp) opens a
+temporary project with a UTF-8 path, changes its first level and reopens it
+through the game settings loader. It checks escaping, sections, duplicate
+options, malformed files, legacy flat settings and a locked destination.
+It writes only inside a new scratch folder and never starts the editor or game.
+
+With the Release core build information already generated, run from the
+repository root in an x64 Visual Studio developer command prompt.
+
+```bat
+set "OUT=%CD%\engine\build\checks\project"
+if not exist "%OUT%" mkdir "%OUT%"
+cl /nologo /std:c++20 /utf-8 /EHsc /MD /Od /Gy /Gw /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_RELEASE /DNOMINMAX ^
+  /Iengine\include /Iengine\include\engine\core /Iengine\third_party\tinygltf\source /Iengine\build\obj\core\x64\Release\generated ^
+  /Fo"%OUT%\\" /Fe"%OUT%\projectcheck.exe" editor\tests\projectsettingscheck.cpp editor\source\projectdescriptor.cpp ^
+  engine\source\engine\source\settings.cpp engine\source\core\source\utility.cpp engine\source\core\source\log.cpp ^
+  engine\source\core\source\buildinfo.cpp user32.lib /link /INCREMENTAL:NO /OPT:REF
+if not errorlevel 1 "%OUT%\projectcheck.exe" "%OUT%\project-%RANDOM%-%RANDOM%"
+```
+
 ## Repeat the compatibility check
 
 Build Editor in x64 Release with profiling enabled. From the repository root

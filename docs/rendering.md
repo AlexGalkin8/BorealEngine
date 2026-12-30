@@ -1,7 +1,7 @@
 # Rendering a frame
 
 The runtime and editor use the same Direct3D 12 deferred renderer. In the
-standalone sample, press **F1** and open **Render в†’ Render Graph** to see which
+standalone sample, press **F1** and open **Render РІвЂ вЂ™ Render Graph** to see which
 passes ran, why others were skipped, and which textures they produced.
 
 ## Shader sources
@@ -48,14 +48,19 @@ next to the executable takes precedence over the development checkout.
 
 The [permutation registry](../engine/source/render/source/shaderpermutation.cpp)
 describes the supported combinations shared by the passes and the offline tool.
-The registry covers all 65 engine HLSL files. The complete set has 247 stage
-variants (46 vertex, 42 pixel and 159 compute). Register each new source with
+The registry covers all 65 engine HLSL files. The complete set has 238 stage
+variants (46 vertex, 42 pixel and 150 compute). Register each new source with
 the combinations its pass actually requests. The generator checks source
 coverage, and the CPU test verifies IDs and define normalization.
 
 Batched draws always use GPU instances. Mask and reconstruction share a single
 variant each across diffuse and specular. Depth mode, winding and culling stay
 in the PSO. Terrain uses a separate shader.
+
+Wide BVH construction specializes leaf capacity for 1, 2, 4 and 8 triangles.
+Traversal specializes only the single-triangle case. All larger leaves use
+one clustered kernel per query and dispatch type, with the triangle count
+encoded in the node. Only kernels that write build statistics get a stats variant.
 
 The pipeline manager sorts defines by name and collapses identical duplicates
 before PSO lookup. Conflicts fail the request. The renderer rejects unknown engine sources,
@@ -82,17 +87,26 @@ to override the SDK executable.
 
 Inspect `engine/build/obj/render/x64/Deploy/shadermake/permutations.cfg` for all
 registered jobs and IDs. Each Deploy build compiles the full list to detect
-changes in include precedence. The packer embeds 206 stages in the render
-library. The remaining 41 cover the editor, previews, debug output and GPU
-instrumentation. They are checked during the build and omitted from Deploy.
+changes in include precedence. The packer validates all outputs and embeds
+205 stage IDs in the render library. The registry marks the other 33 as
+development-only for the editor, previews, debug output and GPU instrumentation.
+IDs with byte-identical DXIL share one array. The exact number of arrays depends
+on compiler output. The packer reports the array count and total payload bytes.
 ShaderMake adds native 16-bit type support at SM 6.6. Check shader layouts and
 instructions before adding a shader that uses minimum-precision types.
 
 Deploy looks up engine stages by virtual name and permutation ID without
 reading HLSL. A missing embedded stage is an error. Debug and Release use
-the same registry with runtime DXC and manual reload. For a Deploy comparison
-set `/p:BorealUseShaderMake=false` consistently for the solution to stage
-engine sources and use runtime DXC.
+the same registry with runtime DXC and manual reload. ShaderMake strips
+reflection from Deploy DXIL. The runtime compiler also strips reflection
+in Deploy, including project shaders. The development inspector uses it
+in profiling builds.
+
+For a Deploy comparison set `/p:BorealUseShaderMake=false` consistently
+for the solution to stage engine sources and use runtime DXC. The fallback
+omits editor and debug entry points and `raytracing/ray_trace_stats.hlsl`.
+It keeps shared headers and rejects development-only engine variants even
+when a stale source file is present.
 
 The offline list covers engine-relative includes. Projects with their own
 HLSL retain the runtime compiler and staged engine .hlsli includes. Radeon Rays
@@ -153,8 +167,13 @@ include time spent waiting for bucket locks. Do not add them to estimate startup
 
 Manual Hot Reload checks dependencies on request. Up to eight jobs build candidate
 PSOs while the active pipelines continue rendering. The engine polls completion
-between submissions. A repeated request supersedes the current batch. If a build
-fails or input fingerprints change during compilation, the active set survives.
+between submissions. A repeated request supersedes the current batch and snapshots
+known dependencies at click time, even while the old workers finish. Stages of a
+single PSO must agree on each shared dependency's fingerprint. Compilation errors,
+input changes or a failed idle wait on Direct, Compute or Copy keep the active set
+and its revision unchanged. DXC errors include the source, entry point,
+target profile, defines and compiler output even on first use in Release or
+Deploy. A reload invalidated by a source change names the dependency.
 The owner compares replacement dependencies with the request snapshot and
 checks the files again after the GPU wait. Changed, removed or added shared
 C++/HLSL headers require a restart. Each compile must observe one consistent
@@ -324,6 +343,87 @@ After scene preparation, `DeferredRenderer::recordFrame` builds a single
 for the viewport or back buffer. Render Graph records diagnostics at the end of
 the graph in development builds. Scene loading, UI and presentation stay outside it.
 
+## Frame output and failure handling
+
+[WindowResize](../engine/source/engine/source/renderrecovery.hpp) keeps the
+latest nonzero client size. Resizing waits for all queues. If replacement
+frame targets fail, the engine attempts to restore the previous back-buffer
+size. A usable fallback receives one retry after 500 ms. Without compatible
+buffers the engine keeps processing window events and retries at that interval
+until drawing is safe. Editor viewport dimensions remain independent of the
+window. After an allocation failure, the editor keeps the previous viewport
+and waits 500 ms before retrying the same size. A new size can be attempted
+immediately. Camera aspect changes follow successful game-target changes.
+
+`ITexture::uploadPixels` reports completion for standalone uploads and recording
+success for uploads into a caller-owned list. The latter still needs a successful
+submission and fence. Failed default texture initialization discards the entire
+set. Material, environment and UI code never publishes the failed texture.
+The environment cache keeps successful textures and retries missing GPU
+allocations or uploads on the next lookup after a delay. The delay starts at
+one second and doubles up to 30 seconds. An unreadable source stays unavailable
+for the lifetime of that cache.
+An unsuccessful CPU wait prevents overwriting the corresponding light or ImGui
+buffers, replacing an in-use font atlas or mapping an unfinished picking copy.
+
+`IRenderDevice::acquireCommandList` returns a borrowed pointer to a recording
+list or `nullptr`. `submitCommandList` takes the list by reference and returns
+whether the queue accepted it. The caller must stop on either error. Successful
+submission queues the list for `executeCommandLists`. It does not imply completion.
+
+Render Graph acquires all lists in a parallel batch before scheduling recording
+jobs. A failed reset, close or resource transition prologue stops the batch.
+Failure to signal can occur after native execution has started. The device
+blocks new work and retains the affected lists until shutdown. The renderer
+skips the FXAA retry, history updates and readbacks on terminal failure.
+Recoverable frame errors identify the failing stage and whether a second
+attempt without FXAA succeeded. Consecutive identical reports are suppressed
+until recovery, a change in resolution or a different failure. The renderer
+still retries each frame and invalidates history on every failed frame.
+
+When local GPU timings are enabled, each submitted list with timestamp
+queries holds a reference to its diagnostics frame. Collecting the results,
+losing the readback or destroying an outstanding list retires that reference
+exactly once. A failed map contributes no sample. Other lists for the same
+frame can still publish their timings.
+
+After recording stops, standalone renderer and ray tracing owners call
+`waitForDirectRelease` before destroying resources. Successful submissions
+require at most a wait for the last Direct fence. If submission failed, the
+last published fence can belong to an earlier frame. An invalid fence, a
+failed wait or a terminal submission error triggers `waitForShutdown`.
+Viewport picking keeps both the source texture and the readback buffer on
+the copy command list so that a failed CPU wait cannot release either early.
+
+Scene upload fence zero means no work. A pending fence delays activation.
+The model cache publishes a model only after recording all required
+material texture and geometry uploads. A recoverable allocation failure puts
+its payload back in the active scene's upload queue with a one-second delay
+for that model. An incomplete destination scene fails activation and leaves
+the previous scene active. A new level request can try again.
+
+An invalid upload fence, a stopped submission worker, device removal or a
+failed Present stops the frame loop. The samples and Editor return failure.
+Automatic device recreation is outside this recovery path.
+
+The first observer of device removal logs the reason once per device and
+blocks new allocations and submissions on Direct, Compute and Copy. This
+also applies to fence queries, waits, same-queue joins, empty submissions
+and shutdown before Present. Deferred releases use the invalid fence to
+retain resources until teardown. On a live device an idle wait checks
+all three queues. Only a change in the set
+of failing queues or a successful wait resets duplicate suppression.
+
+Shutdown waits for Direct, Compute and Copy. If the normal waits fail, the
+owner drains the submission worker even after device removal. The worker joins
+before the device destroys its queues, fences and command pools. On a live
+device the fallback places a separate native marker on each queue in turn. It never advances an application fence to stand
+in for lost submissions. The synchronous wait uses
+[SetEventOnCompletion](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)
+with a null event. Only if the fallback also fails during shutdown does the
+backend call [RemoveDevice](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device5-removedevice)
+on the unusable D3D12 device before releasing resources.
+
 ## Frame graph
 
 [RenderGraph](../engine/source/render/source/rendergraph/rendergraph.hpp)
@@ -390,6 +490,10 @@ such as picking keep the work that produces them alive.
   path succeeded. Guards do not edit the schedule or change allocation. For
   example, XeGTAO plans spatial scratch even if NRD ultimately succeeds. The
   resolve consumes the NRD result or the predeclared spatial fallback.
+  Deferred lighting reads the AO texture directly and resolves the CPU
+  visibility pointer while recording its own commands. A traced sky skips AO
+  unless a preview needs the mask. Skipped AO invalidates its history without
+  recording a separate command list.
 - RenderGraphContext tracks attachments, SRV/UAV tables, readback and indirect
   arguments at bind time, including multi-dispatch passes. Declare explicit
   exit states with `builder.finish`. Native extensions report their boundary
@@ -538,7 +642,7 @@ changes and fallback paths. Repeated the Sponza to Cornell Box to Sponza
 transition on a single renderer. No graph access issues or D3D12 validation
 messages were reported. All tracked allocations were released at teardown.
 The largest change in mean green channel versus the previous graph was
-0.039 on a 0вЂ“255 scale. This check can miss localized visual changes.
+0.039 on a 0РІР‚вЂњ255 scale. This check can miss localized visual changes.
 
 | Scene | Median compile (ms) | Logical / physical at 1080p | Reused capacity (MiB) |
 | --- | ---: | ---: | ---: |
@@ -548,7 +652,7 @@ The largest change in mean green channel versus the previous graph was
 | PBR materials | 0.0175 | 52 / 46 | 160.50 |
 
 Medians include all 32 sampled configurations at 960 and 1920 pixels wide.
-Capacity uses the initial 1920Г—1080 FXAA configuration. Keep compiling each
+Capacity uses the initial 1920Р“вЂ”1080 FXAA configuration. Keep compiling each
 frame until measured costs justify caching layouts across changes to imports,
 histories and pass options. The resource manager smoke test also exercises
 dead producers, guard skips, UAV ordering, invalid bindings and RGB readback
@@ -603,13 +707,13 @@ It clears all seven color targets even when G-buffer drawing is disabled.
 
 | Target | Format | Shader output |
 |---|---|---|
-| 0 В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
-| 1 В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
-| 2 В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
-| 3 В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
-| 4 В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W marks hits that need directional shading. |
-| 5 В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and в€’1 for unlit surfaces. |
-| 6 В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
+| 0 Р’В· Base color | `RGBA8_UNORM_SRGB` | RGB combines the texture, vertex color and material factor. Alpha is 1 for covered pixels and 0 after clear. |
+| 1 Р’В· Shading normal | `RGBA16_FLOAT` | XYZ stores the signed world-space normal. W stores roughness filtered for specular anti-aliasing. |
+| 2 Р’В· Material | `RG8_UNORM` | R is perceptual roughness. G is metallic. glTF texture channels G and B scale the respective material factors. |
+| 3 Р’В· Motion | `RG16_FLOAT` | Previous UV minus current UV. Add this vector to the current UV to look up history. |
+| 4 Р’В· Geometry | `RGBA16_FLOAT` | XY stores the octahedral face normal. Z stores a smooth-surface offset. W marks hits that need directional shading. |
+| 5 Р’В· Emissive | `RGBA16_FLOAT` | RGB stores emission. Alpha stores material occlusion for lit surfaces and РІв‚¬вЂ™1 for unlit surfaces. |
+| 6 Р’В· Specular | `RGBA8_UNORM` | RGB stores the specular-glossiness workflow's reflectance at normal incidence. Alpha selects that workflow when positive. |
 
 Check the [format constants](../engine/source/render/source/deferredrenderformats.hpp)
 against the [shared MRT layout and encoder](../engine/shaders/geometry/gbuffer.hlsli)
@@ -661,7 +765,7 @@ decals select shaders without these bindings or lookups.
 
 ## Lighting and visibility
 
-The PBR path evaluates a CookвЂ“Torrance BRDF with GGX, Smith masking and
+The PBR path evaluates a CookРІР‚вЂњTorrance BRDF with GGX, Smith masking and
 Schlick Fresnel. For metallic-roughness materials, reflectance at normal
 incidence interpolates from 0.04 to the base color as metallic increases.
 Specular anti-aliasing uses the larger of material roughness and filtered
@@ -681,7 +785,7 @@ See the [BRDF](../engine/shaders/lighting/brdf.hlsli),
 
 ## Indirect diffuse and reflections
 
-Open **Render в†’ Passes в†’ Indirect Diffuse** to choose a GI method. Its
+Open **Render РІвЂ вЂ™ Passes РІвЂ вЂ™ Indirect Diffuse** to choose a GI method. Its
 **Rays** tab reports per-stage counters for software tracing.
 
 | Method | Where the indirect signal comes from |
@@ -713,7 +817,7 @@ BorealShowcase enables both screen-space reflections (SSR) and software
 specular tracing with SSR fallback. In hybrid mode an early SSR hit with
 at least 95% confidence can skip a software ray. The composite adjusts the
 specular IBL already in the HDR image to account for the available reflection
-signal. In **Render в†’ Render Targets в†’ Views в†’ Reflection Sources**, red shows the SSR
+signal. In **Render РІвЂ вЂ™ Render Targets РІвЂ вЂ™ Views РІвЂ вЂ™ Reflection Sources**, red shows the SSR
 weight, green the software contribution weight and blue the remaining IBL
 weight. **SSR hits** and **Indirect Specular Contribution** isolate the inputs.
 
@@ -779,6 +883,17 @@ even when a reflection reuses shadow visibility. The sky bounce cache can
 share the terminal sky visibility of cosine rays within a batch and sample
 index. A key mismatch falls back to an independent trace.
 
+With Full BRDF, Sky Bounce Cache uses a 4 MiB owner table. The other sky
+paths allocate the 20 MiB key and 16 MiB lighting tables when needed.
+Hit Lighting Cache uses 4 MiB for owners and publishes 32 MiB of entries
+only when reflections can consume the diffuse signal. With a single primary
+sample, Full BRDF can share diffuse paths locally even without reflections.
+A missing optional cache shader disables only the affected reuse path.
+Cold tables retire independently after 30 submitted frames without use.
+The resource manager releases each buffer after its last Direct fence.
+These sizes exclude transient per-ray scratch, denoiser history and heap slack.
+See the [tracing cache check](../engine/tests/render/README.md#tracing-cache-check).
+
 The Advanced controls still allow manual bounce selection. Presets
 target the configured methods, including disabled passes. They preserve
 enable flags, denoisers, BVH, scene lights, exposure and the selected AA method.
@@ -787,6 +902,45 @@ have no effect while TAA is active. Mesh LOD error applies to meshes with
 generated LODs in both CPU and GPU camera draws.
 FidelityFX SSSR controls its own traversal. Compare GPU costs on the Profile tab.
 
+### Tracing scratch and history
+
+[Diffuse Sky and Software GI](../engine/source/render/source/passes/lighting/diffuse/indirectdiffuse.cpp)
+share a window of complete samples. Each window fits at most 1920 × 1080 diffuse
+rays, or one sample per pixel at Full and four at 960 × 540. The last window
+may contain fewer samples. Sky adds unscaled misses to the running sum and
+applies intensity and normalization once. GI consumes hits before the next
+window overwrites them. When paired, the first window also traces reflections.
+Their results occupy a separate range that stays valid until specular shading.
+
+At 1920 × 1080, the 32-byte ray and 16-byte hit together use 94.92 MiB for
+the diffuse window at 1–16 spp. This excludes specular rays, scratch space,
+allocator padding and frame overlap. Hybrid SSGI retains an 8-byte screen hit
+per sample until deferred lighting publishes the screen source. The last GI
+window resolves all pending screen colors. Earlier windows already accounted
+for hit distances. With three or more surface hits the generator alternates
+between two ray arrays, while all secondary closest-hit queries reuse one
+hit array. The terminal environment test uses the shadow any-hit flags.
+The sky cache uses the local layer to separate owners. Cosine directions
+depend on the world cell and the global sample index across windows.
+
+Shared wide BVH traversal dispatches up to 2,048 groups of 128 lanes. Each
+lane reuses its spill column for later rays at a stride of 262,144. The first
+eight stack entries live in group memory. The remaining 56 entries require
+224 bytes per concurrent lane, up to 56 MiB per shared dispatch. Compaction
+caps only the dispatch dimensions and preserves the full active index list.
+The Radeon Rays SDK can request a larger size from the same scratch buffer.
+After 30 submitted frames with the same peak request at half capacity or below,
+the buffer shrinks to that peak or retires on idle. Replacements wait for the
+Direct fence covering the old buffer.
+
+For traced diffuse and specular, NRD manages its temporal history. The engine
+keeps one RGBA16F surface per active signal for resolve. Temporal bilateral
+filtering, including same-frame fallback if NRD fails, adds a second surface
+and two light textures. These extras retire after 30 submitted frames without
+bilateral filtering. Disabling a signal for 30 submitted frames releases its
+local history. Sample count changes invalidate the history while retaining
+textures of matching dimensions.
+
 ## Postprocessing and inspection
 
 Under [PostprocessSettings](../engine/include/engine/render/rendersettings.h),
@@ -794,12 +948,16 @@ Under [PostprocessSettings](../engine/include/engine/render/rendersettings.h),
 and `tone_mapping.enabled` gates tone mapping, FXAA and automatic metering.
 Use `setTaaImplementation()` to switch raster and compute pipelines at runtime.
 
-**Render в†’ Anti-aliasing** offers Off, FXAA and TAA. The
+**Render РІвЂ вЂ™ Anti-aliasing** offers Off, FXAA and TAA. The
 [AntiAliasing subsystem](../engine/source/render/source/passes/postprocess/antialiasing.cpp)
 owns both passes and resets temporal history and jitter when TAA is bypassed.
-TAA uses depth and
-motion to resolve HDR history before exposure. It requires the final view,
-G-buffer and postprocessing with FXAA off.
+TAA uses depth and motion to resolve HDR history before exposure. It requires
+the final view, G-buffer and postprocessing with FXAA off. If the renderer
+cannot allocate the TAA history textures, it keeps the camera unjittered and
+uses FXAA for that frame when tone mapping is enabled. The requested mode
+stays on TAA. The next frame retries allocation and starts with empty history
+on success. If the graph cannot allocate the FXAA intermediate either, it
+retries without FXAA before recording commands.
 
 The [Exposure subsystem](../engine/source/render/source/passes/postprocess/exposure.cpp)
 uses manual EV by default. With automatic metering enabled, manual EV acts as
@@ -815,7 +973,7 @@ The **HDR Lighting (Clipped)** view clamps the HDR signal for display.
 
 ### Debug render targets
 
-Open **Render в†’ Render Targets в†’ Views** in Showcase or **View в†’ Render Target** in the
+Open **Render РІвЂ вЂ™ Render Targets РІвЂ вЂ™ Views** in Showcase or **View РІвЂ вЂ™ Render Target** in the
 editor. **Final** restores the normal pipeline. The same camera and manual
 exposure make the lighting comparisons easier to interpret.
 
@@ -838,7 +996,7 @@ The texture strip and Views share the depth, normal and motion visualizations.
 The editor draws the selection outline on the final image after postprocessing,
 keeping the overlay out of exposure metering and temporal history.
 
-For a RenderDoc comparison, use RGB with a 0вЂ“1 range and no display gamma.
+For a RenderDoc comparison, use RGB with a 0РІР‚вЂњ1 range and no display gamma.
 Color texture previews, both sky views, raw GI views, base color, emissive
 and material specular bypass exposure, tone mapping and sRGB encoding.
 The UNORM output clips values outside this range. Use Pixel Inspector on
@@ -846,7 +1004,7 @@ the texture strip for unclipped values. Final and isolated lighting
 contributions retain their display transforms.
 
 Debug views can change which passes run. Return to **Final** before
-comparing timings in **Engine в†’ Profile Stats** or taking a
+comparing timings in **Engine РІвЂ вЂ™ Profile Stats** or taking a
 [GPU capture](gpu-capture-tools.md). The [GPU resource guide](gpu-resources.md)
 explains how targets and descriptor tables survive in-flight work.
 For the exact pass conditions see the

@@ -19,6 +19,14 @@ skips the editor. See the [build guide](build.md) for prerequisites.
   this engine checkout. Open it, restore packages and select the game as the
   startup project to run the game code.
 
+## Recover unsaved edits after a rendering failure
+
+If rendering stops unexpectedly, the Editor stops Play and uses Windows
+dialogs to offer to save a modified model and then the current level.
+A failed save returns to the prompt. Choose **Yes** to retry or **No** to
+discard those changes. The Editor exits with a failure code even when
+saving succeeds. Reopen the project to resume editing.
+
 ## Navigate the viewport
 
 Left-click a model to select it. Right-click a model to open its actions.
@@ -27,13 +35,27 @@ bindings. Turn the mouse wheel while holding it to adjust travel speed.
 Drag the sidebar divider to resize the viewport. The editor camera moves
 independently of the level camera used for Play.
 
+The editor keeps grid visibility, grid spacing, snapping, snap distance, camera
+and light guides, and shadow coverage in `%LOCALAPPDATA%\BorealEditor\layout.ini`.
+These preferences follow the user across projects. Snapping starts off in a
+fresh profile. If you change the viewport camera speed, the editor remembers it
+on exit. The scene camera's movement settings stay in the level. Render target
+selection and mesh isolation last only for the current editing session.
+
 Select a model, point light or camera and press **F** to frame it. Use
 **View > Render Target** to inspect a buffer and return to **Final** for
 viewport picking and object placement. **View > Isolate Selected Mesh** limits
 the preview to your selection. **View > Camera** groups camera speed, the guide and scene camera settings.
-Use **Tools > Reload Shaders** to rebuild changed shaders. Select a light
-marker or scene camera and use Move to translate it. **Light Guides** and
-**Shadow Coverage** help position the camera and lights.
+Select a light marker or scene camera and use Move to translate it.
+**Light Guides** and **Shadow Coverage** help position the camera and lights.
+The viewport toolbar wraps onto additional rows when you widen the sidebar
+or shrink the editor window.
+
+Use **Tools > Reload Shaders** after editing HLSL. The editor continues to
+draw with the last working pipelines while the replacements compile. Check
+`ShaderReload` and `DXC` in the log for failures. Fix the source and request
+another reload to retry. Changes to shared C++ and HLSL contracts require
+a rebuild and restart.
 
 ## Browse project assets
 
@@ -45,7 +67,9 @@ still create missing import metadata.
 On levels with terrain, click the terrain to place the model. Otherwise the
 pivot follows the nearest opaque mesh under the cursor or the ground plane
 when the ray misses. Press **Esc** to finish. Saving updates the browser index.
-Use **Refresh** after changing files outside the editor.
+Use **Refresh** after changing files outside the editor. If a background
+preview fails to start, browsing remains available. Refreshing the index
+also resumes previews.
 Use [the right-click menu](assets.md#organize-binary-assets) to create folders,
 rename, move or recoverably delete binary assets. Search spans all folders.
 
