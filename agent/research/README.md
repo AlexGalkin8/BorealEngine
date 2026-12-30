@@ -7,6 +7,7 @@ Each study should help Main decide what to prototype, what to measure and what m
 |---|---|---|
 | [Snow](snow/research.md) | [Video and supporting references](snow/references.md) | [Integration plan and BVH tests](snow/implementation-plan.md) proposed for Main |
 | [Terrain authoring](terrain-authoring/research.md) | Native generators and external editor bridges | Integration options reviewed |
+| [Ground microrelief](terrain-microrelief/research.md) | [Firtoz article and WebGPU source](terrain-microrelief/references.md) | Height-aware terrain blending proposed for a first A/B |
 | [Software tracing budget](software-tracing-budget/research.md) | [Sources](software-tracing-budget/references.md) and Intel Sponza A/B tests | [GPU and HDR](software-tracing-budget/traversal.md) and [fullscreen pacing](software-tracing-budget/frame-pacing.md) for [30 FPS](../tasks/094-30-fps.md), then [graphics presets](../tasks/095-graphics-presets.md) |
 | [Volumetric clouds](volumetric-clouds/) | Cloud rendering and lighting | Reserved |
 | [Water](water/) | Surface shading and reflections | Reserved |
