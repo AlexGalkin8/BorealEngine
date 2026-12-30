@@ -130,6 +130,8 @@ inline constexpr uint32_t kMaxSsaoSampleCount = 32;
 inline constexpr uint32_t kMinSsgiRayCount = 4;
 inline constexpr uint32_t kDefaultSsgiRayCount = 8;
 inline constexpr uint32_t kMaxSsgiRayCount = 32;
+inline constexpr float kMinSkyTraceDistance = 1.f;
+inline constexpr float kMaxSkyTraceDistance = 500.f;
 inline constexpr float kMinSsgiTraceDistance = 0.2f;
 inline constexpr float kDefaultSsgiTraceDistance = 1.0f;
 inline constexpr float kMaxSsgiTraceDistance = 3.0f;
@@ -150,6 +152,12 @@ inline constexpr uint32_t kAutoSsrStepCount = 0;
 inline constexpr uint32_t kMinSsrStepCount = 16;
 inline constexpr uint32_t kDefaultSsrStepCount = 128;
 inline constexpr uint32_t kMaxSsrStepCount = 256;
+
+inline constexpr bool isValidSsrStepCount(uint32_t steps)
+{
+	return steps == kAutoSsrStepCount || (steps >= kMinSsrStepCount && steps <= kMaxSsrStepCount);
+}
+
 inline constexpr float kMinSsrTraceDistance = 0.05f;
 inline constexpr float kDefaultSsrTraceDistance = 3.2f;
 inline constexpr float kMaxSsrTraceDistance = 20.0f;
@@ -193,13 +201,23 @@ constexpr uint32_t getAdaptiveRayBlockSize(ESoftwareGiPixelResolution resolution
 	}
 }
 
+constexpr uint32_t getSoftwareGiPixelTraceDivisor(ESoftwareGiPixelResolution resolution)
+{
+	switch (resolution)
+	{
+		case ESoftwareGiPixelResolution::kHalf: return 2;
+		case ESoftwareGiPixelResolution::kQuarter: return 4;
+		default: return 1;
+	}
+}
+
 constexpr std::array<uint32_t, 2> getSoftwareGiPixelTraceSize(uint32_t width, uint32_t height, ESoftwareGiPixelResolution resolution)
 {
 	if (resolution == ESoftwareGiPixelResolution::k1080p)
 	{
 		return { kSoftwareGiMaxTraceWidth, kSoftwareGiMaxTraceHeight };
 	}
-	const uint32_t divisor = getAdaptiveRayBlockSize(resolution) > 1 ? 1u : static_cast<uint32_t>(resolution);
+	const uint32_t divisor = getSoftwareGiPixelTraceDivisor(resolution);
 	return { (std::min(width, kSoftwareGiMaxTraceWidth) + divisor - 1) / divisor,
 		(std::min(height, kSoftwareGiMaxTraceHeight) + divisor - 1) / divisor };
 }
@@ -259,6 +277,9 @@ struct IndirectDiffuseSettings
 	uint32_t ssgi_ray_count = kDefaultSsgiRayCount;
 	float ssgi_max_trace_distance = kDefaultSsgiTraceDistance;
 
+	// Screen tracing can replace the first diffuse hit only for single-hit paths with sky lighting.
+	bool requestsScreenReuse() const { return software_gi && ssgi_fallback && sky_bounce; }
+	bool usesScreenReuse() const { return requestsScreenReuse() && bounces == 1; }
 	bool usesBrdfBounces() const { return enabled && software_gi && brdf_bounces && bounces > 1; }
 };
 
@@ -359,6 +380,8 @@ struct NrdTuning
 	float min_radius = 1.f;
 	float max_radius = 30.f;
 	float plane_distance = 0.02f;
+	float min_hit_distance_weight = 0.1f;
+	float lobe_angle_fraction = 0.15f;
 	float antilag_sigma = 2.f;
 
 	// RELAX
@@ -385,6 +408,18 @@ struct DenoisingSettings
 	NrdTuning ao{ .history = 12, .prepass_radius = 0.f, .iterations = 3 };
 	uint32_t bilateral_samples = 64;
 	uint32_t bilateral_moving_samples = 8;
+
+	constexpr NrdTuning getGiReblurTuning(ESoftwareGiPixelResolution resolution) const
+	{
+		// NRD sees a full-sized rect inside the smaller texture. Keep the same screen footprint as Full.
+		// The minimum radius stays in local texels to retain a reconstruction footprint after convergence.
+		NrdTuning tuning = gi_reblur;
+		const float divisor = static_cast<float>(getSoftwareGiPixelTraceDivisor(resolution));
+		tuning.prepass_radius /= divisor;
+		tuning.max_radius /= divisor;
+		tuning.min_radius = std::min(tuning.min_radius, tuning.max_radius);
+		return tuning;
+	}
 };
 
 

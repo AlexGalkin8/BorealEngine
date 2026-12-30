@@ -1,0 +1,31 @@
+{
+  "engine": [
+    { "data_root_path": "data" },
+    { "default_scene_name": "intel_sponza" },
+    { "input_config_name": "input" },
+    { "window_name": "Boreal Showcase" },
+    { "window_width": 1920 },
+    { "window_height": 1080 },
+    { "fullscreen": true },
+    { "frame_rate_limit": 30 }
+  ],
+  "renderer": [
+    { "render_width": 1920 },
+    { "render_height": 1080 },
+    { "ambient_occlusion": "xegtao" },
+    { "software_gi_pixel_resolution": "half" },
+    { "software_gi_rays_per_pixel": 1 },
+    { "software_gi_bounces": 2 },
+    { "software_gi_brdf_bounces": true },
+    { "software_gi_ssgi_fallback": false },
+    { "software_gi_hit_lighting_cache": true },
+    { "software_gi_sky_bounce_cache": true },
+    { "software_gi_sun_csm": true },
+    { "screen_space_reflections": true },
+    { "ssr_step_count": 64 },
+    { "software_specular_reflections": true },
+    { "software_specular_ssr_fallback": true },
+    { "software_specular_resolution": "half" },
+    { "ray_compaction": "any_hit_and_bounces" }
+  ]
+}

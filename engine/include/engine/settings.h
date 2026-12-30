@@ -16,6 +16,8 @@ struct EngineSettings
 	std::wstring window_name = L"BorealEngine";
 	uint32_t window_width = 1280;
 	uint32_t window_height = 720;
+	bool fullscreen = false;
+	uint32_t frame_rate_limit = 0;
 };
 
 struct Settings

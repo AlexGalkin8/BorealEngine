@@ -129,6 +129,7 @@
     <None Include="data\**\*.bmesh;data\**\*.bmat;data\**\*.btex" />
     <None Include="config\motion_vectors_settings.json" />
     <None Include="config\settings.json" />
+    <None Include="config\software_tracing_settings.json" />
     <None Include="data\ui\loading.rml" />
     <None Include="data\ui\loading.rcss" />
     <None Include="data\ui\fonts\SourceSans3-Regular.ttf" />

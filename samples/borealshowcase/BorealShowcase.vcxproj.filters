@@ -50,6 +50,9 @@
     <None Include="config\settings.json">
       <Filter>config</Filter>
     </None>
+    <None Include="config\software_tracing_settings.json">
+      <Filter>config</Filter>
+    </None>
     <None Include="config\input.json">
       <Filter>config</Filter>
     </None>

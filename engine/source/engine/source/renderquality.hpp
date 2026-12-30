@@ -45,8 +45,14 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 		{
 			visit(settings.indirect_diffuse.resolution, resolution);
 			visit(settings.indirect_diffuse.rays_per_pixel, 1u);
-			// Screen-space fallback only supports a single diffuse bounce.
-			visit(settings.indirect_diffuse.bounces, high && !settings.indirect_diffuse.ssgi_fallback ? 2u : 1u);
+			// Screen reuse needs one hit. Keep continuation settings intact when there is no second hit.
+			const bool two_hits = high && !settings.indirect_diffuse.requestsScreenReuse();
+			visit(settings.indirect_diffuse.bounces, two_hits ? 2u : 1u);
+			if (two_hits && settings.indirect_diffuse.enabled)
+			{
+				visit(settings.indirect_diffuse.brdf_bounces, true);
+				visit(settings.ray_tracing.compaction, render::ERayCompactionMode::kAnyHitAndBounces);
+			}
 		}
 		else if (settings.indirect_diffuse.ssgi)
 		{
