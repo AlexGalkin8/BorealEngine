@@ -182,11 +182,21 @@ std::unique_ptr<D3D12ShaderCompiler> D3D12ShaderCompiler::create(bool generate_d
 #else
 	state->module.reset(LoadLibraryW(L"dxcompiler.dll"));
 #endif
-	ASSERT_MSG_RETURN_NULL(state->module, L"Failed to load dxcompiler.dll. Message: %s", utility::getWinApiLastErrorString().c_str());
+	if (!state->module)
+	{
+		const DWORD error = GetLastError();
+		LOG_ERROR("DXC", "Could not load dxcompiler.dll (Win32 error {}).", error);
+		return nullptr;
+	}
 
 	const DxcCreateInstanceProc dxc_create_instance_func =
 		reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(state->module.get(), "DxcCreateInstance"));
-	ASSERT_MSG_RETURN_NULL(dxc_create_instance_func, "Failed to get DxcCreateInstance function address");
+	if (!dxc_create_instance_func)
+	{
+		const DWORD error = GetLastError();
+		LOG_ERROR("DXC", "dxcompiler.dll does not export DxcCreateInstance (Win32 error {}).", error);
+		return nullptr;
+	}
 
 	state->create_instance = dxc_create_instance_func;
 
@@ -211,14 +221,18 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compile(
 {
 	std::string error;
 	std::unique_ptr<IShader> shader = compileShader(type, source, entry_point, defines, options, error);
-#ifndef BOREAL_DEPLOY
-	if (!shader && options.hot_reload)
+	if (!shader)
 	{
-		LOG_ERROR("DXC", "Failed to reload shader '{}' ({}): {}", source, utility::translateWStringToString(entry_point), error);
-		return nullptr;
+		std::wstring variant(entry_point);
+		variant += L" ";
+		variant += translateShaderTypeToDxcTargetProfile(type);
+		for (const ShaderDefine& define : defines)
+		{
+			variant += L" -D" + define.name + L"=" + define.value;
+		}
+		LOG_ERROR("DXC", "Failed to {} shader '{}' ({}). {}", options.hot_reload ? "reload" : "compile", source,
+			utility::translateWStringToString(variant), error);
 	}
-#endif
-	ASSERT_MSG_RETURN_NULL(shader, "Failed to compile shader '%s': %s", source.c_str(), error.c_str());
 	return shader;
 }
 
@@ -361,6 +375,13 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 		error = utility::translateWStringToString(diagnostic);
 		return nullptr;
 	}
+#if defined(BOREAL_DEPLOY) && !defined(BOREAL_COOKED_PERMUTATIONS)
+	if (file.logical_name.starts_with(L"engine:/") && variant.developmentOnly())
+	{
+		error = "Development-only permutation is unavailable in Deploy for " + source;
+		return nullptr;
+	}
+#endif
 #ifdef BOREAL_COOKED_PERMUTATIONS
 	if (file.logical_name.starts_with(L"engine:/"))
 	{
@@ -387,6 +408,9 @@ std::unique_ptr<IShader> D3D12ShaderCompiler::compileShader(EShaderType type, co
 	arguments.push_back(variant.profile.c_str());
 
 	arguments.push_back(L"-HV 2021");
+#ifdef BOREAL_DEPLOY
+	arguments.push_back(L"-Qstrip_reflect");
+#endif
 
 	if (generate_debug_info_)
 	{

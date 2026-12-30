@@ -1,10 +1,12 @@
 #include "shaderpermutation.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -44,45 +46,61 @@ void writeConfig(std::ostream& out, const render::ShaderPermutation& shader)
 }
 
 
-// Compile development variants to validate the complete registry, but keep them out of Deploy.
-bool developmentOnly(const render::ShaderPermutation& shader)
+// ShaderMake flattens paths and appends an optional define hash to <stem>_<id>_<entry>.
+using ShaderFiles = std::multimap<std::wstring, fs::path>;
+
+ShaderFiles indexFiles()
 {
-	if (shader.source.starts_with(L"engine:/debug/") || shader.source.starts_with(L"engine:/editor/") ||
-		shader.source == L"engine:/raytracing/ray_trace_stats.hlsl")
+	ShaderFiles files;
+	for (const auto& file : fs::directory_iterator("dxil"))
 	{
-		return true;
+		if (file.path().extension() != ".dxil")
+		{
+			continue;
+		}
+		auto key = file.path().stem().wstring();
+		const auto suffix = key.rfind(L'_');
+		if (suffix != key.npos && key.size() - suffix == 9 && key.find_first_not_of(L"0123456789abcdefABCDEF", suffix + 1) == key.npos)
+		{
+			key.resize(suffix);
+		}
+		files.emplace(std::move(key), file.path());
 	}
-	return std::ranges::any_of(shader.defines, [](const auto& define)
-	{
-		return define.name == L"OBJECT_PICKING" || define.name == L"REFLECTION_DEBUG_OUTPUT" ||
-			define.name == L"BOREAL_POINT_LIGHT_CULLING_STATS" || define.name == L"TREELET_BUILD_STATS" ||
-			define.name == L"WIDE_BUILD_STATS" || define.name == L"RAY_TRACE_SAMPLE_TRAVERSAL";
-	});
+	return files;
 }
 
 
-void embed(std::ostream& out, uint64_t id)
+std::string readBytecode(const ShaderFiles& files, const render::ShaderPermutation& shader)
 {
-	const auto suffix = std::format("_{:016x}_", id);
-	fs::path path;
-	for (const auto& file : fs::directory_iterator("dxil"))
+	const auto key = std::format(L"{}_{:016x}_{}", fs::path(shader.source).stem().wstring(), shader.id(), shader.entry);
+	const auto [first, last] = files.equal_range(key);
+	if (first == last || std::next(first) != last)
 	{
-		if (file.path().extension() == ".dxil" && file.path().filename().string().find(suffix) != std::string::npos)
-		{
-			if (!path.empty())
-			{
-				throw std::runtime_error("Ambiguous DXIL for " + suffix);
-			}
-			path = file.path();
-		}
+		throw std::runtime_error(std::format("{} DXIL for {:016x}", first == last ? "Missing" : "Ambiguous", shader.id()));
 	}
-	std::ifstream input(path, std::ios::binary);
-	const std::string bytes(std::istreambuf_iterator<char>{ input }, {});
-	if (!bytes.starts_with("DXBC") || input.bad())
+	std::ifstream input(first->second, std::ios::binary);
+	std::string bytes(std::istreambuf_iterator<char>{ input }, {});
+	// The DXBC container size follows the magic, 16-byte digest and version.
+	uint32_t size = 0;
+	if (bytes.size() >= 32)
 	{
-		throw std::runtime_error("Missing or invalid DXIL for " + suffix);
+		std::memcpy(&size, bytes.data() + 24, sizeof(size));
 	}
-	out << std::format("case 0x{:016x}ull: {{\nstatic constexpr uint8_t data[] = {{", id);
+	if (!bytes.starts_with("DXBC") || size != bytes.size() || input.bad())
+	{
+		throw std::runtime_error("Invalid DXIL in " + first->second.string());
+	}
+	return bytes;
+}
+
+
+void embed(std::ostream& out, const std::string& bytes, const std::vector<uint64_t>& ids)
+{
+	for (uint64_t id : ids)
+	{
+		out << std::format("case 0x{:016x}ull:\n", id);
+	}
+	out << "{\nstatic constexpr uint8_t data[] = {";
 	size_t offset = 0;
 	for (unsigned char byte : bytes)
 	{
@@ -135,6 +153,9 @@ int main(int argc, char** argv)
 			out << "#pragma once\n#include <cstdint>\n#include <span>\n"
 				"namespace render {\ninline std::span<const uint8_t> cookedPermutation(uint64_t id) {\nswitch (id) {\n";
 		}
+		const auto files = pack ? indexFiles() : ShaderFiles{};
+		// Different pipeline keys may compile to exactly the same bytes. Keep every lookup ID.
+		std::map<std::string, std::vector<uint64_t>> blobs;
 		size_t emitted = 0;
 		std::set<uint64_t> ids;
 		for (const auto& shader : render::registeredPermutations())
@@ -143,22 +164,30 @@ int main(int argc, char** argv)
 			{
 				throw std::runtime_error("Duplicate shader variant ID");
 			}
-			if (pack && developmentOnly(shader))
-			{
-				continue;
-			}
-			++emitted;
 			if (pack)
 			{
-				embed(out, shader.id());
+				auto bytes = readBytecode(files, shader);
+				if (shader.developmentOnly())
+				{
+					continue;
+				}
+				blobs[std::move(bytes)].push_back(shader.id());
 			}
 			else
 			{
 				writeConfig(out, shader);
 			}
+			++emitted;
 		}
 		if (pack)
 		{
+			size_t total_bytes = 0;
+			for (const auto& [bytes, aliases] : blobs)
+			{
+				embed(out, bytes, aliases);
+				total_bytes += bytes.size();
+			}
+			std::cout << blobs.size() << " distinct DXIL blobs (" << total_bytes << " bytes)\n";
 			out << "default: return {};\n}\n}\n}\n";
 		}
 		out.close();

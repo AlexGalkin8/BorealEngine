@@ -46,6 +46,7 @@ struct ShaderPermutation
 	std::vector<ShaderDefine> defines;
 
 	uint64_t id() const;
+	bool developmentOnly() const;
 	bool operator==(const ShaderPermutation&) const = default;
 };
 

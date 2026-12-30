@@ -82,7 +82,7 @@
       <DeployShader Condition="'$(BorealUseShaderMake)' != 'false' And '@(DeployProjectShader)' != ''" Include="$(BorealShaderRoot)**\*.hlsli" />
       <_ExistingEngineShader Condition="'$(BorealUseShaderMake)' != 'false'" Include="$(OutDir)shaders\**\*.hlsl" />
       <DeployShader Condition="'$(BorealUseShaderMake)' == 'false'" Include="$(BorealShaderRoot)**\*.hlsl;$(BorealShaderRoot)**\*.hlsli"
-                    Exclude="$(BorealShaderRoot)editor\*.hlsl;$(BorealShaderRoot)debug\frame_preview.hlsl;$(BorealShaderRoot)debug\pass_resource_preview.hlsl" />
+                    Exclude="$(BorealShaderRoot)editor\**\*.hlsl;$(BorealShaderRoot)debug\**\*.hlsl;$(BorealShaderRoot)raytracing\ray_trace_stats.hlsl" />
     </ItemGroup>
     <Error Condition="!Exists('$(BorealShaderRoot)lighting\direct\deferred_lighting.hlsl')" Text="Deploy shader sources are missing: $(BorealShaderRoot)" />
     <Warning Condition="'@(_ExistingEngineShader)' != ''" Text="Previous HLSL sources remain in $(OutDir)shaders. Use a fresh output directory for distribution." />

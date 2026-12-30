@@ -24,7 +24,7 @@ add_custom_target(CookShaders
     COMMAND BorealPermutations config "${shaders}"
     COMMAND ShaderMake -p DXIL -b --flatten --sourceDir "${shaders}" -I "${shaders}"
         -c "${CMAKE_CURRENT_BINARY_DIR}/permutations.cfg" -o "${CMAKE_CURRENT_BINARY_DIR}/dxil"
-        --compiler "${BOREAL_DXC}" --hlsl2021 -O 3 --force
+        --compiler "${BOREAL_DXC}" --hlsl2021 -O 3 --stripReflection --force
     COMMAND BorealPermutations pack
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different cooked.tmp cookedpermutations.hpp
     DEPENDS ShaderMake BorealPermutations

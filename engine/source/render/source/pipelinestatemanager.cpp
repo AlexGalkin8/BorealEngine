@@ -73,7 +73,7 @@ std::unique_ptr<IPipelineStateManager> IPipelineStateManager::create<ERenderAPI:
 #else
 	std::unique_ptr<IShaderCompiler> shader_compiler = D3D12ShaderCompiler::create(true, project_shaders);
 #endif
-	ASSERT_MSG_RETURN_NULL(shader_compiler, "Failed to initialize the D3D12 shader compiler");
+	if (!shader_compiler) return nullptr;
 	return std::unique_ptr<D3D12PipelineStateManager>(new D3D12PipelineStateManager(render_device, std::move(shader_compiler)));
 }
 

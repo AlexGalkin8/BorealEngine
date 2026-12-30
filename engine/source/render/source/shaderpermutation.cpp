@@ -281,6 +281,23 @@ void registerTraversal(Registry& r)
 }  // namespace
 
 
+// Compile development variants to validate the complete registry, but keep them out of Deploy.
+bool ShaderPermutation::developmentOnly() const
+{
+	if (source.starts_with(L"engine:/debug/") || source.starts_with(L"engine:/editor/") ||
+		source == L"engine:/raytracing/ray_trace_stats.hlsl")
+	{
+		return true;
+	}
+	return std::ranges::any_of(defines, [](const auto& define)
+	{
+		return define.name == L"OBJECT_PICKING" || define.name == L"REFLECTION_DEBUG_OUTPUT" ||
+			define.name == L"BOREAL_POINT_LIGHT_CULLING_STATS" || define.name == L"TREELET_BUILD_STATS" ||
+			define.name == L"WIDE_BUILD_STATS" || define.name == L"RAY_TRACE_SAMPLE_TRAVERSAL";
+	});
+}
+
+
 std::span<const ShaderPermutation> registeredPermutations()
 {
 	static const auto permutations = []
