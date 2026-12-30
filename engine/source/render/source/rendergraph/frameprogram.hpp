@@ -13,6 +13,8 @@
 #include <chrono>
 #include <functional>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -94,9 +96,9 @@ public:
 
 	void trackList(size_t index, ICommandList& commands, const std::array<size_t, 3>& waits, bool signal)
 	{
-#ifdef BOREAL_PROFILING
 		graph_.nodes[index].waits = waits;
 		graph_.nodes[index].signal = signal;
+#ifdef BOREAL_PROFILING
 		if (!graph_.list_timings) return;
 		const auto& node = graph_.nodes[index];
 		auto& sample = graph_.list_timings->emplace_back(index, node.name, node.queue);
@@ -136,6 +138,7 @@ public:
 			entry->second = { logical, graph_.resources.size() };
 			auto& info = graph_.resources.emplace_back(GraphRecording::Resource{ name, graph_.nodes.size() - 1, graph_.nodes.size() - 1 });
 			info.id = resource.getID();
+			if (info.name.empty()) info.name = "Resource #" + std::to_string(info.id);
 			info.transient = !external;
 			if constexpr (requires { resource.getWidth(); })
 			{
@@ -181,9 +184,12 @@ public:
 		const auto known = known_.find(&resource);
 		const auto issue = [&](const char* reason)
 		{
+			// Automatic debug names may be disabled. Keep distinct violations identifiable.
+			const auto& name = resource.getName();
+			const std::string label = name.empty() ? "Resource #" + std::to_string(resource.getID()) : name;
 			for (auto it = graph_.issues.rbegin(); it != graph_.issues.rend() && it->node == node; ++it)
-				if (it->resource == resource.getName() && it->reason == reason) return;
-			graph_.issues.push_back({ node, resource.getName(), reason });
+				if (it->resource == label && it->reason == reason) return;
+			graph_.issues.push_back({ node, label, reason });
 		};
 		const bool outside = known != known_.end() && !insideLifetime(known->second);
 		if (outside) issue("Outside compiled lifetime");
@@ -253,8 +259,18 @@ public:
 
 	void beginDeclaration()
 	{
+		failure_ = {};
 		if (program_) program_->start();
 	}
+
+	// Only static labels survive comparison against the next frame.
+	bool fail(std::string_view stage)
+	{
+		failure_ = stage;
+		return false;
+	}
+
+	std::string_view failure() const { return failure_; }
 
 	void readback(std::function<void()> callback) { readbacks_.push_back(std::move(callback)); }
 
@@ -266,6 +282,7 @@ public:
 
 private:
 	TransientResourcePool& pool_;
+	std::string_view failure_;
 	bool running_ = false;
 	std::vector<std::function<void()>> readbacks_;
 	std::optional<FrameProgram> program_;

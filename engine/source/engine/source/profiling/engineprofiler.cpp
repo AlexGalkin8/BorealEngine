@@ -67,7 +67,7 @@ private:
 	FramePreview(render::IRenderDevice& render_device, render::IPipelineState& pipeline_state, render::UniqueTexture preview);
 
 	void collectImages(core::IProfiler& profiler);
-	void submitImage(render::ITexture& back_buffer, Readback& readback, uint64_t capture_id);
+	bool submitImage(render::ITexture& back_buffer, Readback& readback, uint64_t capture_id);
 
 private:
 	render::IRenderDevice& render_device_;
@@ -146,7 +146,7 @@ void EngineProfiler::FramePreview::update(core::IProfiler& profiler, render::ITe
 		return;
 	}
 
-	submitImage(back_buffer, readback, capture_id);
+	if (!submitImage(back_buffer, readback, capture_id)) return;
 	next_readback_ = (next_readback_ + 1) % readbacks_.size();
 	next_image_time_ = now + interval;
 }
@@ -201,7 +201,7 @@ void EngineProfiler::FramePreview::collectImages(core::IProfiler& profiler)
 }
 
 
-void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Readback& readback, uint64_t capture_id)
+bool EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Readback& readback, uint64_t capture_id)
 {
 	using namespace render;
 	PROFILE_CPU("Frame preview");
@@ -213,7 +213,9 @@ void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Re
 	const uint32_t y = (kPreviewHeight - height) / 2;
 	const float viewport[] = { static_cast<float>(x), static_cast<float>(y), static_cast<float>(width), static_cast<float>(height) };
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Frame preview");
+	ICommandList* command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "Frame preview");
+	if (!command_list) return false;
+	ICommandList& commands = *command_list;
 	commands.requireTextureState(back_buffer, EResourceState::kShaderResource);
 	commands.requireTextureState(*preview_, EResourceState::kRenderTarget);
 	commands.setRenderTarget(*preview_);
@@ -229,10 +231,17 @@ void EngineProfiler::FramePreview::submitImage(render::ITexture& back_buffer, Re
 	commands.requireTextureState(*preview_, EResourceState::kCopySrc);
 	render_device_.copyTextureToReadback(commands, *preview_, *readback.buffer);
 	commands.requireTextureState(*preview_, EResourceState::kShaderResource);
-	render_device_.submitCommandList(commands);
-	readback.fence = render_device_.executeDirectCommandLists();
+	if (!render_device_.submitCommandList(commands)) return false;
+	const QueueFence submitted = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (!submitted.valid())
+	{
+		readback.fence = kInvalidFenceValue;
+		return false;
+	}
+	readback.fence = submitted.value;
 	readback.capture_id = capture_id;
 	readback.frame_number = frame_mark_count_;
+	return true;
 }
 
 std::unique_ptr<EngineProfiler> EngineProfiler::create(render::IRenderDevice& render_device)

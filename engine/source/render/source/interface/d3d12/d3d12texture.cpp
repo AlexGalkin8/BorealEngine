@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 
 
@@ -202,7 +203,7 @@ std::unique_ptr<D3D12Texture> D3D12Texture::create(D3D12RenderDevice& render_dev
 	D3D12Resource resource;
 	// The direct queue initializes new targets before exposing their logical entry state.
 	const auto creation_state = desc.render_target && !is_depth_texture ? D3D12_RESOURCE_STATE_RENDER_TARGET : initial_state;
-	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(resource, D3D12_HEAP_TYPE_DEFAULT, resource_desc, creation_state, clear_value_ptr));
+	if (!render_device.allocateResource(resource, D3D12_HEAP_TYPE_DEFAULT, resource_desc, creation_state, clear_value_ptr)) return nullptr;
 
 	std::vector<D3D12OwnedDescriptor> rtv_descriptors;
 	std::vector<D3D12OwnedDescriptor> dsv_descriptors;
@@ -332,15 +333,15 @@ D3D12Texture::D3D12Texture(
 D3D12Texture::~D3D12Texture() = default;
 
 
-void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands)
+bool D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands)
 {
 	PROFILE_CPU("Upload texture pixels");
 	ModelUploadTimer staging_timer(&ModelUploadTimings::texture_staging_ms);
 	const bool supported_format = desc_.format == ETextureFormat::kRGBA8_Unorm ||
 		desc_.format == ETextureFormat::kRGBA8_Unorm_Srgb || desc_.format == ETextureFormat::kRGBA32_Float ||
 		isBlockCompressedTextureFormat(desc_.format);
-	ASSERT_MSG_RETURN_VOID(render_device_ && !uploaded_ && data &&
-		!desc_.render_target && !desc_.unordered_access && supported_format && desc_.depth == 1 && desc_.mipCount > 0,
+	ASSERT_MSG_RETURN(render_device_ && !uploaded_ && data &&
+		!desc_.render_target && !desc_.unordered_access && supported_format && desc_.depth == 1 && desc_.mipCount > 0, false,
 		"Upload requires a new RGBA8, RGBA32_FLOAT or block-compressed texture");
 	ID3D12Device9* device = render_device_->getD3D12Device();
 	const D3D12_RESOURCE_DESC texture_desc = resource_->GetDesc();
@@ -356,28 +357,30 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 		row_sizes.resize(subresource_count);
 		device->GetCopyableFootprints(&texture_desc, 0, subresource_count, 0, footprints.data(),
 			row_counts.data(), row_sizes.data(), &upload_size);
-		ASSERT_MSG_RETURN_VOID(upload_size != UINT64_MAX && upload_size != 0, "Invalid texture upload footprint");
+		ASSERT_MSG_RETURN(upload_size != UINT64_MAX && upload_size != 0, false, "Invalid texture upload footprint");
 		UINT64 packed_size = 0;
 		for (uint32_t index = 0; index < subresource_count; ++index)
 		{
 			packed_size += row_sizes[index] * row_counts[index];
 		}
-		ASSERT_MSG_RETURN_VOID(packed_size == size, "Invalid texture upload size");
+		ASSERT_MSG_RETURN(packed_size == size, false, "Invalid texture upload size");
 	}
 
-	D3D12CommandList& command_list = static_cast<D3D12CommandList&>(upload_commands ? *upload_commands
-		: render_device_->acquireCommandList(ECommandListType::kDirect, "Texture upload"));
+	auto* list = upload_commands ? upload_commands : render_device_->acquireCommandList(ECommandListType::kDirect, "Texture upload");
+	if (!list) return false;
+	auto& command_list = static_cast<D3D12CommandList&>(*list);
 	UploadAllocation staging = {};
 	{
 		PROFILE_CPU("Allocate texture staging range");
 		staging = command_list.allocateTextureUpload(static_cast<size_t>(upload_size), upload_commands != nullptr);
 	}
-	if (!staging.isValid() && !upload_commands)
+	if (!staging.isValid())
 	{
 		// Close the internally acquired list so the queue can recycle it on the next submission.
-		render_device_->submitCommandList(command_list);
+		if (!upload_commands && !render_device_->submitCommandList(command_list)) return false;
+		LOG_ERROR("D3D12Texture", "Failed to allocate {} bytes of texture staging memory.", upload_size);
+		return false;
 	}
-	ASSERT_MSG_RETURN_VOID(staging.isValid(), "Failed to allocate texture staging memory");
 	{
 		PROFILE_CPU("Copy mip bytes to texture staging buffer");
 		const uint8_t* source_pixels = static_cast<const uint8_t*>(data);
@@ -415,15 +418,21 @@ void D3D12Texture::uploadPixels(const void* data, uint32_t size, ICommandList* u
 		}
 		command_list.transitionTexture(*this, EResourceState::kCopyDest, EResourceState::kShaderResource);
 	}
+	// The list retains the allocation even if the caller discards the texture after a failed wait.
+	uploaded_ = true;
 	if (!upload_commands)
 	{
-		render_device_->submitCommandList(command_list);
-		const FenceValue fence = render_device_->executeDirectCommandLists();
+		if (!render_device_->submitCommandList(command_list)) return false;
+		const QueueFence fence = render_device_->executeCommandLists(ECommandListType::kDirect);
 		submit_timer.finish();
 		const ModelUploadTimer wait_timer(&ModelUploadTimings::texture_wait_ms);
-		render_device_->waitForDirectQueue(fence);
+		if (!fence.valid() || !render_device_->waitForFence(fence))
+		{
+			LOG_ERROR("D3D12Texture", "Could not confirm completion of the texture upload at Direct fence {}.", fence.value);
+			return false;
+		}
 	}
-	uploaded_ = true;
+	return true;
 }
 
 void D3D12Texture::setGpuDebugName()

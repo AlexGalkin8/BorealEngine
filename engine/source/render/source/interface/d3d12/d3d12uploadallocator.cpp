@@ -29,32 +29,6 @@ D3D12UploadAllocator::D3D12UploadAllocator(GpuResourceManager& resources)
 {}
 
 
-D3D12UploadAllocator::Page::Page(UniqueBuffer buffer, std::byte* data, size_t used)
-	: buffer(std::move(buffer))
-	, data(data)
-	, used(used)
-{}
-
-
-D3D12UploadAllocator::Page& D3D12UploadAllocator::Page::operator=(Page&& other) noexcept
-{
-	// Keep each mapping paired with its buffer when erase_if compacts the page list.
-	buffer.swap(other.buffer);
-	std::swap(data, other.data);
-	std::swap(used, other.used);
-	return *this;
-}
-
-
-D3D12UploadAllocator::Page::~Page()
-{
-	if (buffer)
-	{
-		static_cast<D3D12Buffer&>(*buffer).getResource()->Unmap(0, nullptr);
-	}
-}
-
-
 UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment, EAllocationType type)
 {
 	if (size == 0)
@@ -98,13 +72,9 @@ UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment, E
 	}
 
 	auto* page_buffer = static_cast<D3D12Buffer*>(buffer.get());
-	void* mapped = nullptr;
-	const D3D12_RANGE read_range{ 0, 0 };
-	D3D12_ASSERT_RETURN(page_buffer->getResource()->Map(0, &read_range, &mapped), UploadAllocation{});
-
 	SET_RENDER_OBJECT_DEBUG_NAME(*buffer, "CommandList Upload Page");
-	std::byte* data = static_cast<std::byte*>(mapped);
-	pages_.push_back(Page(std::move(buffer), data, size));
+	std::byte* data = page_buffer->uploadAddress();
+	pages_.push_back({ std::move(buffer), data, size });
 	if (texture_batch)
 	{
 		// Grow pages within the batch so subsequent textures share the same upload resources.

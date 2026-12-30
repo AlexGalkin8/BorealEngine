@@ -189,7 +189,7 @@ UniqueTexture RmlUiBackend::Implementation::createTexture(IRenderDevice& device,
 	if (texture)
 	{
 		SET_RENDER_OBJECT_DEBUG_NAME(*texture, "RmlUi texture");
-		texture->uploadPixels(source.data(), static_cast<uint32_t>(source.size()));
+		if (!texture->uploadPixels(source.data(), static_cast<uint32_t>(source.size()))) return {};
 	}
 	return texture;
 }
@@ -413,36 +413,35 @@ void RmlUiBackend::draw(ITexture& target, EResourceState target_state)
 		return;
 	}
 
-	ICommandList& commands = impl.device.acquireCommandList(ECommandListType::kDirect, "RmlUiPass");
-	commands.requireTextureState(target, EResourceState::kRenderTarget);
-	commands.setRenderTarget(target);
-	commands.setViewport(0.0f, 0.0f, static_cast<float>(size.x), static_cast<float>(size.y));
-	commands.setPipelineState(impl.pipeline_state);
-	commands.setPrimitiveTopology(EPrimitiveTopology::kTriangle);
-	impl.commands = &commands;
+	ICommandList* commands = impl.device.acquireCommandList(ECommandListType::kDirect, "RmlUiPass");
+	if (!commands) return;
+	commands->requireTextureState(target, EResourceState::kRenderTarget);
+	commands->setRenderTarget(target);
+	commands->setViewport(0.0f, 0.0f, static_cast<float>(size.x), static_cast<float>(size.y));
+	commands->setPipelineState(impl.pipeline_state);
+	commands->setPrimitiveTopology(EPrimitiveTopology::kTriangle);
+	impl.commands = commands;
 	impl.bound_texture = nullptr;
 	impl.scissor_enabled = false;
 	impl.context->Render();
 	impl.commands = nullptr;
-	commands.requireTextureState(target, target_state);
-	impl.device.submitCommandList(commands);
-	impl.last_fence = impl.device.executeDirectCommandLists();
+	commands->requireTextureState(target, target_state);
+	if (!impl.device.submitCommandList(*commands)) return;
+	const QueueFence submitted = impl.device.executeCommandLists(ECommandListType::kDirect);
+	impl.last_fence = submitted.valid() ? submitted.value : kInvalidFenceValue;
 }
 
 
 RmlUiBackend::~RmlUiBackend()
 {
 	Implementation& impl = *implementation_;
-	if (impl.last_fence)
-	{
-		impl.device.waitForDirectQueue(impl.last_fence);
-	}
 	if (impl.initialized)
 	{
 		Rml::Shutdown();
 	}
 	Rml::SetRenderInterface(nullptr);
 	impl.collectResources();
+	impl.device.getResourceManager().deferredReleases().retire(std::move(impl.white_texture), impl.last_fence);
 }
 
 

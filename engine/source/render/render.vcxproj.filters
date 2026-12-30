@@ -390,6 +390,9 @@
     <ClInclude Include="source\interface\d3d12\d3d12common.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12devicediagnostics.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12swapchain.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>

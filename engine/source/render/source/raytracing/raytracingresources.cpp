@@ -130,10 +130,7 @@ RayTracingResources::RayTracingResources(IRenderDevice& device, IRayTracing& tra
 
 RayTracingResources::~RayTracingResources()
 {
-	if (const auto last_fence = retired_.lastSubmission())
-	{
-		device_.waitForDirectQueue(last_fence);
-	}
+	device_.waitForDirectRelease(retired_.lastSubmission());
 }
 
 
@@ -145,16 +142,16 @@ RayTracingResources::Build RayTracingResources::beginBuild()
 }
 
 
-void RayTracingResources::submit(ICommandList& commands, Build build, Result result)
+bool RayTracingResources::submit(ICommandList& commands, Build build, Result result)
 {
-	device_.submitCommandList(commands);
+	const bool submitted = device_.submitCommandList(commands);
 	// Even a failed build may have recorded uploads or partial BLAS work.
 	retired_.retire(std::move(build.temporary));
-	if (result == Result::kFailed)
+	if (!submitted || result == Result::kFailed)
 	{
 		retired_.retire(std::move(build.hierarchy));
 		retired_.retire(std::move(build.surface));
-		return;
+		return false;
 	}
 	if (result == Result::kReplaceHierarchy)
 	{
@@ -163,6 +160,7 @@ void RayTracingResources::submit(ICommandList& commands, Build build, Result res
 	}
 	retired_.retire(std::move(surface_));
 	surface_ = std::move(build.surface);
+	return true;
 }
 
 

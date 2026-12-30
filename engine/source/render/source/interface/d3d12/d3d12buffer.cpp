@@ -43,7 +43,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		: (is_cpu_writable ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON);
 
 	D3D12Resource resource;
-	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(resource, heap, resource_desc, initial_state));
+	if (!render_device.allocateResource(resource, heap, resource_desc, initial_state)) return nullptr;
 
 	D3D12OwnedDescriptor srv_descriptor;
 	D3D12OwnedDescriptor cbv_descriptor;
@@ -135,6 +135,19 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		std::move(srv_descriptor),
 		std::move(cbv_descriptor),
 		std::move(uav_descriptor)));
+	if (is_cpu_writable)
+	{
+		// Callers publish a new data revision immediately after upload(). Make a failed Map a creation failure.
+		void* mapped = nullptr;
+		const D3D12_RANGE no_reads{};
+		const HRESULT result = buffer->resource_->Map(0, &no_reads, &mapped);
+		if (FAILED(result))
+		{
+			render_device.reportResourceFailure(result, "Map", heap, resource_desc);
+			return nullptr;
+		}
+		buffer->upload_address_ = static_cast<std::byte*>(mapped);
+	}
 #ifndef BOREAL_DEPLOY
 	if (heap == D3D12_HEAP_TYPE_DEFAULT)
 	{
@@ -144,16 +157,13 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	return buffer;
 }
 
+
 void D3D12Buffer::upload(const void* data, size_t size, size_t offset)
 {
 	ASSERT_MSG_RETURN_VOID(data && offset <= desc_.size && size <= desc_.size - offset,
 		"D3D12Buffer::upload: invalid data or range exceeds buffer capacity");
-	void* mapped = nullptr;
-	D3D12_RANGE read_range{ 0, 0 };
-	D3D12_ASSERT_RETURN_VOID(resource_->Map(0, &read_range, &mapped));
-	std::memcpy(static_cast<std::byte*>(mapped) + offset, data, size);
-	const D3D12_RANGE written_range{ offset, offset + size };
-	resource_->Unmap(0, &written_range);
+	ASSERT_MSG_RETURN_VOID(upload_address_, "D3D12Buffer::upload requires a CPU-writable buffer");
+	std::memcpy(upload_address_ + offset, data, size);
 }
 
 
@@ -171,7 +181,10 @@ bool D3D12Buffer::read(void* data, size_t size) const
 }
 
 
-D3D12Buffer::~D3D12Buffer() = default;
+D3D12Buffer::~D3D12Buffer()
+{
+	if (upload_address_) resource_->Unmap(0, nullptr);
+}
 
 
 D3D12Buffer::D3D12Buffer(

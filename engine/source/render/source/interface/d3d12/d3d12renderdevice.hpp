@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d12descriptorheap.hpp"
+#include "d3d12devicediagnostics.hpp"
 #include "d3d12resource.hpp"
 #include "d3d12commandqueue.hpp"
 #include "interface/renderdevice.h"
@@ -28,8 +29,8 @@ class D3D12RenderDevice final : public IRenderDevice
 {
 	friend class IRenderDevice;
 	friend class D3D12SwapChain;
+	friend class D3D12Buffer;
 	friend class D3D12ResourceManager;
-	friend class D3D12PipelineStateManager;
 
 public:
 	std::unique_ptr<ISwapChain> createSwapChain(const platform::IWindow& window) override;
@@ -37,8 +38,8 @@ public:
 
 
 	// Command list management
-	ICommandList& acquireCommandList(ECommandListType type, const std::string& name) override;
-	void submitCommandList(ICommandList& command_list) override;
+	[[nodiscard]] ICommandList* acquireCommandList(ECommandListType type, const std::string& name) override;
+	[[nodiscard]] bool submitCommandList(ICommandList& command_list) override;
 	QueueFence executeCommandLists(ECommandListType type) override;
 	void copyTextureToReadback(ICommandList& commands, const ITexture& texture, ITextureReadback& readback) override;
 
@@ -47,7 +48,9 @@ public:
 	QueueFence waitQueue(ECommandListType consumer, QueueFence producer) override;
 	bool isFenceComplete(QueueFence fence) const override;
 	bool waitForFence(QueueFence fence) override;
-	void waitGpuIdle() override;
+	bool waitGpuIdle() override;
+	void waitForShutdown() override;
+	bool hasSubmissionFailure() const override;
 #ifdef BOREAL_PROFILING
 	void collectGpuTimings() override;
 	void collectMemoryStatistics() override;
@@ -72,6 +75,7 @@ public:
 	ID3D12Device9* const getD3D12Device() const { return device_; }
 	IDXGIFactory6* const getD3D12DxgiFactory() const { return dxgi_factory_; }
 	ID3D12CommandSignature* getDrawIndexedCommandSignature() const { return draw_indexed_signature_; }
+	ID3D12CommandSignature* getDispatchCommandSignature() const { return dispatch_signature_; }
 
 	D3D12_RESOURCE_STATES pendingState(ECommandListType type, ID3D12Resource* resource, D3D12_RESOURCE_STATES fallback)
 	{
@@ -91,7 +95,7 @@ public:
 
 	D3D12ShaderVisibleDescriptorHeap::Allocation allocateShaderDescriptors(uint32_t count, D3D12ShaderVisibleDescriptorHeap::Exhaustion* exhaustion);
 
-	HRESULT allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
+	[[nodiscard]] bool allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
 		D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear_value = nullptr) const;
 
 #ifndef BOREAL_DEPLOY
@@ -125,15 +129,23 @@ private:
 		}
 		return failure;
 	}
+	void reportResourceFailure(HRESULT result, const char* operation, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc) const;
+	bool submissionBlocked() const;
+	bool stopSubmission() const;
+	bool observeDeviceRemoval(std::string_view operation) const;
+	void failRecording(std::string_view action, std::string_view name, ECommandListType type);
 	QueueFence recordSignal(ECommandListType type, FenceValue value);
 	void reclaimShaderDescriptors();
 
 	std::mutex execution_mutex_;
+	mutable std::atomic<bool> submission_failed_ = false;
+	mutable D3D12DeviceDiagnostics diagnostics_;
 	IDXGIFactory6* dxgi_factory_ = nullptr;
 	IDXGIAdapter4* adapter_ = nullptr;
 	ID3D12Device9* device_ = nullptr;
 	Microsoft::WRL::ComPtr<D3D12MA::Allocator> allocator_;
 	ID3D12CommandSignature* draw_indexed_signature_ = nullptr;
+	ID3D12CommandSignature* dispatch_signature_ = nullptr;
 #ifdef BOREAL_PROFILING
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t last_memory_sample_ms_ = 0;

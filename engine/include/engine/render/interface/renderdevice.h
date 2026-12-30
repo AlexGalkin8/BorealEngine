@@ -100,11 +100,18 @@ public:
 		bool is_ray_tracing_support = false;
 		bool supports_wave_operations = false;
 		bool supports_unbounded_srv_tables = false;
+		// Indexed draws can change vertex/index buffers and root constants inside a command stream.
+		bool supports_indirect_geometry_bindings = false;
 	};
 
 	struct CreationDesc
 	{
+		// Request GPU validation. Debug builds also run the CPU debug layer independently.
+#ifdef BOREAL_DEBUG
 		bool enable_debug_validation_layer = true;
+#else
+		bool enable_debug_validation_layer = false;
+#endif
 #ifndef BOREAL_DEPLOY
 		FrameCaptureSettings frame_capture;
 #endif
@@ -132,8 +139,10 @@ public:
 
 	// Command list management
 	// Separate command lists may be recorded concurrently. Each list has one recording thread at a time.
-	virtual ICommandList& acquireCommandList(ECommandListType type, const std::string& name) = 0;
-	virtual void submitCommandList(ICommandList& command_list) = 0;
+	// The queue owns the list. A null acquisition or failed submission ends recording for this device.
+	// Do not retry a partially prepared batch or use a list after passing it to submitCommandList.
+	[[nodiscard]] virtual ICommandList* acquireCommandList(ECommandListType type, const std::string& name) = 0;
+	[[nodiscard]] virtual bool submitCommandList(ICommandList& command_list) = 0;
 
 	virtual QueueFence executeCommandLists(ECommandListType type) = 0;
 	// Frame retirement uses only the Direct timeline.
@@ -153,8 +162,23 @@ public:
 	virtual bool waitForFence(QueueFence fence) = 0;
 
 	bool isDirectQueueComplete(FenceValue value) const { return isFenceComplete({ ECommandListType::kDirect, value }); }
-	void waitForDirectQueue(FenceValue value) { waitForFence({ ECommandListType::kDirect, value }); }
-	virtual void waitGpuIdle() = 0;
+	bool waitForDirectQueue(FenceValue value) { return waitForFence({ ECommandListType::kDirect, value }); }
+	virtual bool waitGpuIdle() = 0;
+	// Call after all producers have stopped, before destroying resources used by submitted command lists.
+	virtual void waitForShutdown() = 0;
+	// A failed submission or removed device can leave an issued fence permanently unreachable.
+	virtual bool hasSubmissionFailure() const = 0;
+
+	// Destruction only, after recording has stopped. Execute may reach the GPU even if Signal failed.
+	// In that case the last published Direct fence no longer covers every use of the owner's resources.
+	void waitForDirectRelease(FenceValue last_use)
+	{
+		if (hasSubmissionFailure() || last_use == kInvalidFenceValue ||
+			(last_use && !isDirectQueueComplete(last_use) && !waitForDirectQueue(last_use)))
+		{
+			waitForShutdown();
+		}
+	}
 
 #ifdef BOREAL_PROFILING
 	virtual void collectGpuTimings() = 0;

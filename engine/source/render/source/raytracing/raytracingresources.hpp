@@ -71,7 +71,7 @@ public:
 	~RayTracingResources();
 
 	Build beginBuild();
-	void submit(ICommandList& commands, Build build, Result result);
+	[[nodiscard]] bool submit(ICommandList& commands, Build build, Result result);
 	void clear();
 	void recordSubmission(FenceValue fence);
 

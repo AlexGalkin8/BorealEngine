@@ -58,13 +58,13 @@ std::unique_ptr<D3D12CommandList> D3D12CommandList::create(IRenderDevice& render
 
 // Frame ---------------------------------------------------------------------
 
-void D3D12CommandList::beginRecording()
+bool D3D12CommandList::beginRecording()
 {
-	ASSERT_MSG_RETURN_VOID(!is_recording_, "CommandList: begin() called while already recording");
-	ASSERT_MSG_RETURN_VOID(context_.descriptors().empty(), "CommandList: descriptor tables were not retired");
+	ASSERT_MSG_RETURN(!is_recording_, false, "CommandList: begin() called while already recording");
+	ASSERT_MSG_RETURN(context_.descriptors().empty(), false, "CommandList: descriptor tables were not retired");
 
-	D3D12_ASSERT_RETURN_VOID(command_allocator_->Reset());
-	D3D12_ASSERT_RETURN_VOID(command_list_->Reset(command_allocator_, nullptr));
+	D3D12_ASSERT_RETURN(command_allocator_->Reset(), false);
+	D3D12_ASSERT_RETURN(command_list_->Reset(command_allocator_, nullptr), false);
 	// The queue's pool only reacquires a submitted list after its fence completes.
 	upload_allocator_.reset();
 	state_tracker_.reset();
@@ -84,11 +84,14 @@ void D3D12CommandList::beginRecording()
 	is_recording_ = true;
 #ifdef BOREAL_PROFILING
 	has_timestamp_result_ = false;
+	// Retry a failed allocation once per recording. Unsupported queues never set a frequency.
+	if (!timestamp_heap_ && timestamp_frequency_) timestamp_init_attempted_ = false;
 	time_query_count_ = 0;
 	open_time_queries_.reset();
 	collect_gpu_work_ = getRenderDevice().isGpuWorkCollectionEnabled() && !getName().empty();
 	GpuCommandListProfiler::beginRecording(*this, profiler_, kRecordDebugGroups, collect_gpu_work_);
 #endif
+	return true;
 }
 
 
@@ -100,9 +103,9 @@ void D3D12CommandList::restoreDescriptorHeap()
 }
 
 
-void D3D12CommandList::endRecording()
+bool D3D12CommandList::endRecording()
 {
-	ASSERT_MSG_RETURN_VOID(is_recording_, "CommandList: end() called without begin()");
+	ASSERT_MSG_RETURN(is_recording_, false, "CommandList: end() called without begin()");
 	flushBarriers();
 #ifdef BOREAL_PROFILING
 	GpuCommandListProfiler::endRecording(*this);
@@ -123,11 +126,12 @@ void D3D12CommandList::endRecording()
 		command_list_->ResolveQueryData(timestamp_heap_, D3D12_QUERY_TYPE_TIMESTAMP, 0, timestamp_count, timestamp_readback_.get(), 0);
 	}
 #endif
-	D3D12_ASSERT_RETURN_VOID(command_list_->Close());
+	D3D12_ASSERT_RETURN(command_list_->Close(), false);
 #ifdef BOREAL_PROFILING
 	has_timestamp_result_ = time_query_count_ != 0;
 #endif
 	is_recording_ = false;
+	return true;
 }
 
 
@@ -664,6 +668,26 @@ void D3D12CommandList::dispatch(uint32_t group_count_x, uint32_t group_count_y, 
 }
 
 
+void D3D12CommandList::dispatchIndirect(IBuffer& arguments, size_t byte_offset)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_ && context_.computeBound(), "Indirect dispatch requires a bound compute pipeline");
+	const size_t size = arguments.getDesc().size;
+	ASSERT_MSG_RETURN_VOID(byte_offset % sizeof(uint32_t) == 0 && byte_offset <= size && sizeof(D3D12_DISPATCH_ARGUMENTS) <= size - byte_offset,
+		"Invalid indirect dispatch arguments range");
+	if (access_tracker_) access_tracker_->buffer(arguments, EResourceState::kIndirectArgument);
+	if (!context_.hasDescriptorBindingFailure())
+	{
+		flushBarriers();
+		command_list_->ExecuteIndirect(getRenderDevice().getDispatchCommandSignature(), 1,
+			static_cast<D3D12Buffer&>(arguments).getResource(), byte_offset, nullptr, 0);
+		if (access_tracker_) access_tracker_->dispatched();
+#ifndef BOREAL_DEPLOY
+		++compute_dispatch_count_;
+#endif
+	}
+}
+
+
 // Constructor / Destructor --------------------------------------------------
 
 D3D12CommandList::~D3D12CommandList()
@@ -748,8 +772,10 @@ void D3D12CommandList::initGpuTimestamps()
 	readback_desc.MipLevels = 1;
 	readback_desc.SampleDesc.Count = 1;
 	readback_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	D3D12_ASSERT_RETURN_VOID(device.allocateResource(timestamp_readback_, D3D12_HEAP_TYPE_READBACK, readback_desc,
-		D3D12_RESOURCE_STATE_COPY_DEST));
+	if (!device.allocateResource(timestamp_readback_, D3D12_HEAP_TYPE_READBACK, readback_desc, D3D12_RESOURCE_STATE_COPY_DEST))
+	{
+		return;
+	}
 	timestamp_heap_ = query_heap.Detach();
 }
 
@@ -765,7 +791,13 @@ void D3D12CommandList::collectTimestamps(const core::GpuQueueTiming& queue_timin
 	const size_t timestamp_count = time_query_count_ * kTimestampsPerQuery;
 	void* data = nullptr;
 	const D3D12_RANGE read_range = { 0, timestamp_count * sizeof(uint64_t) };
-	D3D12_ASSERT_RETURN_VOID(timestamp_readback_->Map(0, &read_range, &data));
+	const HRESULT result = timestamp_readback_->Map(0, &read_range, &data);
+	if (FAILED(result))
+	{
+		GpuCommandListProfiler::collect(*this, queue_timing, {}, 0);
+		D3D12_ASSERT(result, "Map timestamp readback");
+		return;
+	}
 	const std::span<const uint64_t> timestamps(static_cast<const uint64_t*>(data), timestamp_count);
 	if (collect_gpu_work_ && timestamp_count >= kTimestampsPerQuery && timestamps[1] >= timestamps[0] && timestamp_frequency_ != 0)
 	{

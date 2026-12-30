@@ -72,6 +72,7 @@ private:
 
 	std::queue<uint32_t> free_descriptors_idx_;
 	uint32_t last_descriptor_idx_ = 0;
+	bool exhaustion_reported_ = false;
 #ifndef BOREAL_DEPLOY
 	uint32_t peak_used_ = 0;
 #endif

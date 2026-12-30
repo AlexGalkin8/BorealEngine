@@ -19,6 +19,22 @@ struct GpuQueueTiming;
 
 namespace render {
 
+// A submitted list must retire its frame even if the timestamp readback fails.
+class GpuTimingSubmission final
+{
+public:
+	GpuTimingSubmission() = default;
+	GpuTimingSubmission(GpuTimingSubmission&&) noexcept = default;
+	~GpuTimingSubmission();
+
+	void submit(std::shared_ptr<core::GpuFrameDiagnostics> frame);
+	core::GpuFrameDiagnostics* frame() const { return frame_.get(); }
+
+private:
+	std::shared_ptr<core::GpuFrameDiagnostics> frame_;
+};
+
+
 class GpuCommandListProfiler final
 {
 public:
@@ -26,6 +42,7 @@ public:
 	static void trackGraphList(ICommandList& commands, std::shared_ptr<GraphRecording::ListTiming> milliseconds);
 	static void endRecording(ICommandList& commands);
 	static void recordSubmissionOrder(ICommandList& commands);
+	// Pass an empty span when the timestamps could not be mapped.
 	static void collect(ICommandList& commands, const core::GpuQueueTiming& queue, std::span<const uint64_t> timestamps,
 		uint64_t timestamp_frequency);
 
@@ -56,6 +73,7 @@ private:
 	core::IProfiler* profiler_ = nullptr;
 	uint64_t capture_id_ = 0;
 	std::shared_ptr<core::GpuFrameDiagnostics> local_frame_;
+	GpuTimingSubmission submission_;
 	std::shared_ptr<GraphRecording::ListTiming> graph_time_;
 	uint64_t automatic_zone_id_ = 0;
 	uint64_t next_zone_id_ = 1;

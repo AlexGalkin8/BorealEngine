@@ -106,8 +106,8 @@ static core::DebugStat& getShaderVisibleAllocationFailureCount()
 #endif
 
 
-#ifdef BOREAL_DEBUG
-static void initDebugLayer(bool enable_validation)
+#ifndef BOREAL_DEPLOY
+static bool initDebugLayer(bool enable_validation)
 {
 	Microsoft::WRL::ComPtr<ID3D12Debug> debug_layer;
 	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug_layer))))
@@ -118,10 +118,11 @@ static void initDebugLayer(bool enable_validation)
 		if (enable_validation)
 		{
 			Microsoft::WRL::ComPtr<ID3D12Debug1> debug_layer_1;
-			if (SUCCEEDED((debug_layer->QueryInterface(IID_PPV_ARGS(&debug_layer_1)))))
+			if (SUCCEEDED(debug_layer->QueryInterface(IID_PPV_ARGS(&debug_layer_1))))
 			{
 				debug_layer_1->SetEnableGPUBasedValidation(true);
-				LOG_INFO("D3D12", "GPU-based validation enabled.");
+				LOG_INFO("D3D12", "GPU-based validation enabled. Using explicit geometry bindings for precise state tracking.");
+				return true;
 			}
 		}
 	}
@@ -129,9 +130,12 @@ static void initDebugLayer(bool enable_validation)
 	{
 		LOG_WARNING("D3D12", "Unable to enable the debug validation layer.");
 	}
+	return false;
 }
+#endif
 
 
+#ifdef BOREAL_DEBUG
 static void initDxgiDebug(DWORD& out_dxgi_debug_flags)
 {
 	Microsoft::WRL::ComPtr<IDXGIInfoQueue> dxgi_info_queue;
@@ -220,8 +224,12 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	DWORD dxgi_factory_flags = 0;
 
 #ifdef BOREAL_DEBUG
-	initDebugLayer(creation_desc.enable_debug_validation_layer);
+	const bool gpu_validation = initDebugLayer(creation_desc.enable_debug_validation_layer);
 	initDxgiDebug(dxgi_factory_flags);
+#elif !defined(BOREAL_DEPLOY)
+	const bool gpu_validation = creation_desc.enable_debug_validation_layer && initDebugLayer(true);
+#else
+	constexpr bool gpu_validation = false;
 #endif
 
 	Microsoft::WRL::ComPtr<IDXGIFactory6> dxgi_factory;
@@ -247,6 +255,9 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 #endif
 
 	std::unique_ptr<D3D12RenderDevice> render_device(new D3D12RenderDevice());
+	// GBV loses precise COMMON state tracking after ExecuteIndirect changes VB/IB/root bindings (#1044).
+	// A DRAW_INDEXED-only signature still validates the GPU-generated draw arguments.
+	render_device->render_info_.supports_indirect_geometry_bindings = !gpu_validation;
 	render_device->render_info_.is_ray_tracing_support = isDirectXRaytracingSupport(device.Get());
 	D3D12_FEATURE_DATA_D3D12_OPTIONS1 options = {};
 	render_device->render_info_.supports_wave_operations =
@@ -260,6 +271,11 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
 	const D3D12_COMMAND_SIGNATURE_DESC signature = { sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 1, &argument, 0 };
 	D3D12_ASSERT_RETURN_NULL(device->CreateCommandSignature(&signature, nullptr, IID_PPV_ARGS(&render_device->draw_indexed_signature_)));
+
+	D3D12_INDIRECT_ARGUMENT_DESC dispatch_argument = {};
+	dispatch_argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+	const D3D12_COMMAND_SIGNATURE_DESC dispatch_signature = { sizeof(D3D12_DISPATCH_ARGUMENTS), 1, &dispatch_argument, 0 };
+	D3D12_ASSERT_RETURN_NULL(device->CreateCommandSignature(&dispatch_signature, nullptr, IID_PPV_ARGS(&render_device->dispatch_signature_)));
 
 	render_device->dxgi_factory_ = dxgi_factory.Detach();
 	render_device->adapter_ = adapter.Detach();
@@ -275,21 +291,25 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
 		kD3D12RTVDescriptorCount);
+	if (!render_device->rtv_descriptor_heap_) return nullptr;
 
 	render_device->dsv_descriptor_heap_ = D3D12DescriptorHeap::create(
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
 		kD3D12DSVDescriptorCount);
+	if (!render_device->dsv_descriptor_heap_) return nullptr;
 
 	render_device->cbv_srv_uav_cpu_descriptor_heap_ = D3D12DescriptorHeap::create(
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
 		kD3D12SRVDescriptorCount);
+	if (!render_device->cbv_srv_uav_cpu_descriptor_heap_) return nullptr;
 
 	render_device->cbv_srv_uav_descriptor_heap_ = D3D12ShaderVisibleDescriptorHeap::create(
 		render_device->device_,
 		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
 		kD3D12ShaderVisibleDescriptorCount);
+	if (!render_device->cbv_srv_uav_descriptor_heap_) return nullptr;
 
 	char mode[8]{};
 	size_t length = 0;
@@ -335,21 +355,45 @@ std::unique_ptr<ISwapChain> D3D12RenderDevice::createSwapChain(const platform::I
 }
 
 
-HRESULT D3D12RenderDevice::allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
+void D3D12RenderDevice::reportResourceFailure(HRESULT result, const char* operation,
+	D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc) const
+{
+	if (observeDeviceRemoval(operation)) return;
+	if (result == E_OUTOFMEMORY && !diagnostics_.shouldReportOutOfMemory(GetTickCount64())) return;
+
+	// Allocation also runs on workers. Read D3D12MA directly without touching the render thread's cached sample.
+	D3D12MA::Budget local{}, non_local{};
+	allocator_->GetBudget(&local, &non_local);
+	const char* heap_name = heap == D3D12_HEAP_TYPE_DEFAULT ? "DEFAULT" : heap == D3D12_HEAP_TYPE_UPLOAD ? "UPLOAD" : "READBACK";
+	const auto request = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
+		? std::format("{} byte buffer", desc.Width)
+		: std::format("{}x{} texture (format {}, layers/depth {}, mips {})", desc.Width, desc.Height,
+			static_cast<uint32_t>(desc.Format), desc.DepthOrArraySize, desc.MipLevels);
+	constexpr double mib = 1024.0 * 1024.0;
+	LOG_ERROR("D3D12", "{} failed for {} {} (HRESULT 0x{:08X}). Usage/budget in MiB: local {:.1f}/{:.1f}, non-local {:.1f}/{:.1f}.",
+		operation, heap_name, request, static_cast<uint32_t>(result), local.UsageBytes / mib, local.BudgetBytes / mib,
+		non_local.UsageBytes / mib, non_local.BudgetBytes / mib);
+}
+
+
+bool D3D12RenderDevice::allocateResource(D3D12Resource& output, D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc,
 	D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear_value) const
 {
-	if (output.get()) return E_INVALIDARG;
+	ASSERT_MSG_RETURN(!output.get(), false, "Cannot overwrite an allocated resource");
+	if (submissionBlocked()) return false;
 	D3D12MA::ALLOCATION_DESC allocation{};
 	allocation.HeapType = heap;
 	const HRESULT result = allocator_->CreateResource(&allocation, &desc, initial_state, clear_value,
 		output.allocation_.GetAddressOf(), IID_PPV_ARGS(output.resource_.GetAddressOf()));
-#ifdef BOREAL_PROFILING
-	if (SUCCEEDED(result) && profiler_)
+	if (FAILED(result))
 	{
-		profileResource(*output.get(), desc, heap, output.getAllocationSize());
+		reportResourceFailure(result, "CreateResource", heap, desc);
+		return false;
 	}
+#ifdef BOREAL_PROFILING
+	if (profiler_) profileResource(*output.get(), desc, heap, output.getAllocationSize());
 #endif
-	return result;
+	return true;
 }
 
 
@@ -371,60 +415,81 @@ std::unique_ptr<IBuffer> D3D12RenderDevice::createBuffer(const IBuffer::Desc& de
 }
 
 
-ICommandList& D3D12RenderDevice::acquireCommandList(ECommandListType type, const std::string& name)
+bool D3D12RenderDevice::submissionBlocked() const
 {
-	D3D12CommandList* command_list = nullptr;
-
-	switch (type)
-	{
-	case ECommandListType::kDirect:
-		command_list = &static_cast<D3D12CommandList&>(direct_queue_->acquireCommandList(name));
-		break;
-	case ECommandListType::kCompute:
-		command_list = &static_cast<D3D12CommandList&>(compute_queue_->acquireCommandList(name));
-		break;
-	case ECommandListType::kCopy:
-		command_list = &static_cast<D3D12CommandList&>(copy_queue_->acquireCommandList(name));
-		break;
-	default:
-		ASSERT_FAIL("Invalid command list type");
-		command_list = &static_cast<D3D12CommandList&>(direct_queue_->acquireCommandList(name));
-		break;
-	}
-
-	command_list->beginRecording();
-	return *command_list;
+	if (submission_failed_.load()) return true;
+	if (!submission_thread_ || !submission_thread_->hasFailed()) return false;
+	stopSubmission();
+	observeDeviceRemoval("asynchronous submission");
+	return true;
 }
 
 
-void D3D12RenderDevice::submitCommandList(ICommandList& command_list)
+// A failure may be observed first by a const fence query on another thread.
+// Prevent retirement against a stale Direct fence, including failed Compute and Copy work.
+bool D3D12RenderDevice::stopSubmission() const
 {
-	D3D12CommandList& d3d12_command_list = static_cast<D3D12CommandList&>(command_list);
-	d3d12_command_list.endRecording();
-
-	switch (d3d12_command_list.getType())
-	{
-	case ECommandListType::kDirect:
-		direct_queue_->addPendingCommandList(command_list);
-		break;
-	case ECommandListType::kCompute:
-		compute_queue_->addPendingCommandList(command_list);
-		break;
-	case ECommandListType::kCopy:
-		copy_queue_->addPendingCommandList(command_list);
-		break;
-	default:
-		ASSERT_FAIL("Invalid command list type");
-		break;
-	}
+	if (submission_failed_.exchange(true)) return false;
+	if (resource_manager_) resource_manager_->deferredReleases().recordSubmission(kInvalidFenceValue);
+	return true;
 }
+
+
+bool D3D12RenderDevice::observeDeviceRemoval(std::string_view operation) const
+{
+	if (diagnostics_.removalReported()) return true;
+	if (!device_) return false;
+	const HRESULT reason = device_->GetDeviceRemovedReason();
+	if (SUCCEEDED(reason)) return false;
+	stopSubmission();
+	return diagnostics_.deviceRemoved(reason, operation);
+}
+
+
+void D3D12RenderDevice::failRecording(std::string_view action, std::string_view name, ECommandListType type)
+{
+	if (!stopSubmission() || observeDeviceRemoval(action)) return;
+	LOG_ERROR("D3D12", "Cannot {} command list '{}' on queue {}. Stopping submission.",
+		action, name, static_cast<uint32_t>(type));
+}
+
+
+ICommandList* D3D12RenderDevice::acquireCommandList(ECommandListType type, const std::string& name)
+{
+	if (submissionBlocked()) return nullptr;
+	auto* list = withQueue<D3D12CommandList*>(type, nullptr, [&](auto& queue) { return queue.acquireCommandList(name); });
+	if (list && list->beginRecording()) return list;
+	failRecording("acquire", name, type);
+	return nullptr;
+}
+
+
+bool D3D12RenderDevice::submitCommandList(ICommandList& command_list)
+{
+	if (submissionBlocked()) return false;
+	auto& list = static_cast<D3D12CommandList&>(command_list);
+	const auto type = list.getType();
+	if (list.endRecording() && withQueue(type, false, [&](auto& queue) { return queue.addPendingCommandList(list); })) return true;
+	failRecording("submit", list.getName(), type);
+	return false;
+}
+
 
 QueueFence D3D12RenderDevice::recordSignal(ECommandListType type, FenceValue value)
 {
 	// Deferred releases are ordered by Direct only. A successful cross-queue
 	// wait on Direct gives work from another timeline a Direct retirement point.
-	if (type == ECommandListType::kDirect && resource_manager_ && value)
+	if (value == kInvalidFenceValue)
+	{
+		if (stopSubmission() && !observeDeviceRemoval("queue submission"))
+		{
+			LOG_ERROR("D3D12", "Submission failed on the {} queue.", translateCommandListTypeToString(type));
+		}
+	}
+	else if (resource_manager_ && value && type == ECommandListType::kDirect)
+	{
 		resource_manager_->deferredReleases().recordSubmission(value);
+	}
 	return { type, value };
 }
 
@@ -457,21 +522,32 @@ QueueFence D3D12RenderDevice::executeCommandLists(ECommandListType type)
 	// Resolve dependencies, issue GPU waits and publish the fence as one transaction.
 	// Recording and appending lists to unrelated queues remain independent.
 	const std::lock_guard lock(execution_mutex_);
+	// A failed prepare or wait can leave pending transitions in a partially published state.
+	if (submissionBlocked()) return { type, kInvalidFenceValue };
 	// Reclaim staging even without profiling or another scene load.
 	if (type == ECommandListType::kDirect) copy_queue_->collectCompleted();
-	return recordSignal(type, withQueue(type, kInvalidFenceValue, [this](auto& queue) { return queue.executePendingCommandLists(*this); }));
+	return withQueue(type, QueueFence{ type, kInvalidFenceValue }, [&](auto& queue)
+	{
+		return recordSignal(type, queue.executePendingCommandLists(*this));
+	});
 }
 
 
 QueueFence D3D12RenderDevice::signalQueue(ECommandListType type)
 {
-	return recordSignal(type, withQueue(type, kInvalidFenceValue, [](auto& queue) { return queue.signal(); }));
+	if (submissionBlocked()) return { type, kInvalidFenceValue };
+	return withQueue(type, QueueFence{ type, kInvalidFenceValue }, [&](auto& queue)
+	{
+		return recordSignal(type, queue.signal());
+	});
 }
 
 
 QueueFence D3D12RenderDevice::waitQueue(ECommandListType consumer, QueueFence producer)
 {
 	const QueueFence failure{ consumer, kInvalidFenceValue };
+	// A same-queue join does not touch the driver, so it may be the first observer of removal.
+	if (hasSubmissionFailure()) return failure;
 	const auto* source = withQueue<const D3D12Fence*>(producer.queue, nullptr, [](const auto& queue) { return &queue.fence(); });
 	if (!source || producer.value >= source->getNextSignalValue()) return failure;
 	// Only the consumer locks submission. Keep the wait and its signal adjacent
@@ -496,28 +572,92 @@ bool D3D12RenderDevice::isFenceComplete(QueueFence fence) const
 	{
 		if (fence.empty()) return true;
 		const auto completed = queue.completedFence();
-		return completed != kInvalidFenceValue && completed >= fence.value;
+		if (completed != kInvalidFenceValue) return completed >= fence.value;
+		observeDeviceRemoval("fence polling");
+		return false;
 	});
 }
 
 
 bool D3D12RenderDevice::waitForFence(QueueFence fence)
 {
-	return withQueue(fence.queue, false, [&](auto& queue) { return queue.waitValue(fence.value); });
+	const bool completed = withQueue(fence.queue, false, [&](auto& queue) { return queue.waitValue(fence.value); });
+	if (!completed) observeDeviceRemoval("fence wait");
+	return completed;
 }
 
 
 bool D3D12RenderDevice::flushSubmissions()
 {
-	return !submission_thread_ || submission_thread_->flush();
+	if (!submission_thread_ || submission_thread_->flush()) return true;
+	stopSubmission();
+	observeDeviceRemoval("submission flush");
+	return false;
 }
 
 
-void D3D12RenderDevice::waitGpuIdle()
+bool D3D12RenderDevice::hasSubmissionFailure() const
 {
-	if (direct_queue_) direct_queue_->waitGpuIdle();
-	if (compute_queue_) compute_queue_->waitGpuIdle();
-	if (copy_queue_) copy_queue_->waitGpuIdle();
+	if (submissionBlocked()) return true;
+	if (!direct_queue_ || direct_queue_->completedFence() != kInvalidFenceValue) return false;
+	stopSubmission();
+	observeDeviceRemoval("Direct fence polling");
+	return true;
+}
+
+
+bool D3D12RenderDevice::waitGpuIdle()
+{
+	// Removal can wake a fence before the submission worker has consumed its native pointers.
+	if (observeDeviceRemoval("GPU idle wait"))
+	{
+		flushSubmissions();
+		return false;
+	}
+	// Still drain the other queues if one wait fails, including during teardown.
+	const bool direct_idle = !direct_queue_ || direct_queue_->waitGpuIdle();
+	const bool compute_idle = !compute_queue_ || compute_queue_->waitGpuIdle();
+	const bool copy_idle = !copy_queue_ || copy_queue_->waitGpuIdle();
+	if ((!direct_idle || !compute_idle || !copy_idle) && observeDeviceRemoval("GPU idle wait"))
+	{
+		flushSubmissions();
+		return false;
+	}
+	diagnostics_.idleWait(direct_idle, compute_idle, copy_idle);
+	return direct_idle && compute_idle && copy_idle;
+}
+
+
+void D3D12RenderDevice::waitForShutdown()
+{
+	if (waitGpuIdle()) return;
+
+	if (!device_) return;
+	flushSubmissions();
+	if (observeDeviceRemoval("queue shutdown")) return;
+
+	// An asynchronous Signal can fail after ExecuteCommandLists. Use private shutdown markers
+	// without advancing the application fences past unsubmitted packets.
+	Microsoft::WRL::ComPtr<ID3D12Fence> marker;
+	HRESULT result = device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&marker));
+	uint64_t value = 0;
+	const auto drain = [&](const auto& queue)
+	{
+		if (!queue || FAILED(result)) return;
+		// Wait before reusing this marker on a different timeline.
+		result = queue->getD3D12CommandQueue()->Signal(marker.Get(), ++value);
+		if (SUCCEEDED(result)) result = marker->SetEventOnCompletion(value, nullptr);
+	};
+	drain(direct_queue_);
+	drain(compute_queue_);
+	drain(copy_queue_);
+	if (FAILED(result) && !observeDeviceRemoval("shutdown fence"))
+	{
+		// Shutdown only. Neither the submission path nor a native fence can prove safe release.
+		LOG_ERROR("D3D12", "Shutdown fence failed (HRESULT 0x{:08X}). Removing the unusable device.", static_cast<uint32_t>(result));
+		stopSubmission();
+		device_->RemoveDevice();
+	}
 }
 
 
@@ -720,23 +860,25 @@ D3D12RenderDevice::D3D12RenderDevice()
 D3D12RenderDevice::~D3D12RenderDevice()
 {
 	// Destroy queue pools and cached PSOs before reporting live device objects.
-	waitGpuIdle();
+	waitForShutdown();
 	if (resource_manager_)
 	{
 		// Pass destructors still need access to the device and its resource manager.
 		resource_manager_->deferredReleases().drainAfterIdle();
 	}
 	pipeline_state_manager_.reset();
+	// The worker borrows native lists, fences and queues. Join it while all three pools are alive.
+	submission_thread_.reset();
 	direct_queue_.reset();
 	compute_queue_.reset();
 	copy_queue_.reset();
-	submission_thread_.reset();
 	resource_manager_.reset();
 	cbv_srv_uav_descriptor_heap_.reset();
 	cbv_srv_uav_cpu_descriptor_heap_.reset();
 	dsv_descriptor_heap_.reset();
 	rtv_descriptor_heap_.reset();
 
+	D3D12_SAFE_RELEASE(dispatch_signature_);
 	D3D12_SAFE_RELEASE(draw_indexed_signature_);
 	allocator_.Reset();
 	D3D12_SAFE_RELEASE(device_);
@@ -770,12 +912,14 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	desc.SampleDesc.Count = 1;
 	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 	D3D12Resource readback;
-	D3D12_ASSERT_RETURN(allocateResource(readback, D3D12_HEAP_TYPE_READBACK, desc, D3D12_RESOURCE_STATE_COPY_DEST), 0.0f);
+	if (!allocateResource(readback, D3D12_HEAP_TYPE_READBACK, desc, D3D12_RESOURCE_STATE_COPY_DEST)) return 0.0f;
 
-	ICommandList& commands = acquireCommandList(ECommandListType::kDirect, "Read viewport object ID");
-	D3D12CommandList& d3d12_commands = static_cast<D3D12CommandList&>(commands);
+	auto* list = acquireCommandList(ECommandListType::kDirect, "Read viewport object ID");
+	if (!list) return 0.0f;
+	auto& commands = static_cast<D3D12CommandList&>(*list);
 	D3D12_TEXTURE_COPY_LOCATION source = {};
-	source.pResource = static_cast<D3D12Texture&>(texture).getResource();
+	const auto& source_texture = static_cast<const D3D12Texture&>(texture);
+	source.pResource = source_texture.getResource();
 	source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	D3D12_TEXTURE_COPY_LOCATION destination = {};
 	destination.pResource = readback.get();
@@ -783,10 +927,18 @@ float D3D12RenderDevice::readFloatTexturePixel(ITexture& texture, uint32_t x, ui
 	destination.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_FLOAT, 1, 1, 1, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT };
 	const D3D12_BOX box = { x, y, 0, x + 1, y + 1, 1 };
 	commands.transitionTexture(texture, EResourceState::kShaderResource, EResourceState::kCopySrc);
-	d3d12_commands.getD3D12CommandList()->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
+	commands.getD3D12CommandList()->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
 	commands.transitionTexture(texture, EResourceState::kCopySrc, EResourceState::kShaderResource);
-	submitCommandList(commands);
-	waitForDirectQueue(executeDirectCommandLists());
+	// Picking submits after the frame fence. Keep both allocations alive if the CPU wait fails.
+	commands.retainUploadResource(source_texture.resource_);
+	commands.retainUploadResource(readback);
+	if (!submitCommandList(commands)) return 0.0f;
+	const auto fence = executeCommandLists(ECommandListType::kDirect);
+	if (!fence.valid() || !waitForFence(fence))
+	{
+		LOG_ERROR("D3D12", "Skipping viewport picking after a failed readback at Direct fence {}.", fence.value);
+		return 0.0f;
+	}
 
 	const D3D12_RANGE read_range = { 0, sizeof(float) };
 	void* mapped = nullptr;

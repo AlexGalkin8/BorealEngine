@@ -36,10 +36,7 @@ struct D3D12RadeonRays::Impl
 	~Impl()
 	{
 		// Finish outstanding work before destroying scenes, counters, scratch buffers and the SDK.
-		if (buffers.getLastFence() != 0)
-		{
-			device.waitForDirectQueue(buffers.getLastFence());
-		}
+		device.waitForDirectRelease(buffers.getLastFence());
 	}
 
 	D3D12RenderDevice& device;

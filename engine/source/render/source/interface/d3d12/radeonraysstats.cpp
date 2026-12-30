@@ -203,12 +203,17 @@ void RadeonRaysStats::finishFrame()
 	}
 
 	using State = EResourceState;
-	auto& commands = device_.acquireCommandList(ECommandListType::kDirect, "Read back ray trace counters");
-	commands.requireBufferState(*counters_, State::kCopySrc);
-	commands.copyBufferToReadback(*counters_, *active_->buffer, sizeof(TraceGpuCounts));
-	commands.transitionBuffer(*counters_, State::kCopySrc, State::kCommon);
-	device_.submitCommandList(commands);
 	written_ = false;
+	auto* commands = device_.acquireCommandList(ECommandListType::kDirect, "Read back ray trace counters");
+	if (commands)
+	{
+		commands->requireBufferState(*counters_, State::kCopySrc);
+		commands->copyBufferToReadback(*counters_, *active_->buffer, sizeof(TraceGpuCounts));
+		commands->transitionBuffer(*counters_, State::kCopySrc, State::kCommon);
+		if (device_.submitCommandList(*commands)) return;
+	}
+	active_->stats.frame = 0;
+	active_ = nullptr;
 }
 
 

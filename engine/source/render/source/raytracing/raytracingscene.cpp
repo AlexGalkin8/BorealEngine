@@ -257,10 +257,10 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 	{
 		surfaces.emplace(*geometry_.vertices, *geometry_.triangles, *geometry_.materials, std::span<const RayTracingSurfaceUpdate>(updates));
 	}
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, "Update compressed wide TLAS");
-	const bool ready = tracer_->updateTLAS(commands, *geometry_.bvh, instances, hierarchy.local_remap, surfaces ? &*surfaces : nullptr);
-	device_.submitCommandList(commands);
-	if (!ready)
+	ICommandList* commands = device_.acquireCommandList(ECommandListType::kDirect, "Update compressed wide TLAS");
+	if (!commands) return false;
+	const bool ready = tracer_->updateTLAS(*commands, *geometry_.bvh, instances, hierarchy.local_remap, surfaces ? &*surfaces : nullptr);
+	if (!device_.submitCommandList(*commands) || !ready)
 	{
 		return false;
 	}
@@ -281,8 +281,6 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 	bvh_stats_->revision = geometry_.version;
 	bvh_stats_->build_scratch = {};
 #endif
-	LOG_INFO("Ray Tracing", "Updated compressed wide TLAS for revision {} ({} BLAS reused, {} moved, {} GPU surface updates).",
-		version, hierarchy.mesh_blas.size() + hierarchy.cluster_count, changes.size(), updates.size());
 	return true;
 }
 
@@ -291,6 +289,7 @@ bool RayTracingScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode)
 {
 	PROFILE_CPU("Prepare ray tracing scene");
+	if (device_.hasSubmissionFailure()) return false;
 	const bool instanced = build_bvh && mode == ERayTracingBvhMode::kSpatialSharedWide;
 	const RayTracingGeometry::Options options{ lod, white_texture, build_bvh, instanced, requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide };
 	auto prepared = RayTracingGeometry::build(draws, options, moving_meshes_);

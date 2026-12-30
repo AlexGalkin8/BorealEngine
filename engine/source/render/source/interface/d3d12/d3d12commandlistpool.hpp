@@ -31,7 +31,7 @@ public:
 		return std::unique_ptr<D3D12CommandListPool>(new D3D12CommandListPool(render_device));
 	}
 
-	D3D12CommandList& acquire(const std::string& name);
+	[[nodiscard]] D3D12CommandList* acquire(const std::string& name);
 	void retire(std::span<const std::reference_wrapper<D3D12CommandList>> lists, FenceValue fence);
 	void collectCompleted(FenceValue completed, const core::GpuQueueTiming& timing);
 

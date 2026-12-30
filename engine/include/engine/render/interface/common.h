@@ -186,7 +186,11 @@ public:
 protected:
 	RenderObject()
 		: id_(++next_id_)
-		, name_("UnnamedRenderObject[id=" + std::to_string(id_) + "]") {}
+	{
+#ifdef USE_DEBUG_NAMES
+		name_ = "UnnamedRenderObject[id=" + std::to_string(id_) + "]";
+#endif
+	}
 
 	virtual ~RenderObject() = default;
 

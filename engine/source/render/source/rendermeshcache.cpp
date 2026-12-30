@@ -84,7 +84,8 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 		if (!commands)
 		{
 			PROFILE_CPU("Acquire model upload command list");
-			commands = &render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
+			commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Model upload batch");
+			if (!commands) return kInvalidFenceValue;
 		}
 		FileEntry prepared = prepareFile(std::move(upload.model), upload.textures, scene_resources.getPackagedTextureRoot(), *commands);
 		prepared.mesh_lods = std::move(upload.mesh_lods);
@@ -95,7 +96,8 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 			{
 				if (!geometry)
 				{
-					geometry = &render_device_.acquireCommandList(ECommandListType::kCopy, "Static geometry upload");
+					geometry = render_device_.acquireCommandList(ECommandListType::kCopy, "Static geometry upload");
+					if (!geometry) return kInvalidFenceValue;
 				}
 				uploadMesh(makeMeshCacheKey(primitive.mesh_index, primitive.primitive_index), file, primitive, *geometry);
 			}
@@ -108,20 +110,19 @@ FenceValue RenderMeshCache::prepareModels(const scene::Scene& scene)
 	{
 		PROFILE_CPU("Submit model upload batch");
 		const ModelUploadTimer submit_timer(&ModelUploadTimings::texture_submit_ms);
+		// Close both lists before starting either queue so a recording failure cannot submit half the batch.
+		if (geometry && !render_device_.submitCommandList(*geometry)) return kInvalidFenceValue;
+		if (!render_device_.submitCommandList(*commands)) return kInvalidFenceValue;
 		QueueFence copy_fence{ ECommandListType::kCopy, 0 };
 		if (geometry)
 		{
-			render_device_.submitCommandList(*geometry);
 			copy_fence = render_device_.executeCommandLists(ECommandListType::kCopy);
+			if (!copy_fence.valid()) return kInvalidFenceValue;
 		}
-		render_device_.submitCommandList(*commands);
-		const FenceValue direct_fence = render_device_.executeDirectCommandLists();
+		const QueueFence direct_fence = render_device_.executeCommandLists(ECommandListType::kDirect);
+		if (!direct_fence.valid()) return kInvalidFenceValue;
 		// Independent texture and mesh copies meet before the first draw. Never compare fence values across queues.
-		if (!geometry || direct_fence == kInvalidFenceValue)
-		{
-			return direct_fence;
-		}
-		if (!copy_fence.valid()) return kInvalidFenceValue;
+		if (!geometry) return direct_fence.value;
 		return render_device_.waitQueue(ECommandListType::kDirect, copy_fence).value;
 	}
 }
@@ -182,9 +183,14 @@ RenderMeshCache::MeshResult RenderMeshCache::getOrCreate(const scene::MeshHandle
 	const asset::LoadedMeshData& loaded_mesh = primitive_it->mesh_data;
 	ASSERT_MSG_RETURN_EMPTY(!loaded_mesh.vertices.empty() && !loaded_mesh.indices.empty(), "Model primitive contains no mesh data");
 
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Retry model geometry upload");
-	const RenderMesh* uploaded = uploadMesh(mesh_cache_key, file, *primitive_it, commands);
-	render_device_.submitCommandList(commands);
+	ICommandList* commands = render_device_.acquireCommandList(ECommandListType::kDirect, "Retry model geometry upload");
+	if (!commands) return {};
+	const RenderMesh* uploaded = uploadMesh(mesh_cache_key, file, *primitive_it, *commands);
+	if (!render_device_.submitCommandList(*commands))
+	{
+		if (uploaded) file.primitives.erase(mesh_cache_key);
+		return {};
+	}
 	return { uploaded ? MeshHandle(model, uploaded) : MeshHandle{}, !uploaded };
 }
 

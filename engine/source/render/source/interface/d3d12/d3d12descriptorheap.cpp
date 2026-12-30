@@ -80,6 +80,7 @@ D3D12DescriptorHeap::D3D12DescriptorHeap(D3D12DescriptorHeap&& other) noexcept
 	, descriptor_size_(other.descriptor_size_)
 	, free_descriptors_idx_(std::move(other.free_descriptors_idx_))
 	, last_descriptor_idx_(other.last_descriptor_idx_)
+	, exhaustion_reported_(std::exchange(other.exhaustion_reported_, false))
 #ifndef BOREAL_DEPLOY
 	, peak_used_(std::exchange(other.peak_used_, 0))
 #endif
@@ -102,6 +103,7 @@ D3D12DescriptorHeap& D3D12DescriptorHeap::operator=(D3D12DescriptorHeap&& other)
 		descriptor_size_ = other.descriptor_size_;
 		free_descriptors_idx_ = std::move(other.free_descriptors_idx_);
 		last_descriptor_idx_ = other.last_descriptor_idx_;
+		exhaustion_reported_ = std::exchange(other.exhaustion_reported_, false);
 #ifndef BOREAL_DEPLOY
 		peak_used_ = std::exchange(other.peak_used_, 0);
 #endif
@@ -144,10 +146,15 @@ D3D12DescriptorHeap::Allocation D3D12DescriptorHeap::allocate()
 	}
 	else
 	{
-		ASSERT_MSG_RETURN_EMPTY(last_descriptor_idx_ < heap_capacity_,
-			"D3D12DescriptorHeap: CPU pool is out of descriptors (type=%s, capacity=%u, used=%u, free=%u, requested=1)",
-			heap_ != nullptr ? translateDescriptorHeapTypeToString(heap_->GetDesc().Type) : "Uninitialized",
-			heap_capacity_, last_descriptor_idx_, heap_capacity_ - last_descriptor_idx_);
+		if (last_descriptor_idx_ >= heap_capacity_)
+		{
+			if (!std::exchange(exhaustion_reported_, true))
+			{
+				LOG_ERROR("D3D12", "CPU descriptor heap exhausted (type={}, capacity={}, requested=1).",
+					heap_ ? translateDescriptorHeapTypeToString(heap_->GetDesc().Type) : "Uninitialized", heap_capacity_);
+			}
+			return {};
+		}
 		descriptor_index = last_descriptor_idx_++;
 	}
 #ifndef BOREAL_DEPLOY
@@ -167,6 +174,7 @@ void D3D12DescriptorHeap::free(uint32_t descriptor_index)
 
 	std::lock_guard<std::mutex> lock(mutex_);
 	free_descriptors_idx_.push(descriptor_index);
+	exhaustion_reported_ = false;
 }
 
 

@@ -5,6 +5,7 @@
 #include "interface/buffer.h"
 #include "d3d12descriptorheap.hpp"
 
+#include <cstddef>
 #include <memory>
 
 
@@ -19,7 +20,8 @@ class D3D12Buffer final : public IBuffer
 public:
 	static std::unique_ptr<D3D12Buffer> create(D3D12RenderDevice& render_device, const IBuffer::Desc& desc);
 
-	// Uploads data to the buffer. Use Map/Unmap methods
+	// An UPLOAD buffer is published only after its mapping succeeds.
+	std::byte* uploadAddress() const { return upload_address_; }
 	void upload(const void* data, size_t size, size_t offset = 0) override;
 	bool read(void* data, size_t size) const override;
 
@@ -53,6 +55,7 @@ private:
 private:
 	std::shared_ptr<D3D12ResourceTimeline> timeline_ = std::make_shared<D3D12ResourceTimeline>();
 	D3D12Resource resource_;
+	std::byte* upload_address_ = nullptr;
 	D3D12OwnedDescriptor srv_descriptor_;
 	D3D12OwnedDescriptor cbv_descriptor_;
 	D3D12OwnedDescriptor uav_descriptor_;

@@ -47,8 +47,8 @@ class D3D12CommandList final : public ICommandList
 public:
 	static std::unique_ptr<D3D12CommandList> create(IRenderDevice& render_device, ECommandListType type);
 
-	void beginRecording();
-	void endRecording();
+	[[nodiscard]] bool beginRecording();
+	[[nodiscard]] bool endRecording();
 	void retainUploadResource(const D3D12Resource& resource);
 
 	ECommandListType getType() const { return type_; }
@@ -135,6 +135,7 @@ public:
 		uint32_t start_instance_location) override;
 
 	void dispatch(uint32_t group_count_x, uint32_t group_count_y, uint32_t group_count_z) override;
+	void dispatchIndirect(IBuffer& arguments, size_t byte_offset);
 
 	~D3D12CommandList() override;
 

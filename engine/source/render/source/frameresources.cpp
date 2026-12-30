@@ -39,9 +39,16 @@ bool FrameResources::applyResize(FrameTargetResize& targets)
 	{
 		static constexpr uint8_t kWhitePixel[4] = { 255, 255, 255, 255 };
 		static constexpr uint8_t kBlackFaces[6 * 4] = {};
-		default_white_texture_->uploadPixels(kWhitePixel, sizeof(kWhitePixel));
-		default_black_texture_->uploadPixels(kBlackFaces, sizeof(kWhitePixel));
-		default_black_cube_->uploadPixels(kBlackFaces, sizeof(kBlackFaces));
+		if (!default_white_texture_->uploadPixels(kWhitePixel, sizeof(kWhitePixel)) ||
+			!default_black_texture_->uploadPixels(kBlackFaces, sizeof(kWhitePixel)) ||
+			!default_black_cube_->uploadPixels(kBlackFaces, sizeof(kBlackFaces)))
+		{
+			// A retry needs fresh textures, including those whose uploads already completed.
+			default_white_texture_.reset();
+			default_black_texture_.reset();
+			default_black_cube_.reset();
+			return false;
+		}
 	}
 	return true;
 }

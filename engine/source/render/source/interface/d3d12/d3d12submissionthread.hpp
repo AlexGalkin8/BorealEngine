@@ -3,6 +3,7 @@
 #include "interface/common.h"
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <span>
@@ -31,6 +32,7 @@ public:
 	bool wait(ID3D12CommandQueue* queue, ID3D12Fence* fence, FenceValue value);
 	// Wait for driver calls through the current ticket. GPU execution may continue.
 	bool flush();
+	bool hasFailed() const { return failed_.load(); }
 
 private:
 	struct Packet
@@ -54,7 +56,7 @@ private:
 	std::array<Packet, 64> packets_{};
 	uint64_t submitted_ = 0;
 	uint64_t completed_ = 0;
-	bool failed_ = false;
+	std::atomic<bool> failed_ = false;
 	bool stopping_ = false;
 	std::thread worker_;
 };

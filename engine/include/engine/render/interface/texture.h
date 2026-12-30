@@ -37,8 +37,8 @@ public:
 	virtual ~ITexture();
 
 	// Upload tightly packed texels or BC blocks in face-major order, with all mips per face.
-	// Supply a direct command list to record the upload for later submission.
-	virtual void uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands = nullptr) = 0;
+	// Success means the copy completed, or was recorded for later submission on the supplied direct list.
+	virtual bool uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands = nullptr) = 0;
 
 protected:
 	ITexture(const Desc& desc);

@@ -66,9 +66,14 @@ bool D3D12SubmissionThread::flush()
 
 bool D3D12SubmissionThread::Packet::execute() const
 {
-	if (wait) return SUCCEEDED(queue->Wait(fence, value));
-	if (!lists.empty()) queue->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
-	return SUCCEEDED(queue->Signal(fence, value));
+	if (!wait && !lists.empty()) queue->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
+	const HRESULT result = wait ? queue->Wait(fence, value) : queue->Signal(fence, value);
+	if (FAILED(result))
+	{
+		LOG_ERROR("D3D12", "Submission thread failed in {} at fence {} (HRESULT 0x{:08X}).",
+			wait ? "Wait" : "Signal", value, static_cast<uint32_t>(result));
+	}
+	return SUCCEEDED(result);
 }
 
 
@@ -96,11 +101,7 @@ void D3D12SubmissionThread::run()
 		++completed_;
 		lock.unlock();
 		progress_.notify_all();
-		if (!success)
-		{
-			LOG_ERROR("D3D12", "GPU submission failed at fence {}. Stopping queue submission.", packet.value);
-			return;
-		}
+		if (!success) return;
 	}
 }
 

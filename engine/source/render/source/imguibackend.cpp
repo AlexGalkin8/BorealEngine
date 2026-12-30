@@ -19,7 +19,7 @@
 
 namespace render {
 
-static void updateInput(const platform::IInput& input, ImGuiIO& io)
+static void updateInput(const platform::IInput& input, ImGuiIO& io, platform::PointerScale pointer_scale)
 {
 	using platform::EKey;
 	float x = 0.0f;
@@ -29,11 +29,13 @@ static void updateInput(const platform::IInput& input, ImGuiIO& io)
 	if (focused)
 	{
 		// Keep the press and release positions when a short drag falls between frames.
-		for (const platform::LeftMouseButtonEvent& event : input.getLeftMouseButtonEvents())
+		for (platform::LeftMouseButtonEvent event : input.getLeftMouseButtonEvents())
 		{
+			pointer_scale.apply(event.x, event.y);
 			io.AddMousePosEvent(event.x, event.y);
 			io.AddMouseButtonEvent(0, event.down);
 		}
+		pointer_scale.apply(x, y);
 	}
 	io.AddMousePosEvent(focused ? x : -FLT_MAX, focused ? y : -FLT_MAX);
 	io.AddMouseButtonEvent(0, input.isKeyDown(EKey::kMouseLeft));
@@ -125,7 +127,8 @@ std::unique_ptr<ImGuiBackend> ImGuiBackend::create(IRenderDevice& render_device,
 }
 
 
-void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time, float ui_scale)
+void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time,
+	float ui_scale, platform::PointerScale pointer_scale)
 {
 	ImGui::SetCurrentContext(context_);
 	ImGuiIO& io = ImGui::GetIO();
@@ -139,7 +142,7 @@ void ImGuiBackend::newFrame(const platform::IInput& input, uint32_t width, uint3
 	{
 		io.FontDefault = selectFont(default_font, io.FontGlobalScale);
 	}
-	updateInput(input, io);
+	updateInput(input, io, pointer_scale);
 	io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
 	io.DeltaTime = std::max(delta_time, 0.000001f);
 	ImGui::NewFrame();
@@ -168,9 +171,9 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 	}
 
 	FrameBuffers& frame = frames_[frame_index_];
-	if (frame.fence != 0)
+	if (frame.fence && !render_device_.waitForDirectQueue(frame.fence))
 	{
-		render_device_.waitForDirectQueue(frame.fence);
+		return;
 	}
 	std::vector<ImDrawVert> vertices;
 	std::vector<uint32_t> indices;
@@ -195,7 +198,9 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 	const float scale_x = 2.0f / data.DisplaySize.x;
 	const float scale_y = -2.0f / data.DisplaySize.y;
 	const float transform[] = { scale_x, scale_y, -1.0f - data.DisplayPos.x * scale_x, 1.0f - data.DisplayPos.y * scale_y };
-	ICommandList& commands = render_device_.acquireCommandList(ECommandListType::kDirect, "ImGuiPass");
+	ICommandList* command_list = render_device_.acquireCommandList(ECommandListType::kDirect, "ImGuiPass");
+	if (!command_list) return;
+	ICommandList& commands = *command_list;
 	commands.requireTextureState(target, EResourceState::kRenderTarget);
 	commands.setRenderTarget(target);
 	if (clear_target)
@@ -259,8 +264,15 @@ void ImGuiBackend::draw(ITexture& target, bool clear_target)
 	}
 
 	commands.requireTextureState(target, EResourceState::kPresent);
-	render_device_.submitCommandList(commands);
-	frame.fence = render_device_.executeDirectCommandLists();
+	if (!render_device_.submitCommandList(commands)) return;
+	const QueueFence submitted = render_device_.executeCommandLists(ECommandListType::kDirect);
+	if (!submitted.valid())
+	{
+		// A submitted list without a retirement fence must not leave the slot reusable.
+		frame.fence = kInvalidFenceValue;
+		return;
+	}
+	frame.fence = submitted.value;
 	frame_index_ = (frame_index_ + 1) % frames_.size();
 }
 
@@ -285,13 +297,15 @@ ImFont* ImGuiBackend::getFontForScale(ImFont* font, float scale)
 
 ImGuiBackend::~ImGuiBackend()
 {
-	for (const FrameBuffers& frame : frames_)
+	auto& releases = render_device_.getResourceManager().deferredReleases();
+	FenceValue last_font_use = 0;
+	for (FrameBuffers& frame : frames_)
 	{
-		if (frame.fence != 0)
-		{
-			render_device_.waitForDirectQueue(frame.fence);
-		}
+		releases.retire(std::move(frame.vertices), frame.fence);
+		releases.retire(std::move(frame.indices), frame.fence);
+		last_font_use = std::max(last_font_use, frame.fence);
 	}
+	releases.retire(std::move(font_texture_), last_font_use);
 	if (context_)
 	{
 		context_->IO.BackendRendererUserData = nullptr;
@@ -440,6 +454,13 @@ bool ImGuiBackend::uploadFontAtlas()
 	{
 		return false;
 	}
+	if (font_texture_)
+	{
+		for (const FrameBuffers& frame : frames_)
+		{
+			if (frame.fence && !render_device_.waitForDirectQueue(frame.fence)) return false;
+		}
+	}
 	ITexture::Desc texture_desc = {};
 	texture_desc.width = static_cast<uint32_t>(width);
 	texture_desc.height = static_cast<uint32_t>(height);
@@ -450,18 +471,11 @@ bool ImGuiBackend::uploadFontAtlas()
 	{
 		return false;
 	}
-	replacement->uploadPixels(pixels, texture_desc.width * texture_desc.height * 4);
-	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "ImGuiFontAtlas");
-	if (font_texture_)
+	if (!replacement->uploadPixels(pixels, texture_desc.width * texture_desc.height * 4))
 	{
-		for (const FrameBuffers& frame : frames_)
-		{
-			if (frame.fence != 0)
-			{
-				render_device_.waitForDirectQueue(frame.fence);
-			}
-		}
+		return false;
 	}
+	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "ImGuiFontAtlas");
 	font_texture_ = std::move(replacement);
 	atlas.SetTexID(reinterpret_cast<ImTextureID>(font_texture_.get()));
 	atlas.ClearTexData();

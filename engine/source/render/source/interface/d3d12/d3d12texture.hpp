@@ -22,6 +22,7 @@ class D3D12SwapChain;
 class D3D12Texture final : public ITexture
 {
 	friend class D3D12ResourceStateTracker;
+	friend class D3D12RenderDevice;
 
 public:
 	static std::unique_ptr<D3D12Texture> create(D3D12RenderDevice& render_device, const ITexture::Desc& desc);
@@ -40,7 +41,7 @@ public:
 	bool hasDsv(uint32_t array_slice = 0) const { return array_slice < dsv_descriptors_.size() && dsv_descriptors_[array_slice].isValid(); }
 
 	~D3D12Texture() override;
-	void uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands) override;
+	bool uploadPixels(const void* data, uint32_t size, ICommandList* upload_commands) override;
 
 private:
 	D3D12Texture(

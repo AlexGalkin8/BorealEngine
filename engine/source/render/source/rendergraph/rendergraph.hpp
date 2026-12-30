@@ -50,13 +50,13 @@ public:
 	// A single schedule, handle namespace and slot table across all GPU queues.
 	[[nodiscard]] bool executeFrame(FrameRecording& recording)
 	{
-		if (running_ || recording.running_) return false;
+		if (running_ || recording.running_) return recording.fail("nested graph execution");
 		auto* program = recording.program_ ? &*recording.program_ : nullptr;
 		if (program) program->stats().declare_ms = program->elapsed();
 		const auto plan = compile();
 		if (program) program->stats().compile_ms = program->elapsed();
 		auto& bindings = recording.pool_;
-		if (!bindings.allocate(plan)) return false;
+		if (!bindings.allocate(plan)) return recording.fail("transient resource allocation");
 		if (program)
 		{
 			program->stats().bind_ms = program->elapsed();
@@ -77,7 +77,8 @@ public:
 		RecordingScope scope(recording.running_);
 		const bool success = run(plan, bindings, program);
 		if (program) program->stats().record_ms = program->elapsed();
-		return success;
+		if (!success) return recording.fail("command recording or submission");
+		return true;
 	}
 
 	// Declare logical resources only. The compiler will decide which need storage.
@@ -731,9 +732,8 @@ private:
 				if (!device_.waitQueue(ECommandListType::kDirect, fence).valid()) return false;
 			}
 			// Preserve endFrame's submission contract even for Compute-only graphs.
-			auto& tail = device_.acquireCommandList(ECommandListType::kDirect, "Render Graph retirement");
-			device_.submitCommandList(tail);
-			return true;
+			auto* tail = device_.acquireCommandList(ECommandListType::kDirect, "Render Graph retirement");
+			return tail && device_.submitCommandList(*tail);
 		}
 
 	private:
@@ -772,21 +772,14 @@ private:
 		{
 			const auto& pass = passes_[plan.schedule_[i]];
 			if (plan.multiQueue() && !queues.begin(plan.steps_[i])) return queues.failed();
-			size_t count = 1;
-			if (pass.raster_lists)
-			{
-				const auto begin = program ? FrameProgram::Clock::now() : FrameProgram::Clock::time_point{};
-				const size_t lists = width > 1 ? std::clamp<size_t>(pass.raster_lists(), 1, width) : 1;
-				if (lists == 1) recordPass(plan, bindings, program, i, lanes.front().scratch);
-				else recordBatch(plan, bindings, program, i, std::span(lanes).first(lists), *jobs);
-				if (program) program->rasterTiming(lists, begin);
-			}
-			else
-			{
-				count = batchSize(plan, bindings, i, width);
-				if (count == 1) recordPass(plan, bindings, program, i, lanes.front().scratch);
-				else recordBatch(plan, bindings, program, i, std::span(lanes).first(count), *jobs);
-			}
+			const auto begin = pass.raster_lists && program ? FrameProgram::Clock::now() : FrameProgram::Clock::time_point{};
+			const size_t count = pass.raster_lists ? 1 : batchSize(plan, bindings, i, width);
+			const size_t lists = pass.raster_lists && width > 1 ? std::clamp<size_t>(pass.raster_lists(), 1, width) : count;
+			const bool recorded = lists == 1
+				? recordPass(plan, bindings, program, i, lanes.front().scratch)
+				: recordBatch(plan, bindings, program, i, std::span(lanes).first(lists), *jobs);
+			if (!recorded) return queues.failed();
+			if (pass.raster_lists && program) program->rasterTiming(lists, begin);
 			i += count;
 			if (plan.multiQueue() && plan.endsBatch(i - 1) && !queues.submit(plan.steps_[i - 1], i - 1)) return queues.failed();
 		}
@@ -876,7 +869,7 @@ private:
 		if (!list_index) context.finish(plan.textureBarriers(position), plan.bufferBarriers(position));
 	}
 
-	void recordBatch(const CompiledRenderGraph& plan, TransientResourcePool& bindings, FrameProgram* program, size_t start,
+	bool recordBatch(const CompiledRenderGraph& plan, TransientResourcePool& bindings, FrameProgram* program, size_t start,
 		std::span<RecordingLane> lanes, core::JobManager& jobs) const
 	{
 		auto& device = bindings.device_;
@@ -889,7 +882,10 @@ private:
 		// Acquire on the owner for GPU timing attribution. Each lane keeps its
 		// own command allocator, binding log and scratch until the batch joins.
 		for (size_t i = 0; i < lanes.size(); ++i)
-			lanes[i].commands = &device.acquireCommandList(passAt(i).queue, passAt(i).name);
+		{
+			lanes[i].commands = device.acquireCommandList(passAt(i).queue, passAt(i).name);
+			if (!lanes[i].commands) return false;
+		}
 
 		{
 			struct Join
@@ -927,11 +923,12 @@ private:
 				const auto& step = plan.steps_[position(i)];
 				program->trackList(index, *lanes[i].commands, step.waits, step.signal);
 			}
-			device.submitCommandList(*lanes[i].commands);
+			if (!device.submitCommandList(*lanes[i].commands)) return false;
 		}
+		return true;
 	}
 
-	void recordPass(const CompiledRenderGraph& plan, TransientResourcePool& bindings, FrameProgram* program, size_t position,
+	bool recordPass(const CompiledRenderGraph& plan, TransientResourcePool& bindings, FrameProgram* program, size_t position,
 		GraphCommandScratch& scratch) const
 	{
 		auto& device = bindings.device_;
@@ -939,21 +936,20 @@ private:
 		if (pass.condition && !pass.condition())
 		{
 			if (program) ++program->stats().guarded;
-			return;
+			return true;
 		}
 		const size_t node = program ? describe(*program, pass, bindings, position) : 0;
 		if (pass.group)
 		{
 			pass.group();
+			return !device.hasSubmissionFailure();
 		}
-		else
-		{
-			bindings.cpu_only_ = false;
-			auto& commands = device.acquireCommandList(pass.queue, pass.name);
-			recordCommands(plan, bindings, position, commands, scratch, program, node);
-			if (program) program->trackList(node, commands, plan.steps_[position].waits, plan.steps_[position].signal);
-			device.submitCommandList(commands);
-		}
+		bindings.cpu_only_ = false;
+		auto* commands = device.acquireCommandList(pass.queue, pass.name);
+		if (!commands) return false;
+		recordCommands(plan, bindings, position, *commands, scratch, program, node);
+		if (program) program->trackList(node, *commands, plan.steps_[position].waits, plan.steps_[position].signal);
+		return device.submitCommandList(*commands);
 	}
 
 	// Separate graph instances and successive builds can reuse the same slot indices.

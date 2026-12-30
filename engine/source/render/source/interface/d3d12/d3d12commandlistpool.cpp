@@ -7,7 +7,7 @@
 namespace render {
 
 template<ECommandListType kType>
-D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
+D3D12CommandList* D3D12CommandListPool<kType>::acquire(const std::string& name)
 {
 	if (ready_count_ != 0)
 	{
@@ -15,16 +15,16 @@ D3D12CommandList& D3D12CommandListPool<kType>::acquire(const std::string& name)
 		retired_.pop_front();
 		--ready_count_;
 		list.setName(name);
-		return list;
+		return &list;
 	}
 
 	std::unique_ptr<D3D12CommandList> new_list = D3D12CommandList::create(render_device_, kType);
-	ASSERT_MSG(new_list, "Failed to create D3D12CommandList");
+	if (!new_list) return nullptr;
 
 	new_list->setName(name);
 	command_lists_.push_back(std::move(new_list));
 
-	return *command_lists_.back();
+	return command_lists_.back().get();
 }
 
 

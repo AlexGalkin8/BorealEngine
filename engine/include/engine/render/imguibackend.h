@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/platform/input.h>
 #include <engine/render/interface/gpuresourcemanager.h>
 
 #include <array>
@@ -11,10 +12,6 @@
 
 struct ImFont;
 struct ImGuiContext;
-
-namespace platform {
-class IInput;
-}  // namespace platform
 
 
 namespace render {
@@ -41,7 +38,8 @@ class ImGuiBackend final : public utility::NonCopyable
 public:
 	static std::unique_ptr<ImGuiBackend> create(IRenderDevice& render_device, const std::function<void()>& configure = {});
 
-	void newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time, float ui_scale = 0.f);
+	void newFrame(const platform::IInput& input, uint32_t width, uint32_t height, float delta_time,
+		float ui_scale = 0.f, platform::PointerScale pointer_scale = {});
 	bool wantsMouse() const;
 	bool wantsKeyboard() const;
 	void draw(ITexture& target, bool clear_target = false);

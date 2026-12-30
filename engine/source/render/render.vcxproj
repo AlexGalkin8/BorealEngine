@@ -209,6 +209,7 @@
     <ClInclude Include="source\interface\d3d12\d3d12commandlistpool.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12commandqueue.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12common.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12devicediagnostics.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12descriptorcontext.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12resourcestatetracker.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12descriptorheap.hpp" />

@@ -8,6 +8,7 @@
 
 namespace platform {
 class IWindow;
+struct DisplayRefresh;
 }  // namespace platform
 
 
@@ -28,7 +29,9 @@ public:
 
 	// Requires nonzero dimensions and an idle GPU.
 	virtual void resize(uint32_t width, uint32_t height) = 0;
-	virtual void present() = 0;
+	virtual platform::DisplayRefresh getDisplayRefresh() const = 0;
+	// Failure leaves no safe back-buffer index for a subsequent frame.
+	[[nodiscard]] virtual bool present() = 0;
 
 	virtual ~ISwapChain();
 

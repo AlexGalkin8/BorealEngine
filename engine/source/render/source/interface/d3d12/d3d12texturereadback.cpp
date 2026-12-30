@@ -33,7 +33,7 @@ std::unique_ptr<D3D12TextureReadback> D3D12TextureReadback::create(D3D12RenderDe
 	buffer_desc.SampleDesc.Count = 1;
 	buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 	D3D12Resource buffer;
-	D3D12_ASSERT_RETURN_NULL(render_device.allocateResource(buffer, D3D12_HEAP_TYPE_READBACK, buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST));
+	if (!render_device.allocateResource(buffer, D3D12_HEAP_TYPE_READBACK, buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST)) return nullptr;
 	return std::unique_ptr<D3D12TextureReadback>(new D3D12TextureReadback(std::move(buffer), texture_desc, layout.Footprint.RowPitch, size));
 }
 

@@ -4,6 +4,7 @@
 #include "d3d12texture.hpp"
 
 #include <engine/core/utility/log.h>
+#include <engine/platform/framepacer.h>
 #include <engine/platform/window.h>
 
 
@@ -28,8 +29,10 @@ std::unique_ptr<D3D12SwapChain> D3D12SwapChain::create(D3D12RenderDevice& render
 			static_cast<HWND>(window.getHandle()),
 			&swap_chain_desc, nullptr, nullptr, &swap_chain));
 
-	std::unique_ptr<D3D12SwapChain> result(new D3D12SwapChain(render_device, swap_chain.Get()));
-	swap_chain.Detach();
+	Microsoft::WRL::ComPtr<IDXGISwapChain3> swap_chain3;
+	D3D12_ASSERT_RETURN_NULL(swap_chain.As(&swap_chain3));
+	std::unique_ptr<D3D12SwapChain> result(new D3D12SwapChain(render_device, swap_chain3.Get()));
+	swap_chain3.Detach();
 	ASSERT_MSG_RETURN_NULL(result->acquireBackBuffers(), "Failed to acquire initial swapchain back buffers");
 	return result;
 }
@@ -40,14 +43,17 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 	ASSERT_MSG_RETURN_VOID(swap_chain_ != nullptr, "Resize requires a native swapchain");
 	ASSERT_MSG_RETURN_VOID(width > 0 && height > 0, "Swapchain resize requires a nonzero size");
 
+	auto& device = static_cast<D3D12RenderDevice&>(render_device_);
+	if (device.hasSubmissionFailure()) return;
 	DXGI_SWAP_CHAIN_DESC1 previous_desc = {};
 	const HRESULT describe_result = swap_chain_->GetDesc1(&previous_desc);
 	if (FAILED(describe_result))
 	{
+		if (device.observeDeviceRemoval("GetDesc1")) return;
 		LOG_WARNING("D3D12SwapChain", "Resize to {}x{} skipped: GetDesc1 failed (HRESULT 0x{:08X}).",
 			width, height, static_cast<uint32_t>(describe_result));
+		return;
 	}
-	D3D12_ASSERT_RETURN_VOID(describe_result, "IDXGISwapChain1::GetDesc1");
 
 	if (previous_desc.Width == width && previous_desc.Height == height)
 	{
@@ -60,13 +66,13 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 	const HRESULT resize_result = swap_chain_->ResizeBuffers(kBackBufferCount, width, height, previous_desc.Format, previous_desc.Flags);
 	if (FAILED(resize_result))
 	{
+		if (device.observeDeviceRemoval("ResizeBuffers")) return;
 		LOG_WARNING("D3D12SwapChain", "ResizeBuffers to {}x{} failed (HRESULT 0x{:08X}). Reacquiring previous buffers.",
 			width, height, static_cast<uint32_t>(resize_result));
 	}
-	D3D12_ASSERT(resize_result, "IDXGISwapChain::ResizeBuffers");
 
 	const bool buffers_acquired = acquireBackBuffers();
-	if (buffers_acquired || FAILED(resize_result))
+	if (buffers_acquired || FAILED(resize_result) || device.hasSubmissionFailure())
 	{
 		return;
 	}
@@ -75,19 +81,46 @@ void D3D12SwapChain::resize(uint32_t width, uint32_t height)
 		previous_desc.Width, previous_desc.Height, previous_desc.Format, previous_desc.Flags);
 	if (FAILED(restore_result))
 	{
+		if (device.observeDeviceRemoval("restoring back buffers")) return;
 		LOG_ERROR("D3D12SwapChain", "ResizeBuffers failed while restoring {}x{} (HRESULT 0x{:08X}).",
 			previous_desc.Width, previous_desc.Height, static_cast<uint32_t>(restore_result));
+		return;
 	}
-	D3D12_ASSERT_RETURN_VOID(restore_result, "IDXGISwapChain::ResizeBuffers");
 	acquireBackBuffers();
 }
 
 
-void D3D12SwapChain::present()
+platform::DisplayRefresh D3D12SwapChain::getDisplayRefresh() const
 {
-	if (!static_cast<D3D12RenderDevice&>(render_device_).flushSubmissions()) return;
-	D3D12_ASSERT_RETURN_VOID(swap_chain_->Present(1, 0));
-	updateCurrentBackBufferIndex();
+	DXGI_FRAME_STATISTICS stats{};
+	if (FAILED(swap_chain_->GetFrameStatistics(&stats)) || stats.SyncQPCTime.QuadPart <= 0) return {};
+
+	// Convert the age of the last sync point without assuming a shared epoch with steady_clock.
+	LARGE_INTEGER frequency{};
+	LARGE_INTEGER counter{};
+	if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&counter)) return {};
+	const auto now = std::chrono::steady_clock::now();
+	const auto age = counter.QuadPart - stats.SyncQPCTime.QuadPart;
+	if (age < 0 || age >= frequency.QuadPart / 5) return {};
+
+	const auto elapsed = std::chrono::nanoseconds{ age * 1'000'000'000 / frequency.QuadPart };
+	return { now - elapsed, stats.SyncRefreshCount };
+}
+
+
+bool D3D12SwapChain::present()
+{
+	auto& device = static_cast<D3D12RenderDevice&>(render_device_);
+	if (!device.flushSubmissions() || device.hasSubmissionFailure()) return false;
+	const HRESULT result = swap_chain_->Present(1, 0);
+	if (FAILED(result))
+	{
+		const HRESULT reason = device.getD3D12Device()->GetDeviceRemovedReason();
+		if (FAILED(reason)) device.stopSubmission();
+		device.diagnostics_.presentFailed(result, reason);
+		return false;
+	}
+	return updateCurrentBackBufferIndex();
 }
 
 
@@ -97,18 +130,23 @@ D3D12SwapChain::~D3D12SwapChain()
 }
 
 
-D3D12SwapChain::D3D12SwapChain(D3D12RenderDevice& render_device, IDXGISwapChain1* swap_chain)
+D3D12SwapChain::D3D12SwapChain(D3D12RenderDevice& render_device, IDXGISwapChain3* swap_chain)
 	: ISwapChain(render_device, {})
 	, swap_chain_(swap_chain)
 {
 }
 
 
-void D3D12SwapChain::updateCurrentBackBufferIndex()
+bool D3D12SwapChain::updateCurrentBackBufferIndex()
 {
-	Microsoft::WRL::ComPtr<IDXGISwapChain3> swap_chain3;
-	D3D12_ASSERT_RETURN_VOID(swap_chain_->QueryInterface(IID_PPV_ARGS(&swap_chain3)));
-	current_back_buffer_index_ = swap_chain3->GetCurrentBackBufferIndex();
+	const UINT index = swap_chain_->GetCurrentBackBufferIndex();
+	if (index >= back_buffers_.size())
+	{
+		LOG_ERROR("D3D12SwapChain", "Invalid back buffer index {}.", index);
+		return false;
+	}
+	current_back_buffer_index_ = index;
+	return true;
 }
 
 
@@ -121,10 +159,11 @@ bool D3D12SwapChain::acquireBackBuffers()
 		const HRESULT acquire_result = swap_chain_->GetBuffer(i, IID_PPV_ARGS(&resource));
 		if (FAILED(acquire_result))
 		{
+			if (static_cast<D3D12RenderDevice&>(render_device_).observeDeviceRemoval("GetBuffer")) return false;
 			LOG_ERROR("D3D12SwapChain", "GetBuffer failed for back buffer {} (HRESULT 0x{:08X}).",
 				i, static_cast<uint32_t>(acquire_result));
+			return false;
 		}
-		D3D12_ASSERT_RETURN(acquire_result, false, "IDXGISwapChain::GetBuffer");
 
 		const D3D12_RESOURCE_DESC buffer_desc = resource->GetDesc();
 		ITexture::Desc texture_desc = {};
@@ -137,13 +176,13 @@ bool D3D12SwapChain::acquireBackBuffers()
 		if (!back_buffers[i])
 		{
 			LOG_ERROR("D3D12SwapChain", "Failed to create views for back buffer {}.", i);
+			return false;
 		}
-		ASSERT_MSG_RETURN(back_buffers[i] != nullptr, false, "Failed to create views for back buffer %u", i);
 		SET_RENDER_OBJECT_DEBUG_NAME(*back_buffers[i], "BackBuffer_{}", i);
 	}
 
+	if (!updateCurrentBackBufferIndex()) return false;
 	back_buffers_ = std::move(back_buffers);
-	updateCurrentBackBufferIndex();
 	return true;
 }
 

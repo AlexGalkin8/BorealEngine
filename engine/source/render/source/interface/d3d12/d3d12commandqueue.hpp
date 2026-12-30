@@ -30,17 +30,17 @@ class D3D12CommandQueue final : public internal::RenderObject
 public:
 	static std::unique_ptr<D3D12CommandQueue<kType>> create(IRenderDevice& render_device);
 
-	ICommandList& acquireCommandList(const std::string& name);
+	[[nodiscard]] D3D12CommandList* acquireCommandList(const std::string& name);
 	FenceValue executePendingCommandLists(D3D12RenderDevice& device);
 	FenceValue executePrologue(D3D12RenderDevice& device, const D3D12ResourceStateTracker::Submission& submission,
 		const D3D12ResourceStateTracker::Dependencies& waits);
 	FenceValue signal();
 	FenceValue join(const D3D12Fence& producer, FenceValue value);
 	const D3D12Fence& fence() const { return *fence_; }
-	void addPendingCommandList(ICommandList& command_list);
+	[[nodiscard]] bool addPendingCommandList(ICommandList& command_list);
 
 	bool waitValue(FenceValue value);
-	void waitGpuIdle();
+	bool waitGpuIdle();
 #ifdef BOREAL_PROFILING
 	// Set before recording commands. The profiler must outlive the queue.
 	void setProfiler(core::IProfiler* profiler);
@@ -55,7 +55,7 @@ public:
 private:
 	friend class D3D12RenderDevice;
 	D3D12_RESOURCE_STATES pendingState(ID3D12Resource* resource, D3D12_RESOURCE_STATES fallback);
-	D3D12CommandList& recordPrologue(const D3D12ResourceStateTracker::Submission& submission);
+	[[nodiscard]] D3D12CommandList* recordPrologue(const D3D12ResourceStateTracker::Submission& submission);
 	FenceValue executeLocked(D3D12CommandBatch& batch);
 
 	D3D12CommandQueue(
@@ -67,7 +67,7 @@ private:
 	void updateGpuCalibration();
 #endif
 	void collectCompletedLocked();
-	D3D12CommandList& acquireLocked(const std::string& name);
+	[[nodiscard]] D3D12CommandList* acquireLocked(const std::string& name);
 	void setGpuDebugName() override;
 
 private:
@@ -83,6 +83,7 @@ private:
 
 	std::mutex submission_mutex_;
 	D3D12CommandBatch pending_;
+	bool pending_failed_ = false;
 };
 
 }  // namespace render

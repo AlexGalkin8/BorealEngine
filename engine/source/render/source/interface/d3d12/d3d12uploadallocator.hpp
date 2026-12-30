@@ -22,11 +22,6 @@ public:
 private:
 	struct Page
 	{
-		Page(UniqueBuffer buffer, std::byte* data, size_t used);
-		Page(Page&&) noexcept = default;
-		Page& operator=(Page&& other) noexcept;
-		~Page();
-
 		UniqueBuffer buffer;
 		std::byte* data;
 		size_t used;

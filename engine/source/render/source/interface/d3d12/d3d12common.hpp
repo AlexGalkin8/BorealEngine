@@ -13,9 +13,10 @@
 #include <wrl/implements.h>
 #endif
 
-#if defined(BOREAL_DEBUG)
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/utility.h>
+
+#if defined(BOREAL_DEBUG)
 #include <dxgidebug.h>
 #endif
 
@@ -170,8 +171,6 @@ inline constexpr DXGI_FORMAT translateTextureFormatToDxgiFormat(ETextureFormat f
 	}
 }
 
-#ifdef BOREAL_DEBUG
-
 inline std::string translateD3D12ResultToDescription(HRESULT result)
 {
 	constexpr DWORD kDescriptionCapacity = 512;
@@ -204,67 +203,30 @@ inline void checkD3D12CallImpl(HRESULT result, const char* expression, const std
 		std::format("{} failed (HRESULT 0x{:08X}){}{}{} [function: {}]", call, static_cast<uint32_t>(result),
 			description.empty() ? "" : ": ", description, expression_detail, location.function_name()), location);
 	SetLastError(last_error);
+#ifdef BOREAL_DEBUG
 	DebugBreak();
+#endif
 }
-
-#endif // BOREAL_DEBUG
 
 }  // namespace internal
 
 
-#ifdef BOREAL_DEBUG
-
-#define D3D12_ASSERT(expr, ...) \
+// Evaluate the call once in every build. Operation labels are formatted only on failure.
+#define BOREAL_D3D12_CHECK(expr, text, action, ...) \
 	do \
 	{ \
-		const HRESULT call_result = (expr); \
-		if (FAILED(call_result)) \
+		const HRESULT boreal_call_result = (expr); \
+		if (FAILED(boreal_call_result)) \
 		{ \
-			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+			::render::internal::checkD3D12CallImpl(boreal_call_result, text, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
+			action; \
 		} \
 	} while (0)
 
-#define D3D12_ASSERT_RETURN(expr, return_value, ...) \
-	do \
-	{ \
-		const HRESULT call_result = (expr); \
-		if (FAILED(call_result)) \
-		{ \
-			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
-			return (return_value); \
-		} \
-	} while (0)
-
-#define D3D12_ASSERT_RETURN_VOID(expr, ...) \
-	do \
-	{ \
-		const HRESULT call_result = (expr); \
-		if (FAILED(call_result)) \
-		{ \
-			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
-			return; \
-		} \
-	} while (0)
-
-#define D3D12_ASSERT_RETURN_NULL(expr, ...) \
-	do \
-	{ \
-		const HRESULT call_result = (expr); \
-		if (FAILED(call_result)) \
-		{ \
-			::render::internal::checkD3D12CallImpl(call_result, #expr, ::std::source_location::current(), ::std::string_view{__VA_ARGS__}); \
-			return nullptr; \
-		} \
-	} while (0)
-
-#else
-
-#define D3D12_ASSERT(expr, ...) ((void)(expr))
-#define D3D12_ASSERT_RETURN(expr, return_value, ...) do { if (FAILED(expr)) { return (return_value); } } while (0)
-#define D3D12_ASSERT_RETURN_VOID(expr, ...) do { if (FAILED(expr)) { return; } } while (0)
-#define D3D12_ASSERT_RETURN_NULL(expr, ...) do { if (FAILED(expr)) { return nullptr; } } while (0)
-
-#endif // BOREAL_DEBUG
+#define D3D12_ASSERT(expr, ...) BOREAL_D3D12_CHECK((expr), #expr, (void)0, __VA_ARGS__)
+#define D3D12_ASSERT_RETURN(expr, return_value, ...) BOREAL_D3D12_CHECK((expr), #expr, return (return_value), __VA_ARGS__)
+#define D3D12_ASSERT_RETURN_VOID(expr, ...) BOREAL_D3D12_CHECK((expr), #expr, return, __VA_ARGS__)
+#define D3D12_ASSERT_RETURN_NULL(expr, ...) BOREAL_D3D12_CHECK((expr), #expr, return nullptr, __VA_ARGS__)
 
 #ifdef USE_DEBUG_NAMES
 

@@ -64,7 +64,7 @@ std::unique_ptr<D3D12CommandQueue<kType>> D3D12CommandQueue<kType>::create(IRend
 
 
 template<ECommandListType kType>
-ICommandList& D3D12CommandQueue<kType>::acquireCommandList(const std::string& name)
+D3D12CommandList* D3D12CommandQueue<kType>::acquireCommandList(const std::string& name)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	return acquireLocked(name);
@@ -72,25 +72,25 @@ ICommandList& D3D12CommandQueue<kType>::acquireCommandList(const std::string& na
 
 
 template<ECommandListType kType>
-D3D12CommandList& D3D12CommandQueue<kType>::acquireLocked(const std::string& name)
+D3D12CommandList* D3D12CommandQueue<kType>::acquireLocked(const std::string& name)
 {
 	collectCompletedLocked();
-	D3D12CommandList& command_list = command_list_pool_->acquire(name);
+	D3D12CommandList* command_list = command_list_pool_->acquire(name);
+	if (!command_list) return nullptr;
 #ifdef BOREAL_PROFILING
-	command_list.setProfiler(profiler_);
+	command_list->setProfiler(profiler_);
 #endif
 	return command_list;
 }
 
 
 template<ECommandListType kType>
-D3D12CommandList& D3D12CommandQueue<kType>::recordPrologue(const D3D12ResourceStateTracker::Submission& submission)
+D3D12CommandList* D3D12CommandQueue<kType>::recordPrologue(const D3D12ResourceStateTracker::Submission& submission)
 {
-	auto& prologue = acquireLocked("Resource initialization and transitions");
-	prologue.beginRecording();
-	prologue.state_tracker_.recordPrologue(submission);
-	prologue.endRecording();
-	return prologue;
+	auto* prologue = acquireLocked("Resource initialization and transitions");
+	if (!prologue || !prologue->beginRecording()) return nullptr;
+	prologue->state_tracker_.recordPrologue(submission);
+	return prologue->endRecording() ? prologue : nullptr;
 }
 
 
@@ -98,6 +98,8 @@ template<ECommandListType kType>
 FenceValue D3D12CommandQueue<kType>::executeLocked(D3D12CommandBatch& batch)
 {
 	const FenceValue signal_value = fence_->signalOnGpu(command_queue_.Get(), batch.nativeLists());
+	// Execute may already have reached the GPU. Keep the lists owned until shutdown if Signal failed.
+	if (signal_value == kInvalidFenceValue) return signal_value;
 	batch.commit({ kType, signal_value });
 	batch.recordSubmission(signal_value);
 	command_list_pool_->retire(batch.lists(), signal_value);
@@ -114,7 +116,9 @@ FenceValue D3D12CommandQueue<kType>::executePrologue(D3D12RenderDevice& device,
 	if (!device.waitDependencies(kType, waits)) return kInvalidFenceValue;
 	// Do not flush unrelated pending graphics lists to prepare a Compute or Copy resource.
 	D3D12CommandBatch bridge;
-	bridge.append(recordPrologue(submission));
+	auto* prologue = recordPrologue(submission);
+	if (!prologue) return kInvalidFenceValue;
+	bridge.append(*prologue);
 	return executeLocked(bridge);
 }
 
@@ -123,7 +127,8 @@ template<ECommandListType kType>
 FenceValue D3D12CommandQueue<kType>::executePendingCommandLists(D3D12RenderDevice& device)
 {
 	const std::lock_guard lock(submission_mutex_);
-	if (pending_.empty()) return 0;
+	if (pending_failed_) return kInvalidFenceValue;
+	if (pending_.empty()) return device.hasSubmissionFailure() ? kInvalidFenceValue : 0;
 
 	D3D12ResourceStateTracker::Dependencies waits{};
 	const auto submission = pending_.prepare(waits, kType);
@@ -131,7 +136,9 @@ FenceValue D3D12CommandQueue<kType>::executePendingCommandLists(D3D12RenderDevic
 	{
 		if constexpr (kType == ECommandListType::kDirect)
 		{
-			pending_.prepend(recordPrologue(submission));
+			auto* prologue = recordPrologue(submission);
+			if (!prologue) return kInvalidFenceValue;
+			pending_.prepend(*prologue);
 		}
 		else
 		{
@@ -165,13 +172,25 @@ D3D12_RESOURCE_STATES D3D12CommandQueue<kType>::pendingState(ID3D12Resource* res
 
 
 template<ECommandListType kType>
-void D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
+bool D3D12CommandQueue<kType>::addPendingCommandList(ICommandList& command_list)
 {
 	const std::lock_guard<std::mutex> lock(submission_mutex_);
 	D3D12CommandList& d3d12_command_list = static_cast<D3D12CommandList&>(command_list);
+	if (pending_failed_) return false;
 	const auto submission = pending_.publish(d3d12_command_list);
-	if (!submission.empty()) pending_.append(recordPrologue(submission));
+	if (!submission.empty())
+	{
+		auto* prologue = recordPrologue(submission);
+		if (!prologue)
+		{
+			// Block a concurrent execute before releasing the lock on this partially published batch.
+			pending_failed_ = true;
+			return false;
+		}
+		pending_.append(*prologue);
+	}
 	pending_.append(d3d12_command_list);
+	return true;
 }
 
 
@@ -198,9 +217,9 @@ FenceValue D3D12CommandQueue<kType>::signal()
 
 
 template<ECommandListType kType>
-void D3D12CommandQueue<kType>::waitGpuIdle()
+bool D3D12CommandQueue<kType>::waitGpuIdle()
 {
-	waitValue(signal());
+	return waitValue(signal());
 }
 
 
@@ -271,7 +290,7 @@ void D3D12CommandQueue<kType>::collectCompleted()
 template<ECommandListType kType>
 D3D12CommandQueue<kType>::~D3D12CommandQueue()
 {
-	waitGpuIdle();
+	// The device drains all queues and joins the submission worker before releasing them.
 #ifdef BOREAL_PROFILING
 	if (profiler_)
 	{

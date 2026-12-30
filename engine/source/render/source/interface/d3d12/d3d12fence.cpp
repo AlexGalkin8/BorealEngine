@@ -12,12 +12,12 @@ std::unique_ptr<D3D12Fence> D3D12Fence::create(IRenderDevice& render_device, D3D
 
 	Microsoft::WRL::ComPtr<ID3D12Fence> fence;
 	D3D12_ASSERT_RETURN_NULL(d3d12_render_interface.getD3D12Device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-	fence->Signal(0);
 
 	HANDLE event_handle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (!event_handle)
 	{
-		D3D12_ASSERT_RETURN_NULL(HRESULT_FROM_WIN32(GetLastError()), "CreateEventW");
+		const DWORD error = GetLastError();
+		D3D12_ASSERT_RETURN_NULL(error ? HRESULT_FROM_WIN32(error) : E_FAIL, "CreateEventW");
 	}
 
 	return std::unique_ptr<D3D12Fence>(new D3D12Fence(fence.Detach(), event_handle, submissions));
@@ -64,7 +64,12 @@ bool D3D12Fence::waitValueOnCpu(FenceValue value)
 		if (submissions_ && !submissions_->flush()) return false;
 		D3D12_ASSERT_RETURN(fence_->SetEventOnCompletion(value, event_handle_), false);
 		const ModelUploadTimer wait_timer(&ModelUploadTimings::fence_wait_ms);
-		if (WaitForSingleObject(event_handle_, INFINITE) != WAIT_OBJECT_0) return false;
+		const DWORD wait = WaitForSingleObject(event_handle_, INFINITE);
+		if (wait != WAIT_OBJECT_0)
+		{
+			const DWORD error = wait == WAIT_FAILED ? GetLastError() : 0;
+			D3D12_ASSERT_RETURN(error ? HRESULT_FROM_WIN32(error) : E_FAIL, false, "WaitForSingleObject (GPU fence)");
+		}
 	}
 	const auto completed = getCompletedValue();
 	return completed != kInvalidFenceValue && completed >= value;

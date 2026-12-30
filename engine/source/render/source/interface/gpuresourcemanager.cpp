@@ -91,6 +91,7 @@ GpuMemoryEntry GpuResourceManager::describe(const internal::IResource& resource,
 {
 	const std::lock_guard lock(resource.name_mutex_);
 	GpuMemoryEntry entry{ resource.memory_group_, resource.getID(), resource.default_heap_bytes_, resource.getName() };
+	if (entry.name.empty()) entry.name = "Resource #" + std::to_string(resource.getID());
 	entry.retirement_fence = resource.retirement_fence_.load();
 	if (desc)
 	{

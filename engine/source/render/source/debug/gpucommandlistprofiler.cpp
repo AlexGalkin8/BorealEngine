@@ -12,6 +12,20 @@
 
 namespace render {
 
+GpuTimingSubmission::~GpuTimingSubmission()
+{
+	if (frame_) frame_->completeList();
+}
+
+
+void GpuTimingSubmission::submit(std::shared_ptr<core::GpuFrameDiagnostics> frame)
+{
+	ASSERT_MSG_RETURN_VOID(!frame_, "Previous timestamp readback is still pending");
+	frame_ = std::move(frame);
+	if (frame_) frame_->submitList();
+}
+
+
 void GpuCommandListProfiler::beginRecording(ICommandList& commands, core::IProfiler* profiler, bool record_debug_groups, bool record_list_time)
 {
 	const uint64_t capture_id = profiler ? profiler->getCaptureId() : 0;
@@ -72,7 +86,7 @@ void GpuCommandListProfiler::recordSubmissionOrder(ICommandList& commands)
 	if (commands.gpu_profiler_ && commands.gpu_profiler_->record_local_timings_)
 	{
 		auto& recording = *commands.gpu_profiler_;
-		if (recording.local_frame_ && !recording.timings_.empty()) recording.local_frame_->submitList();
+		if (!recording.timings_.empty()) recording.submission_.submit(std::move(recording.local_frame_));
 		for (Timing& timing : recording.timings_)
 		{
 			timing.order = core::Profiler::nextTimingOrder();
@@ -88,16 +102,11 @@ void GpuCommandListProfiler::collect(ICommandList& commands, const core::GpuQueu
 	{
 		return;
 	}
-	const GpuCommandListProfiler& recording = *commands.gpu_profiler_;
-	// Always release a submitted list, including when timestamp validation fails.
-	struct Completion
-	{
-		std::shared_ptr<core::GpuFrameDiagnostics> frame;
-		~Completion() { if (frame) frame->completeList(); }
-	};
-	const Completion completion{ recording.timings_.empty() ? nullptr : std::move(commands.gpu_profiler_->local_frame_) };
-	const auto& frame = completion.frame;
-	const auto graph_time = std::move(commands.gpu_profiler_->graph_time_);
+	GpuCommandListProfiler& recording = *commands.gpu_profiler_;
+	const GpuTimingSubmission submission = std::move(recording.submission_);
+	const auto graph_time = std::move(recording.graph_time_);
+	if (timestamps.empty()) return;
+	core::GpuFrameDiagnostics* frame = submission.frame();
 	std::array<core::GpuTimingSample, kMaxTimeQueries> samples;
 	for (size_t index = 0; index < recording.timings_.size(); ++index)
 	{

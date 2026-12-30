@@ -36,6 +36,7 @@ FenceValue RenderScene::prepareResources(const scene::Scene& scene)
 		scene.prepareStaticMeshResources();
 	}
 	const FenceValue fence = mesh_cache_.prepareModels(scene);
+	if (fence == kInvalidFenceValue) return fence;
 	mesh_resources_changed_ |= fence != 0;
 #ifndef BOREAL_DEPLOY
 	upload_timing_scope.finish();
@@ -77,6 +78,7 @@ RenderSceneFrame RenderScene::prepare(const RenderSceneInputs& inputs)
 	}
 #endif
 	const FenceValue upload_fence = mesh_cache_.prepareModels(inputs.scene);
+	if (upload_fence == kInvalidFenceValue) return frame;
 #ifndef BOREAL_DEPLOY
 	const std::chrono::steady_clock::duration model_prepare_time = std::chrono::steady_clock::now() - prepare_start;
 	prepare_timing_scope.finish();

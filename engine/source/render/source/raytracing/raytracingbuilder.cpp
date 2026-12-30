@@ -361,25 +361,23 @@ bool RayTracingBuilder::build(const RayTracingGeometry::Options& options, const 
 
 	const char* label = reuse_wide ? "Update compressed wide TLAS" :
 		options.build_bvh ? "Build ray tracing scene BVH" : "Upload ray tracing surfaces";
-	ICommandList& commands = device_.acquireCommandList(ECommandListType::kDirect, label);
+	ICommandList* commands = device_.acquireCommandList(ECommandListType::kDirect, label);
+	if (!commands) return false;
 	const auto vertex_state = options.build_bvh && !options.instanced ? State::kUnorderedAccess : State::kCommon;
-	bool ready = build_.uploadSurfaces(commands, geometry_, next_, vertex_state);
+	bool ready = build_.uploadSurfaces(*commands, geometry_, next_, vertex_state);
 	if (ready && reuse_wide)
 	{
-		ready = tracer_.updateTLAS(commands, *next_.bvh, geometry_.instances, geometry_.hit_remap);
+		ready = tracer_.updateTLAS(*commands, *next_.bvh, geometry_.instances, geometry_.hit_remap);
 	}
 	else if (ready && options.build_bvh)
 	{
-		ready = options.instanced ? recordInstances(commands) : recordFlat(commands, settings);
+		ready = options.instanced ? recordInstances(*commands) : recordFlat(*commands, settings);
 	}
 
 	using Result = RayTracingResources::Result;
 	const auto result = options.build_bvh && !reuse_wide ? Result::kReplaceHierarchy : Result::kKeepHierarchy;
-	resources_.submit(commands, std::move(build_), ready ? result : Result::kFailed);
-	if (!ready || !options.build_bvh)
-	{
-		return ready;
-	}
+	if (!resources_.submit(*commands, std::move(build_), ready ? result : Result::kFailed)) return false;
+	if (!options.build_bvh) return true;
 
 	auto& active = *resources_.hierarchy();
 	if (reuse_wide)
