@@ -53,8 +53,8 @@ avoid unnecessary shader work. Tasks 081 and 082 can progress independently.
 |---|---|---|
 | P0 | [094 — Sustain 30 FPS](094-30-fps.md) | Validate the two-hit Half candidate in motion, check image quality and require 1080p presentation evidence per scene and device. Keep the longer-term 60 FPS target. |
 | P1 | [095 — Calibrate graphics presets](095-graphics-presets.md) | After 094, use its measured profile for Medium. Recheck Low and High, Manual/Custom behavior, persistence and GPU memory on transitions. |
-| P0 | [Project and pass polish](083-engine-release.md#project-and-pass-polish) | After the software optimization pass, check defaults, quality, diagnostics, resource ownership, Editor, Showcase and packaging. |
-| P0 | [DXR backend](083-engine-release.md#hardware-ray-tracing) | After polish, check hardware BLAS/TLAS, closest and any hits, lighting parity and software fallback before v0.1.0. |
+| P0 | [Project and pass polish](083-engine-release.md#project-and-pass-polish) | Initial regression complete. Repeat lighting, resize, scene changes, Editor, Showcase and packaging checks on the release candidate. |
+| P0 | [096 — DXR backend](096-dxr-backend.md) | Device probe passed. Start with backend selection, then verify BLAS/TLAS, visibility, closest hits, lighting parity and software fallback before v0.1.0. |
 | P0 | Directional light and linear HDR ([012](012-deferred-directional-lighting.md), L1 and first slice of L3) | Retain the original readback cases as regression checks. Recheck reference pixels, HDR values above 1, normal maps and resize with the current PBR inputs. |
 | P0 | [Auto exposure and eye adaptation](032-auto-exposure.md) | Build on the Sponza adaptation checks. Verify scene changes and bright-source rejection, compare with manual exposure and record 1080p GPU timings. |
 | P1 | Reference scenes and measurement (L7) | Use the [Cornell comparison](040-cornell-gi-comparison.md) and heavier scenes such as `intel_sponza` and `many_lights`. Record camera, settings, GPU pass times, CPU frame time and frame statistics. |

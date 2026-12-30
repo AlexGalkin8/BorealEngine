@@ -100,6 +100,7 @@ revisions tested there. For current commands and controls, see the
 | [093 — Deferred decals and ray hit materials](093-deferred-decals.md) | In progress. Intel Sponza base color implemented for raster and all software ray surface hits. GPU and reference comparisons pending. |
 | [094 — Sustain 30 FPS](094-30-fps.md) | P0. [Fullscreen Sponza](../research/software-tracing-budget/fullscreen.md) reached 37.16 displayed FPS uncapped. Recheck [pacing](../research/software-tracing-budget/frame-pacing.md) with live input, other scenes, [balcony quality](../research/software-tracing-budget/reblur.md) and target hardware. |
 | [095 — Graphics presets](095-graphics-presets.md) | P1 after 094. Calibrate Low, Medium and High against measured settings and preserve Custom. |
+| [096 — DXR backend](096-dxr-backend.md) | P0. Design and device probe recorded. Implement backend selection, inline queries and scene updates, then compare with software. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

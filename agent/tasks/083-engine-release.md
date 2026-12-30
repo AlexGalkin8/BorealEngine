@@ -402,6 +402,8 @@ Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
 
 ## Hardware ray tracing
 
+See [task 096](096-dxr-backend.md) for the backend design, device probe and acceptance tests.
+
 - Add a D3D12 DXR backend behind [IRayTracing](../../engine/include/engine/render/interface/raytracing.h).
   Detect support before selecting the backend. Retain a working software path when DXR is unavailable.
 - Build hardware BLAS and TLAS. Verify static geometry, moving and mirrored instances, scene rebuilds,
