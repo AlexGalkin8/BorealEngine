@@ -1,0 +1,39 @@
+command_list,frames,p50_ms,p95_ms
+Diffuse bounce,1152,8.469,8.6252
+Specular bounce,1152,7.2724,7.4045
+Indirect Specular,1152,4.0806,4.225
+Diffuse closest hits,1152,3.8149,4.0141
+DirectionalShadow,1152,1.0895,1.1254
+Sky denoise and resample,1152,1.067,1.0803
+Specular filter,1152,0.9943,1.0076
+Screen-space reflections,1152,0.9318,0.9851
+G-buffer,1152,0.7373,0.767
+Diffuse filter,1152,0.6584,0.6666
+Diffuse visibility,1152,0.6236,0.6994
+Diffuse shading,1152,0.4997,0.5304
+Specular visibility,1152,0.4547,0.4833
+DeferredLighting,1152,0.4526,0.4577
+Shadow resolve,1152,0.3768,0.3963
+Specular shading,1152,0.3645,0.386
+Specular resolve,1152,0.2673,0.2693
+Deferred Decals,1152,0.256,0.2785
+Diffuse resolve,1152,0.2396,0.2427
+GPU occlusion depth hierarchy,1152,0.1546,0.1577
+Depth prepass,1152,0.1505,0.1567
+FXAA,1152,0.1372,0.1413
+Indirect Diffuse/Primary Rays,1152,0.1178,0.1341
+CSM receivers,1152,0.1137,0.1157
+Reflection composite,1152,0.086,0.0983
+Sky misses,1152,0.0748,0.085
+Diffuse composite,1152,0.0625,0.0727
+Postprocess,1152,0.0594,0.0604
+Build opaque draw commands,1152,0.0338,0.0358
+Indirect Diffuse/Surface Lighting,1152,0.0215,0.0225
+GPU occlusion culling,1152,0.0195,0.0205
+Forward translucency,1152,0.0174,0.0184
+CSM casters,1152,0.0143,0.0154
+GPU mesh culling,1152,0.0143,0.0154
+Sky,1152,0.0113,0.0113
+Finalize indirect arguments,1152,0.0092,0.0102
+Ambient occlusion,1152,0.0,0.0
+Build shadow draw commands,1152,0.0,0.0

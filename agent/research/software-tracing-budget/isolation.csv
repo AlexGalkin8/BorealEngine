@@ -1,0 +1,73 @@
+view,region,index,mode,mean,sd,relativePct
+Arcade,far floor before column,0,full2,0.003511505,9.698e-06,0.007
+Arcade,far floor past column,0,full2,0.004264765,4.823e-06,0.01
+Arcade,floor strip below column,0,full2,0.006415793,6.1805e-05,-0.012
+Arcade,floor,0,full2,0.004079612,1.185e-06,-0.003
+Arcade,floor by nearer column,0,full2,0.008986547,8.169e-06,-0.002
+Arcade,far floor by column,0,full2,0.002658942,5.125e-06,0.013
+Arcade,far floor before column,1,fulldifhalf2,0.003574197,1.4266e-05,1.792
+Arcade,far floor past column,1,fulldifhalf2,0.004036492,8.121e-06,-5.343
+Arcade,floor strip below column,1,fulldifhalf2,0.006280237,1.4846e-05,-2.125
+Arcade,floor,1,fulldifhalf2,0.004108435,3.488e-06,0.704
+Arcade,floor by nearer column,1,fulldifhalf2,0.008817022,1.1812e-05,-1.888
+Arcade,far floor by column,1,fulldifhalf2,0.003077082,5.981e-06,15.741
+Arcade,far floor before column,2,fullsphalf2,0.003506355,1.6366e-05,-0.14
+Arcade,far floor past column,2,fullsphalf2,0.004213255,1.4559e-05,-1.197
+Arcade,floor strip below column,2,fullsphalf2,0.00635726,6.7934e-05,-0.925
+Arcade,floor,2,fullsphalf2,0.004083921,7.87e-07,0.103
+Arcade,floor by nearer column,2,fullsphalf2,0.008985967,5.547e-06,-0.009
+Arcade,far floor by column,2,fullsphalf2,0.00271009,1.2343e-05,1.937
+Arcade,far floor before column,3,half2,0.003543132,1.0055e-05,0.908
+Arcade,far floor past column,3,half2,0.004027904,1.3921e-05,-5.544
+Arcade,floor strip below column,3,half2,0.006224246,1.6126e-05,-2.998
+Arcade,floor,3,half2,0.004110843,2.879e-06,0.763
+Arcade,floor by nearer column,3,half2,0.008832707,1.5628e-05,-1.714
+Arcade,far floor by column,3,half2,0.003174949,5.996e-06,19.422
+Arcade,far floor before column,4,half2,0.003520457,2.3998e-05,0.262
+Arcade,far floor past column,4,half2,0.004023496,7.081e-06,-5.647
+Arcade,floor strip below column,4,half2,0.006279231,2.1214e-05,-2.141
+Arcade,floor,4,half2,0.004097106,3.764e-06,0.426
+Arcade,floor by nearer column,4,half2,0.008839628,2.5297e-05,-1.637
+Arcade,far floor by column,4,half2,0.003168039,8.366e-06,19.162
+Arcade,far floor before column,5,full2,0.003511017,9.911e-06,-0.007
+Arcade,far floor past column,5,full2,0.004263871,5.256e-06,-0.01
+Arcade,floor strip below column,5,full2,0.006417379,6.1635e-05,0.012
+Arcade,floor,5,full2,0.00407985,1.211e-06,0.003
+Arcade,floor by nearer column,5,full2,0.008986919,8.137e-06,0.002
+Arcade,far floor by column,5,full2,0.002658243,4.973e-06,-0.013
+Balcony,right corner junction,6,full0,0.002123598,2.8736e-05,-0.088
+Balcony,shaded near floor,6,full0,0.003278453,3.262e-06,-0.042
+Balcony,shaded far floor,6,full0,0.003359662,7.308e-06,-0.257
+Balcony,floor near parapet,6,full0,0.003682929,4.331e-06,-0.701
+Balcony,right wall,6,full0,0.02975201,4.0069e-05,-0.038
+Balcony,floor near right wall,6,full0,0.002949676,1.2743e-05,-0.887
+Balcony,right corner junction,7,fullsphalf0,0.002119857,7.073e-06,-0.265
+Balcony,shaded near floor,7,fullsphalf0,0.003256777,2.551e-06,-0.703
+Balcony,shaded far floor,7,fullsphalf0,0.003357642,1.3763e-05,-0.317
+Balcony,floor near parapet,7,fullsphalf0,0.003683764,5.534e-06,-0.679
+Balcony,right wall,7,fullsphalf0,0.029611035,7.906e-06,-0.512
+Balcony,floor near right wall,7,fullsphalf0,0.00300478,1.5564e-05,0.965
+Balcony,right corner junction,8,fulldifhalf0,0.002271204,1.5664e-05,6.856
+Balcony,shaded near floor,8,fulldifhalf0,0.003299851,8.157e-06,0.61
+Balcony,shaded far floor,8,fulldifhalf0,0.00329492,1.1316e-05,-2.179
+Balcony,floor near parapet,8,fulldifhalf0,0.003845314,1.013e-05,3.677
+Balcony,right wall,8,fulldifhalf0,0.029842542,2.6511e-05,0.266
+Balcony,floor near right wall,8,fulldifhalf0,0.00298491,2.1513e-05,0.297
+Balcony,right corner junction,9,half0,0.002273547,1.117e-05,6.966
+Balcony,shaded near floor,9,half0,0.003262444,2.114e-06,-0.531
+Balcony,shaded far floor,9,half0,0.00329182,7.669e-06,-2.271
+Balcony,floor near parapet,9,half0,0.003812444,6.538e-06,2.791
+Balcony,right wall,9,half0,0.029715472,1.5169e-05,-0.161
+Balcony,floor near right wall,9,half0,0.002982403,1.9635e-05,0.213
+Balcony,right corner junction,10,half0,0.002258414,8.021e-06,6.254
+Balcony,shaded near floor,10,half0,0.003269746,1.622e-06,-0.308
+Balcony,shaded far floor,10,half0,0.003312868,3.273e-06,-1.646
+Balcony,floor near parapet,10,half0,0.003779514,4e-06,1.903
+Balcony,right wall,10,half0,0.029693794,3.728e-06,-0.234
+Balcony,floor near right wall,10,half0,0.002956282,3.72e-06,-0.665
+Balcony,right corner junction,11,full0,0.00212736,7.638e-06,0.088
+Balcony,shaded near floor,11,full0,0.003281236,1.57e-06,0.042
+Balcony,shaded far floor,11,full0,0.003376991,2.721e-06,0.257
+Balcony,floor near parapet,11,full0,0.003734933,9.684e-06,0.701
+Balcony,right wall,11,full0,0.029774828,3.5634e-05,0.038
+Balcony,floor near right wall,11,full0,0.003002449,9.237e-06,0.887

@@ -1,0 +1,5 @@
+camera,variant,meanYBefore,meanYAfter,maeYPct
+Balcony,three hits,0.07423533,0.07423504,0.0165
+Courtyard,six hits,0.06177862,0.06177899,0.016178
+Arcade,sky cache off,0.10301778,0.10301834,0.007744
+Columns,four diffuse samples,0.04253342,0.04253375,0.013929
