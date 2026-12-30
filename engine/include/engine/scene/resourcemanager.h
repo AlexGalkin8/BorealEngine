@@ -37,6 +37,13 @@ public:
 
 	using ModelUploads = std::unordered_map<std::string, ModelUpload>;
 
+	// An accepted batch with no job needs no preparation. A rejected batch must be discarded.
+	struct AssetPreparation
+	{
+		core::JobHandle completion;
+		bool accepted = true;
+	};
+
 public:
 	static std::unique_ptr<ResourceManager> create();
 
@@ -53,15 +60,23 @@ public:
 
 	// Geometry stays shared after the texture upload payload is transferred to the renderer.
 	ModelUploads takePendingModelUploads(const std::function<bool(const std::string&)>& has_gpu_model) const;
-	core::JobHandle scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
+	// Return an incomplete GPU upload without losing the cooked texture payload or LODs.
+	void retryModelUpload(const std::string& path, ModelUpload&& upload) const;
+	bool hasPendingModelUploads() const;
+
+	// Owner thread only. Repeated calls share the pending batch until its uploads are consumed.
+	[[nodiscard]] AssetPreparation scheduleAssetPreparation(core::JobManager& jobs, const std::function<bool(const std::string&)>& has_gpu_model);
+
+	ResourceManager(const ResourceManager&) = delete;
+	ResourceManager& operator=(const ResourceManager&) = delete;
 
 	~ResourceManager();
 
 private:
-    ResourceManager();
+	ResourceManager();
 
-    class Impl;
-    std::unique_ptr<Impl> impl_;
+	class Impl;
+	std::shared_ptr<Impl> impl_;
 };
 
 } // namespace scene

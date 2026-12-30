@@ -466,10 +466,16 @@ void Engine::updateSceneChange()
 		if (!discard_scene_load_ && loaded_scene_ && scene_change_result_.status == ESceneChangeStatus::kPending &&
 			loading_scene_name_ == scene_change_result_.scene_name)
 		{
-			scene_preparation_job_ = loaded_scene_->getResourceManager().scheduleAssetPreparation(*job_manager_, [this](const std::string& path)
+			auto preparation = loaded_scene_->getResourceManager().scheduleAssetPreparation(*job_manager_, [this](const std::string& path)
 			{
 				return renderer_->hasModelResources(path);
 			});
+			if (!preparation.accepted)
+			{
+				LOG_ERROR("Scene", "Could not schedule asset preparation for '{}'. Keeping the current scene.", loading_scene_name_);
+				loaded_scene_.reset();
+			}
+			scene_preparation_job_ = std::move(preparation.completion);
 		}
 	}
 
@@ -478,6 +484,11 @@ void Engine::updateSceneChange()
 		if (!scene_preparation_job_.isFinished())
 		{
 			return;
+		}
+		if (!scene_preparation_job_.succeeded())
+		{
+			LOG_ERROR("Scene", "Asset preparation failed for '{}'. Keeping the current scene.", loading_scene_name_);
+			loaded_scene_.reset();
 		}
 		scene_preparation_job_ = {};
 	}
