@@ -350,11 +350,45 @@ Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
   Verify incomplete model uploads never reach the cache, retry failed
   compaction pipelines after Hot Reload and check standalone reflection
   limits after a late diffuse fallback.
-- [ ] Exercise the Editor save prompts for a dirty model and level after
-  a terminal render failure. Check a failed save followed by a retry.
-- [ ] Test live window resize under actual memory pressure. The controlled
-  tests did not exhaust VRAM or reset the driver. Device recreation and
-  recovery of a partially submitted model batch remain outside this change.
+- [x] Exercise Editor recovery on a private Windows desktop. A test harness
+  called `closeAfterRenderFailure` directly and answered 12 native dialogs.
+  Denying writes to the model and level forced both retries. Reopening the
+  files confirmed both GUIDs, model mobility and level exposure. Separate
+  cases checked discard, clean documents and a different active level.
+  The test did not interrupt Present in a running Editor.
+- [x] Verify `d5e5ed6` in incremental x64 builds. Release Editor loaded an
+  isolated motion_vectors project, rendered at three client sizes and
+  exited without changing the user profile. In an active window, start
+  Play, open Levels, maximize the window and close Levels at its new
+  location. Stop returned to the grid. Picking the right cube selected
+  the matching Outliner and Details entries and showed the gizmo. The
+  scene remained byte-identical. This covers normal resize, without
+  forcing an allocation failure during pointer interaction.
+  Debug Showcase and a separate copy of Deploy rendered motion_vectors
+  and survived three resizes.
+  Deploy verified 110 files for two scenes. The package ran outside the
+  checkout with its own `content.pak`.
+- [x] Run the [native scene route](../../engine/tests/render/README.md#scene-transition-check)
+  for three rounds through Intel Sponza, Village and many_lights. All
+  30 readbacks at 1920 × 1080 passed with the D3D12 debug layer. TAA
+  history reset on each of ten activations. After warm-up the GPU cache
+  reached seven model hits with 243 total texture uploads and no evictions.
+  No Render Graph issues or validation warnings were reported. Readback
+  waits make this a correctness check only.
+- [x] Resize Release Showcase on Intel Sponza seven times, including
+  1824 × 1026 → 1512 × 850 → 1824 × 1026 with 2 GiB of extra D3D12 heaps
+  in an isolated process. Sampled adapter usage reached 5,823 MiB and
+  returned to 3,031 MiB after release and restoration of the window.
+  All eight captures were nonempty. The initial attempt to set a bordered
+  1920 × 1080 client exceeded the desktop window height limit. The
+  separate offscreen route covered native 1080p. No live allocation
+  failure or driver reset occurred. Device recreation and recovery of a
+  partially submitted model batch remain outside this change.
+- [x] Verify the [late diffuse fallback](../../engine/tests/render/README.md#tracing-cache-check)
+  with GPU validation and again with CPU validation. Both matched all
+  four continuation budgets. The dynamic scene test passed at 1080p,
+  including graph controls, previews and pixel inspection. The normal
+  packed geometry path passed all 38 lighting switch frames.
 
 - Require stable 30 FPS at native 1920 × 1080 in fullscreen before the first stable release.
   Verify displayed frame intervals, including p95, p99 and hitches. Check the shipping build on
