@@ -51,6 +51,10 @@ avoid unnecessary shader work. Tasks 081 and 082 can progress independently.
 
 | Priority | Task | Dependency or completion check |
 |---|---|---|
+| P0 | [094 — Sustain 30 FPS](094-30-fps.md) | Validate the two-hit Half candidate in motion, check image quality and require 1080p presentation evidence per scene and device. Keep the longer-term 60 FPS target. |
+| P1 | [095 — Calibrate graphics presets](095-graphics-presets.md) | After 094, use its measured profile for Medium. Recheck Low and High, Manual/Custom behavior, persistence and GPU memory on transitions. |
+| P0 | [Project and pass polish](083-engine-release.md#project-and-pass-polish) | After the software optimization pass, check defaults, quality, diagnostics, resource ownership, Editor, Showcase and packaging. |
+| P0 | [DXR backend](083-engine-release.md#hardware-ray-tracing) | After polish, check hardware BLAS/TLAS, closest and any hits, lighting parity and software fallback before v0.1.0. |
 | P0 | Directional light and linear HDR ([012](012-deferred-directional-lighting.md), L1 and first slice of L3) | Retain the original readback cases as regression checks. Recheck reference pixels, HDR values above 1, normal maps and resize with the current PBR inputs. |
 | P0 | [Auto exposure and eye adaptation](032-auto-exposure.md) | Build on the Sponza adaptation checks. Verify scene changes and bright-source rejection, compare with manual exposure and record 1080p GPU timings. |
 | P1 | Reference scenes and measurement (L7) | Use the [Cornell comparison](040-cornell-gi-comparison.md) and heavier scenes such as `intel_sponza` and `many_lights`. Record camera, settings, GPU pass times, CPU frame time and frame statistics. |
@@ -58,6 +62,7 @@ avoid unnecessary shader work. Tasks 081 and 082 can progress independently.
 | P2 | [FidelityFX SPD for reflection depth hierarchy](044-spd-hiz-sssr.md) | Compare the existing depth pyramid with SPD using the same hierarchical SSSR traversal. Measure generation and traversal separately at comparable hit quality. |
 | P2 | [Hybrid reflections with Radeon Rays](047-hybrid-reflections.md) | Linear SSR and hierarchical SSSR plus software fallback implemented and measured. Continue quality validation on reflective scenes. |
 | P2 | [Experimental Capsaicin renderer](048-capsaicin-renderer.md) | Compare upstream GI-1.2 and reference path tracing on matching scenes, then prototype a selectable renderer using the engine's device and resource contracts. |
+| P2 | [ReSTIR GI](040-cornell-gi-comparison.md#restir-gi-plan) | After stable v0.1.0, compare reservoir reuse with the released DXR baseline. |
 | P2 | [SHaRC radiance cache](049-sharc-radiance-cache.md) | After the ReSTIR GI baseline, compare cached and uncached multi-bounce lighting in DeferredRenderer and measure quality, cache occupancy, VRAM and total frame cost. |
 | P2 | [ReSTIR PT Enhanced](050-restir-pt-enhanced.md) | After ReSTIR GI, establish a multi-bounce DXR reference and evaluate PT and Enhanced resampling at matched quality and ray budgets. |
 | P2 | [Neural Radiance Cache](051-neural-radiance-cache.md) | After SHaRC, compare neural and spatial radiance caching using the same multi-bounce tracing path and measure quality, adaptation time, GPU cost and VRAM. |
@@ -105,7 +110,7 @@ The read-only part of 059, render controls and bookmarks can start alongside the
 
 | Priority | Task | Dependency or completion check |
 |---|---|---|
-| P0 | [Boreal Engine v0.1.0](083-engine-release.md) | Complete the transient resource pool, Render Graph migration and cleanup before versioning builds and files. Verify compatibility, clean builds and scene regressions before tagging. |
+| P0 | [Boreal Engine v0.1.0](083-engine-release.md) | Complete project polish and validate DXR and software tracing. Verify compatibility, clean builds and scene regressions before tagging. |
 | P0 | Integrated demo and performance run | Needs M3–M5. Open an editor-authored scene after restart and capture the full pipeline. Record frame times against the target with fixed render size and known VSync state. |
 | P1 | [Visual Studio Deploy configuration](037-deploy-build.md) | Validate the [staged Showcase package](../../docs/build.md#build-a-deploy-package) on a separate machine without Visual Studio. |
 | P1 | Reproducibility and documentation | Reference image comparison with tolerance; camera/scene/quality snapshot; known limitations (028); milestone evidence (029, initiated in this roadmap); build/run README and dependency licenses before distribution. |

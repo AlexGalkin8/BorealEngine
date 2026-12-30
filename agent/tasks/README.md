@@ -49,13 +49,13 @@ revisions tested there. For current commands and controls, see the
 | [042 — D3D12 Work Lists](042-d3d12-work-lists.md) | Planned. G-buffer prototype before CSM and point shadows, conditional on SDK and driver support. |
 | [043 — Shader profile export](043-shader-profile-export.md) | Planned. Export DXC artifacts first, then attach GPU-specific metrics. |
 | [044 — FidelityFX SPD for reflection depth hierarchy](044-spd-hiz-sssr.md) | Planned. Compare reference and SPD pyramids with the same traversal. |
-| [045 — FidelityFX Brixelizer GI](045-brixelizer-gi.md) | Planned as the next GI implementation. The current Brixelizer integration provides diffuse sky visibility. |
+| [045 — FidelityFX Brixelizer GI](045-brixelizer-gi.md) | Deferred experiment outside the v0.1.0 release path. |
 | [046 — Hi-Z occlusion culling](046-hiz-occlusion-culling.md) | Current-frame prototype enabled by default. Measured in Sponza and Village. Larger occlusion-heavy workloads remain open. |
 | [047 — Hybrid reflections with Radeon Rays](047-hybrid-reflections.md) | Linear SSR and hierarchical SSSR fallback implemented and benchmarked on Sponza. Further motion and reflection quality validation remains open. |
 | [048 — Experimental Capsaicin renderer](048-capsaicin-renderer.md) | Planned. Standalone GI-1.2 comparison, then optional IRenderer implementation. |
 | [049 — SHaRC radiance cache](049-sharc-radiance-cache.md) | Planned after ReSTIR GI in DeferredRenderer. |
 | [050 — ReSTIR PT Enhanced](050-restir-pt-enhanced.md) | Planned after ReSTIR GI. |
-| [051 — Neural Radiance Cache comparison](051-neural-radiance-cache.md) | Planned after SHaRC. |
+| [051 — Neural Radiance Cache comparison](051-neural-radiance-cache.md) | Post-release. Use SHaRC as a comparison baseline. |
 | [052 — LedGiShow benchmark scene](052-led-gi-showcase-scene.md) | Planned for BorealShowcase dynamic GI comparisons. |
 | [053 — Undo history for scene edits](053-editor-edit-history.md) | Planned. P0 · E1. Cover properties, folders and compound gestures. |
 | [054 — Save As and recovery](054-editor-save-recovery.md) | Planned. P0 · E1. Recover interrupted edits and keep valid backups. |
@@ -87,7 +87,7 @@ revisions tested there. For current commands and controls, see the
 | [080 — Pipeline state keys and D3D12 PSO caching evaluation](080-pso-cache.md) | Planned. P1. Compare driver caching and precaching with explicit native disk storage. |
 | [081 — Background compilation, Hot Reload and PSO precaching](081-shader-compilation-scheduling.md) | Planned. P2. Measure latency, then evaluate worker compilation and warm-up. |
 | [082 — Offline shader compilation and Deploy packages](082-offline-shader-cooking.md) | Planned. P1 for M6. Cook required variants and package DXIL using the shared compiler. |
-| [083 — Boreal Engine v0.1.0](083-engine-release.md) | Planned. P0 for M6. Finish the renderer refactor, establish versioning and verify the first release. |
+| [083 — Boreal Engine v0.1.0](083-engine-release.md) | In progress. Polish the project and passes, validate DXR and software fallback, then verify the first stable release. |
 | [084 — Shared wind for natural environments](084-shared-wind.md) | Planned. P1 for M7. Animate existing foliage through one wind field, then connect particles and clouds. |
 | [085 — Scalable animated vegetation and forest rendering](085-scalable-vegetation.md) | Planned research. P2. Compare hierarchical animation and LOD, then evaluate procedural generation and forest RT techniques. |
 | [086 — PSO Recorder and loading-time replay](086-pso-recorder.md) | Planned. P1. Record portable pipeline descriptions and prewarm a reproducible working set for 080. |
@@ -98,6 +98,8 @@ revisions tested there. For current commands and controls, see the
 | [091 — Vegetation Asset Editor](091-vegetation-asset-editor.md) | Planned. P1 · E8/M7 for species assets; P2 for procedural generation. Reusable plant settings and preview. |
 | [092 — Biome Editor and seeded distribution](092-biome-editor.md) | Planned. P2 · E8/M7. Generate mixed-species regions while preserving manual edits. |
 | [093 — Deferred decals and ray hit materials](093-deferred-decals.md) | In progress. Intel Sponza base color implemented for raster and all software ray surface hits. GPU and reference comparisons pending. |
+| [094 — Sustain 30 FPS](094-30-fps.md) | P0. [Fullscreen Sponza](../research/software-tracing-budget/fullscreen.md) reached 37.16 displayed FPS uncapped. Recheck [pacing](../research/software-tracing-budget/frame-pacing.md) with live input, other scenes, [balcony quality](../research/software-tracing-budget/reblur.md) and target hardware. |
+| [095 — Graphics presets](095-graphics-presets.md) | P1 after 094. Calibrate Low, Medium and High against measured settings and preserve Custom. |
 
 Document substantial tasks that benefit from continuity across chats, not every
 minor edit. File name: `NNN-short-topic.md`. Keep the table current.

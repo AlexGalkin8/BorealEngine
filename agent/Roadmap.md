@@ -1,10 +1,32 @@
 # BorealEngine roadmap
 
+## Current rendering priorities
+
+1. **Now — polish the project and render passes.** Start with [lighting mode changes and
+   fallback checks](tasks/083-engine-release.md#project-and-pass-polish). Review image stability,
+   resource lifetimes, diagnostics, unused paths and documentation. Verify Editor and Showcase
+   startup, resize, scene changes and packaged assets.
+2. **Deferred — stabilize fullscreen 1080p at 30 FPS before release.** Three uncapped
+   [Sponza runs](research/software-tracing-budget/fullscreen.md) passed on the laptop.
+   Resume [frame pacing validation](research/software-tracing-budget/frame-pacing.md) with live input,
+   more scenes and target hardware for the [release milestone](tasks/094-30-fps.md).
+   [Calibrate presets](tasks/095-graphics-presets.md) against the measured software profile.
+   The longer-term target remains 60 FPS.
+3. **Implement hardware ray tracing through DXR.** Add a backend behind the existing tracing
+   interface, keep software fallback and validate hit data, lighting and moving instances
+   against the same software scenes. See [release checks](tasks/083-engine-release.md#hardware-ray-tracing).
+4. **Ship the first stable release, v0.1.0.** Complete regression, packaging and distribution
+   checks on the release candidate with both tracing paths.
+5. **After release — ReSTIR GI and Neural Radiance Cache.** Compare [resampling](tasks/040-cornell-gi-comparison.md#restir-gi-plan)
+   and [radiance caching](tasks/051-neural-radiance-cache.md) separately against the released DXR
+   baseline before evaluating them together.
+
 ## Boreal Engine v0.1.0
 
-The first release follows the renderer refactor. Track the work and release
-checks in [task 083](tasks/083-engine-release.md).
+Track the release candidate and remaining checks in [task 083](tasks/083-engine-release.md).
 
+- [ ] Finish the software tracing pass and project polish.
+- [ ] Validate the DXR backend and software fallback.
 - [x] Establish RAII ownership, separate frame stages in DeferredRenderer and
   complete the [GPU resource lifetime audit](../docs/gpu-resources.md#resource-lifetime-audit-2026-12-22).
 - [x] Introduce a transient resource pool and build the [Render Graph](../docs/rendering.md#frame-graph).

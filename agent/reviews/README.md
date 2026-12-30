@@ -1,7 +1,9 @@
 # Code reviews
 
-No standalone reviews have been saved yet. Initial stabilization observations are
-in [task 001](../tasks/001-render-baseline.md) and require rechecking.
+- [2026-12-30 — Release polish, failure recovery and lighting fallbacks](2026-12-30-release-polish.md)
+- [2026-12-29 — Software tracing settings and obsolete paths](2026-12-29-software-tracing.md)
+
+Initial stabilization observations are in [task 001](../tasks/001-render-baseline.md) and require rechecking.
 Save significant reviews useful to later work as `YYYY-MM-DD-short-topic.md`.
 Do not rewrite old findings as though later fixes existed at review time;
 link the fixing task instead.

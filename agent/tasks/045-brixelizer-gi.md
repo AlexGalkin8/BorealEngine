@@ -1,6 +1,6 @@
 # 045 — Prototype FidelityFX Brixelizer GI
 
-Status: planned. Next GI implementation after the software GI baseline in
+Status: deferred experiment outside the first stable release. Use the software GI baseline in
 [task 040](040-cornell-gi-comparison.md#software-gi-milestone).
 
 ## Scope

@@ -27,21 +27,15 @@ Use `cornell_box_spheres` to compare baked, mixed, screen-space, light-space, wo
 | SSGI / SSIL | Trace diffuse directions in camera depth, read opaque HDR, filter, and test temporal stability. | Fixed-camera, lateral camera, and off-screen wall tests complete. Moving occluder test pending. |
 | RSM / LPV | Gather one bounce from a point-light capture. Evaluate volume propagation separately with an RSM as input. | Point-light RSM with software visibility compared with Cycles. LPV pending. |
 | World-space software GI | Evaluate one-bounce lighting through the scene BVH and a runtime probe cache if off-screen lighting limits Hybrid quality. | Candidate for the software milestone. |
-| Runtime hardware RT | Validate DXR visibility, build a one-bounce diffuse RTGI baseline, and add ReSTIR GI. | Planned after the software GI milestone. Cycles reference available. |
+| Runtime hardware RT | Validate DXR visibility and hit lighting against the software baseline. | DXR before v0.1.0, ReSTIR GI after release. Cycles reference available. |
 
 ## Software GI milestone
 
-Use the measurements from this milestone as the baseline for the next GI
-implementation, the [Brixelizer GI diffuse prototype](045-brixelizer-gi.md).
-
-Start with Hybrid SSGI/RSM and capture its current 1080p defaults in Release. Use Cornell Box at 0 EV, with one ceiling light and
-100% point-shadow strength. Compare static HDR against the existing Cycles reference, then capture a lateral camera move, a contributing
-wall leaving the viewport, a moving light and a moving occluder. Track visible flicker, light leaks and how long stale lighting persists.
-Record median and P95 frame time and the entire GI cost. Check the budget in `many_lights` with its normal light set.
-
-Use the measurements to select the smallest change that improves the remaining artifacts. If visibility of off-screen geometry is the
-quality limit, prototype a software BVH closest-hit query and one diffuse bounce from automatically placed probes. Compare the probe
-lighting and update cost against Hybrid before selecting the software runtime path.
+Use the [software tracing validation](094-30-fps.md) as the current comparison procedure.
+Keep Pixel Rays and hybrid SSGI available during DXR integration. Check HDR against Cycles,
+then test camera motion, off-screen contributors, moving lights and moving occluders.
+Track visible flicker, leaks, history lag and frame pacing. Historical experiments below
+describe earlier configurations.
 
 The milestone is a documented 1080p software preset with stable indirect light during the camera and lighting tests and measured
 headroom against the frame budget. Keep its captures and timings as the baseline for the DXR comparison.
@@ -1063,10 +1057,11 @@ pixel GI and reported zero errors and warnings.
 
 ## ReSTIR GI plan
 
-Begin after the software GI milestone.
+Steps 1–2 form the [DXR baseline for v0.1.0](083-engine-release.md#hardware-ray-tracing).
+Begin reservoir integration in steps 3–4 after the stable release.
 
 1. Query DXR Tier 1.1 support, build BLAS for static geometry and TLAS for scene instances, and validate inline visibility against
-   the software BVH on identical RSM rays. Measure acceleration-structure build and update cost separately from ray queries.
+   the software BVH on identical visibility rays. Measure acceleration-structure build and update cost separately from ray queries.
 2. Trace a diffuse ray from the deferred G-buffer surface and shade the nearest hit with direct lighting, shadows and emission.
    Start with the Cornell Box ceiling light. Save the secondary hit position, normal, outgoing radiance and source solid-angle PDF.
    Verify the raw one-bounce HDR output against Cycles and test with a contributing wall outside the viewport.
