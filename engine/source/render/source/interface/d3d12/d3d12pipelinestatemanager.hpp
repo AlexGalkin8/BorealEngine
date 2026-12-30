@@ -19,6 +19,15 @@ class D3D12GraphicsPipelineState;
 class D3D12ComputePipelineState;
 
 
+#ifndef BOREAL_DEPLOY
+namespace internal {
+
+bool normalizePipelineDependencies(ShaderDependencies& dependencies);
+
+}  // namespace internal
+#endif
+
+
 class D3D12PipelineStateManager final : public IPipelineStateManager
 {
 	friend class IPipelineStateManager;
@@ -32,6 +41,7 @@ public:
 #ifndef BOREAL_DEPLOY
 	void reloadChangedShaders();
 	bool pollShaderReload();
+	void cancelShaderReload();
 #endif
 
 private:
@@ -51,13 +61,14 @@ private:
 		bool pending_reload = false;
 	};
 
+	struct ReloadBatch;
+
+	void startReload(std::unique_ptr<ReloadBatch> batch);
 	void registerPipeline(ReloadableState pipeline, ShaderDependencies dependencies);
-	static void normalizeDependencies(ShaderDependencies& dependencies);
 
 private:
 	std::mutex registry_mutex_;
 	std::vector<ReloadablePipeline> reloadable_pipelines_;
-	struct ReloadBatch;
 	std::unique_ptr<ReloadBatch> reload_;
 #endif
 };

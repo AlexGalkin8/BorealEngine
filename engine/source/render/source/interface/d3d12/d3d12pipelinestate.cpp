@@ -660,11 +660,7 @@ D3D12GraphicsPipelineState::D3D12GraphicsPipelineState(
 std::unique_ptr<D3D12ComputePipelineState> D3D12ComputePipelineState::create(
 	ID3D12Device9*, D3D12PipelineCache& cache, const ComputePipelineDesc& desc, const ComputeCompiledShaders& shaders, bool hot_reload)
 {
-	if (hot_reload && (!shaders.compute_shader || shaders.compute_shader->empty()))
-	{
-		return nullptr;
-	}
-	ASSERT_MSG_RETURN_NULL(shaders.compute_shader && !shaders.compute_shader->empty(), "Compute pipeline requires a compiled shader");
+	if (!shaders.compute_shader || shaders.compute_shader->empty()) return nullptr;
 
 	uint64_t root_key = 0;
 	Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature = createRootSignature(cache, root_key, desc.resource_layout_state,

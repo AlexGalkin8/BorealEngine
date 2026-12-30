@@ -729,6 +729,12 @@ bool D3D12RenderDevice::pollShaderReload()
 }
 
 
+void D3D12RenderDevice::cancelShaderReload()
+{
+	static_cast<D3D12PipelineStateManager&>(*pipeline_state_manager_).cancelShaderReload();
+}
+
+
 GpuAllocatorStatistics D3D12RenderDevice::getGpuAllocatorStatistics() const
 {
 	D3D12MA::TotalStatistics stats{};

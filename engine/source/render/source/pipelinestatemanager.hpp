@@ -35,6 +35,10 @@ public:
 	IPipelineState* createPipelineState(const ComputePipelineDesc& desc);
 	IPipelineState& createPipelineState(const MeshPipelineDesc& desc);
 
+#ifndef BOREAL_DEPLOY
+	uint64_t getShaderReloadRevision() const { return shader_reload_revision_.load(); }
+#endif
+
 	virtual ~IPipelineStateManager();
 
 protected:
@@ -77,6 +81,9 @@ private:
 	Cache compute_;
 
 protected:
+#ifndef BOREAL_DEPLOY
+	std::atomic_uint64_t shader_reload_revision_{};
+#endif
 	IRenderDevice& render_device_;
 	std::unique_ptr<IShaderCompiler> shader_compiler_;
 	std::unordered_map<PipelineStateKey, std::unique_ptr<IPipelineState>> mesh_pipeline_state_cache_;

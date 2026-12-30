@@ -189,6 +189,8 @@ public:
 	virtual void reloadChangedShaders() = 0;
 	// Publish completed replacements between submissions. Returns true while compiling.
 	virtual bool pollShaderReload() = 0;
+	// On the render owner, stop claiming work and join active compilers without replacing live pipelines.
+	virtual void cancelShaderReload() = 0;
 	// Detailed heap walk. Sample only while the memory inspector is open.
 	virtual GpuAllocatorStatistics getGpuAllocatorStatistics() const = 0;
 	virtual DescriptorStatistics getDescriptorStatistics() const = 0;
