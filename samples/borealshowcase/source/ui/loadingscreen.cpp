@@ -31,9 +31,23 @@ void LoadingScreen::update(Engine& game)
 	float x = 0.0f;
 	float y = 0.0f;
 	const bool pointer_available = game.getGamePointerPosition(x, y);
-	const std::string click = backend_->processPointer(pointer_available ? static_cast<int>(x) : -1,
+	std::string click;
+	if (pointer_available)
+	{
+		// A complete click can occur between frames. Keep the first action and replay all edges in order.
+		for (auto event : input.getLeftMouseButtonEvents())
+		{
+			game.windowToGamePosition(event.x, event.y);
+			auto action = backend_->processPointer(static_cast<int>(event.x), static_cast<int>(event.y), event.down, 0.0f);
+			if (click.empty()) click = std::move(action);
+		}
+	}
+
+	// Reconcile the current state even when a button was released outside the window.
+	auto action = backend_->processPointer(pointer_available ? static_cast<int>(x) : -1,
 		pointer_available ? static_cast<int>(y) : -1, pointer_available && input.isKeyDown(platform::EKey::kMouseLeft),
 		menu_open_ && pointer_available ? input.getMouseWheel() : 0.0f);
+	if (click.empty()) click = std::move(action);
 
 	if (loading)
 	{

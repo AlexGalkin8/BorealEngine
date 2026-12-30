@@ -28,6 +28,7 @@ namespace engine {
 static constexpr double kBytesPerGiB = 1024.0 * kBytesPerMiB;
 static constexpr float kTimingBarMinScaleMs = 5.0f;
 static constexpr float kTimingScaleHeadroom = 1.25f;
+static constexpr const char* kCpuTimeDescription = "Average main-thread time excluding the frame limiter and Present. Includes render waits.";
 
 
 class DebugMenu::Statistics
@@ -92,10 +93,11 @@ public:
 	void recordCpuTimes(const CpuFrameTimes& times)
 	{
 		const core::TimingStatistics::Clock::time_point now = core::TimingStatistics::Clock::now();
-		cpu_frame_times_.add(times.before_present_ms, now);
+		cpu_frame_times_.add(times.work_ms, now);
 		cpu_update_times_.add(times.update_ms, now);
 		cpu_render_times_.add(times.render_ms, now);
 		cpu_ui_times_.add(times.ui_ms, now);
+		cpu_pacing_times_.add(times.pacing_ms, now);
 		cpu_present_times_.add(times.present_ms, now);
 		pending_cpu_times_ = times;
 		pending_frame_id_ = core::FrameDiagnostics::current();
@@ -170,7 +172,7 @@ public:
 		const float cpu_ms = cpu_frame_times_.getAverage();
 		const float gpu_ms = static_cast<float>(*std::max_element(gpu_work_ms_.begin(), gpu_work_ms_.end()));
 		const float bar_scale_ms = (std::max)(kTimingBarMinScaleMs, (std::max)(cpu_ms, gpu_ms) * kTimingScaleHeadroom);
-		drawTimingBar("CPU", cpu_ms, bar_scale_ms, start + label_width, "Average CPU frame time before Present. This can include waits.");
+		drawTimingBar("CPU", cpu_ms, bar_scale_ms, start + label_width, kCpuTimeDescription);
 		drawTimingBar("GPU", gpu_ms, bar_scale_ms, start + label_width, "Average timed work per frame on the busiest D3D12 queue.");
 		ImGui::Separator();
 
@@ -236,7 +238,7 @@ public:
 
 			ImGui::TableNextColumn();
 			ImGui::TextDisabled("CPU");
-			drawAverageTime(cpu_frame_times_.getAverage(), "avg main", "Average main-thread frame time before Present, including waits.");
+			drawAverageTime(cpu_frame_times_.getAverage(), "avg main", kCpuTimeDescription);
 			drawUsage("Process load", cpu_usage_);
 			ImGui::SetItemTooltip("CPU time used by Showcase across all logical processors, as a share of their total capacity.");
 
@@ -496,6 +498,7 @@ private:
 			cpu_update_times_.resetMaximum();
 			cpu_render_times_.resetMaximum();
 			cpu_ui_times_.resetMaximum();
+			cpu_pacing_times_.resetMaximum();
 			cpu_present_times_.resetMaximum();
 		}
 		ImGui::SetItemTooltip("Start tracking main-thread peaks from the latest frame.");
@@ -522,10 +525,11 @@ private:
 			ImGui::TableNextColumn();
 			ImGui::Text("%.2f", timing.getMaximum());
 		};
-		draw_phase("Before Present", cpu_frame_times_, "Total before Present. Includes Update, Render, UI, and additional work.");
+		draw_phase("CPU work", cpu_frame_times_, "Main thread before frame pacing and Present. Includes Update, Render, UI and other work.");
 		draw_phase("Update", cpu_update_times_, "Scene transition work on the main thread, input, and game and scene updates.");
 		draw_phase("Render", cpu_render_times_, "Main thread render interval, including any overlap with the next simulation.");
 		draw_phase("UI", cpu_ui_times_, "Debug menu construction and rendering the game overlay and ImGui.");
+		draw_phase("Frame pacing", cpu_pacing_times_, "Intentional wait for the frame rate limit before calling Present.");
 		draw_phase("Present", cpu_present_times_, "CPU time spent in the swap chain Present call, including waits.");
 		ImGui::EndTable();
 	}
@@ -550,7 +554,7 @@ private:
 		}
 
 		constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg;
-		if (ImGui::BeginTable("Selected frame CPU phases", 4, kFlags))
+		if (ImGui::BeginTable("Selected frame CPU phases", 5, kFlags))
 		{
 			const CpuFrameTimes& cpu = selected_frame_.cpu;
 			const auto draw_phase = [](const char* label, float milliseconds)
@@ -562,6 +566,7 @@ private:
 			draw_phase("Update", cpu.update_ms);
 			draw_phase("Render", cpu.render_ms);
 			draw_phase("UI", cpu.ui_ms);
+			draw_phase("Pacing", cpu.pacing_ms);
 			draw_phase("Present", cpu.present_ms);
 			ImGui::EndTable();
 		}
@@ -1281,6 +1286,7 @@ private:
 	core::TimingStatistics cpu_update_times_;
 	core::TimingStatistics cpu_render_times_;
 	core::TimingStatistics cpu_ui_times_;
+	core::TimingStatistics cpu_pacing_times_;
 	core::TimingStatistics cpu_present_times_;
 	PDH_HQUERY gpu_query_ = nullptr;
 	PDH_HCOUNTER gpu_counter_ = nullptr;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/utility/assert.h>
 #include <engine/core/utility/profiler.h>
 #include <engine/render/renderer.h>
 
@@ -27,6 +28,7 @@ public:
 	template<typename MainWork>
 	void render(const render::IRenderer::RecordFrame& record, MainWork main_work)
 	{
+		ASSERT_MSG_RETURN_VOID(!pending_, "Join the current recording before scheduling another frame");
 		record_ = &record;
 		pending_ = true;
 		ready_.release();

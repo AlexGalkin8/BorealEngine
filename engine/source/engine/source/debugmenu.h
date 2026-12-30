@@ -64,10 +64,11 @@ public:
 
 	struct CpuFrameTimes
 	{
-		float before_present_ms;
+		float work_ms;
 		float update_ms;
 		float render_ms;
 		float ui_ms;
+		float pacing_ms;
 		float present_ms;
 	};
 

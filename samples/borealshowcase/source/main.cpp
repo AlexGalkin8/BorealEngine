@@ -31,7 +31,7 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 	{
 		loading_screen->draw(game.getLastSceneChangeResult(), target, target_state);
 	}, Engine::EOverlayTiming::kLatest);
-	return EXIT_SUCCESS;
+	return engine->hasRenderFailure() ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 #else
 #error "The main() function is not implemented for the current platform."

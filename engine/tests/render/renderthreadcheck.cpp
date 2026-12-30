@@ -54,6 +54,24 @@ int main()
 	catch (const std::runtime_error&) {}
 	if (rendered != 3) return 4;
 
+#ifndef BOREAL_DEBUG
+	// A nested request must not overwrite the outer callback or consume its completion signal.
+	std::binary_semaphore entered{ 0 }, finish{ 0 };
+	bool outer = false;
+	bool nested = false;
+	thread.render([&]
+	{
+		entered.release();
+		outer = finish.try_acquire_for(5s);
+	}, [&]
+	{
+		entered.acquire();
+		thread.render([&] { nested = true; }, [] {});
+		finish.release();
+	});
+	if (!outer || nested) return 6;
+#endif
+
 	for (int tick = 4; tick <= 1000; ++tick)
 	{
 		thread.render([&, tick] { rendered = std::this_thread::get_id() == worker ? tick : 0; }, [] {});

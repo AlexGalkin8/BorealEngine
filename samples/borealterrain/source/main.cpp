@@ -49,5 +49,5 @@ int WINAPI wWinMain(HINSTANCE /*instance*/, HINSTANCE /*previous_instance*/, LPW
 			borealterrain::updateTerrainPlay(game, dt);
 		}
 	});
-	return EXIT_SUCCESS;
+	return engine->hasRenderFailure() ? EXIT_FAILURE : EXIT_SUCCESS;
 }

@@ -98,6 +98,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\about.h" />
     <ClInclude Include="..\..\include\engine\engine.h" />
+    <ClInclude Include="source\renderrecovery.hpp" />
     <ClInclude Include="source\renderthread.hpp" />
     <ClInclude Include="..\..\include\engine\viewporthost.h" />
     <ClInclude Include="source\debugmenu.h" />

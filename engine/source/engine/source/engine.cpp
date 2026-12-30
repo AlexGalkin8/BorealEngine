@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "commandlinehandler.h"
+#include "renderrecovery.hpp"
 #include "renderthread.hpp"
 #ifndef BOREAL_DEPLOY
 #include "debugmenu.h"
@@ -19,6 +20,7 @@
 #include <engine/core/utility/log.h>
 #include <engine/core/utility/profiler.h>
 
+#include <engine/platform/framepacer.h>
 #include <engine/platform/window.h>
 #include <engine/platform/input.h>
 #include <engine/scene/scene.h>
@@ -36,9 +38,8 @@
 
 #include <algorithm>
 #include <chrono>
-#ifdef BOREAL_DEPLOY
 #include <filesystem>
-#else
+#ifndef BOREAL_DEPLOY
 #include <format>
 #endif
 #include <thread>
@@ -103,6 +104,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 {
 	core::logBuildInfo();
 	std::unique_ptr<Engine> engine = std::unique_ptr<Engine>(new Engine());
+	std::error_code error;
 
 #ifdef BOREAL_DEPLOY
 	const std::filesystem::path project_root(utility::getExecutableDirectory());
@@ -112,9 +114,13 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		return nullptr;
 	}
 #else
-	const auto project_root = std::filesystem::current_path();
+	const auto project_root = std::filesystem::current_path(error);
+	if (error)
+	{
+		LOG_ERROR("Startup", "Cannot resolve the project directory (error {}).", error.value());
+		return nullptr;
+	}
 #endif
-	std::error_code error;
 	auto settings_path = project_root / utility::translateStringToWString(settings_file_name);
 	if (settings_file_name.empty())
 	{
@@ -132,8 +138,13 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		return nullptr;
 	}
 #endif
-	engine->settings_ = engine::loadSettingsFromFile(utility::translateWStringToString(settings_path.wstring()));
-	ASSERT_MSG_RETURN_NULL(engine->settings_ != nullptr, "Failed to load settings file: %s", settings_file_name.c_str());
+	const std::string settings_file = utility::translateWStringToString(settings_path.wstring());
+	engine->settings_ = engine::loadSettingsFromFile(settings_file);
+	if (!engine->settings_)
+	{
+		LOG_ERROR("Startup", "Failed to load settings from '{}'.", settings_file);
+		return nullptr;
+	}
 
 #ifdef BOREAL_DEPLOY
 	const std::filesystem::path data_path = project_root / utility::translateStringToWString(engine->settings_->engine_settings.data_root_path);
@@ -142,15 +153,24 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 
 	const uint32_t worker_count = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1u;
 	engine->job_manager_ = core::JobManager::create(worker_count);
-	ASSERT_MSG_RETURN_NULL(engine->job_manager_, "Failed to create job manager");
+	if (!engine->job_manager_)
+	{
+		LOG_ERROR("Startup", "Failed to create job manager.");
+		return nullptr;
+	}
 
 	render::IRenderDevice::CreationDesc render_device_desc = {};
 	render_device_desc.pipeline_jobs = engine->job_manager_.get();
 	render_device_desc.enable_debug_validation_layer = false;
 #ifndef BOREAL_DEPLOY
 	render_device_desc.frame_capture = frame_capture;
-	render_device_desc.project_shader_directory = std::filesystem::absolute(
-		utility::translateStringToWString(engine->settings_->engine_settings.data_root_path)) / L"shaders";
+	const auto data_path = std::filesystem::absolute(utility::translateStringToWString(engine->settings_->engine_settings.data_root_path), error);
+	if (error)
+	{
+		LOG_ERROR("Startup", "Cannot resolve data root '{}' (error {}).", engine->settings_->engine_settings.data_root_path, error.value());
+		return nullptr;
+	}
+	render_device_desc.project_shader_directory = data_path / L"shaders";
 #else
 	render_device_desc.project_shader_directory = project_root / L"project-shaders";
 #endif
@@ -159,19 +179,38 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 #endif
 
 	engine->render_device_ = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(render_device_desc);
-	ASSERT_MSG_RETURN_NULL(engine->render_device_ != nullptr, "Failed to create render device");
+	if (!engine->render_device_)
+	{
+		LOG_ERROR("Startup", "Failed to create render device.");
+		return nullptr;
+	}
 #ifdef BOREAL_PROFILING
 	engine->profiler_ = engine::EngineProfiler::create(*engine->render_device_);
 #endif
 
 	platform::IWindow::Desc window_desc = {};
 	window_desc.name = engine->settings_->engine_settings.window_name;
-	window_desc.mode = platform::IWindow::EMode::kWindow;
+	window_desc.dedicated_thread = engine->settings_->engine_settings.frame_rate_limit != 0;
+	if (engine->settings_->engine_settings.fullscreen)
+	{
+		window_desc.mode = platform::IWindow::EMode::kFullscreen;
+	}
+#ifndef BOREAL_DEPLOY
+	if (viewport_host)
+	{
+		window_desc.mode = platform::IWindow::EMode::kWindow;
+		window_desc.dedicated_thread = false;
+	}
+#endif
 	window_desc.width = engine->settings_->engine_settings.window_width;
 	window_desc.height = engine->settings_->engine_settings.window_height;
 
 	engine->window_ = platform::IWindow::create(window_desc);
-	ASSERT_MSG_RETURN_NULL(engine->window_ != nullptr, "Failed to create window");
+	if (!engine->window_)
+	{
+		LOG_ERROR("Startup", "Failed to create window.");
+		return nullptr;
+	}
 #ifndef BOREAL_DEPLOY
 	if (viewport_host)
 	{
@@ -192,16 +231,24 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 	engine->input_ = platform::IInput::create(utility::translateWStringToString(config_dir.wstring()),
 		engine->settings_->engine_settings.input_config_name,
 		engine->window_->getHandle());
-	ASSERT_MSG_RETURN_NULL(engine->input_ != nullptr, "Failed to create input");
+	if (!engine->input_) return nullptr;
 
 	engine->swap_chain_ = engine->render_device_->createSwapChain(*engine->window_);
-	ASSERT_MSG_RETURN_NULL(engine->swap_chain_ != nullptr, "Failed to create swap chain");
+	if (!engine->swap_chain_)
+	{
+		LOG_ERROR("Startup", "Failed to create swap chain.");
+		return nullptr;
+	}
 
 	render::RenderSettings render_settings = engine->settings_->render_settings;
 	render_settings.render_width = engine->swap_chain_->getWidth();
 	render_settings.render_height = engine->swap_chain_->getHeight();
 	engine->renderer_ = render::IRenderer::create<render::EShadingTechnique::kDeferred>(*engine->render_device_, render_settings);
-	ASSERT_MSG_RETURN_NULL(engine->renderer_ != nullptr, "Failed to create renderer");
+	if (!engine->renderer_)
+	{
+		LOG_ERROR("Startup", "Failed to create renderer.");
+		return nullptr;
+	}
 
 	engine->scene_names_ = scene::SceneLoader::listSceneNames(engine->settings_->engine_settings.data_root_path);
 
@@ -211,7 +258,7 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		engine->debug_menu_ = std::make_unique<engine::DebugMenu>(*engine->render_device_, engine->scene_names_, engine->active_scene_name_);
 	}
 
-	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, &settings_path, viewport_host]()
+	engine->imgui_backend_ = render::ImGuiBackend::create(*engine->render_device_, [&engine, &settings_file, viewport_host]()
 	{
 		if (viewport_host)
 		{
@@ -219,13 +266,21 @@ std::unique_ptr<Engine> Engine::create(const std::string& settings_file_name,
 		}
 		else
 		{
-			engine->debug_menu_->configureGui(utility::translateWStringToString(settings_path.wstring()), *engine->renderer_);
+			engine->debug_menu_->configureGui(settings_file, *engine->renderer_);
 		}
 	});
-	ASSERT_MSG_RETURN_NULL(engine->imgui_backend_ != nullptr, "Failed to initialize ImGui");
+	if (!engine->imgui_backend_)
+	{
+		LOG_ERROR("Startup", "Failed to initialize ImGui.");
+		return nullptr;
+	}
 #endif
-	const bool scene_loaded = engine->loadScene(engine->settings_->engine_settings.default_scene_name);
-	ASSERT_MSG_RETURN_NULL(scene_loaded, "Failed to create default scene");
+	if (!engine->loadScene(engine->settings_->engine_settings.default_scene_name))
+	{
+		LOG_ERROR("Startup", "Cannot open default scene '{}' from '{}'.", engine->settings_->engine_settings.default_scene_name,
+			engine->settings_->engine_settings.data_root_path);
+		return nullptr;
+	}
 	engine->render_thread_ = std::make_unique<engine::RenderThread>();
 	return engine;
 }
@@ -249,6 +304,17 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay,
 	}
 #endif
 
+	uint32_t frame_rate_limit = settings_->engine_settings.frame_rate_limit;
+#ifndef BOREAL_DEPLOY
+	if (viewport_host_) frame_rate_limit = 0;
+#endif
+	platform::FramePacer pacer(frame_rate_limit);
+	engine::WindowResize resize;
+#ifndef BOREAL_DEPLOY
+	const bool editor = viewport_host_ != nullptr;
+#else
+	constexpr bool editor = false;
+#endif
 	while (is_running_)
 	{
 		if (preparation_ == EPreparation::kNone && window_ && !window_->pumpEvents())
@@ -257,14 +323,36 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay,
 			break;
 		}
 
-		if (window_)
+		if (render_device_->hasSubmissionFailure())
 		{
-			uint32_t new_width = 0;
-			uint32_t new_height = 0;
-			if (window_->consumeResize(new_width, new_height))
+			stopRendering();
+			break;
+		}
+
+		uint32_t new_width = 0;
+		uint32_t new_height = 0;
+		if (window_ && window_->consumeResize(new_width, new_height))
+		{
+			resize.request(new_width, new_height);
+		}
+		const auto output = resize.update(engine::WindowResize::Clock::now(), editor, *render_device_, *swap_chain_, *renderer_);
+		if (output == engine::EOutputState::kUnavailable)
+		{
+			preparation_ = EPreparation::kNone;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			continue;
+		}
+		if (output == engine::EOutputState::kResized)
+		{
+			const auto width = swap_chain_->getWidth();
+			const auto height = swap_chain_->getHeight();
+#ifndef BOREAL_DEPLOY
+			if (debug_menu_)
 			{
-				handleResize(new_width, new_height);
+				debug_menu_->recordFrameEvent(engine::DebugMenu::EFrameEvent::kRenderTargetsResized, std::format("{} x {}", width, height));
 			}
+#endif
+			if (current_scene_) current_scene_->getCamera().setAspect(static_cast<float>(width) / static_cast<float>(height));
 		}
 
 #ifndef BOREAL_DEPLOY
@@ -288,7 +376,7 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay,
 			profiler_->applyRenderParameters(*renderer_);
 		}
 #endif
-		frame(game_update, game_overlay, !game_overlay || timing == EOverlayTiming::kLatest);
+		frame(game_update, game_overlay, !game_overlay || timing == EOverlayTiming::kLatest, pacer);
 	}
 }
 
@@ -297,12 +385,14 @@ void Engine::run(const GameUpdate& game_update, const GameOverlay& game_overlay,
 void Engine::run(engine::IViewportHost& viewport_host, const GameUpdate& game_update, const GameOverlay& game_overlay)
 {
 	viewport_host_ = &viewport_host;
+	viewport_resize_ = std::make_unique<engine::ViewportResize>();
 	window_->setCloseCallback([this, &viewport_host]() { return viewport_host.confirmClose(*current_scene_, active_scene_name_); });
 	resetViewportCamera();
 	run(game_update, game_overlay);
 	stopPlaySession();
 	window_->setCloseCallback({});
 	viewport_camera_.reset();
+	viewport_resize_.reset();
 	viewport_host_ = nullptr;
 }
 #endif
@@ -360,22 +450,25 @@ scene::Scene& Engine::getGameScene()
 }
 
 
+void Engine::windowToGamePosition(float& x, float& y) const
+{
+	engine::windowPointerScale(*window_, *swap_chain_).apply(x, y);
+#ifndef BOREAL_DEPLOY
+	if (viewport_host_)
+	{
+		engine::outputToViewportPosition(*viewport_host_, viewport_texture_.get(), x, y);
+	}
+#endif
+}
+
+
 bool Engine::getGamePointerPosition(float& x, float& y) const
 {
 	if (!input_->getMousePosition(x, y))
 	{
 		return false;
 	}
-#ifndef BOREAL_DEPLOY
-	if (viewport_host_)
-	{
-		float origin_x = 0.0f;
-		float origin_y = 0.0f;
-		viewport_host_->getGameViewportOrigin(origin_x, origin_y);
-		x -= origin_x;
-		y -= origin_y;
-	}
-#endif
+	windowToGamePosition(x, y);
 	return true;
 }
 
@@ -390,10 +483,20 @@ render::IRenderDevice& Engine::getRenderDevice() const
 Engine::~Engine()
 {
 	render_thread_.reset();
-	job_manager_.reset();
+#ifndef BOREAL_DEPLOY
 	if (render_device_)
 	{
-		render_device_->waitGpuIdle();
+		render_device_->cancelShaderReload();
+	}
+#endif
+	// Finish scene preparation while its inputs and device are still alive.
+	if (job_manager_)
+	{
+		job_manager_->shutdown();
+	}
+	if (render_device_)
+	{
+		render_device_->waitForShutdown();
 	}
 }
 
@@ -504,12 +607,25 @@ void Engine::updateSceneChange()
 				{
 					scene_upload_fence_ = renderer_->prepareSceneResources(*loaded_scene_);
 				}
-				if (scene_upload_fence_ != 0 && !render_device_->isDirectQueueComplete(scene_upload_fence_))
+				switch (engine::pollSceneUpload(*render_device_, scene_upload_fence_))
 				{
+				case engine::ESceneUpload::kPending:
 					return;
+				case engine::ESceneUpload::kFailed:
+					// A partial upload may already be visible in the model cache.
+					stopRendering(loading_scene_name_);
+					break;
+				case engine::ESceneUpload::kReady:
+					if (loaded_scene_->getResourceManager().hasPendingModelUploads())
+					{
+						LOG_ERROR("Scene", "Incomplete model upload for '{}'. Keeping the current scene.", loading_scene_name_);
+						scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
+						break;
+					}
+					activateScene(loading_scene_name_, std::move(loaded_scene_));
+					scene_change_result_.status = ESceneChangeStatus::kSucceeded;
+					break;
 				}
-				activateScene(loading_scene_name_, std::move(loaded_scene_));
-				scene_change_result_.status = ESceneChangeStatus::kSucceeded;
 			}
 			else
 			{
@@ -544,6 +660,7 @@ void Engine::updateSceneChange()
 	});
 	if (!scene_load_job_)
 	{
+		LOG_ERROR("Scene", "Could not schedule import of '{}'.", loading_scene_name_);
 		loading_scene_name_.clear();
 		scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
 	}
@@ -558,64 +675,22 @@ void Engine::updateSceneChange()
 }
 
 
-void Engine::handleResize(uint32_t width, uint32_t height)
+void Engine::stopRendering(std::string_view failed_upload)
 {
-	ASSERT_MSG_RETURN_VOID(swap_chain_ && renderer_, "Resize requires an initialized swapchain and renderer");
-	if (width == 0 || height == 0)
+	render_failed_ = true;
+	if (!failed_upload.empty())
 	{
-		return;
+		LOG_ERROR("Scene", "GPU upload failed for '{}'. Stopping the frame loop because the model cache may be incomplete.", failed_upload);
 	}
-
-#ifndef BOREAL_DEPLOY
-	if (viewport_host_)
+	else
 	{
-		if (swap_chain_->getWidth() != width || swap_chain_->getHeight() != height)
-		{
-			render_device_->waitGpuIdle();
-			swap_chain_->resize(width, height);
-		}
-		return;
+		LOG_ERROR("Render", "Stopping the frame loop after a failed GPU submission or presentation.");
 	}
-#endif
-
-	const render::RenderSettings& render_settings = renderer_->getRenderSettings();
-	if (swap_chain_->getWidth() == width && swap_chain_->getHeight() == height &&
-		render_settings.render_width == width && render_settings.render_height == height)
+	if (scene_change_result_.status == ESceneChangeStatus::kPending)
 	{
-		return;
+		scene_change_result_.status = ESceneChangeStatus::kLoadFailed;
 	}
-
-	render_device_->waitGpuIdle();
-	swap_chain_->resize(width, height);
-
-	const uint32_t output_width = swap_chain_->getWidth();
-	const uint32_t output_height = swap_chain_->getHeight();
-	if (output_width == 0 || output_height == 0)
-	{
-		return;
-	}
-
-#ifndef BOREAL_DEPLOY
-	const bool resize_render_targets = render_settings.render_width != output_width || render_settings.render_height != output_height;
-#endif
-	renderer_->resize(output_width, output_height);
-	if (render_settings.render_width != output_width || render_settings.render_height != output_height)
-	{
-		swap_chain_->resize(render_settings.render_width, render_settings.render_height);
-		return;
-	}
-#ifndef BOREAL_DEPLOY
-	if (debug_menu_ && resize_render_targets)
-	{
-		debug_menu_->recordFrameEvent(engine::DebugMenu::EFrameEvent::kRenderTargetsResized, std::format("{} x {}", output_width, output_height));
-	}
-#endif
-
-	if (current_scene_)
-	{
-		const float aspect = static_cast<float>(output_width) / static_cast<float>(output_height);
-		current_scene_->getCamera().setAspect(aspect);
-	}
+	stop();
 }
 
 
@@ -634,6 +709,8 @@ void Engine::startPlaySession(bool fullscreen)
 		play_scene_is_editor_clone_ = true;
 		editor_exposure_ev_ = renderer_->getRenderSettings().passes.postprocess.exposure.ev;
 		scene_change_result_ = {};
+		// An import started by the editor must never activate in a new Play session.
+		discard_scene_load_ = !loading_scene_name_.empty();
 		play_scene_->getCamera().setAspect(viewport_camera_->getAspect());
 		if (fullscreen && !window_->isFullscreen())
 		{
@@ -691,10 +768,8 @@ void Engine::resetViewportCamera()
 
 void Engine::resizeViewport(uint32_t width, uint32_t height)
 {
-	if (width == 0 || height == 0 || (viewport_texture_ && viewport_texture_->getWidth() == width && viewport_texture_->getHeight() == height))
-	{
-		return;
-	}
+	using Clock = engine::ViewportResize::Clock;
+	if (!viewport_resize_->begin(Clock::now(), width, height, viewport_texture_.get())) return;
 
 	render::GpuResourceManager& resources = render_device_->getResourceManager();
 	render::ITexture::Desc desc = {};
@@ -703,19 +778,29 @@ void Engine::resizeViewport(uint32_t width, uint32_t height)
 	desc.format = render::ETextureFormat::kRGBA8_Unorm;
 	desc.render_target = true;
 	auto replacement = resources.createUniqueTexture(desc, render::EGpuMemoryGroup::kUI);
-	ASSERT_MSG_RETURN_VOID(replacement, "Failed to allocate the viewport texture");
+	if (!replacement)
+	{
+		viewport_resize_->retryLater(Clock::now());
+		if (viewport_resize_->firstTextureFailure())
+		{
+			LOG_WARNING("Editor", "Failed to allocate the {}x{} viewport texture. Will retry while the viewport is visible.", width, height);
+		}
+		return;
+	}
 
 	SET_RENDER_OBJECT_DEBUG_NAME(*replacement, "Editor viewport");
 	renderer_->resize(width, height);
 	const render::RenderSettings& settings = renderer_->getRenderSettings();
 	if (settings.render_width != width || settings.render_height != height)
 	{
+		viewport_resize_->retryLater(Clock::now());
 		return;
 	}
 
 	auto& releases = resources.deferredReleases();
 	releases.retire(std::move(viewport_texture_), releases.lastSubmission());
 	viewport_texture_ = std::move(replacement);
+	viewport_resize_->reset();
 	const float aspect = static_cast<float>(width) / static_cast<float>(height);
 	viewport_camera_->setAspect(aspect);
 	if (play_scene_)
@@ -764,17 +849,23 @@ void Engine::prepareNextSimulation(const GameUpdate& game_update)
 	if (debug_menu_ && debug_menu_->isOpen()) return;
 #endif
 	PROFILE_CPU("Prepare next simulation");
-	if (!window_->pumpEvents())
 	{
-		stop();
-		return;
+		PROFILE_CPU("Pump window events");
+		if (!window_->pumpEvents())
+		{
+			stop();
+			return;
+		}
 	}
 	preparation_ = EPreparation::kEvents;
 	if (window_->hasPendingResize()) return;
 #ifndef BOREAL_DEPLOY
 	if (debug_menu_ && debug_menu_->shouldPauseOnFocusLost() && !window_->isActive()) return;
 #endif
-	input_->update();
+	{
+		PROFILE_CPU("Update input");
+		input_->update();
+	}
 	preparation_ = EPreparation::kInput;
 	if (input_->isKeyPressed(platform::EKey::kF11) || input_->isKeyPressed(platform::EKey::kF1)) return;
 
@@ -806,7 +897,7 @@ void Engine::updateGameScene(double dt)
 }
 
 
-void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay, bool allow_overlap)
+void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overlay, bool allow_overlap, platform::FramePacer& pacer)
 {
 #ifndef BOREAL_DEPLOY
 	const core::FrameDiagnostics diagnostics;
@@ -852,6 +943,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		PROFILE_CPU("Update scene transition");
 		updateSceneChange();
+		if (!is_running_) return;
 	}
 	if (!simulated && preparation != EPreparation::kInput)
 	{
@@ -902,7 +994,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	{
 		PROFILE_CPU("Build debug UI");
 		const float ui_scale = debug_menu_ ? debug_menu_->getUiScale(width, height) : 0.f;
-		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt), ui_scale);
+		imgui_backend_->newFrame(*input_, width, height, static_cast<float>(dt), ui_scale, engine::windowPointerScale(*window_, *swap_chain_));
 		renderer_->setRayTraceStatsEnabled(false);
 		if (!viewport_host_ && debug_menu_)
 		{
@@ -1049,7 +1141,7 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 			{
 				game_overlay(*this, *viewport_texture_, render::EResourceState::kShaderResource);
 			}
-			if (!play_scene_ && viewport_settings.pick_x != UINT32_MAX)
+			if (!play_scene_ && viewport_settings.pick_x != UINT32_MAX && !render_device_->hasSubmissionFailure())
 			{
 				viewport_host_->applyViewportPick(pick);
 			}
@@ -1081,22 +1173,36 @@ void Engine::frame(const GameUpdate& game_update, const GameOverlay& game_overla
 	}
 #endif
 #ifndef BOREAL_DEPLOY
-	const CpuClock::time_point cpu_present_start = CpuClock::now();
+	const CpuClock::time_point cpu_work_end = CpuClock::now();
+	auto cpu_present_start = cpu_work_end;
 #endif
+	// Skip presentation of an incomplete frame, but still balance capture and profiling scopes below.
+	if (is_running_ && render_device_->hasSubmissionFailure()) stopRendering();
+	// A close message during look-ahead may already have destroyed the window.
+	if (is_running_)
 	{
+		if (pacer.isEnabled())
+		{
+			PROFILE_CPU("Frame pacing");
+			pacer.wait(swap_chain_->getDisplayRefresh());
+#ifndef BOREAL_DEPLOY
+			cpu_present_start = CpuClock::now();
+#endif
+		}
+
 		PROFILE_CPU("Present");
-		// A close message during look-ahead may already have destroyed the window.
-		if (is_running_) swap_chain_->present();
+		if (!swap_chain_->present()) stopRendering();
 	}
 #ifndef BOREAL_DEPLOY
 	const CpuClock::time_point cpu_present_end = CpuClock::now();
 	if (debug_menu_)
 	{
 		debug_menu_->recordCpuTimes({
-			CpuMilliseconds(cpu_present_start - cpu_frame_start).count(),
+			CpuMilliseconds(cpu_work_end - cpu_frame_start).count(),
 			CpuMilliseconds((cpu_ui_start - cpu_frame_start) + (cpu_update_end - cpu_ui_end)).count(),
 			CpuMilliseconds(cpu_render_end - cpu_render_start).count(),
 			CpuMilliseconds((cpu_ui_end - cpu_ui_start) + (cpu_overlay_end - cpu_render_end)).count(),
+			CpuMilliseconds(cpu_present_start - cpu_work_end).count(),
 			CpuMilliseconds(cpu_present_end - cpu_present_start).count(),
 		});
 	}
