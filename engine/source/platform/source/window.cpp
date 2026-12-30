@@ -4,10 +4,14 @@
 #include <engine/core/utility/utility.h>
 #include <engine/platform/input.h>
 
-#include <windows.h>
+#include "windowmessages.hpp"
+
 #include <windowsx.h>
 
 #include <atomic>
+#include <mutex>
+#include <semaphore>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -36,8 +40,115 @@ struct IWindow::WindowPlacement
 
 static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
+// The owner pumps broadcasts even if the main thread is in Present. Only copied values
+// cross the thread boundary. No window API, input callback or rendering work runs under the lock.
+struct WindowThread
+{
+	using Event = std::function<void(IWindow&)>;
+	static inline thread_local WindowThread* owner = nullptr;
+
+	void start(IWindow::Desc desc);
+	~WindowThread();
+
+	void post(Event event)
+	{
+		std::lock_guard lock(mutex);
+		pending.push_back(std::move(event));
+	}
+
+	void captureKeyboard()
+	{
+		internal::KeyboardState state{};
+		if (!GetKeyboardState(state.data())) return;
+		std::lock_guard lock(mutex);
+		keyboard = state;
+	}
+
+	bool drain(IWindow& window)
+	{
+		internal::KeyboardState state;
+		{
+			std::lock_guard lock(mutex);
+			events.swap(pending);
+			state = keyboard;
+		}
+		for (auto& event : events) event(window);
+		events.clear();
+		internal::setWindowKeyboardState(state);
+		if (close_requested.exchange(false) && window.canClose()) return false;
+		return !finished;
+	}
+
+	std::mutex mutex;
+	std::vector<Event> pending;
+	std::vector<Event> events;
+	internal::KeyboardState keyboard{};
+	std::atomic<bool> close_requested = false;
+	std::atomic<bool> fullscreen = false;
+	std::atomic<bool> finished = false;
+	std::binary_semaphore initialized{ 0 };
+	HWND handle = nullptr;
+	std::jthread worker;
+};
+
+
+void WindowThread::start(IWindow::Desc desc)
+{
+	desc.dedicated_thread = false;
+	worker = std::jthread([this, desc](std::stop_token stop)
+	{
+		SetThreadDescription(GetCurrentThread(), L"Window Thread");
+		owner = this;
+		auto window = IWindow::create(desc);
+		if (window)
+		{
+			handle = static_cast<HWND>(window->getHandle());
+			fullscreen = window->isFullscreen();
+			captureKeyboard();
+		}
+		initialized.release();
+
+		MSG message{};
+		while (window && !stop.stop_requested() && GetMessageW(&message, nullptr, 0, 0) > 0)
+		{
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		window.reset();
+		owner = nullptr;
+		finished = true;
+	});
+	initialized.acquire();
+}
+
+
+WindowThread::~WindowThread()
+{
+	if (!worker.joinable()) return;
+	worker.request_stop();
+	if (handle && !finished)
+	{
+		PostMessageW(handle, WM_CANCELMODE, 0, 0);
+		PostMessageW(handle, WM_NULL, 0, 0);
+	}
+	worker.join();
+}
+
+
 std::unique_ptr<IWindow> IWindow::create(const Desc& desc)
 {
+	if (desc.dedicated_thread)
+	{
+		auto thread = std::make_unique<WindowThread>();
+		thread->start(desc);
+		if (!thread->handle) return nullptr;
+
+		auto window = std::make_unique<IWindow>(desc, thread->handle);
+		window->window_thread_ = std::move(thread);
+		if (!window->pumpEvents()) return nullptr;
+		return window;
+	}
+
 	std::unique_ptr<IWindow> window = std::make_unique<IWindow>(desc, nullptr);
 	window->window_class_ = std::make_unique<WindowClass>();
 	WindowClass& window_class = *window->window_class_;
@@ -75,6 +186,11 @@ std::unique_ptr<IWindow> IWindow::create(const Desc& desc)
 		L"Failed to attach window data. Message: %s", utility::getWinApiLastErrorString().c_str());
 
 	ShowWindow(handle, SW_SHOW);
+	if (desc.mode == EMode::kFullscreen)
+	{
+		window->toggleFullscreen();
+		ASSERT_MSG_RETURN_NULL(window->isFullscreen(), "Failed to start in fullscreen mode");
+	}
 
 	return window;
 }
@@ -89,6 +205,7 @@ IWindow::IWindow(const Desc& desc, WindowHandle handle)
 
 IWindow::~IWindow()
 {
+	if (window_thread_) return;
 	const HWND hwnd = static_cast<HWND>(handle_);
 	if (!hwnd || !IsWindow(hwnd))
 	{
@@ -117,6 +234,8 @@ IWindow::~IWindow()
 
 bool IWindow::pumpEvents()
 {
+	if (window_thread_) return window_thread_->drain(*this);
+
 	MSG msg{};
 	while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
 	{
@@ -146,7 +265,7 @@ bool IWindow::isActive() const
 
 bool IWindow::isFullscreen() const
 {
-	return windowed_placement_ != nullptr;
+	return window_thread_ ? window_thread_->fullscreen.load() : windowed_placement_ != nullptr;
 }
 
 
@@ -199,6 +318,11 @@ void IWindow::resize(uint32_t new_width, uint32_t new_height)
 void IWindow::toggleFullscreen()
 {
 	HWND hwnd = static_cast<HWND>(handle_);
+	if (window_thread_)
+	{
+		SendMessageW(hwnd, internal::kToggleFullscreen, 0, 0);
+		return;
+	}
 	if (windowed_placement_)
 	{
 		SetWindowLongPtrW(hwnd, GWL_STYLE, windowed_placement_->style);
@@ -245,24 +369,55 @@ bool IWindow::canClose() const
 
 static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+	WindowThread* owner = WindowThread::owner;
 	switch (uMsg)
 	{
+	case internal::kToggleFullscreen:
+		if (auto* window = reinterpret_cast<IWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA)))
+		{
+			window->toggleFullscreen();
+			if (owner) owner->fullscreen = window->isFullscreen();
+		}
+		return 0;
+	case internal::kShowCursor:
+		ShowCursor(wParam != 0);
+		return 0;
+	case WM_SETFOCUS:
+	case WM_KILLFOCUS:
+	case WM_KEYUP:
+	case WM_SYSKEYUP:
+		if (owner) owner->captureKeyboard();
+		return DefWindowProc(hWnd, uMsg, wParam, lParam);
 	case WM_KEYDOWN:
 	case WM_SYSKEYDOWN:
+		if (owner) owner->captureKeyboard();
 		if ((lParam & (1L << 30)) == 0)
 		{
-			notifyKeyPress(static_cast<uint32_t>(wParam));
+			const auto key = static_cast<uint32_t>(wParam);
+			if (owner) owner->post([key](IWindow&) { notifyKeyPress(key); });
+			else notifyKeyPress(key);
 		}
 		return DefWindowProc(hWnd, uMsg, wParam, lParam);
 	case WM_LBUTTONDOWN:
 	case WM_LBUTTONUP:
-		notifyLeftMouseButton(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)), uMsg == WM_LBUTTONDOWN);
+	{
+		const auto x = static_cast<float>(GET_X_LPARAM(lParam));
+		const auto y = static_cast<float>(GET_Y_LPARAM(lParam));
+		const bool down = uMsg == WM_LBUTTONDOWN;
+		if (owner) owner->post([=](IWindow&) { notifyLeftMouseButton(x, y, down); });
+		else notifyLeftMouseButton(x, y, down);
 		return DefWindowProc(hWnd, uMsg, wParam, lParam);
+	}
 	case WM_MOUSEWHEEL:
-		notifyMouseWheel(static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA);
+	{
+		const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+		if (owner) owner->post([delta](IWindow&) { notifyMouseWheel(delta); });
+		else notifyMouseWheel(delta);
 		return 0;
+	}
 	case WM_CHAR:
-		notifyTextInput(static_cast<char16_t>(wParam));
+		if (owner) owner->post([wParam](IWindow&) { notifyTextInput(static_cast<char16_t>(wParam)); });
+		else notifyTextInput(static_cast<char16_t>(wParam));
 		return 0;
 	case WM_INPUT:
 	{
@@ -275,7 +430,10 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 				const RAWINPUT* raw = reinterpret_cast<const RAWINPUT*>(buf.data());
 				if (raw->header.dwType == RIM_TYPEMOUSE && (raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0)
 				{
-					notifyRawMouseInput(raw->data.mouse.lLastX, raw->data.mouse.lLastY);
+					const long dx = raw->data.mouse.lLastX;
+					const long dy = raw->data.mouse.lLastY;
+					if (owner) owner->post([=](IWindow&) { notifyRawMouseInput(dx, dy); });
+					else notifyRawMouseInput(dx, dy);
 				}
 			}
 		}
@@ -285,6 +443,12 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 		break;
 	case WM_CLOSE:
 	{
+		if (owner)
+		{
+			// Keep the HWND alive until the main thread has released the swap chain.
+			owner->close_requested = true;
+			return 0;
+		}
 		const IWindow* window = reinterpret_cast<const IWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
 		if (window && !window->canClose())
 		{
@@ -308,7 +472,10 @@ static LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 			IWindow* window = reinterpret_cast<IWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
 			if (window)
 			{
-				window->resize(static_cast<uint32_t>(LOWORD(lParam)), static_cast<uint32_t>(HIWORD(lParam)));
+				const uint32_t width = LOWORD(lParam);
+				const uint32_t height = HIWORD(lParam);
+				window->resize(width, height);
+				if (owner) owner->post([=](IWindow& target) { target.resize(width, height); });
 			}
 		}
 		break;

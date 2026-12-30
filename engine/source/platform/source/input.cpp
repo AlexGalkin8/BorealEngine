@@ -1,8 +1,9 @@
 #include <engine/platform/input.h>
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/log.h>
 
-#include <windows.h>
+#include "windowmessages.hpp"
 
 #include <array>
 #include <fstream>
@@ -22,14 +23,19 @@ static Win32Input* g_active_input = nullptr;
 
 static std::string readTextFile(const std::string& path)
 {
-    std::ifstream file(path, std::ios::in | std::ios::binary);
-    if (!file)
-    {
-        return {};
-    }
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    return ss.str();
+	std::ifstream file(path, std::ios::in | std::ios::binary);
+	if (!file)
+	{
+		LOG_WARNING("Input", "Could not open input configuration '{}'. Continuing without action bindings.", path);
+		return {};
+	}
+	std::ostringstream ss;
+	ss << file.rdbuf();
+	if (file.bad() || ss.bad())
+	{
+		LOG_WARNING("Input", "Could not finish reading input configuration '{}'. Some bindings may be missing.", path);
+	}
+	return ss.str();
 }
 
 // Returns all string values for a repeated key inside a JSON array of objects.
@@ -246,6 +252,7 @@ public:
     void accumulateMouseWheel(float delta) { pending_mouse_wheel_ += delta; }
     void appendTextInput(char16_t character) { pending_text_input_.push_back(character); }
 	void appendLeftMouseButton(LeftMouseButtonEvent event) { pending_left_mouse_events_.push_back(event); }
+	void setKeyboardState(const internal::KeyboardState& keys) { keyboard_ = keys; }
 	void markKeyPress(uint32_t virtual_key)
 	{
 		if (virtual_key < pending_key_presses_.size())
@@ -268,6 +275,8 @@ private:
     std::array<bool, kKeyCount> current_  = {};
     std::array<bool, kKeyCount> previous_ = {};
 	std::array<bool, 256> pending_key_presses_{};
+	internal::KeyboardState keyboard_{};
+	bool separate_window_thread_ = false;
 
     // Raw mouse delta accumulated between update() calls
     long raw_dx_ = 0;
@@ -302,6 +311,12 @@ void notifyRawMouseInput(long dx, long dy)
 {
     accumulateRawMouseDelta(dx, dy);
 }
+
+void internal::setWindowKeyboardState(const KeyboardState& state)
+{
+	if (g_active_input) g_active_input->setKeyboardState(state);
+}
+
 
 void notifyKeyPress(uint32_t virtual_key)
 {
@@ -348,7 +363,8 @@ Win32Input::~Win32Input()
 
 bool Win32Input::init(const std::string& config_directory, const std::string& config_name, HWND hwnd)
 {
-    hwnd_ = hwnd;
+	hwnd_ = hwnd;
+	separate_window_thread_ = GetWindowThreadProcessId(hwnd_, nullptr) != GetCurrentThreadId();
     g_active_input = this;
 
     // Register Raw Input for mouse
@@ -357,10 +373,12 @@ bool Win32Input::init(const std::string& config_directory, const std::string& co
     rid.usUsage     = 0x02; // HID_USAGE_GENERIC_MOUSE
     rid.dwFlags     = RIDEV_INPUTSINK; // receive input even when not foreground
     rid.hwndTarget  = hwnd_;
-    if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
-    {
-        return false;
-    }
+	if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
+	{
+		const DWORD error = GetLastError();
+		LOG_ERROR("Input", "RegisterRawInputDevices failed for the mouse (Win32 error {}).", error);
+		return false;
+	}
 
     // Load bindings
     const std::string path = config_directory + "/" + config_name + ".json";
@@ -402,12 +420,23 @@ void Win32Input::update()
 	left_mouse_events_.swap(pending_left_mouse_events_);
 	pending_left_mouse_events_.clear();
 
-    for (uint32_t i = 0; i < kKeyCount; ++i)
-    {
-        const int vk = virtualKeyFromEKey(static_cast<EKey>(i));
+	// The message pump has advanced this thread's keyboard state. Read it once per tick.
+	const bool has_keyboard = is_focused && (separate_window_thread_ || GetKeyboardState(keyboard_.data()));
+	for (uint32_t i = 0; i < kKeyCount; ++i)
+	{
+		const int vk = virtualKeyFromEKey(static_cast<EKey>(i));
+		if (!is_focused || vk == 0)
+		{
+			current_[i] = false;
+			continue;
+		}
+
+		// A mouse release outside the window may never reach our message queue.
+		const bool mouse = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON;
+		const bool down = has_keyboard && !mouse ? (keyboard_[vk] & 0x80) != 0 : (GetAsyncKeyState(vk) & 0x8000) != 0;
 		// Keep a quick press for one frame even if it was released before polling.
-		current_[i] = is_focused && vk != 0 && ((GetAsyncKeyState(vk) & 0x8000) != 0 || (!previous_[i] && pending_key_presses_[vk]));
-    }
+		current_[i] = down || (!previous_[i] && pending_key_presses_[vk]);
+	}
 	pending_key_presses_.fill(false);
 
     const bool rmb_down = current_[static_cast<uint32_t>(EKey::kMouseRight)];
@@ -463,7 +492,8 @@ void Win32Input::setMouseLookEnabled(bool enabled)
     const bool hide_cursor = enabled && rmb_was_down_;
     if (hide_cursor != cursor_hidden_)
     {
-        ShowCursor(!hide_cursor);
+		if (separate_window_thread_) PostMessageW(hwnd_, internal::kShowCursor, !hide_cursor, 0);
+		else ShowCursor(!hide_cursor);
         cursor_hidden_ = hide_cursor;
     }
 }

@@ -10,6 +10,7 @@
 
 namespace platform {
 
+struct WindowThread;
 using WindowHandle = void*;
 
 
@@ -29,13 +30,15 @@ public:
 		EMode mode = EMode::kWindow;
 		uint32_t width = 1280;
 		uint32_t height = 720;
+		// Pump native messages independently of frame submission in a standalone game.
+		bool dedicated_thread = false;
 	};
 
 public:
 	static std::unique_ptr<IWindow> create(const Desc& desc);
 
 	IWindow(const Desc& desc, WindowHandle handle);
-	// Destroy the window on the thread that created its native handle.
+	// The native owner tears down the handle before returning from destruction.
 	~IWindow();
 
 	// Returns false when quit message was received.
@@ -67,6 +70,7 @@ private:
 	Desc desc_;
 	WindowHandle handle_;
 	std::unique_ptr<WindowClass> window_class_;
+	std::unique_ptr<WindowThread> window_thread_;
 	std::unique_ptr<WindowPlacement> windowed_placement_;
 	bool has_pending_resize_ = false;
 };

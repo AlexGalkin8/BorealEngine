@@ -71,6 +71,25 @@ struct LeftMouseButtonEvent
 	bool down;
 };
 
+// Convert client or viewport coordinates to pixels on a possibly stretched render target.
+struct PointerScale
+{
+	float x = 1.0f;
+	float y = 1.0f;
+
+	static PointerScale between(uint32_t source_width, uint32_t source_height, uint32_t target_width, uint32_t target_height)
+	{
+		if (!source_width || !source_height || !target_width || !target_height) return {};
+		return { static_cast<float>(target_width) / source_width, static_cast<float>(target_height) / source_height };
+	}
+
+	void apply(float& position_x, float& position_y) const
+	{
+		position_x *= x;
+		position_y *= y;
+	}
+};
+
 // Per-frame input state
 class IInput : public utility::NonCopyable
 {

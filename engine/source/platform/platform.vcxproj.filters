@@ -9,6 +9,15 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\include\engine\platform\framepacer.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="source\frameschedule.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
+    <ClInclude Include="source\windowmessages.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\platform\window.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -17,6 +26,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="source\framepacer.cpp">
+      <Filter>source</Filter>
+    </ClCompile>
     <ClCompile Include="source\window.cpp">
       <Filter>source</Filter>
     </ClCompile>

@@ -89,10 +89,14 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\..\include\engine\platform\input.h" />
+    <ClInclude Include="..\..\include\engine\platform\framepacer.h" />
+    <ClInclude Include="source\frameschedule.hpp" />
+    <ClInclude Include="source\windowmessages.hpp" />
     <ClInclude Include="..\..\include\engine\platform\window.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="source\input.cpp" />
+    <ClCompile Include="source\framepacer.cpp" />
     <ClCompile Include="source\window.cpp" />
   </ItemGroup>
   <Import Project="..\..\buildconfiguration.props" />
