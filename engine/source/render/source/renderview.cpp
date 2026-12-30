@@ -7,11 +7,10 @@
 
 namespace render {
 
-RenderViewFrame RenderView::prepare(const scene::Camera& camera, const RenderSettings& settings) const
+RenderViewFrame RenderView::prepare(const scene::Camera& camera, const RenderSettings& settings, bool use_taa) const
 {
-	const auto& passes = settings.passes;
-	const bool use_jitter = passes.postprocess.anti_aliasing.taa_jitter && passes.isTaaActive(settings.debug_view);
-	return { camera, previous_view_projection_, use_jitter, use_jitter != used_jitter_ };
+	const bool use_jitter = use_taa && settings.passes.postprocess.anti_aliasing.taa_jitter;
+	return { camera, previous_view_projection_, use_taa, use_jitter, use_jitter != used_jitter_ };
 }
 
 

@@ -20,6 +20,7 @@ struct PostprocessResult
 	ExposureFrame exposure;
 	const ITexture* temporal_color = nullptr;
 	const ITexture* tone_mapped_color = nullptr;
+	bool fxaa_applied = false;
 };
 
 

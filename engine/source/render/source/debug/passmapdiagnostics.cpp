@@ -105,7 +105,7 @@ void recordResources(PassMapResourceInfos& resources, const PassMapFrameInputs& 
 		record_buffer(Resource::kOpaqueDrawIndices, &gpu_meshes->sorted_opaque_indices, 0);
 		record_buffer(Resource::kDrawArguments, &gpu_meshes->arguments, GpuMeshCullingOutput::kArgumentBytes, true);
 	}
-	if (frame.context.settings.passes.direct.enabled)
+	if (frame.lighting.plan.draw_deferred)
 	{
 		record_buffer(Resource::kPointLightTiles, frame.lighting.debug.direct_lighting.getPointLightTileMasks(), sizeof(uint32_t));
 	}
@@ -130,7 +130,7 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 		if (preview_resource == Resource::kPointShadowDepth)
 		{
 			const PointShadowMap& shadow = frame.lighting.shadows.points.maps.front();
-			depth_range = { shadow.near_plane, shadow.light->radius };
+			depth_range = { shadow.near_plane, frame.context.prepared.lights.points[shadow.light_index].radius };
 		}
 	}
 	else if (preview_resource == Resource::kAutoExposure)
@@ -145,8 +145,9 @@ void previewTexture(const PassResourcePreview& preview, const PassMapFrameInputs
 }
 
 
-void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const PostprocessSettings& settings, const PostprocessResult& result)
+void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const RenderPassSettings& passes, const PostprocessResult& result)
 {
+	const auto& settings = passes.postprocess;
 	const bool use_taa = result.temporal_color != nullptr;
 	const bool debug_output = result.view != EDebugRenderView::kFinal;
 	const bool taa_output = use_taa && settings.anti_aliasing.taa_debug_view != ETaaDebugView::kOff;
@@ -172,7 +173,8 @@ void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const Postproces
 	}
 	else if (blocker == State::kScheduled)
 	{
-		taa_status = settings.anti_aliasing.fxaa ? State::kUsingFxaa : State::kNeedsGBuffer;
+		taa_status = settings.anti_aliasing.fxaa ? State::kUsingFxaa :
+			(passes.geometry.gbuffer ? State::kPreparationFailed : State::kNeedsGBuffer);
 	}
 	statuses.set(Pass::kTaa, settings.anti_aliasing.taa, taa_status);
 
@@ -188,8 +190,9 @@ void recordPostprocessStatuses(RenderPassFrameStatus& statuses, const Postproces
 	statuses.set(Pass::kExposure, settings.exposure.enabled, exposure_status);
 
 	statuses.set(Pass::kToneMapping, settings.tone_mapping.enabled, blocker);
-	const State fxaa_status = blocker == State::kScheduled && !settings.tone_mapping.enabled ? State::kNeedsToneMapping : blocker;
-	statuses.set(Pass::kFxaa, settings.anti_aliasing.fxaa, fxaa_status);
+	if (blocker == State::kScheduled && !settings.tone_mapping.enabled) blocker = State::kNeedsToneMapping;
+	const State fxaa_status = blocker == State::kScheduled && !result.fxaa_applied ? State::kPreparationFailed : blocker;
+	statuses.set(Pass::kFxaa, settings.anti_aliasing.fxaa || result.fxaa_applied, fxaa_status);
 }
 
 
@@ -221,7 +224,7 @@ void recordStatuses(RenderPassFrameStatus& statuses, const PassMapFrameInputs& f
 	}
 	statuses.set(Pass::kGpuMeshCulling, passes.geometry.gpu_mesh_culling, mesh_culling_status);
 
-	const State point_sort = passes.direct.enabled ? debug.direct_lighting.getPointLightSortStatus() : State::kNothingToSort;
+	const State point_sort = plan.draw_deferred ? debug.direct_lighting.getPointLightSortStatus() : State::kNothingToSort;
 	State sorting_status = State::kNothingToSort;
 	if (frame.sortedOpaque() || frame.sorted_translucent || point_sort == State::kScheduled)
 	{
@@ -241,21 +244,25 @@ void recordStatuses(RenderPassFrameStatus& statuses, const PassMapFrameInputs& f
 
 	statuses.set(Pass::kDepthPrepass, passes.geometry.depth_prepass);
 	statuses.set(Pass::kGBuffer, passes.geometry.gbuffer);
-	const State directional_shadow_status = frame.lighting.shadows.visibility() ? State::kScheduled :
-		(debug_view == EDebugRenderView::kShadowMap ? State::kDebugOutput : State::kNoActiveLight);
+	const State directional_shadow_status = !plan.allow_direct_shadows ? State::kDebugView :
+		frame.lighting.shadows.visibility() ? State::kScheduled :
+		frame.lighting.shadows.preview ? State::kDebugOutput : State::kNoActiveLight;
 	statuses.set(Pass::kDirectionalShadows, passes.shadows.directional, directional_shadow_status);
-	const State point_shadow_status = frame.lighting.shadows.use_point_shadows ? frame.lighting.shadows.points.status :
-		(!has_deferred_inputs || debug_view == EDebugRenderView::kDiffuseIblOnly ? deferred_blocker : State::kShadowStrengthZero);
+	const State point_shadow_status = !plan.allow_direct_shadows ? State::kDebugView :
+		frame.lighting.shadows.use_point_shadows ? frame.lighting.shadows.points.status :
+		!has_deferred_inputs ? deferred_blocker : State::kShadowStrengthZero;
 	statuses.set(Pass::kPointShadows, passes.shadows.point, point_shadow_status);
 
-	const State ao_status = frame.lighting.ao.visibility ? State::kScheduled : State::kNoConsumers;
+	const State ao_status = frame.lighting.ao.visibility ? (plan.preview_ao ? State::kDebugOutput : State::kScheduled) :
+		!passes.geometry.gbuffer ? State::kNeedsGBuffer :
+		debug.sky_irradiance && paths.use_diffuse_ibl ? State::kUsingTracedSky : State::kNoConsumers;
 	statuses.set(Pass::kSsao, passes.ambient_occlusion.enabled, ao_status);
 	statuses.ao_method = frame.context.settings.ambient_occlusion;
 	statuses.ao_nrd_active = frame.lighting.ao.nrd_active;
-	const State light_culling_status = passes.direct.enabled ? debug.direct_lighting.getPointLightCullingStatus()
-		: State::kNeedsDeferredLighting;
+	const State light_culling_status = plan.draw_deferred ? debug.direct_lighting.getPointLightCullingStatus() :
+		(plan.show_gi_sky ? State::kDebugView : State::kNeedsDeferredLighting);
 	statuses.set(Pass::kPointLightCulling, passes.direct.tiled_point_lights, light_culling_status);
-	statuses.set(Pass::kDeferredLighting, passes.direct.enabled);
+	statuses.set(Pass::kDeferredLighting, passes.direct.enabled, plan.draw_deferred ? State::kScheduled : State::kDebugView);
 
 	const State ssgi_blocker = paths.use_software_gi ? State::kUsingSoftwareGi : deferred_blocker;
 	const State ssgi_status = paths.use_ssgi ? State::kScheduled : ssgi_blocker;
@@ -312,6 +319,9 @@ void recordStatuses(RenderPassFrameStatus& statuses, const PassMapFrameInputs& f
 		software_specular_status = prepared.isolated ? State::kDebugView : State::kNoEnvironment;
 	}
 	statuses.set(Pass::kSoftwareSpecular, passes.indirect_specular.software_specular, software_specular_status);
+	statuses.ray_pairing = debug.ray_pairing;
+	// A standalone SSR debug view can produce hits without compositing reflections.
+	statuses.reflection_method = getReflectionMethod(debug.composite_ssr, debug.software_specular != nullptr, debug.early_ssr);
 	const State composite_status = plan.show_reflection_debug ? State::kDebugOutput :
 		(debug.reflection_composite ? State::kScheduled : State::kNoReflectionInputs);
 	statuses.set(Pass::kReflectionComposite, composite_status);
@@ -321,7 +331,7 @@ void recordStatuses(RenderPassFrameStatus& statuses, const PassMapFrameInputs& f
 		(frame.lighting.draw_translucency ? State::kScheduled : State::kNoTranslucency);
 	statuses.set(Pass::kForwardTranslucency, passes.geometry.forward_translucency, translucency_status);
 
-	recordPostprocessStatuses(statuses, passes.postprocess, frame.postprocess);
+	recordPostprocessStatuses(statuses, passes, frame.postprocess);
 }
 
 

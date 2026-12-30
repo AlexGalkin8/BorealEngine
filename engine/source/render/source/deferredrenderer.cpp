@@ -54,8 +54,10 @@ void DeferredRenderer::render(const scene::Scene& scene, const scene::Camera& sc
 {
 	PROFILE_CPU("Deferred renderer");
 	beginFrame();
-	auto view = render_view_.prepare(scene_camera, render_settings_);
+	const bool use_taa = passes_.postprocess->antiAliasing().prepareTaa(render_settings_);
+	auto view = render_view_.prepare(scene_camera, render_settings_, use_taa);
 	const auto prepared = render_scene_->prepare(sceneInputs(scene, view));
+	if (render_device_.hasSubmissionFailure()) return;
 	const auto frame = prepareFrame(view, prepared);
 
 	// All scene access ends here. The executor joins before the render caches can be reused.
@@ -83,29 +85,51 @@ void DeferredRenderer::submitFrame(const FrameContext& frame, ITexture& output_t
 	FrameRecording recording(transient_pool_, &pass_map_.graph.recording);
 #endif
 
-	const bool fxaa = frame.settings.debug_view == EDebugRenderView::kFinal && frame.settings.passes.postprocess.isFxaaActive();
+	const auto& passes = frame.settings.passes;
+	const auto view = frame.settings.debug_view;
+	// Failed history allocation leaves the camera unjittered. Keep the requested TAA mode for the next frame.
+	const bool fallback = passes.isTaaActive(view) && !frame.view.use_taa && passes.postprocess.tone_mapping.enabled;
+	const bool fxaa = (view == EDebugRenderView::kFinal && passes.postprocess.isFxaaActive()) || fallback;
 	// Allocation is atomic and precedes all callbacks, so retrying cannot advance history twice.
 	bool recorded = recordFrame(recording, frame, output_target, output, delta_seconds, fxaa);
-	if (!recorded && fxaa)
+	FrameIssue issue{};
+	if (!recorded)
 	{
-		LOG_WARNING("RenderGraph", "Retrying frame without FXAA.");
-		recorded = recordFrame(recording, frame, output_target, output, delta_seconds, false);
+		issue = { recording.failure(), {}, frame.settings.render_width, frame.settings.render_height };
+		if (fxaa && !render_device_.hasSubmissionFailure())
+		{
+			issue.retried = true;
+			recorded = recordFrame(recording, frame, output_target, output, delta_seconds, false);
+			issue.retry = recording.failure();
+		}
 	}
-	endFrame(frame);
+	if (!endFrame(frame)) return;
 	if (recorded) recording.completeReadbacks();
 #ifndef BOREAL_DEPLOY
 	thumbnail_request_.clear();
 	if (!recorded) thumbnail_ready_.clear();
 #endif
-	if (!recorded)
+	if (!recorded) invalidateMotionHistory();
+	if (issue == last_issue_) return;
+	last_issue_ = issue;
+	if (!recorded && issue.retried)
 	{
-		LOG_ERROR("RenderGraph", "Failed to build or allocate the frame graph.");
-		invalidateMotionHistory();
+		LOG_ERROR("RenderGraph", "{}x{} frame failed during {}. Retry without FXAA failed during {}.",
+			issue.width, issue.height, issue.initial, issue.retry);
+	}
+	else if (!recorded)
+	{
+		LOG_ERROR("RenderGraph", "{}x{} frame failed during {}.", issue.width, issue.height, issue.initial);
+	}
+	else if (issue.retried)
+	{
+		LOG_WARNING("RenderGraph", "{}x{} frame failed during {}. Retry without FXAA succeeded.", issue.width, issue.height, issue.initial);
 	}
 }
 
 
-bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa)
+bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target,
+	ERenderOutput output, float delta_seconds, bool fxaa)
 {
 	recording.beginDeclaration();
 	GeometryFrame geometry{};
@@ -113,13 +137,13 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 	PostprocessResult postprocess{};
 	FrameGraph targets(resources_, output_target, frame.settings.render_width, frame.settings.render_height);
 	auto& graph = targets.graph;
-	if (!passes_.geometry->addPasses(targets, frame, geometry)) return false;
+	if (!passes_.geometry->addPasses(targets, frame, geometry)) return recording.fail("geometry declaration");
 #ifndef BOREAL_DEPLOY
 	if (frame.settings.passes.geometry.gbuffer && !editor_.addPickingPass(recording, targets, frame.prepared.draws.opaque,
-		frame.view.camera, geometry.lod_view)) return false;
+		frame.view.camera, geometry.lod_view)) return recording.fail("viewport picking declaration");
 #endif
 
-	if (!passes_.lighting->addPasses(targets, frame, geometry, lighting)) return false;
+	if (!passes_.lighting->addPasses(targets, frame, geometry, lighting)) return recording.fail("lighting declaration");
 #ifndef BOREAL_DEPLOY
 	if (editor_.hasWorldGrid() && !graph.addPass("Viewport grid", [&](RenderGraphBuilder& builder)
 	{
@@ -129,7 +153,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 	{
 		if (!lighting->plan.show_indirect && !lighting->plan.show_reflection_debug)
 			editor_.drawWorldGrid(context.commands, frame.view.camera, lighting->scene_color, frame.resources.depth());
-	})) return false;
+	})) return recording.fail("viewport grid declaration");
 #endif
 
 	if (frame.settings.passes.geometry.forward_translucency && !frame.prepared.draws.translucent.empty())
@@ -140,13 +164,16 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 			if (targets.shadow_atlas) builder.read(*targets.shadow_atlas);
 			builder.read(targets.depth);
 			targets.modifySceneColor(builder);
-		}, [&](RenderGraphContext& context) { passes_.translucency->record(context.commands, frame, geometry, *lighting); })) return false;
+		}, [&](RenderGraphContext& context) { passes_.translucency->record(context.commands, frame, geometry, *lighting); }))
+			return recording.fail("translucency declaration");
 	}
 
-	if (!passes_.postprocess->addPasses(targets, frame, lighting, postprocess, output, delta_seconds, fxaa)) return false;
+	if (!passes_.postprocess->addPasses(targets, frame, lighting, postprocess, output, delta_seconds, fxaa))
+		return recording.fail("postprocess declaration");
 #ifndef BOREAL_DEPLOY
 	// Blend viewport decorations into the display image after exposure, temporal accumulation and FXAA.
-	if (!editor_.addSelectionPass(targets, frame.prepared.draws, frame.view.camera, geometry.lod_view)) return false;
+	if (!editor_.addSelectionPass(targets, frame.prepared.draws, frame.view.camera, geometry.lod_view))
+		return recording.fail("selection declaration");
 	thumbnail_ready_.clear();
 	if (!thumbnail_request_.empty())
 	{
@@ -173,7 +200,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 						{ camera.getNearPlane(), camera.getFarPlane() });
 					thumbnail_texture_ = pass_map_.thumbnail.get();
 					thumbnail_ready_ = thumbnail_request_;
-				})) return false;
+				})) return recording.fail("thumbnail declaration");
 			}
 		}
 	}
@@ -181,7 +208,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 	if (target_viewer_enabled_)
 	{
 		if (!pass_map_.addTargetPreviews(targets, render_device_.getResourceManager(), frame, lighting, target_previews_))
-			return false;
+			return recording.fail("target preview declaration");
 	}
 	else
 	{
@@ -242,12 +269,12 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 		}, [&](RenderGraphContext& context)
 		{
 			recordPassMap(frame, geometry, *lighting, postprocess, output_target, &context.commands);
-		})) return false;
+		})) return recording.fail("resource preview declaration");
 	}
 	else if (!graph.addGroup("Graph diagnostics", read_frame, [&]
 	{
 		recordPassMap(frame, geometry, *lighting, postprocess, output_target, nullptr);
-	})) return false;
+	})) return recording.fail("diagnostics declaration");
 	if (pixel && !graph.addPass("Pixel inspector readback", [&](RenderGraphBuilder& builder)
 	{
 		builder.read(*pixel, EResourceState::kCopySrc);
@@ -275,7 +302,7 @@ bool DeferredRenderer::recordFrame(FrameRecording& recording, const FrameContext
 			render_device_.copyTextureToReadback(context.commands, source, *inspector.raw);
 			inspector.copied = true;
 		}
-	})) return false;
+	})) return recording.fail("pixel readback declaration");
 #endif
 	return graph.executeFrame(recording);
 }
@@ -345,9 +372,15 @@ void DeferredRenderer::recordPassMap(const FrameContext& frame, const GeometryFr
 #endif
 
 
-void DeferredRenderer::endFrame(const FrameContext& frame)
+bool DeferredRenderer::endFrame(const FrameContext& frame)
 {
-	const FenceValue frame_fence = render_device_.executeDirectCommandLists();
+	const FenceValue frame_fence = render_device_.hasSubmissionFailure() ? kInvalidFenceValue : render_device_.executeDirectCommandLists();
+	if (frame_fence == kInvalidFenceValue)
+	{
+		// Hold transient resources through shutdown. No history or readback belongs to this failed frame.
+		transient_pool_.recordSubmission(kInvalidFenceValue);
+		return false;
+	}
 	if (frame_fence)
 	{
 		last_frame_fence_ = frame_fence;
@@ -363,13 +396,14 @@ void DeferredRenderer::endFrame(const FrameContext& frame)
 	{
 		passes_.invalidateMotionHistory();
 	}
+	return true;
 }
 
 
 FenceValue DeferredRenderer::prepareSceneResources(const scene::Scene& scene)
 {
 	const FenceValue upload = render_scene_->prepareResources(scene);
-	if (upload)
+	if (upload && upload != kInvalidFenceValue)
 	{
 		last_frame_fence_ = upload;
 	}
@@ -407,7 +441,7 @@ void DeferredRenderer::setTaaImplementation(ETaaImplementation implementation)
 			render_settings_.render_width, render_settings_.render_height))
 		{
 			render_settings_.taa_implementation = implementation;
-			invalidateMotionHistory();
+			if (render_settings_.passes.isTaaActive(render_settings_.debug_view)) invalidateMotionHistory();
 		}
 	}
 }
@@ -496,6 +530,7 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 		passes_.postprocess->antiAliasing().invalidateTaaHistory();
 	}
 	render(scene, camera, output_target, ERenderOutput::kTexture, delta_seconds, execute);
+	if (render_device_.hasSubmissionFailure()) return {};
 	const auto& actors = scene.getStaticMeshActors();
 	if (viewport.pick_actor >= actors.size()) return {};
 	return { actors[viewport.pick_actor], viewport.pick_node };
@@ -505,16 +540,7 @@ ViewportPick DeferredRenderer::renderViewport(const scene::Scene& scene, const s
 
 DeferredRenderer::~DeferredRenderer()
 {
-	waitForLastFrame();
-}
-
-
-void DeferredRenderer::waitForLastFrame()
-{
-	if (last_frame_fence_ && !render_device_.isDirectQueueComplete(last_frame_fence_))
-	{
-		render_device_.waitForDirectQueue(last_frame_fence_);
-	}
+	render_device_.waitForDirectRelease(last_frame_fence_);
 }
 
 

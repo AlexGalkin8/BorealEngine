@@ -7,6 +7,7 @@
 #include "taapass.hpp"
 
 #include <engine/core/utility/assert.h>
+#include <engine/core/utility/log.h>
 
 #include <algorithm>
 #include <utility>
@@ -35,6 +36,36 @@ AntiAliasing::AntiAliasing(IRenderDevice& render_device, std::unique_ptr<ITaaPas
 AntiAliasing::~AntiAliasing() = default;
 
 
+bool AntiAliasing::prepareTaa(const RenderSettings& settings)
+{
+	// A temporary debug view pauses TAA. Only a disabled path gives up its persistent textures.
+	if (!settings.passes.isTaaActive(settings.debug_view))
+	{
+		if (taa_pass_->hasTargets() && !settings.passes.isTaaActive(EDebugRenderView::kFinal))
+		{
+			taa_pass_->releaseTargets();
+		}
+		return false;
+	}
+	if (taa_pass_->hasTargets()) return true;
+
+	// Allocate the complete pair before the camera is jittered. On failure render an unjittered frame.
+	FrameTargetResize targets(render_device_.getResourceManager());
+	taa_pass_->resize(settings.render_width, settings.render_height, targets);
+	if (!targets.apply())
+	{
+		if (!allocation_failure_reported_)
+		{
+			LOG_WARNING("TAA", "Failed to allocate history for {}x{}. Skipping TAA.", settings.render_width, settings.render_height);
+			allocation_failure_reported_ = true;
+		}
+		return false;
+	}
+	allocation_failure_reported_ = false;
+	return true;
+}
+
+
 math::Vector2 AntiAliasing::getTaaJitterPixels() const
 {
 	return taa_pass_->getJitterPixels();
@@ -43,7 +74,7 @@ math::Vector2 AntiAliasing::getTaaJitterPixels() const
 
 void AntiAliasing::resize(uint32_t width, uint32_t height, FrameTargetResize& targets)
 {
-	taa_pass_->resize(width, height, targets);
+	if (taa_pass_->hasTargets()) taa_pass_->resize(width, height, targets);
 }
 
 
@@ -53,9 +84,12 @@ bool AntiAliasing::setTaaImplementation(
 	std::unique_ptr<ITaaPass> replacement = ITaaPass::create(render_device_, pipeline_state_manager, implementation);
 	ASSERT_MSG_RETURN(replacement, false, "Failed to create the requested TAA pass");
 
-	FrameTargetResize targets(render_device_.getResourceManager());
-	replacement->resize(width, height, targets);
-	ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
+	if (taa_pass_->hasTargets())
+	{
+		FrameTargetResize targets(render_device_.getResourceManager());
+		replacement->resize(width, height, targets);
+		ASSERT_MSG_RETURN(targets.apply(), false, "Failed to allocate the requested TAA history");
+	}
 
 	auto& releases = render_device_.getResourceManager().deferredReleases();
 	releases.retire(std::move(taa_pass_), releases.lastSubmission());

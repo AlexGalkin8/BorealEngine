@@ -11,6 +11,7 @@
 #include "renderview.hpp"
 #include "rendergraph/transientresourcepool.hpp"
 #include <memory>
+#include <string_view>
 
 namespace scene {
 class Scene;
@@ -69,7 +70,8 @@ private:
 
 	void beginFrame();
 	void submitFrame(const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds);
-	bool recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target, ERenderOutput output, float delta_seconds, bool fxaa);
+	bool recordFrame(FrameRecording& recording, const FrameContext& frame, ITexture& output_target,
+		ERenderOutput output, float delta_seconds, bool fxaa);
 	RenderSceneInputs sceneInputs(const scene::Scene& scene, const RenderViewFrame& view) const;
 	FrameContext prepareFrame(RenderViewFrame& view, const RenderSceneFrame& prepared);
 
@@ -78,12 +80,23 @@ private:
 		const PostprocessResult& postprocess, ITexture& output_target, ICommandList* commands);
 #endif
 
-	void endFrame(const FrameContext& frame);
+	bool endFrame(const FrameContext& frame);
 
 	bool resizeFrameTargets(uint32_t width, uint32_t height);
-	void waitForLastFrame();
 
 private:
+	struct FrameIssue
+	{
+		std::string_view initial;
+		std::string_view retry;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		bool retried = false;
+
+		bool operator==(const FrameIssue&) const = default;
+	};
+
+	FrameIssue last_issue_;
 	FenceValue last_frame_fence_ = 0;
 	RenderView render_view_;
 	FrameResources resources_;

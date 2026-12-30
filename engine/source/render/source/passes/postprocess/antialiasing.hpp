@@ -17,12 +17,8 @@ class IPipelineStateManager;
 class IRenderDevice;
 class ITexture;
 class ITaaPass;
-enum class EResourceState;
-struct PostprocessInputs;
-enum class ERenderOutput;
 enum class ETaaImplementation;
-enum class EDebugRenderView : uint32_t;
-struct PostprocessSettings;
+struct RenderSettings;
 
 
 class AntiAliasing
@@ -31,6 +27,7 @@ public:
 	static std::unique_ptr<AntiAliasing> create(
 		IRenderDevice& render_device, IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation);
 
+	bool prepareTaa(const RenderSettings& settings);
 	math::Vector2 getTaaJitterPixels() const;
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	bool setTaaImplementation(IPipelineStateManager& pipeline_state_manager, ETaaImplementation implementation, uint32_t width, uint32_t height);
@@ -45,6 +42,7 @@ private:
 	IRenderDevice& render_device_;
 	std::unique_ptr<ITaaPass> taa_pass_;
 	std::unique_ptr<FxaaPass> fxaa_pass_;
+	bool allocation_failure_reported_ = false;
 };
 
 }  // namespace render

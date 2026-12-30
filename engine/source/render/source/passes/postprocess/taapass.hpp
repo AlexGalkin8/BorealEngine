@@ -52,7 +52,9 @@ public:
 
 	virtual ~ITaaPass() = default;
 
+	bool hasTargets() const { return history_[0].color != nullptr; }
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
+	void releaseTargets();
 	void invalidateHistory();
 	math::Vector2 getJitterPixels() const;
 	bool addTemporalPass(FrameGraph& targets, const FrameContext& frame, const ITexture*& output);

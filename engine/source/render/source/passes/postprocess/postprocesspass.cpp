@@ -96,7 +96,7 @@ bool PostprocessPass::addPasses(FrameGraph& targets, const FrameContext& frame, 
 	auto& graph = targets.graph;
 	const auto& settings = frame.settings.passes.postprocess;
 	result.view = frame.settings.debug_view == EDebugRenderView::kReflectionSources ? EDebugRenderView::kLightingHDR : frame.settings.debug_view;
-	if (frame.settings.passes.isTaaActive(result.view))
+	if (frame.view.use_taa)
 	{
 		if (!anti_aliasing_->addTemporalPass(targets, frame, result.temporal_color)) return false;
 	}
@@ -155,6 +155,7 @@ bool PostprocessPass::addPasses(FrameGraph& targets, const FrameContext& frame, 
 	{
 		anti_aliasing_->recordFxaa(context.commands, context.getTexture(color), context.getTexture(targets.output),
 			settings.anti_aliasing.fxaa_search_steps);
+		result.fxaa_applied = true;
 	});
 }
 

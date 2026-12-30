@@ -11,6 +11,8 @@
 
 #include <engine/core/utility/profiler.h>
 
+#include <utility>
+
 
 namespace render {
 
@@ -55,6 +57,19 @@ void ITaaPass::resize(uint32_t width, uint32_t height, FrameTargetResize& target
 		targets.allocate(history.color, desc, "TAA History Color", EGpuMemoryGroup::kPostprocess);
 		desc.format = kTaaHistoryDepthFormat;
 		targets.allocate(history.depth, desc, "TAA History Depth", EGpuMemoryGroup::kPostprocess);
+	}
+}
+
+
+void ITaaPass::releaseTargets()
+{
+	invalidateHistory();
+	auto& releases = render_device_.getResourceManager().deferredReleases();
+	const auto last_use = releases.lastSubmission();
+	for (History& history : history_)
+	{
+		releases.retire(std::move(history.color), last_use);
+		releases.retire(std::move(history.depth), last_use);
 	}
 }
 

@@ -15,6 +15,7 @@ struct RenderViewFrame
 {
 	scene::Camera camera;
 	const math::Matrix4x4& previous_view_projection;
+	bool use_taa;
 	bool use_jitter;
 	bool reset_motion;
 	math::Vector2 jitter_pixels{};
@@ -27,7 +28,7 @@ struct RenderViewFrame
 class RenderView final
 {
 public:
-	RenderViewFrame prepare(const scene::Camera& camera, const RenderSettings& settings) const;
+	RenderViewFrame prepare(const scene::Camera& camera, const RenderSettings& settings, bool use_taa) const;
 	void endFrame(const RenderViewFrame& frame);
 
 private:
