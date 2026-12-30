@@ -117,6 +117,7 @@
     <ClCompile Include="source\levelpackager.cpp" />
     <ClInclude Include="source\assetpreview.hpp" />
     <ClInclude Include="source\assetfiles.hpp" />
+    <ClInclude Include="source\jsonfile.hpp" />
     <ClCompile Include="source\assetfiles.cpp" />
     <ClCompile Include="source\assetpreview.cpp" />
     <ClCompile Include="source\assetbrowser.cpp" />

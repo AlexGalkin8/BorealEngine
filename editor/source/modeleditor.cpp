@@ -167,6 +167,33 @@ bool EditorWorkspace::saveActiveModel()
 }
 
 
+// The renderer cannot resume after a terminal failure. Use native dialogs while the editor scene is still alive.
+void EditorWorkspace::closeAfterRenderFailure(const scene::Scene& scene, std::string_view level_name)
+{
+	const HWND window = GetActiveWindow();
+	MessageBoxW(window, L"Rendering stopped unexpectedly. The editor must close. You can still save pending changes.",
+		L"Boreal Editor", MB_OK | MB_ICONERROR);
+
+	if (model_document_ && model_document_->dirty)
+	{
+		const std::wstring prompt = L"Save changes to " + model_document_->relative.wstring() + L" before closing?";
+		while (MessageBoxW(window, prompt.c_str(), L"Boreal Editor", MB_YESNO | MB_ICONQUESTION) == IDYES)
+		{
+			if (saveActiveModel()) break;
+			MessageBoxW(window, L"The model could not be saved. Check the file and its dependencies, then retry or discard changes.",
+				L"Boreal Editor", MB_OK | MB_ICONERROR);
+		}
+	}
+	if (hasUnsavedChanges() && active_scene_name_ == level_name)
+	{
+		while (MessageBoxW(window, L"Save changes to the current level before closing?", L"Boreal Editor", MB_YESNO | MB_ICONQUESTION) == IDYES)
+		{
+			if (saveActiveLevel(scene)) break;
+		}
+	}
+}
+
+
 bool EditorWorkspace::confirmCloseModel()
 {
 	if (!model_document_ || !model_document_->dirty) return true;

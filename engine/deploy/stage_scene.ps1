@@ -411,7 +411,10 @@ try {
     $engine_settings = [ordered]@{}
     foreach ($entry in $settings.engine) {
         foreach ($property in $entry.PSObject.Properties) {
-            $engine_settings[$property.Name] = $property.Value
+            # Match the first entry read by the engine and updated by the editor.
+            if (!$engine_settings.Contains($property.Name)) {
+                $engine_settings[$property.Name] = $property.Value
+            }
         }
     }
     if (-not $SceneName) {

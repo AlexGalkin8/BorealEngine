@@ -665,6 +665,11 @@ int runProjectBrowser(std::wstring_view command_line)
 		{
 			engine->run(workspace, borealterrain::updateTerrainPlay);
 		}
+		if (engine->hasRenderFailure())
+		{
+			workspace.closeAfterRenderFailure(engine->getGameScene(), engine->getActiveSceneName());
+			return EXIT_FAILURE;
+		}
 		return EXIT_SUCCESS;
 	}
 }

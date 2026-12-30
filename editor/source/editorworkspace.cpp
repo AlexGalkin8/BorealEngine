@@ -3,6 +3,7 @@
 #include "gridmovement.h"
 #include "levelstorage.h"
 #include "projectbrowser.h"
+#include "projectdescriptor.h"
 
 #include <engine/about.h>
 #include <engine/asset/scenegeometry.h>
@@ -388,6 +389,30 @@ std::string prepareEditorModel(scene::Scene& scene, const std::filesystem::path&
 }
 
 
+// Keep controls reachable when the sidebar leaves little room for the viewport.
+void placeToolbarItem(float width)
+{
+	const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+	if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
+	{
+		ImGui::SameLine();
+	}
+}
+
+
+bool toolbarButton(const char* label)
+{
+	placeToolbarItem(ImGui::CalcTextSize(label).x + 2.0f * ImGui::GetStyle().FramePadding.x);
+	return ImGui::Button(label);
+}
+
+
+float toolbarCheckboxWidth(const char* label)
+{
+	return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+}
+
+
 void drawSidebarHeader(const char* title, const std::string& caption)
 {
 	const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -539,6 +564,51 @@ EditorWorkspace::EditorWorkspace(const std::filesystem::path& settings_path, con
 		};
 		outliner_name_ratio_ = read_ratio(L"OutlinerNamePermille", outliner_name_ratio_);
 		outliner_height_ratio_ = read_ratio(L"OutlinerHeightPermille", outliner_height_ratio_);
+
+		const auto read_flag = [&](const wchar_t* key, bool& flag)
+		{
+			wchar_t text[3]{};
+			if (GetPrivateProfileStringW(L"Workspace", key, L"", text, 3, layout.c_str()) == 1 && (text[0] == L'0' || text[0] == L'1'))
+			{
+				flag = text[0] == L'1';
+			}
+		};
+		read_flag(L"ShowWorldGrid", show_world_grid_);
+		read_flag(L"SnapToGrid", snap_to_grid_);
+		read_flag(L"ShowLightGuides", show_light_guides_);
+		read_flag(L"ShowCameraGuide", show_camera_guide_);
+		read_flag(L"ShowShadowCoverage", show_shadow_coverage_);
+
+		// Store distances rather than combo indices so reordering the menu keeps the same spacing.
+		const auto read_step = [&](const wchar_t* key, int& index)
+		{
+			const UINT cm = GetPrivateProfileIntW(L"Workspace", key, 0, layout.c_str());
+			for (size_t i = 0; i < std::size(kGridSteps); ++i)
+			{
+				if (cm == static_cast<UINT>(std::lround(kGridSteps[i] * 100.f)))
+				{
+					index = static_cast<int>(i);
+					break;
+				}
+			}
+		};
+		read_step(L"GridSpacingCm", world_grid_step_index_);
+		read_step(L"SnapStepCm", grid_snap_step_index_);
+		const float speed = GetPrivateProfileIntW(L"Workspace", L"ViewportSpeedMmPerSecond", 0, layout.c_str()) / 1000.f;
+		if (speed >= kMinViewportCameraSpeed && speed <= kMaxCameraSpeed)
+		{
+			viewport_camera_speed_ = speed;
+		}
+	}
+}
+
+
+EditorWorkspace::~EditorWorkspace()
+{
+	// Avoid writes during camera navigation and leave the scene default alone until the user edits it.
+	if (viewport_speed_edited_)
+	{
+		saveLayoutValue(L"ViewportSpeedMmPerSecond", std::lround(viewport_camera_speed_ * 1000.f));
 	}
 }
 
@@ -929,6 +999,7 @@ bool EditorWorkspace::drawViewport(const render::ITexture* texture, scene::Scene
 		{
 			const float speed = std::clamp(viewport_camera_speed_, kMinViewportCameraSpeed, kMaxCameraSpeed);
 			viewport_camera_speed_ = std::clamp(speed * std::pow(kViewportCameraWheelScale, wheel), kMinViewportCameraSpeed, kMaxCameraSpeed);
+			viewport_speed_edited_ = true;
 		}
 		viewport_camera.setMoveSpeed(viewport_camera_speed_);
 	}
@@ -1328,7 +1399,10 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 			!terrain_editor_active_ && !place_objects_active_ && !foliage_editor_active_ && (!selection_.expired() || isolate_selected_mesh_));
 		if (ImGui::BeginMenu("Camera"))
 		{
-			ImGui::MenuItem("Camera Guide", nullptr, &show_camera_guide_);
+			if (ImGui::MenuItem("Camera Guide", nullptr, &show_camera_guide_))
+			{
+				saveLayoutValue(L"ShowCameraGuide", show_camera_guide_);
+			}
 			ImGui::SetNextItemWidth(115.0f * dpi_scale_);
 			float speed = viewport_camera_speed_;
 			if (ImGui::DragFloat("Viewport Camera Speed", &speed, 0.1f, kMinViewportCameraSpeed, kMaxCameraSpeed, "%.2f m/s",
@@ -1336,6 +1410,7 @@ void EditorWorkspace::drawMenuBar(bool playing, bool can_keep_play_terrain, cons
 				std::isfinite(speed))
 			{
 				viewport_camera_speed_ = speed;
+				viewport_speed_edited_ = true;
 			}
 			ImGui::SetItemTooltip("Hold the right mouse button in the viewport and scroll to adjust speed.");
 			if (ImGui::MenuItem("Scene Camera Settings", nullptr, false, scene.hasCamera())) selectSceneItem(ESceneSelection::kCamera);
@@ -1783,16 +1858,14 @@ engine::IViewportHost::EPlayRequest EditorWorkspace::drawViewportToolbar(bool pl
 	ImGui::TextUnformatted(title);
 	if (terrain_mode)
 	{
-		ImGui::SameLine();
-		if (ImGui::Button("Exit Terrain Editor"))
+		if (toolbarButton("Exit Terrain Editor"))
 		{
 			terrain_editor_active_ = false;
 		}
 	}
 	else if (placement_mode || foliage_mode)
 	{
-		ImGui::SameLine();
-		if (ImGui::Button("Done"))
+		if (toolbarButton("Done"))
 		{
 			place_objects_active_ = false;
 			foliage_editor_active_ = false;
@@ -1803,8 +1876,7 @@ engine::IViewportHost::EPlayRequest EditorWorkspace::drawViewportToolbar(bool pl
 		drawObjectToolbar(playing);
 	}
 
-	ImGui::SameLine();
-	if (ImGui::Button(playing ? "Stop" : "Play"))
+	if (toolbarButton(playing ? "Stop" : "Play"))
 	{
 		ImGui::SetWindowFocus();
 		return playing ? EPlayRequest::kStop : EPlayRequest::kPlay;
@@ -1823,16 +1895,29 @@ engine::IViewportHost::EPlayRequest EditorWorkspace::drawViewportToolbar(bool pl
 
 void EditorWorkspace::drawGridToolbar()
 {
-	ImGui::Checkbox("Show Grid", &show_world_grid_);
-	ImGui::SameLine();
-	ImGui::SetNextItemWidth(85.0f * dpi_scale_);
-	ImGui::Combo("##WorldGridSpacing", &world_grid_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels)));
+	const float step_width = std::clamp(ImGui::GetContentRegionAvail().x, 1.0f, 85.0f * dpi_scale_);
+	if (ImGui::Checkbox("Show Grid", &show_world_grid_))
+	{
+		saveLayoutValue(L"ShowWorldGrid", show_world_grid_);
+	}
+	placeToolbarItem(step_width);
+	ImGui::SetNextItemWidth(step_width);
+	if (ImGui::Combo("##WorldGridSpacing", &world_grid_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels))))
+	{
+		saveLayoutValue(L"GridSpacingCm", std::lround(kGridSteps[world_grid_step_index_] * 100.f));
+	}
 	ImGui::SetItemTooltip("Visible grid spacing");
-	ImGui::SameLine();
-	ImGui::Checkbox("Snap to Grid", &snap_to_grid_);
-	ImGui::SameLine();
-	ImGui::SetNextItemWidth(85.0f * dpi_scale_);
-	ImGui::Combo("##GridSnapStep", &grid_snap_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels)));
+	placeToolbarItem(toolbarCheckboxWidth("Snap to Grid") + ImGui::GetStyle().ItemSpacing.x + step_width);
+	if (ImGui::Checkbox("Snap to Grid", &snap_to_grid_))
+	{
+		saveLayoutValue(L"SnapToGrid", snap_to_grid_);
+	}
+	placeToolbarItem(step_width);
+	ImGui::SetNextItemWidth(step_width);
+	if (ImGui::Combo("##GridSnapStep", &grid_snap_step_index_, kGridStepLabels, static_cast<int>(std::size(kGridStepLabels))))
+	{
+		saveLayoutValue(L"SnapStepCm", std::lround(kGridSteps[grid_snap_step_index_] * 100.f));
+	}
 	ImGui::SetItemTooltip("Grid snap step");
 }
 
@@ -1841,7 +1926,7 @@ void EditorWorkspace::drawObjectToolbar(bool playing)
 {
 	const auto draw_button = [this](const char* id, const char* tooltip, EGizmoOperation operation)
 	{
-		ImGui::SameLine();
+		placeToolbarItem(ImGui::GetFrameHeight());
 		const bool selected = gizmo_operation_ == operation;
 		const ImGuiStyle& style = ImGui::GetStyle();
 		ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[selected ? ImGuiCol_Header : ImGuiCol_Button]);
@@ -1899,15 +1984,20 @@ void EditorWorkspace::drawObjectToolbar(bool playing)
 	draw_button("##Move", "Move", EGizmoOperation::kMove);
 	draw_button("##Rotate", "Rotate", EGizmoOperation::kRotate);
 	draw_button("##Scale", "Scale", EGizmoOperation::kScale);
-	ImGui::SameLine();
-	ImGui::Checkbox("Light Guides", &show_light_guides_);
+	placeToolbarItem(toolbarCheckboxWidth("Light Guides"));
+	if (ImGui::Checkbox("Light Guides", &show_light_guides_))
+	{
+		saveLayoutValue(L"ShowLightGuides", show_light_guides_);
+	}
 	ImGui::SetItemTooltip("Show point light positions, the selected radius, and the direction of the selected sun.");
-	ImGui::SameLine();
-	ImGui::Checkbox("Shadow Coverage", &show_shadow_coverage_);
+	placeToolbarItem(toolbarCheckboxWidth("Shadow Coverage"));
+	if (ImGui::Checkbox("Shadow Coverage", &show_shadow_coverage_))
+	{
+		saveLayoutValue(L"ShowShadowCoverage", show_shadow_coverage_);
+	}
 	ImGui::SetItemTooltip("Show the shadow map volumes used in the current frame.");
-	ImGui::SameLine();
 	ImGui::BeginDisabled(selection_.expired() && scene_selection_ != ESceneSelection::kPointLight && scene_selection_ != ESceneSelection::kCamera);
-	focus_requested_ = ImGui::Button("Focus");
+	focus_requested_ = toolbarButton("Focus");
 	ImGui::SetItemTooltip("Frame the selected object (F).");
 	ImGui::EndDisabled();
 	ImGui::EndDisabled();

@@ -14,16 +14,12 @@
 #include <engine/scene/fpscamera.h>
 #include <engine/scene/terrain.h>
 
-#define JSON_NOEXCEPTION
-#include <json.hpp>
+#include "jsonfile.hpp"
 
 #include <cmath>
-#include <fstream>
 #include <optional>
 #include <span>
 #include <utility>
-
-#include <windows.h>
 
 
 namespace editor
@@ -110,31 +106,6 @@ bool saveBinary(const std::filesystem::path& path, asset::AssetId id, Json& sett
 		return false;
 	}
 	return asset::writeSceneAsset(path, id, bytes, asset::ECompressionPolicy::kMaximum);
-}
-
-
-Json readJson(const std::filesystem::path& path)
-{
-	std::ifstream input(path, std::ios::binary);
-	return Json::parse(input, nullptr, false);
-}
-
-
-bool replaceJson(const std::filesystem::path& path, const Json& document)
-{
-	std::filesystem::path temporary = path;
-	temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId());
-	std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-	output << document.dump(2, ' ', false, Json::error_handler_t::replace) << '\n';
-	output.close();
-	if (output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-	{
-		return true;
-	}
-
-	std::error_code error;
-	std::filesystem::remove(temporary, error);
-	return false;
 }
 
 
@@ -266,7 +237,7 @@ bool createLevelFile(const std::filesystem::path& path, const std::string& name)
 		const auto bytes = Json::to_cbor(Json{ { "settings", document }, { "library", Json::object() } });
 		if (guid && asset::writeSceneAsset(path, { *guid }, bytes, asset::ECompressionPolicy::kMaximum)) return true;
 	}
-	else if (replaceJson(path, document))
+	else if (jsonfile::replace(path, document))
 	{
 		return true;
 	}
@@ -281,7 +252,7 @@ OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene
 	asset::AssetId id;
 	const auto binary = path.extension() == ".bscene" ? readBinary(path, id) : Json(nullptr);
 	if (path.extension() == ".bscene" && !binary.is_object()) return layout;
-	const Json document = binary.is_object() ? binary["settings"] : readJson(path);
+	const Json document = binary.is_object() ? binary["settings"] : jsonfile::read(path);
 	if (!scene::getSceneFormatError(document).empty())
 	{
 		return layout;
@@ -719,7 +690,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 		error_message = "Cannot read the original binary scene.";
 		return false;
 	}
-	Json document = binary ? original_data["settings"] : readJson(path);
+	Json document = binary ? original_data["settings"] : jsonfile::read(path);
 	error_message = scene::getSceneFormatError(document);
 	if (!error_message.empty() || !writeEnvironment(document, path, scene.getEnvironmentPath()))
 	{
@@ -1006,7 +977,7 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 				}
 			}
 		}
-		if (!replaceJson(path, document))
+		if (!jsonfile::replace(path, document))
 		{
 			return false;
 		}
@@ -1020,31 +991,6 @@ bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, Out
 		actor->setSourceModelIndex(index++);
 	}
 	return true;
-}
-
-
-bool setStartupLevel(const std::filesystem::path& path, const std::string& name)
-{
-	Json document = readJson(path);
-	if (!document.is_object())
-	{
-		return false;
-	}
-	Json& options = document["engine"];
-	if (!options.is_array())
-	{
-		return false;
-	}
-	for (Json& option : options)
-	{
-		if (option.is_object() && option.contains("default_scene_name"))
-		{
-			option["default_scene_name"] = name;
-			return replaceJson(path, document);
-		}
-	}
-	options.push_back({ { "default_scene_name", name } });
-	return replaceJson(path, document);
 }
 
 } // namespace editor

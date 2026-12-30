@@ -47,6 +47,8 @@ class EditorWorkspace final : public engine::IViewportHost
 {
 public:
 	EditorWorkspace(const std::filesystem::path& settings_path, const std::filesystem::path& project);
+	~EditorWorkspace() override;
+	void closeAfterRenderFailure(const scene::Scene& scene, std::string_view level_name);
 	bool confirmClose(const scene::Scene& scene, std::string_view level_name) override;
 	void configureWindow(const platform::IWindow& window) override;
 	void configureGui(float dpi_scale) override;
@@ -54,6 +56,7 @@ public:
 	void applyPlayTerrain(scene::Scene& scene, std::shared_ptr<const scene::Terrain> terrain) override;
 	bool drawViewport(const render::ITexture* texture, scene::Scene& scene, scene::Camera& camera, bool playing) override;
 	void getGameViewportOrigin(float& x, float& y) const override { x = viewport_min_.x; y = viewport_min_.y; }
+	Size getGameViewportSize() const override { return viewport_size_; }
 	render::ViewportRenderSettings getViewportRenderSettings() const override;
 	void applyViewportPick(const render::ViewportPick& pick) override;
 	void drawShadowCoverage(std::span<const render::DirectionalShadowVolume> volumes, const scene::Camera& camera) override;
@@ -304,6 +307,7 @@ private:
 	std::future<std::vector<uint32_t>> preview_job_;
 	asset::AssetId preview_id_;
 	uint64_t preview_generation_ = 0;
+	bool preview_paused_ = false;
 	uint64_t asset_generation_ = 0;
 	std::array<char, 192> asset_filter_{};
 
@@ -341,6 +345,7 @@ private:
 	std::string terrain_material_error_;
 	bool camera_active_ = false;
 	float viewport_camera_speed_ = -1.0f;
+	bool viewport_speed_edited_ = false;
 	bool focus_requested_ = false;
 	bool reveal_selection_ = false;
 	uint32_t pick_x_ = UINT32_MAX;

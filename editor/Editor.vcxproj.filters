@@ -49,6 +49,9 @@
     <ClInclude Include="source\assetfiles.hpp">
       <Filter>source</Filter>
     </ClInclude>
+    <ClInclude Include="source\jsonfile.hpp">
+      <Filter>source</Filter>
+    </ClInclude>
     <ClCompile Include="source\assetfiles.cpp">
       <Filter>source</Filter>
     </ClCompile>

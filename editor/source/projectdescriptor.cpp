@@ -1,4 +1,5 @@
 #include "projectdescriptor.h"
+#include "jsonfile.hpp"
 
 #include <engine/core/utility/buildinfo.h>
 #include <engine/core/utility/utility.h>
@@ -82,6 +83,41 @@ bool writeNewProjectDescriptor(const std::filesystem::path& project)
 	descriptor << kHeader << kProjectFormatVersion << "\nconfig/settings.json\n" << kEngineTag << core::getEngineVersion().text << '\n';
 	descriptor.close();
 	return descriptor.good();
+}
+
+
+bool setStartupLevel(const std::filesystem::path& path, const std::string& name)
+{
+	auto document = jsonfile::read(path);
+	if (!document.is_object() || name.empty() || name.find('\0') != std::string::npos) return false;
+
+	const auto engine = document.find("engine");
+	if (engine == document.end())
+	{
+		if (!document.contains("default_scene_name")) return false;
+		document["default_scene_name"] = name;
+	}
+	else if (engine->is_object())
+	{
+		(*engine)["default_scene_name"] = name;
+	}
+	else if (engine->is_array())
+	{
+		for (auto& option : *engine)
+		{
+			if (option.is_object() && option.contains("default_scene_name"))
+			{
+				option["default_scene_name"] = name;
+				return jsonfile::replace(path, document);
+			}
+		}
+		engine->push_back({ { "default_scene_name", name } });
+	}
+	else
+	{
+		return false;
+	}
+	return jsonfile::replace(path, document);
 }
 
 }  // namespace editor

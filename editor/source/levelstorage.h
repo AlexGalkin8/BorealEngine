@@ -62,6 +62,5 @@ bool prepareTerrainMaterial(const asset::AssetRegistry& registry, asset::AssetId
 bool createLevelFile(const std::filesystem::path& path, const std::string& name);
 OutlinerLayout loadOutlinerLayout(const std::filesystem::path& path, const scene::Scene& scene);
 bool saveLevel(const std::filesystem::path& path, const scene::Scene& scene, OutlinerLayout& outliner, std::string& error_message);
-bool setStartupLevel(const std::filesystem::path& path, const std::string& name);
 
 } // namespace editor

@@ -3,6 +3,7 @@
 #include <engine/asset/materialasset.h>
 #include <engine/asset/textureasset.h>
 #include <engine/asset/meshasset.h>
+#include <engine/core/utility/log.h>
 #include <cmath>
 
 #include <imgui.h>
@@ -238,22 +239,34 @@ void EditorWorkspace::drawAssetControls(bool open_menu)
 }
 
 
+static preview::Thumbnail buildPreview(const std::shared_ptr<const AssetFileIndex>& index, const fs::path& relative, asset::EAssetType type)
+{
+	try
+	{
+		return preview::build(index->registry, relative, type);
+	}
+	catch (const std::exception&)
+	{
+		return {};
+	}
+}
+
+
 void EditorWorkspace::requestPreview(asset::AssetId id, const std::filesystem::path& relative, asset::EAssetType type)
 {
-	if (!asset_index_ || asset_scan_.valid() || preview_job_.valid() || thumbnails_.contains(id)) return;
-	preview_id_ = id;
-	preview_generation_ = asset_generation_;
-	preview_job_ = std::async(std::launch::async, [index = asset_index_, relative, type]() -> preview::Thumbnail
+	if (!asset_index_ || asset_scan_.valid() || asset_refresh_pending_ || preview_paused_ || preview_job_.valid() || thumbnails_.contains(id)) return;
+	try
 	{
-		try
-		{
-			return preview::build(index->registry, relative, type);
-		}
-		catch (const std::exception&)
-		{
-			return {};
-		}
-	});
+		preview_job_ = std::async(std::launch::async, buildPreview, asset_index_, relative, type);
+		preview_id_ = id;
+		preview_generation_ = asset_generation_;
+	}
+	catch (const std::exception& error)
+	{
+		// Avoid retrying a failed launch for every visible tile on every frame.
+		preview_paused_ = true;
+		LOG_WARNING("Editor", "Could not start asset preview. Refresh the Asset Browser to retry. {}", error.what());
+	}
 }
 
 
@@ -271,6 +284,7 @@ void EditorWorkspace::drawAssetBrowser(scene::Scene& scene)
 			if (!asset_index_->folders.contains(asset_folder_)) asset_folder_.clear();
 			if (!asset_index_->folders.contains(selected_folder_)) selected_folder_.clear();
 			++asset_generation_;
+			preview_paused_ = false;
 			thumbnails_.clear();
 		}
 		if (!asset_scan_.valid() && asset_refresh_pending_ && (asset_browser_visible_ || inspect_assets))
@@ -326,6 +340,10 @@ void EditorWorkspace::drawAssetBrowser(scene::Scene& scene)
 	else if (!asset_scan_error_.empty())
 	{
 		ImGui::TextWrapped("Indexing failed. %s", asset_scan_error_.c_str());
+	}
+	else if (preview_paused_)
+	{
+		ImGui::TextWrapped("Previews paused. Click Refresh to retry.");
 	}
 	else if (asset_index_)
 	{
