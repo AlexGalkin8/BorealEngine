@@ -47,6 +47,8 @@ public:
 		Scene(const Scene&) = delete;
 		Scene& operator=(const Scene&) = delete;
 
+		uint32_t getPrimitiveRemapCount() const;
+
 		RadeonRaysContext::Buffer handle;
 		IBuffer* hit_remap;
 		IBuffer* primitive_remap;

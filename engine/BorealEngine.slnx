@@ -185,6 +185,7 @@
   </Folder>
   <Folder Name="/shaders/raytracing/">
     <File Path="shaders/raytracing/ray_compaction.hlsl" />
+    <File Path="shaders/raytracing/ray_hit_remap.hlsli" />
     <File Path="shaders/raytracing/ray_material.hlsli" />
     <File Path="shaders/raytracing/ray_scene_hits.hlsl" />
     <File Path="shaders/raytracing/ray_sorting.hlsl" />
@@ -221,6 +222,7 @@
     <File Path="shaders/shared/pixel_gi.hlsli" />
     <File Path="shaders/shared/point_light.hlsli" />
     <File Path="shaders/shared/postprocess.hlsli" />
+    <File Path="shaders/shared/ray_traversal.hlsli" />
     <File Path="shaders/shared/shadows.hlsli" />
     <File Path="shaders/shared/types.hlsli" />
   </Folder>

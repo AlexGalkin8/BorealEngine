@@ -30,6 +30,7 @@ public:
 		bool closest_hit;
 		const RadeonRaysTLAS::Scene* scene;
 		D3D12WideBvh* wide;
+		bool indexed;
 
 		IPipelineState* shared_pipeline = nullptr;
 		RadeonRaysStats* counters = nullptr;

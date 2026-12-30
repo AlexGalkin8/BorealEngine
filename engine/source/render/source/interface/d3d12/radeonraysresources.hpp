@@ -33,6 +33,8 @@ public:
 	RadeonRaysResources& operator=(const RadeonRaysResources&) = delete;
 
 	IBuffer* reserveTraceScratch(const RadeonRaysContext& sdk, uint32_t ray_count);
+	IBuffer* reserveSharedWideStack(uint32_t ray_count);
+	bool reserveActiveIndices(uint32_t ray_count);
 	bool reserveCompaction(uint32_t ray_count);
 	bool reserveSorting();
 	const CompactionBuffers& getCompaction() const { return compaction_; }
@@ -47,9 +49,18 @@ public:
 	FenceValue getLastFence() const { return retired_.lastSubmission(); }
 
 private:
+	IBuffer* reserveTraceBytes(size_t size);
+	UniqueBuffer allocateTraceScratch(size_t size);
+	void trimTraceScratch();
+
+private:
 	D3D12RenderDevice& device_;
 	UniqueBuffer trace_scratch_;
-	uint32_t trace_capacity_ = 0;
+	uint32_t sdk_ray_count_ = 0;
+	size_t sdk_trace_bytes_ = 0;
+	size_t frame_trace_bytes_ = 0;
+	size_t trim_target_ = 0;
+	uint32_t trim_frames_ = 0;
 	CompactionBuffers compaction_;
 	uint32_t compaction_capacity_ = 0;
 	UniqueBuffer sort_buckets_;

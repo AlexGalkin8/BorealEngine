@@ -6,6 +6,7 @@
 #include "d3d12renderdevice.hpp"
 
 #include <engine/core/utility/log.h>
+#include <engine/core/utility/utility.h>
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,7 @@ std::unique_ptr<RadeonRaysContext> RadeonRaysContext::create(D3D12RenderDevice& 
 	const DWORD length = GetModuleFileNameW(nullptr, filename.data(), static_cast<DWORD>(filename.size()));
 	if (length == 0 || length >= filename.size())
 	{
+		LOG_WARNING("Radeon Rays", "Cannot locate the executable directory (Win32 error {}).", GetLastError());
 		return nullptr;
 	}
 	const auto dll = std::filesystem::path(filename.data()).parent_path() / L"boreal-radeonrays.dll";
@@ -28,12 +30,16 @@ std::unique_ptr<RadeonRaysContext> RadeonRaysContext::create(D3D12RenderDevice& 
 	sdk->module_ = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 	if (!sdk->module_)
 	{
+		const DWORD error = GetLastError();
+		LOG_WARNING("Radeon Rays", "Cannot load '{}' or its dependencies (Win32 error {}).", utility::translateWStringToString(dll.native()), error);
 		return nullptr;
 	}
 
-	const auto bind = [module = sdk->module_]<typename Proc>(Proc& proc, const char* name)
+	const char* missing_export = nullptr;
+	const auto bind = [module = sdk->module_, &missing_export]<typename Proc>(Proc& proc, const char* name)
 	{
 		const FARPROC address = GetProcAddress(module, name);
+		if (!address) missing_export = name;
 		static_assert(sizeof(proc) == sizeof(address));
 		std::memcpy(&proc, &address, sizeof(proc));
 		return proc != nullptr;
@@ -45,12 +51,32 @@ std::unique_ptr<RadeonRaysContext> RadeonRaysContext::create(D3D12RenderDevice& 
 		!bind(sdk->trace_sizes_, "rrGetTraceMemoryRequirements") || !bind(sdk->build_sizes_, "rrGetGeometryBuildMemoryRequirements") ||
 		!bind(sdk->build_, "rrCmdBuildGeometry") || !bind(sdk->trace_, "rrCmdIntersect"))
 	{
+		LOG_WARNING("Radeon Rays", "Incompatible boreal-radeonrays.dll. Missing required export '{}'.", missing_export);
 		return nullptr;
 	}
+#ifdef BOREAL_DEPLOY
+	// This optional SDK export controls logging for all contexts in the process.
+	decltype(&rrSetLogLevel) set_log_level = nullptr;
+	if (bind(set_log_level, "rrSetLogLevel") && set_log_level(RR_LOG_LEVEL_WARN) != RR_SUCCESS)
+	{
+		LOG_WARNING("Radeon Rays", "Cannot restrict SDK logging to warnings and errors.");
+	}
+#endif
 	const RRError error = sdk->create_context_(RR_API_VERSION, device.getD3D12Device(), device.getDirectCommandQueue(), &sdk->context_);
 	if (error != RR_SUCCESS)
 	{
-		LOG_WARNING("Software GI", "Radeon Rays context creation failed ({})", static_cast<int>(error));
+		const auto kernels = dll.parent_path() / L"radeonrays-kernels";
+		std::error_code ec;
+		if (!std::filesystem::is_directory(kernels, ec))
+		{
+			LOG_WARNING("Radeon Rays", "Cannot access '{}'. Restore the kernel directory next to boreal-radeonrays.dll.",
+				utility::translateWStringToString(kernels.native()));
+		}
+		else
+		{
+			LOG_WARNING("Radeon Rays", "rrCreateContextDX failed (RR error {}). Kernel directory '{}'.",
+				static_cast<int>(error), utility::translateWStringToString(kernels.native()));
+		}
 		return nullptr;
 	}
 	uint32_t (*scene_patch_version)() = nullptr;

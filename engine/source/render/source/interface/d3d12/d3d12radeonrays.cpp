@@ -239,7 +239,14 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 	{
 		return false;
 	}
-	auto* trace_scratch = impl_->buffers.reserveTraceScratch(*impl_->sdk, ray_count);
+	const auto* scene = impl_->tlas.find(geometry);
+	if (scene && !scene->ready)
+	{
+		return false;
+	}
+	auto* trace_scratch = scene && scene->hierarchy
+		? impl_->buffers.reserveSharedWideStack(ray_count)
+		: impl_->buffers.reserveTraceScratch(*impl_->sdk, ray_count);
 	if (!trace_scratch)
 	{
 		return false;
@@ -248,21 +255,24 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 	const bool primary_trace = closest_hit && isPrimaryRayStage(stage) && (second_ray_count == 0 || isPrimaryRayStage(second_stage));
 	const bool sort_requested = primary_trace && impl_->sorting_mode == ERaySortingMode::kOriginDirection &&
 		impl_->ray_sorting.hasValidBounds();
-	const bool compact_any_hit = !closest_hit && impl_->compaction_mode == ERayCompactionMode::kAnyHit;
-	const bool prepared = (sort_requested || compact_any_hit) && impl_->ray_compaction.prepare(ray_count);
+	// Secondary closest-hit batches contain holes from rejected paths and shared lighting samples.
+	const bool bounce = stage == ERayTraceStage::kGiBounce || stage == ERayTraceStage::kSpecularBounce;
+	const bool compact_requested = closest_hit
+		? bounce && impl_->compaction_mode == ERayCompactionMode::kAnyHitAndBounces
+		: impl_->compaction_mode != ERayCompactionMode::kDisabled;
+	// Shared wide traversal can fetch by index and write directly to the original hit slot.
+	// Sorted primaries and the SDK still require contiguous ray and hit buffers.
+	const bool indexed = compact_requested && scene && scene->hierarchy && impl_->ray_compaction.prepareIndices(ray_count);
+	const bool prepared = !indexed && (sort_requested || compact_requested) && impl_->ray_compaction.prepare(ray_count);
 	const bool sorted = sort_requested && prepared && impl_->ray_sorting.prepare();
-	const bool compact = sorted || (compact_any_hit && prepared);
+	const bool compact = sorted || (compact_requested && prepared);
 	const auto& compaction = impl_->buffers.getCompaction();
-	const auto* scene = impl_->tlas.find(geometry);
-	if (scene && !scene->ready)
-	{
-		return false;
-	}
+	IBuffer* active_count = indexed ? compaction.indices.get() : (compact ? compaction.count.get() : nullptr);
 	const auto wide = impl_->wide_scenes.find(&geometry);
 	RadeonRaysTraversal::Dispatch trace{
 		native, geometry, compact ? *compaction.rays : rays, compact ? *compaction.hits : hits, scratch,
-		compact ? compaction.count.get() : nullptr, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
-		closest_hit, scene, wide == impl_->wide_scenes.end() ? nullptr : wide->second.get()
+		active_count, ray_count, compact ? 0 : ray_offset, compact ? 0 : hit_offset,
+		closest_hit, scene, wide == impl_->wide_scenes.end() ? nullptr : wide->second.get(), indexed
 	};
 #ifndef BOREAL_DEPLOY
 	trace.counters = impl_->counters.prepareTrace(native) ? &impl_->counters : nullptr;
@@ -279,7 +289,11 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 	bool success;
 	{
 		PROFILE_GPU(commands, rayTraceZone(stage, second_ray_count != 0));
-		if (sorted)
+		if (indexed)
+		{
+			impl_->ray_compaction.compactIndices(native, rays, hits, ray_count, ray_offset, hit_offset, closest_hit);
+		}
+		else if (sorted)
 		{
 			impl_->ray_sorting.sortRays(native, rays, ray_count, ray_offset);
 		}
@@ -288,11 +302,21 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 			impl_->ray_compaction.compactRays(native, rays, ray_count, ray_offset);
 		}
 		success = impl_->traversal.execute(trace);
-		if (compact)
+		if (indexed)
+		{
+			native.transitionBuffer(*compaction.indices, EResourceState::kShaderResourceIndirectArgument, EResourceState::kCommon);
+		}
+		else if (compact)
 		{
 			impl_->ray_compaction.scatterHits(native, hits, ray_count, hit_offset, closest_hit, success);
+			// For sorted shared rays the traversal barrier covers only the temporary hit buffer.
+			if (success && trace.shared_pipeline && closest_hit)
+			{
+				native.bufferUavBarrier(hits);
+			}
 		}
-		if (success && closest_hit && scene)
+		// Shared traversal already wrote global primitive IDs, including for sorted rays.
+		if (success && closest_hit && scene && !scene->hierarchy)
 		{
 			impl_->tlas.remapSceneHits(native, *scene, hits, ray_count, hit_offset);
 		}

@@ -8,7 +8,8 @@ namespace render {
 enum class ERayCompactionMode : uint32_t
 {
 	kDisabled,
-	kAnyHit
+	kAnyHit,
+	kAnyHitAndBounces
 };
 
 enum class ERaySortingMode : uint32_t

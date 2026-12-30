@@ -68,11 +68,6 @@ uint encodeWideNode(uint base, uint count)
     return (base << kWideCountBits) | (count - 1);
 }
 
-uint encodeWideLeaf(uint binary_index)
-{
-    return kWideLeafBit | binary_index;
-}
-
 uint encodeWideCluster(uint base, uint count)
 {
     return kWideClusterTag | encodeWideNode(base, count);

@@ -1,5 +1,9 @@
+#include "shared/ray_traversal.hlsli"
 #include "raytracing/traversal/radeon_intersections.hlsli"
 #include "raytracing/bvh/radeon_wide_bvh.hlsli"
+#ifndef RAY_TRACE_ANY
+#include "raytracing/ray_hit_remap.hlsli"
+#endif
 
 struct RadeonTransform
 {
@@ -14,6 +18,8 @@ cbuffer WideSceneTraceConstants : register(b0)
     uint gFirstWorldInstance;
     uint gNodeBits;
     uint gInstanceCount;
+    uint gIndexedRays;
+    uint gPrimitiveRemapCount;
 }
 
 StructuredBuffer<RadeonBvhNode> gTopNodes : register(t0);
@@ -21,11 +27,13 @@ StructuredBuffer<SharedBlasInstance> gInstances : register(t1);
 StructuredBuffer<RadeonCompactWideNode> gWideNodes : register(t2);
 StructuredBuffer<RadeonWideTriangle> gTriangles : register(t3);
 RWStructuredBuffer<RadeonTransform> gTransforms : register(u0);
-RWStructuredBuffer<uint> gActiveRayCount : register(u1);
+StructuredBuffer<uint> gActiveRayCount : register(t6);
 RWStructuredBuffer<RayTracingRay> gRays : register(u2);
 #ifdef RAY_TRACE_ANY
 RWStructuredBuffer<uint> gHits : register(u3);
 #else
+StructuredBuffer<RayTracingInstanceHitRemap> gInstanceRemap : register(t4);
+StructuredBuffer<uint> gPrimitiveRemap : register(t5);
 RWStructuredBuffer<RayTracingHit> gHits : register(u3);
 #endif
 RWStructuredBuffer<uint> gStack : register(u4);
@@ -33,12 +41,13 @@ RWStructuredBuffer<uint> gStack : register(u4);
 RWStructuredBuffer<uint4> gTraversalCounts : register(u5);
 #endif
 
-static const uint kGroupSize = 128;
-static const uint kLocalStackSize = 8;
+static const uint kGroupSize = kWideTraceGroupSize;
+static const uint kLocalStackSize = kSharedWideLocalStackSize;
 // The shared hierarchy uses 00 for TLAS, 10 for BLAS nodes and 11 for triangle clusters.
 // The unused 01 tag identifies a compressed stack entry without changing the hierarchy format.
 static const uint kPendingGroupTag = 0x40000000u;
 static const uint kPendingParentMask = 0x00ffffffu;
+static const uint gStackStride = min(gRayCount, kSharedWideStackSlots);
 #include "raytracing/traversal/wide_stack.hlsli"
 
 #if defined(RAY_TRACE_ANY) && !defined(RAY_TRACE_INDIRECT)
@@ -50,20 +59,19 @@ uint packPendingGroup(uint parent, uint order)
     return kPendingGroupTag | (order << 24) | parent;
 }
 
-uint popPendingAddress(uint ray_index, uint local_index, uint node_mask, uint instance, uint node_base, inout uint stack_size)
+uint popPendingAddress(uint stack_index, uint local_index, uint instance, uint node_base, inout uint stack_size)
 {
-    const uint token = popPending(ray_index, local_index, stack_size);
+    const uint token = popPending(stack_index, local_index, stack_size);
     if ((token & kWideClusterTag) != kPendingGroupTag)
     {
         return token;
     }
 
-    const uint packed_parent = token & kPendingParentMask;
-    const uint parent = packed_parent << kWideCountBits;
-    const uint group_instance = parent >> gNodeBits;
-    const uint group_base = group_instance == instance ? node_base : gInstances[group_instance].padding.x;
-    const RadeonCompactWideNode node = gWideNodes[group_base + ((parent & node_mask) >> kWideCountBits)];
-    const uint prefix = (parent & ~node_mask) | kWideLeafBit;
+    // BLAS siblings are popped before any earlier TLAS entry can switch instances.
+    // The compressed token only needs the local parent index, even for high instance IDs.
+    const uint parent = token & kPendingParentMask;
+    const RadeonCompactWideNode node = gWideNodes[node_base + parent];
+    const uint prefix = (instance << gNodeBits) | kWideLeafBit;
     const uint first = (token >> 24) & 3u;
     const uint second = (token >> 26) & 3u;
     const uint third = (token >> 28) & 3u;
@@ -72,12 +80,12 @@ uint popPendingAddress(uint ray_index, uint local_index, uint node_mask, uint in
         if (stack_size + 2 > kStackCapacity)
         {
             // Leave the remaining siblings compressed when only one entry is free.
-            pushPending(packPendingGroup(packed_parent, second | (third << 2) | (third << 4)), ray_index, local_index, stack_size);
+            pushPending(packPendingGroup(parent, second | (third << 2) | (third << 4)), stack_index, local_index, stack_size);
             return decodeCompactWideAddress(node, first) | prefix;
         }
-        pushPending(decodeCompactWideAddress(node, third) | prefix, ray_index, local_index, stack_size);
+        pushPending(decodeCompactWideAddress(node, third) | prefix, stack_index, local_index, stack_size);
     }
-    pushPending(decodeCompactWideAddress(node, second) | prefix, ray_index, local_index, stack_size);
+    pushPending(decodeCompactWideAddress(node, second) | prefix, stack_index, local_index, stack_size);
     return decodeCompactWideAddress(node, first) | prefix;
 }
 
@@ -154,7 +162,7 @@ void writeHit(uint ray_index, uint instance, uint primitive, float2 uv)
     hit.instance = instance;
     hit.primitive_index = primitive;
     hit.uv = uv;
-    gHits[ray_index] = hit;
+    gHits[ray_index] = remapSceneHit(hit, gInstanceRemap, gPrimitiveRemap, gInstanceCount, gPrimitiveRemapCount);
 #endif
 }
 
@@ -177,22 +185,20 @@ void recordTraversal(uint ray_index, uint visits, uint triangles, uint entries)
 }
 #endif
 
-[numthreads(kGroupSize, 1, 1)]
-void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThreadID)
+void traceRay(uint ray_index, uint count, uint stack_index, uint local_index)
 {
-    uint ray_index = id.x;
-#ifdef RAY_TRACE_INDIRECT
-    const uint count = gActiveRayCount[0];
-#else
-    const uint count = gRayCount;
-#endif
-#if defined(RAY_TRACE_ANY) && !defined(RAY_TRACE_INDIRECT)
-    ray_index = compactLocalRays(ray_index, count, local_id.x);
-#endif
     if (ray_index >= count)
     {
         return;
     }
+#ifdef RAY_TRACE_INDIRECT
+    // Sorted batches supply only a count and already have contiguous ray storage.
+    [branch]
+    if (gIndexedRays != 0)
+    {
+        ray_index = gActiveRayCount[kRayIndexHeaderWords + ray_index];
+    }
+#endif
     const RayTracingRay ray = gRays[ray_index];
     if (ray.max_t <= 0.0)
     {
@@ -235,7 +241,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     overflow = true;
                     break;
                 }
-                pushPending(children.y, ray_index, local_id.x, stack_size);
+                pushPending(children.y, stack_index, local_index, stack_size);
             }
             if (children.x != kWideInvalid)
             {
@@ -330,8 +336,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                         }
                     }
                 }
-                const uint packed_parent = (address & ~kWideClusterTag) >> kWideCountBits;
-                const bool group_pending = pending_count > 1 && packed_parent <= kPendingParentMask;
+                const bool group_pending = pending_count > 1 && base <= kPendingParentMask;
                 const uint pending_words = group_pending ? 1 : pending_count;
                 if (stack_size + pending_words > kStackCapacity)
                 {
@@ -344,7 +349,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     {
                         pending_order |= ((pending_order >> 2) & 3u) << 4;
                     }
-                    pushPending(packPendingGroup(packed_parent, pending_order), ray_index, local_id.x, stack_size);
+                    pushPending(packPendingGroup(base, pending_order), stack_index, local_index, stack_size);
                 }
                 else
                 {
@@ -352,7 +357,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                     for (uint i = pending_count; i > 0; --i)
                     {
                         const uint slot = (pending_order >> ((i - 1) * 2)) & 3u;
-                        pushPending(decodeCompactWideAddress(node, slot) | prefix | kWideLeafBit, ray_index, local_id.x, stack_size);
+                        pushPending(decodeCompactWideAddress(node, slot) | prefix | kWideLeafBit, stack_index, local_index, stack_size);
                     }
                 }
                 if (nearest_slot != kWideInvalid)
@@ -362,7 +367,7 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
                 }
             }
         }
-        address = popPendingAddress(ray_index, local_id.x, node_mask, instance, node_base, stack_size);
+        address = popPendingAddress(stack_index, local_index, instance, node_base, stack_size);
     }
     if (overflow)
     {
@@ -372,4 +377,31 @@ void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThre
     recordTraversal(ray_index, visits, triangle_tests, entries);
 #endif
     writeHit(ray_index, hit_instance, primitive, uv);
+}
+
+
+[numthreads(kGroupSize, 1, 1)]
+void computeShader(uint3 id : SV_DispatchThreadID, uint3 local_id : SV_GroupThreadID, uint3 group_id : SV_GroupID)
+{
+#ifdef RAY_TRACE_INDIRECT
+    const uint count = min(gActiveRayCount[0], gRayCount);
+#else
+    const uint count = gRayCount;
+#endif
+    // Keep the loop group-uniform for local compaction, including the final partial group.
+    // A lane always owns the same spill column, independent of the ray permutation.
+    [loop]
+    for (uint base = group_id.x * kGroupSize; base < count; base += kSharedWideStackSlots)
+    {
+        uint ray_index = base + local_id.x;
+#if defined(RAY_TRACE_ANY) && !defined(RAY_TRACE_INDIRECT)
+        // The next permutation reuses the LDS stacks of all waves in the group.
+        if (base >= kSharedWideStackSlots)
+        {
+            GroupMemoryBarrierWithGroupSync();
+        }
+        ray_index = compactLocalRays(ray_index, count, local_id.x);
+#endif
+        traceRay(ray_index, count, id.x, local_id.x);
+    }
 }

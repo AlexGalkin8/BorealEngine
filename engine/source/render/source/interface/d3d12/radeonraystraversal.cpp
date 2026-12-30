@@ -6,16 +6,26 @@
 #include "d3d12widebvh.hpp"
 #include "pipelinestatemanager.hpp"
 #include "radeonraysstats.hpp"
+#include "../../../../../shaders/shared/ray_traversal.hlsli"
 
 #include <engine/core/utility/log.h>
 #include <engine/render/debug/gpuprofiler.h>
+
+#include <algorithm>
 
 
 namespace render {
 
 namespace {
 
-constexpr uint32_t kRadeonSceneTraceGroupSize = 128;
+static_assert((kRayIndexHeaderWords - kRayDispatchWord) * sizeof(uint32_t) == sizeof(D3D12_DISPATCH_ARGUMENTS));
+constexpr uint32_t kInstanceRemapSlot = 10;
+constexpr uint32_t kPrimitiveRemapSlot = 11;
+
+constexpr uint32_t traversalCounterSlot(bool closest_hit)
+{
+	return closest_hit ? kPrimitiveRemapSlot + 1 : kInstanceRemapSlot;
+}
 
 }  // namespace
 
@@ -65,19 +75,26 @@ IPipelineState* RadeonRaysTraversal::prepareSharedWideTrace(bool closest_hit, bo
 		{
 			desc.shader_state.addDefine(L"RAY_TRACE_WORLD_SPACE_ONLY", L"1");
 		}
-		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 4);
+		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 6);
 		for (uint32_t slot = 0; slot < 4; ++slot)
 		{
 			desc.resource_layout_state[slot + 1] = RootParameter::makeSRVDescriptor(slot);
 		}
-		for (uint32_t slot = 0; slot < 5; ++slot)
+		desc.resource_layout_state[5] = RootParameter::makeUAVDescriptor(0);
+		desc.resource_layout_state[6] = RootParameter::makeSRVDescriptor(6);
+		for (uint32_t slot = 2; slot < 5; ++slot)
 		{
 			desc.resource_layout_state[slot + 5] = RootParameter::makeUAVDescriptor(slot);
+		}
+		if (closest_hit)
+		{
+			desc.resource_layout_state[kInstanceRemapSlot] = RootParameter::makeSRVDescriptor(4);
+			desc.resource_layout_state[kPrimitiveRemapSlot] = RootParameter::makeSRVDescriptor(5);
 		}
 		if (sample_traversal)
 		{
 			desc.shader_state.addDefine(L"RAY_TRACE_SAMPLE_TRAVERSAL", L"1");
-			desc.resource_layout_state[10] = RootParameter::makeUAVDescriptor(5);
+			desc.resource_layout_state[traversalCounterSlot(closest_hit)] = RootParameter::makeUAVDescriptor(5);
 		}
 		pipeline = pipeline_state_manager_.createPipelineState(desc);
 	}
@@ -155,7 +172,7 @@ bool RadeonRaysTraversal::execute(const Dispatch& trace) const
 		}
 	}
 	// The SDK binds a native compute root signature, bypassing the command list cache.
-	if (trace.scene)
+	if (trace.scene && !trace.shared_pipeline)
 	{
 		commands.restoreDescriptorHeap();
 	}
@@ -174,33 +191,56 @@ void RadeonRaysTraversal::dispatchSharedWideTrace(const Dispatch& trace) const
 	const auto& scene = *trace.scene;
 	using State = EResourceState;
 	const auto& hierarchy = *scene.hierarchy;
-	for (IBuffer* buffer : { hierarchy.nodes.get(), hierarchy.blas.roots.get(), hierarchy.blas.arena.get() })
+	IBuffer* const inputs[] = { hierarchy.nodes.get(), hierarchy.blas.roots.get(), hierarchy.blas.arena.get(),
+		trace.closest_hit ? scene.hit_remap : nullptr, trace.closest_hit ? scene.primitive_remap : nullptr };
+	for (IBuffer* buffer : inputs)
 	{
-		commands.transitionBuffer(*buffer, State::kCommon, State::kShaderResource);
+		if (buffer) commands.transitionBuffer(*buffer, State::kCommon, State::kShaderResource);
+	}
+	// Indexed compaction already transitioned the argument buffer for both reads.
+	// Packed batches supply just a count and use the same bounded dispatch as direct traces.
+	if (trace.active_count && !trace.indexed)
+	{
+		commands.transitionBuffer(*trace.active_count, State::kUnorderedAccess, State::kShaderResource);
 	}
 	commands.setPipelineState(*trace.shared_pipeline);
 	auto* native = commands.getD3D12CommandList();
-	const uint32_t constants[] = { trace.count, scene.first_world_instance, hierarchy.shared_node_bits, scene.instance_count };
-	commands.setComputeRoot32BitConstants(0, 4, constants);
+	const uint32_t constants[] = { trace.count, scene.first_world_instance, hierarchy.shared_node_bits,
+		scene.instance_count, trace.indexed ? 1u : 0u, trace.closest_hit ? scene.getPrimitiveRemapCount() : 0u };
+	commands.setComputeRoot32BitConstants(0, 6, constants);
 	native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(*hierarchy.nodes));
 	native->SetComputeRootShaderResourceView(2, getBufferGpuAddress(*hierarchy.blas.roots));
 	native->SetComputeRootShaderResourceView(3, getBufferGpuAddress(*hierarchy.blas.arena));
 	native->SetComputeRootShaderResourceView(4, getBufferGpuAddress(*hierarchy.blas.arena) + hierarchy.blas.triangle_offset);
 	native->SetComputeRootUnorderedAccessView(5, getBufferGpuAddress(trace.geometry) + hierarchy.transform_offset);
-	native->SetComputeRootUnorderedAccessView(6, getBufferGpuAddress(trace.active_count ? *trace.active_count : trace.scratch));
+	native->SetComputeRootShaderResourceView(6, getBufferGpuAddress(trace.active_count ? *trace.active_count : *hierarchy.nodes));
 	native->SetComputeRootUnorderedAccessView(7, getBufferGpuAddress(trace.rays) + trace.ray_offset);
 	native->SetComputeRootUnorderedAccessView(8, getBufferGpuAddress(trace.hits) + trace.hit_offset);
 	native->SetComputeRootUnorderedAccessView(9, getBufferGpuAddress(trace.scratch));
+	if (trace.closest_hit)
+	{
+		IBuffer& primitives = scene.primitive_remap ? *scene.primitive_remap : *scene.hit_remap;
+		native->SetComputeRootShaderResourceView(kInstanceRemapSlot, getBufferGpuAddress(*scene.hit_remap));
+		native->SetComputeRootShaderResourceView(kPrimitiveRemapSlot, getBufferGpuAddress(primitives));
+	}
 #ifndef BOREAL_DEPLOY
 	if (trace.counters)
 	{
-		trace.counters->bindTraversalCounters(commands, 10);
+		trace.counters->bindTraversalCounters(commands, traversalCounterSlot(trace.closest_hit));
 	}
 #endif
-	commands.dispatch((trace.count + kRadeonSceneTraceGroupSize - 1) / kRadeonSceneTraceGroupSize, 1, 1);
-	for (IBuffer* buffer : { hierarchy.nodes.get(), hierarchy.blas.roots.get(), hierarchy.blas.arena.get() })
+	if (trace.indexed)
 	{
-		commands.transitionBuffer(*buffer, State::kShaderResource, State::kCommon);
+		commands.dispatchIndirect(*trace.active_count, kRayDispatchWord * sizeof(uint32_t));
+	}
+	else
+	{
+		const uint32_t slots = std::min(trace.count, kSharedWideStackSlots);
+		commands.dispatch((slots + kWideTraceGroupSize - 1) / kWideTraceGroupSize, 1, 1);
+	}
+	for (IBuffer* buffer : inputs)
+	{
+		if (buffer) commands.transitionBuffer(*buffer, State::kShaderResource, State::kCommon);
 	}
 	commands.bufferUavBarrier(trace.hits);
 	commands.bufferUavBarrier(trace.scratch);

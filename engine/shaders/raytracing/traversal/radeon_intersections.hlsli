@@ -66,7 +66,10 @@ uint2 intersectChildren(RadeonBvhNode node, RadeonRaySlabs slabs, float3 origin,
     const float2 right = intersectBounds(origin, slabs, node.right_min_or_v2, node.right_max_or_v3, min_t, max_t);
     const uint left_child = left.x <= left.y ? node.left_child : kRayTracingMiss;
     const uint right_child = right.x <= right.y ? node.right_child : kRayTracingMiss;
-    return left.x < right.x && left_child != kRayTracingMiss ? uint2(left_child, right_child) : uint2(right_child, left_child);
+    // A missed right box can still have a smaller entry distance. Follow a lone left
+    // child directly instead of pushing it and immediately popping it again.
+    const bool left_first = right_child == kRayTracingMiss || (left_child != kRayTracingMiss && left.x < right.x);
+    return left_first ? uint2(left_child, right_child) : uint2(right_child, left_child);
 }
 
 bool intersectTriangle(float3 v0, float3 v1, float3 v2, float3 direction, float3 origin,

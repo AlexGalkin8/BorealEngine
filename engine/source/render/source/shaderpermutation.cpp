@@ -231,29 +231,20 @@ void registerIndirect(Registry& r)
 
 void registerTraversal(Registry& r)
 {
-	r.kernels(L"raytracing/ray_compaction", { nullptr, L"RAY_COMPACT_SCATTER" });
+	r.kernels(L"raytracing/ray_compaction", { nullptr, L"RAY_COMPACT_SCATTER", L"RAY_COMPACT_INDICES" });
 	r.kernels(L"raytracing/ray_sorting", { nullptr, L"RAY_SORT_HISTOGRAM", L"RAY_SORT_PREFIX" });
 	r.kernels(L"raytracing/bvh/radeon_alternate_roots", { nullptr, L"SHARED_WIDE_REFIT" });
 	constexpr auto build = L"raytracing/bvh/radeon_wide_build";
-	for (bool stats : { false, true })
+	r.kernels(L"raytracing/bvh/radeon_treelet_optimize", { nullptr, L"TREELET_INIT", L"TREELET_BUILD_STATS" });
+	for (unsigned size : { 1u, 2u, 4u, 8u })
 	{
-		Defines treelet, wide;
-		if (stats)
-		{
-			treelet.push_back({ L"TREELET_BUILD_STATS", L"1" });
-			wide.push_back({ L"WIDE_BUILD_STATS", L"1" });
-		}
-		r.kernels(L"raytracing/bvh/radeon_treelet_optimize", { nullptr, L"TREELET_INIT" }, treelet);
-		for (unsigned size : { 1u, 2u, 4u, 8u })
-		{
-			auto leaf = wide;
-			leaf.push_back({ L"WIDE_LEAF_CLUSTERS", std::to_wstring(size) });
-			r.kernels(build, { nullptr, L"WIDE_EMIT" }, leaf);
-		}
-		wide.push_back({ L"WIDE_SHARED_BUILD", L"1" });
-		wide.push_back({ L"WIDE_LEAF_CLUSTERS", L"2" });
-		r.kernels(build, { nullptr, L"WIDE_EMIT", L"WIDE_DEPTH_FIRST_LINKS", L"WIDE_SAH_INIT", L"WIDE_SAH_PLAN" }, wide);
+		r.kernels(build, { nullptr, L"WIDE_EMIT", L"WIDE_BUILD_STATS" }, { { L"WIDE_LEAF_CLUSTERS", std::to_wstring(size) } });
 	}
+	Defines shared = { { L"WIDE_SHARED_BUILD", L"1" }, { L"WIDE_LEAF_CLUSTERS", L"2" } };
+	r.kernels(build, { nullptr, L"WIDE_EMIT", L"WIDE_DEPTH_FIRST_LINKS", L"WIDE_SAH_INIT", L"WIDE_SAH_PLAN" }, shared);
+	shared.push_back({ L"WIDE_BUILD_STATS", L"1" });
+	r.kernels(build, { nullptr, L"WIDE_EMIT" }, shared);
+
 	for (bool any : { false, true })
 	{
 		for (bool indirect : { false, true })
@@ -261,7 +252,7 @@ void registerTraversal(Registry& r)
 			Defines common;
 			if (any) common.push_back({ L"RAY_TRACE_ANY", L"1" });
 			if (indirect) common.push_back({ L"RAY_TRACE_INDIRECT", L"1" });
-			for (unsigned size : { 1u, 2u, 4u, 8u })
+			for (unsigned size : { 1u, 2u })
 			{
 				auto defines = common;
 				defines.push_back({ L"WIDE_LEAF_CLUSTERS", std::to_wstring(size) });

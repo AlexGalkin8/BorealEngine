@@ -68,7 +68,7 @@ void writeWideAddress(uint index, uint address)
     }
 #endif
 }
-#ifdef WIDE_LEAF_CLUSTERS
+
 RWStructuredBuffer<RadeonWideTriangle> gTriangles : register(u3);
 
 void emitTriangle(uint destination, uint binary_index)
@@ -111,7 +111,6 @@ bool isClusterRoot(uint index)
     return collectCluster(index, leaves) != 0;
 #endif
 }
-#endif
 
 RadeonWideChild makeChild(uint index, float3 bounds_min, float3 bounds_max)
 {
@@ -135,11 +134,7 @@ uint getFixedFrontier(uint index, out RadeonWideChild children[kWideWidth])
         const uint previous_count = count;
         for (uint slot = 0; slot < previous_count; ++slot)
         {
-            if (children[slot].address < gInternalCount
-#ifdef WIDE_LEAF_CLUSTERS
-                && !isClusterRoot(children[slot].address)
-#endif
-                )
+            if (children[slot].address < gInternalCount && !isClusterRoot(children[slot].address))
             {
                 const RadeonBvhNode node = gBinaryNodes[children[slot].address];
                 children[slot] = makeChild(node.left_child, node.left_min_or_v0, node.left_max_or_v1);
@@ -197,13 +192,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #elif defined(WIDE_DEPTH_FIRST_LINKS)
     linkDepthFirstChildren(index);
 #elif defined(WIDE_EMIT)
-#ifdef WIDE_LEAF_CLUSTERS
     if (gInternalCount == 0 && index == 0)
     {
         emitTriangle(0, 0);
         return;
     }
-#endif
     if (index >= gInternalCount)
     {
         return;
@@ -219,7 +212,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-#ifdef WIDE_LEAF_CLUSTERS
     const uint address = gAddresses[index];
     if (isWideCluster(address))
     {
@@ -232,11 +224,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         }
         return;
     }
-#endif
     RadeonWideChild children[kWideWidth];
     const uint count = getFrontier(index, children);
     const uint base = gAddresses[index] >> kWideCountBits;
-#if defined(WIDE_LEAF_CLUSTERS) && !defined(WIDE_SHARED_BUILD)
+#ifndef WIDE_SHARED_BUILD
     // Singleton leaves also use the packed layout so traversal has one leaf path.
     uint singleton_count = 0;
     for (uint slot = 0; slot < count; ++slot)
@@ -260,12 +251,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             const uint binary_index = child.address;
             child.address = gAddresses[binary_index];
             emitTriangle((child.address & ~kWideClusterTag) >> kWideCountBits, binary_index);
-#elif defined(WIDE_LEAF_CLUSTERS)
+#else
             emitTriangle(singleton_base, child.address);
             child.address = encodeWideCluster(singleton_base, 1);
             ++singleton_base;
-#else
-            child.address = encodeWideLeaf(child.address);
 #endif
         }
         else
@@ -320,11 +309,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     {
         if (index == 0)
         {
-#ifdef WIDE_LEAF_CLUSTERS
             writeWideAddress(0, encodeWideCluster(0, 1));
-#else
-            writeWideAddress(0, encodeWideLeaf(0));
-#endif
         }
         return;
     }
@@ -332,7 +317,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     allocateContiguousChildren(index);
 #else
     uint count = 0;
-#ifdef WIDE_LEAF_CLUSTERS
     uint cluster_count = 0;
     bool inside_cluster = false;
     if (index < gInternalCount)
@@ -346,14 +330,9 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             cluster_count = 0;
         }
     }
-#endif
     if (index < gInternalCount)
     {
-        if (
-#ifdef WIDE_LEAF_CLUSTERS
-            cluster_count == 0 && !inside_cluster &&
-#endif
-            isWideRoot(index))
+        if (cluster_count == 0 && !inside_cluster && isWideRoot(index))
         {
             RadeonWideChild children[kWideWidth];
             count = getFrontier(index, children);
@@ -375,7 +354,6 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     }
     wave_base = WaveReadLaneFirst(wave_base);
     const uint offset = WavePrefixSum(allocation_count);
-#ifdef WIDE_LEAF_CLUSTERS
     const uint wave_triangles = WaveActiveSum(cluster_count);
     uint triangle_base = 0;
     if (WaveIsFirstLane() && wave_triangles != 0)
@@ -383,16 +361,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         InterlockedAdd(gNextChild[1], wave_triangles, triangle_base);
     }
     triangle_base = WaveReadLaneFirst(triangle_base) + WavePrefixSum(cluster_count);
-#endif
     if (index < gInternalCount)
     {
-#ifdef WIDE_LEAF_CLUSTERS
         if (cluster_count != 0)
         {
             writeWideAddress(index, encodeWideCluster(triangle_base, cluster_count));
             return;
         }
-#endif
         writeWideAddress(index, count == 0 ? kWideInvalid : encodeWideNode(wave_base + offset, count));
     }
 #endif

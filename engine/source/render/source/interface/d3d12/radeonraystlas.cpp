@@ -62,6 +62,12 @@ bool validateSurfaceUpdates(const RayTracingSurfaceUpdates& surfaces, std::span<
 }  // namespace
 
 
+uint32_t RadeonRaysTLAS::Scene::getPrimitiveRemapCount() const
+{
+	return primitive_remap ? static_cast<uint32_t>(primitive_remap->getDesc().size / sizeof(uint32_t)) : 0;
+}
+
+
 #ifndef BOREAL_DEPLOY
 RadeonRaysTLAS::RadeonRaysTLAS(D3D12RenderDevice& device, RadeonRaysContext& sdk, RadeonRaysResources& buffers, RadeonRaysBLAS& blas,
 	RadeonRaysStats& counters)
@@ -330,8 +336,7 @@ void RadeonRaysTLAS::remapSceneHits(D3D12CommandList& commands, const Scene& sce
 	native->SetComputeRootShaderResourceView(0, getBufferGpuAddress(*scene.hit_remap));
 	native->SetComputeRootUnorderedAccessView(1, getBufferGpuAddress(hits) + offset);
 	native->SetComputeRootShaderResourceView(3, getBufferGpuAddress(scene.primitive_remap ? *scene.primitive_remap : *scene.hit_remap));
-	const uint32_t primitive_count = scene.primitive_remap ? static_cast<uint32_t>(scene.primitive_remap->getDesc().size / 4) : 0;
-	const uint32_t constants[] = { count, scene.instance_count, primitive_count };
+	const uint32_t constants[] = { count, scene.instance_count, scene.getPrimitiveRemapCount() };
 	commands.setComputeRoot32BitConstants(2, 3, constants);
 	commands.dispatch((count + 63) / 64, 1, 1);
 	commands.bufferUavBarrier(hits);
@@ -374,7 +379,7 @@ bool RadeonRaysTLAS::buildScene(ICommandList& commands, std::span<const RayTraci
 			return false;
 		}
 	}
-	if (!prepareSceneRemap())
+	if (!shared_blas && !prepareSceneRemap())
 	{
 		return false;
 	}

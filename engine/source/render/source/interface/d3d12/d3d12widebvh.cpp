@@ -55,9 +55,6 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	const auto leaf_define = std::to_wstring(leaf_triangles);
 	ComputePipelineDesc build_desc{};
 	build_desc.shader_state.shader_name = "raytracing/bvh/radeon_wide_build";
-#ifndef BOREAL_DEPLOY
-	build_desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
-#endif
 	build_desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 2);
 	build_desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
 	for (uint32_t slot = 0; slot < 3; ++slot)
@@ -66,9 +63,13 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 	}
 	build_desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
 	build_desc.resource_layout_state[5] = RootParameter::makeUAVDescriptor(3);
+	auto emit_desc = build_desc;
+	emit_desc.shader_state.addDefine(L"WIDE_EMIT", L"1");
+#ifndef BOREAL_DEPLOY
+	build_desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
+#endif
 	IPipelineState* allocate_pipeline = pipeline_state_manager.createPipelineState(build_desc);
-	build_desc.shader_state.addDefine(L"WIDE_EMIT", L"1");
-	IPipelineState* emit_pipeline = pipeline_state_manager.createPipelineState(build_desc);
+	IPipelineState* emit_pipeline = pipeline_state_manager.createPipelineState(emit_desc);
 	if (!allocate_pipeline || !emit_pipeline)
 	{
 		return nullptr;
@@ -79,7 +80,8 @@ std::unique_ptr<D3D12WideBvh> D3D12WideBvh::create(D3D12RenderDevice& device, D3
 		{
 			ComputePipelineDesc desc{};
 			desc.shader_state.shader_name = "raytracing/traversal/radeon_wide_trace";
-			desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_define);
+			// Clustered traversal reads the actual leaf count from the node for all cluster sizes.
+			desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", leaf_triangles == 1 ? L"1" : L"2");
 			if (closest_hit)
 			{
 				desc.shader_state.addDefine(L"WIDE_CLOSEST_RAYS_PER_LANE", std::to_wstring(kCompressedClosestRaysPerLane));

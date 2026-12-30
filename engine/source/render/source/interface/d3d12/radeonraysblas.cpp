@@ -226,17 +226,18 @@ bool RadeonRaysBLAS::prepareShared()
 	{
 		ComputePipelineDesc desc{};
 		desc.shader_state.shader_name = "raytracing/bvh/radeon_treelet_optimize";
-#ifndef BOREAL_DEPLOY
-		desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
-#endif
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 2);
 		for (uint32_t slot = 0; slot < 3; ++slot)
 		{
 			desc.resource_layout_state[slot + 1] = RootParameter::makeUAVDescriptor(slot);
 		}
+		auto init_desc = desc;
+		init_desc.shader_state.addDefine(L"TREELET_INIT", L"1");
+#ifndef BOREAL_DEPLOY
+		desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
+#endif
 		treelet_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
-		desc.shader_state.addDefine(L"TREELET_INIT", L"1");
-		treelet_init_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
+		treelet_init_pipeline_ = device_.getPipelineStateManager().createPipelineState(init_desc);
 	}
 	if (!treelet_init_pipeline_ || !treelet_pipeline_)
 	{
@@ -253,9 +254,6 @@ bool RadeonRaysBLAS::prepareShared()
 		desc.shader_state.shader_name = "raytracing/bvh/radeon_wide_build";
 		desc.shader_state.addDefine(L"WIDE_LEAF_CLUSTERS", L"2");
 		desc.shader_state.addDefine(L"WIDE_SHARED_BUILD", L"1");
-#ifndef BOREAL_DEPLOY
-		desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
-#endif
 		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 3);
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
 		for (uint32_t slot = 0; slot < 5; ++slot)
@@ -272,6 +270,9 @@ bool RadeonRaysBLAS::prepareShared()
 		ComputePipelineDesc plan_desc = desc;
 		plan_desc.shader_state.addDefine(L"WIDE_SAH_PLAN", L"1");
 		sah_plan_pipeline_ = device_.getPipelineStateManager().createPipelineState(plan_desc);
+#ifndef BOREAL_DEPLOY
+		desc.shader_state.addDefine(L"WIDE_BUILD_STATS", L"1");
+#endif
 		allocate_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
 		desc.shader_state.addDefine(L"WIDE_EMIT", L"1");
 		emit_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);

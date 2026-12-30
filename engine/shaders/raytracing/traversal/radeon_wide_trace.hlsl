@@ -26,6 +26,7 @@ groupshared uint3 gLocalHits[kGroupSize];
 #else
 static const uint kLocalStackSize = 12;
 #endif
+static const uint gStackStride = gRayCount;
 #include "raytracing/traversal/wide_stack.hlsli"
 
 #ifdef RAY_TRACE_ANY

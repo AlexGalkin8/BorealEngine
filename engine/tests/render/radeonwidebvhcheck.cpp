@@ -2,6 +2,9 @@
 #include "../../source/render/source/interface/d3d12/d3d12renderdevice.hpp"
 #include "../../source/render/source/interface/d3d12/d3d12buffer.hpp"
 #include "../../source/render/source/interface/d3d12/d3d12commandlist.hpp"
+#include "../../source/render/source/interface/d3d12/radeonrayscompaction.hpp"
+#include "../../source/render/source/interface/d3d12/radeonraysresources.hpp"
+#include "../../shaders/shared/ray_traversal.hlsli"
 #include "../../source/render/source/raytracing/raytracinggeometry.hpp"
 #include "../../source/render/source/raytracing/raytracingpartition.hpp"
 #include "../../source/render/source/raytracing/raytracingscene.hpp"
@@ -39,6 +42,12 @@ constexpr auto kStructuredUav = EBufferUsage::kStructured | EBufferUsage::kUnord
 using Ray = RayTracingRay;
 using Hit = RayTracingHit;
 
+void check(bool condition, const char* message)
+{
+	if (!condition) throw std::runtime_error(message);
+}
+
+
 struct TestContext
 {
 	IRenderDevice& device;
@@ -48,10 +57,7 @@ struct TestContext
 	IRayScheduling& scheduling() const
 	{
 		auto* scheduling = tracer.getRayScheduling();
-		if (!scheduling)
-		{
-			throw std::runtime_error("Expected ray scheduling support");
-		}
+		check(scheduling != nullptr, "Expected ray scheduling support");
 		return *scheduling;
 	}
 
@@ -66,12 +72,20 @@ struct TestContext
 		return *buffers.back();
 	}
 
+	ICommandList& beginDirect(const char* name)
+	{
+		ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, name);
+		check(commands != nullptr, name);
+		return *commands;
+	}
+
 	void flush(ICommandList& commands)
 	{
-		device.submitCommandList(commands);
-		const FenceValue fence = device.executeDirectCommandLists();
-		tracer.recordSubmission(fence);
-		device.waitForDirectQueue(fence);
+		check(device.submitCommandList(commands), "Could not submit the BVH test commands");
+		const QueueFence fence = device.executeCommandLists(ECommandListType::kDirect);
+		check(fence.valid(), "BVH test execution failed");
+		tracer.recordSubmission(fence.value);
+		check(device.waitForFence(fence), "BVH test commands did not complete");
 	}
 
 	template<typename T>
@@ -85,22 +99,23 @@ struct TestContext
 	}
 
 	template<typename T>
-	std::vector<T> trace(IBuffer& geometry, IBuffer& rays, ERayCompactionMode compaction, ERaySortingMode sorting)
+	std::vector<T> trace(IBuffer& geometry, IBuffer& rays, ERayCompactionMode compaction, ERaySortingMode sorting,
+		ERayTraceStage stage = std::is_same_v<T, Hit> ? ERayTraceStage::kGiPrimary : ERayTraceStage::kGiSun,
+		uint32_t count = kRayCount)
 	{
 		constexpr bool closest = std::is_same_v<T, Hit>;
 		scheduling().setCompactionMode(compaction);
 		scheduling().setSortingMode(sorting);
-		std::vector<T> result(kRayCount + kRayOffset);
+		std::vector<T> result(count + kRayOffset);
 		const size_t bytes = result.size() * sizeof(T);
 		IBuffer& hits = allocate(bytes, sizeof(T), kStructuredUav);
 		IBuffer& readback = allocate(bytes, 0, EBufferUsage::kCpuRead);
-		ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Wide BVH check trace");
+		ICommandList& commands = beginDirect("Wide BVH check trace");
 		for (IBuffer* buffer : { &geometry, &rays, &hits })
 		{
 			commands.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
-		const auto stage = closest ? ERayTraceStage::kGiPrimary : ERayTraceStage::kGiSun;
-		const RayTraceBatch batch{ geometry, rays, hits, kRayCount, stage, kRayOffset };
+		const RayTraceBatch batch{ geometry, rays, hits, count, stage, kRayOffset };
 		if (!(closest ? tracer.traceClosestHit(commands, batch) : tracer.traceAnyHit(commands, batch)))
 		{
 			throw std::runtime_error("Ray trace failed");
@@ -188,21 +203,22 @@ void checkTreeletRestructure(TestContext& test)
 
 	ComputePipelineDesc desc{};
 	desc.shader_state.shader_name = "raytracing/bvh/radeon_treelet_optimize";
-	desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
 	desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, 2);
 	for (uint32_t slot = 0; slot < 3; ++slot)
 	{
 		desc.resource_layout_state[slot + 1] = RootParameter::makeUAVDescriptor(slot);
 	}
+	auto init_desc = desc;
+	init_desc.shader_state.addDefine(L"TREELET_INIT", L"1");
+	desc.shader_state.addDefine(L"TREELET_BUILD_STATS", L"1");
 	IPipelineState* optimize = test.device.getPipelineStateManager().createPipelineState(desc);
-	desc.shader_state.addDefine(L"TREELET_INIT", L"1");
-	IPipelineState* init = test.device.getPipelineStateManager().createPipelineState(desc);
+	IPipelineState* init = test.device.getPipelineStateManager().createPipelineState(init_desc);
 	if (!init || !optimize)
 	{
 		throw std::runtime_error("Treelet fixture pipeline creation failed");
 	}
 
-	ICommandList& commands = test.device.acquireCommandList(ECommandListType::kDirect, "Optimize crossed treelet");
+	ICommandList& commands = test.beginDirect("Optimize crossed treelet");
 	test.upload(commands, arena, input, State::kUnorderedAccess);
 	test.upload(commands, counters, zeros, State::kUnorderedAccess);
 	commands.transitionBuffer(arrivals, State::kCommon, State::kUnorderedAccess);
@@ -287,7 +303,7 @@ UniqueBuffer buildTestGeometry(TestContext& test, const std::vector<std::array<f
 	}
 	IBuffer& geometry = *result;
 	IBuffer& scratch = test.allocate(scratch_size, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
-	ICommandList& build = test.device.acquireCommandList(ECommandListType::kDirect, "Build check geometry");
+	ICommandList& build = test.beginDirect("Build check geometry");
 	test.upload(build, vertices, positions, State::kUnorderedAccess);
 	test.upload(build, index_buffer, indices, State::kUnorderedAccess);
 	build.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
@@ -318,7 +334,7 @@ void checkTraceBufferGrowth(TestContext& test)
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
 	IBuffer& hits = test.allocate(sizeof(results), sizeof(uint32_t), kStructuredUav);
 	IBuffer& readback = test.allocate(sizeof(results), 0, EBufferUsage::kCpuRead);
-	auto& commands = test.device.acquireCommandList(ECommandListType::kDirect, "Grow ray buffers within one submission");
+	ICommandList& commands = test.beginDirect("Grow ray buffers within one submission");
 	test.upload(commands, ray_buffer, rays, State::kUnorderedAccess);
 	commands.transitionBuffer(geometry, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
@@ -357,7 +373,7 @@ void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 
 	auto geometry_owner = buildTestGeometry(test, positions);
 	IBuffer& geometry = *geometry_owner;
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
-	ICommandList& upload = test.device.acquireCommandList(ECommandListType::kDirect, "Upload check rays");
+	ICommandList& upload = test.beginDirect("Upload check rays");
 	test.upload(upload, ray_buffer, rays, State::kCommon);
 	test.flush(upload);
 
@@ -389,7 +405,7 @@ void checkGeometry(RadeonTestContext& test, const std::vector<std::array<float, 
 	{
 		auto source_owner = buildTestGeometry(test, positions);
 		IBuffer& source = *source_owner;
-		ICommandList& convert = test.device.acquireCommandList(ECommandListType::kDirect, "Convert check BVH");
+		ICommandList& convert = test.beginDirect("Convert check BVH");
 		convert.transitionBuffer(source, State::kCommon, State::kUnorderedAccess);
 		auto* nodes = test.tracer.getBvhOptimization()->optimizeBLAS(convert, source, triangle_count, leaf_triangles);
 		if (!nodes || nodes == &source)
@@ -439,7 +455,7 @@ enum class ESceneKind
 };
 
 IBuffer& buildTestScene(RadeonTestContext& test, std::span<const RayTracingInstance> instances, ESceneKind kind,
-	uint32_t first_world_instance, bool mirrored_first = false)
+	uint32_t first_world_instance, bool mirrored_first = false, const std::vector<uint32_t>& primitive_ids = {})
 {
 	const uint32_t instance_count = static_cast<uint32_t>(instances.size());
 	size_t tlas_bytes = 0;
@@ -454,12 +470,18 @@ IBuffer& buildTestScene(RadeonTestContext& test, std::span<const RayTracingInsta
 	uint32_t first_triangle = 0;
 	for (const RayTracingInstance& instance : instances)
 	{
-		remap.push_back({ first_triangle, instance.triangle_count, mirrored_first && remap.empty() ? 1u : 0u });
+		remap.push_back({ first_triangle, instance.triangle_count, mirrored_first && remap.empty() ? 1u : 0u, primitive_ids.empty() ? 0u : 1u });
 		first_triangle += instance.triangle_count;
 	}
 	IBuffer& map = test.allocate(remap.size() * sizeof(remap[0]), sizeof(remap[0]), EBufferUsage::kStructured);
-	ICommandList& commands = test.device.acquireCommandList(ECommandListType::kDirect, "Build alternate-root check TLAS");
+	ICommandList& commands = test.beginDirect("Build alternate-root check TLAS");
 	test.upload(commands, map, remap, State::kCommon);
+	IBuffer* primitives = nullptr;
+	if (!primitive_ids.empty())
+	{
+		primitives = &test.allocate(primitive_ids.size() * sizeof(uint32_t), sizeof(uint32_t), EBufferUsage::kStructured);
+		test.upload(commands, *primitives, primitive_ids, State::kCommon);
+	}
 	commands.transitionBuffer(tlas, State::kCommon, State::kUnorderedAccess);
 	commands.transitionBuffer(temp, State::kCommon, State::kUnorderedAccess);
 
@@ -490,7 +512,7 @@ IBuffer& buildTestScene(RadeonTestContext& test, std::span<const RayTracingInsta
 		commands.transitionBuffer(source, State::kCommon, State::kShaderResource);
 	}
 	const uint32_t first_world = kind == ESceneKind::kNative ? UINT32_MAX : first_world_instance;
-	if (!test.tracer.buildTLAS(commands, instances, tlas, temp, map, nullptr, first_world))
+	if (!test.tracer.buildTLAS(commands, instances, tlas, temp, map, primitives, first_world))
 	{
 		throw std::runtime_error("TLAS build failed");
 	}
@@ -510,7 +532,7 @@ void checkSingleTriangle(RadeonTestContext& test, const std::vector<std::array<f
 	std::vector<Ray> rays(kRayCount + kRayOffset);
 	std::copy(samples.begin(), samples.end(), rays.begin() + kRayOffset);
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
-	ICommandList& upload = test.device.acquireCommandList(ECommandListType::kDirect, "Upload single-triangle rays");
+	ICommandList& upload = test.beginDirect("Upload single-triangle rays");
 	test.upload(upload, ray_buffer, rays, State::kCommon);
 	test.flush(upload);
 
@@ -535,6 +557,79 @@ void checkSingleTriangle(RadeonTestContext& test, const std::vector<std::array<f
 	}
 	test.tracer.releaseScene(scene);
 }
+
+void checkPendingGroupsAndRemap(RadeonTestContext& test)
+{
+	// Most layer bounds overlap the ray at x=0.8, but only the middle triangle covers it.
+	// Force backtracking through pending BLAS siblings on both a mirrored and a world-space instance.
+	constexpr uint32_t kLayers = 128;
+	std::vector<std::array<float, 3>> positions;
+	for (uint32_t i = 0; i < kLayers; ++i)
+	{
+		const float z = static_cast<float>(i + 1);
+		const float width = i == kLayers / 2 ? 1.5f : 1.0f;
+		positions.insert(positions.end(), { { 0, 0, z }, { width, 0, z }, { 0, 1, z } });
+	}
+	auto geometry = buildTestGeometry(test, positions);
+	auto mirrored = math::Matrix4x4::identity();
+	mirrored.m00 = -1.0f;
+	mirrored.m03 = 4.0f;
+	const RayTracingInstance instances[] = { { geometry.get(), mirrored, kLayers }, { geometry.get(), math::Matrix4x4::identity(), kLayers } };
+	std::vector<Ray> rays(kRayOffset + kRayCount);
+	for (uint32_t i = kRayOffset; i < rays.size(); ++i)
+	{
+		const bool reverse = (i & 1u) != 0;
+		const float x = (i & 2u) != 0 ? 0.8f : 0.1f;
+		rays[i] = { { (i & 4u) != 0 ? 4.0f - x : x, 0.35f, reverse ? 130.0f : 0.0f }, 0.001f,
+			{ 0, 0, reverse ? -1.0f : 1.0f }, i % 7 == 0 ? 0.0f : 140.0f };
+	}
+	IBuffer& buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
+	ICommandList& upload = test.beginDirect("Upload layered traversal rays");
+	test.upload(upload, buffer, rays, State::kCommon);
+	test.flush(upload);
+
+	using C = ERayCompactionMode;
+	using S = ERaySortingMode;
+	IBuffer& reference = buildTestScene(test, instances, ESceneKind::kNative, 1, true);
+	auto expected = test.trace<Hit>(reference, buffer, C::kDisabled, S::kDisabled);
+	const auto visibility = test.trace<uint32_t>(reference, buffer, C::kDisabled, S::kDisabled);
+	test.tracer.releaseScene(reference);
+
+	// Leave the final primitive out of the table. Only closest-hit remapping must reject it.
+	std::vector<uint32_t> ids(2 * kLayers - 1);
+	std::iota(ids.rbegin(), ids.rend(), 1000u);
+	bool rejected = false;
+	bool middle = false;
+	for (uint32_t i = kRayOffset; i < expected.size(); ++i)
+	{
+		Hit& hit = expected[i];
+		if (hit.instance == kMiss) continue;
+		middle |= hit.primitive % kLayers == kLayers / 2;
+		if (hit.primitive >= ids.size())
+		{
+			hit.instance = kMiss;
+			rejected = true;
+			continue;
+		}
+		hit.primitive = ids[hit.primitive];
+	}
+	if (!rejected || !middle)
+	{
+		throw std::runtime_error("Missing layered remap coverage");
+	}
+
+	for (const auto kind : { ESceneKind::kNative, ESceneKind::kSharedWide })
+	{
+		IBuffer& scene = buildTestScene(test, instances, kind, 1, true, ids);
+		compareClosest(expected, test.trace<Hit>(scene, buffer, C::kDisabled, S::kDisabled));
+		compareClosest(expected, test.trace<Hit>(scene, buffer, C::kDisabled, S::kOriginDirection));
+		compareClosest(expected, test.trace<Hit>(scene, buffer, C::kAnyHitAndBounces, S::kDisabled, ERayTraceStage::kGiBounce));
+		compareAny(visibility, test.trace<uint32_t>(scene, buffer, C::kAnyHit, S::kDisabled));
+		test.tracer.releaseScene(scene);
+	}
+	std::puts("Layered traversal, mirrored hits and bounded primitive remapping passed.");
+}
+
 
 void checkConservativeBounds(RadeonTestContext& test)
 {
@@ -561,6 +656,158 @@ void checkConservativeBounds(RadeonTestContext& test)
 	std::puts("Shared wide BVHs preserved near-parallel edge hits and translated instance bounds.");
 }
 
+void checkIndexedDispatch(TestContext& test)
+{
+	auto& device = static_cast<D3D12RenderDevice&>(test.device);
+	RadeonRaysResources buffers(device);
+	constexpr uint32_t kBatchSize = kSharedWideStackSlots + 257;
+	constexpr size_t kStackBytes = size_t{ kSharedWideStackSlots } * (kWideStackCapacity - kSharedWideLocalStackSize) * sizeof(uint32_t);
+	IBuffer* stack = buffers.reserveSharedWideStack(kBatchSize);
+	if (!stack || stack->getDesc().size != kStackBytes || buffers.reserveSharedWideStack(1) != stack)
+	{
+		throw std::runtime_error("Shared traversal stack size or reuse mismatch");
+	}
+	std::printf("Shared stack: %zu bytes for %u rays.\n", kStackBytes, kBatchSize);
+	const auto submit = [&]()
+	{
+		const auto fence = device.signalQueue(ECommandListType::kDirect).value;
+		device.waitForDirectQueue(fence);
+		buffers.recordSubmission(fence);
+	};
+	submit();
+	for (uint32_t i = 0; i < 30; ++i)
+	{
+		if (buffers.reserveSharedWideStack(256) != stack) throw std::runtime_error("Premature stack trim");
+		buffers.recordSubmission(0);
+		submit();
+	}
+	const auto check_stack = [&](size_t slots)
+	{
+		auto* current = buffers.reserveSharedWideStack(1);
+		if (!current || current->getDesc().size != slots * (kStackBytes / kSharedWideStackSlots))
+		{
+			throw std::runtime_error("Stack trim or idle release failed");
+		}
+	};
+	check_stack(256);
+	submit();
+	for (uint32_t i = 0; i < 30; ++i) submit();
+	check_stack(1);
+	RadeonRaysCompaction compaction(device.getPipelineStateManager(), buffers);
+	if (!compaction.prepareIndices(kBatchSize))
+	{
+		throw std::runtime_error("Indexed compaction unavailable");
+	}
+	IBuffer& indices = *buffers.getCompaction().indices;
+	IBuffer& input = test.allocate(kBatchSize * sizeof(Ray), sizeof(Ray), kStructuredUav);
+	IBuffer& hits = test.allocate(kBatchSize * sizeof(uint32_t), sizeof(uint32_t), kStructuredUav);
+	std::vector<uint32_t> result(kRayIndexHeaderWords + kBatchSize);
+	const size_t bytes = result.size() * sizeof(uint32_t);
+	IBuffer& readback = test.allocate(bytes, 0, EBufferUsage::kCpuRead);
+
+	// Reuse the same counter after a full batch. Spread active slots across the input waves.
+	for (const uint32_t active : { kBatchSize, 0u, 1u, kWideTraceGroupSize - 1, kWideTraceGroupSize, kWideTraceGroupSize + 1 })
+	{
+		std::vector<Ray> rays(kBatchSize);
+		for (uint32_t i = 0; i < active; ++i)
+		{
+			rays[(i * 37) % kBatchSize].max_t = 10.0f;
+		}
+		D3D12CommandList& commands = static_cast<D3D12CommandList&>(test.beginDirect("Check indexed dispatch"));
+		test.upload(commands, input, rays, State::kUnorderedAccess);
+		commands.transitionBuffer(hits, State::kCommon, State::kUnorderedAccess);
+		compaction.compactIndices(commands, input, hits, kBatchSize, 0, 0, false);
+		commands.transitionBuffer(indices, State::kShaderResourceIndirectArgument, State::kCopySrc);
+		commands.copyBufferToReadback(indices, readback, bytes);
+		commands.transitionBuffer(indices, State::kCopySrc, State::kCommon);
+		commands.transitionBuffer(hits, State::kUnorderedAccess, State::kCommon);
+		commands.transitionBuffer(input, State::kUnorderedAccess, State::kCommon);
+		test.flush(commands);
+
+		const uint32_t groups = (std::min(active, kSharedWideStackSlots) + kWideTraceGroupSize - 1) / kWideTraceGroupSize;
+		if (!readback.read(result.data(), bytes) || result[0] != active || result[kRayDispatchWord] != groups ||
+			result[kRayDispatchWord + 1] != 1 || result[kRayDispatchWord + 2] != 1)
+		{
+			throw std::runtime_error("Incorrect compacted dispatch dimensions");
+		}
+		for (uint32_t i = 0; i < active; ++i)
+		{
+			const uint32_t slot = result[kRayIndexHeaderWords + i];
+			if (slot >= kBatchSize || rays[slot].max_t == 0.0f)
+			{
+				throw std::runtime_error("Duplicate or invalid compacted ray index");
+			}
+			rays[slot].max_t = 0.0f;
+		}
+	}
+	std::puts("Shared stack size, reuse, dispatch counts and permutations passed for full, empty, sparse and group-boundary batches.");
+}
+
+
+void checkStackReuse(RadeonTestContext& test)
+{
+	// More than one full dispatch of active rays, inactive lanes, and a partial final group.
+	constexpr uint32_t kCount = kSharedWideStackSlots + kSharedWideStackSlots / 4 + 13;
+	auto geometry = buildTestGeometry(test, { { 0, 0, 2 }, { 1, 0, 2 }, { 0, 1, 2 } });
+	const RayTracingInstance instances[] = { { geometry.get(), math::Matrix4x4::identity(), 1 } };
+	IBuffer& scene = buildTestScene(test, instances, ESceneKind::kSharedWide, 0);
+	std::vector<Ray> rays(kCount + kRayOffset);
+	for (uint32_t i = kRayOffset; i < rays.size(); ++i)
+	{
+		rays[i] = { { i % 3 == 0 ? 2.0f : 0.25f, 0.25f, 0 }, 0.001f, { 0, 0, 1 }, i % 11 == 0 ? 0.0f : 10.0f };
+	}
+	IBuffer& input = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
+	ICommandList& upload = test.beginDirect("Upload stack reuse rays");
+	test.upload(upload, input, rays, State::kCommon);
+	test.flush(upload);
+
+	using C = ERayCompactionMode;
+	using S = ERaySortingMode;
+	const auto sorted = test.trace<Hit>(scene, input, C::kDisabled, S::kOriginDirection, ERayTraceStage::kGiPrimary, kCount);
+	for (const C mode : { C::kDisabled, C::kAnyHitAndBounces })
+	{
+		const auto hits = test.trace<Hit>(scene, input, mode, S::kDisabled, ERayTraceStage::kGiBounce, kCount);
+		compareClosest(hits, sorted);
+		const auto any = test.trace<uint32_t>(scene, input, mode, S::kDisabled, ERayTraceStage::kGiSun, kCount);
+		for (uint32_t i = kRayOffset; i < rays.size(); ++i)
+		{
+			const uint32_t expected = i % 3 && i % 11 ? 0u : kMiss;
+			if (hits[i].instance != expected || any[i] != expected || (expected == 0 && hits[i].primitive != 0))
+			{
+				throw std::runtime_error("Incorrect hit across a shared traversal stack boundary");
+			}
+		}
+	}
+	test.tracer.releaseScene(scene);
+	std::printf("Direct, sorted and compacted queries passed for %u rays.\n", kCount);
+}
+
+
+void checkIndexedBatches(TestContext& test, IBuffer& geometry, const std::vector<Ray>& rays)
+{
+	using C = ERayCompactionMode;
+	using S = ERaySortingMode;
+	// Exercise the last index after the dispatch header, then reset to zero active lanes.
+	for (const float distance : { 10.0f, 0.0f })
+	{
+		auto batch = rays;
+		for (auto& ray : batch)
+		{
+			ray.max_t = distance;
+		}
+		IBuffer& buffer = test.allocate(batch.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
+		ICommandList& upload = test.beginDirect("Upload indexed ray batch");
+		test.upload(upload, buffer, batch, State::kCommon);
+		test.flush(upload);
+
+		const auto closest = test.trace<Hit>(geometry, buffer, C::kDisabled, S::kDisabled);
+		compareClosest(closest, test.trace<Hit>(geometry, buffer, C::kAnyHitAndBounces, S::kDisabled, ERayTraceStage::kGiBounce));
+		const auto any = test.trace<uint32_t>(geometry, buffer, C::kDisabled, S::kDisabled);
+		compareAny(any, test.trace<uint32_t>(geometry, buffer, C::kAnyHit, S::kDisabled, ERayTraceStage::kSpecularBounce));
+	}
+}
+
+
 void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uint32_t triangle_count = 32)
 {
 	std::vector<std::array<float, 3>> positions;
@@ -581,7 +828,7 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 	}
 	IBuffer& blas = test.allocate(result_size, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
 	IBuffer& scratch = test.allocate(scratch_size, sizeof(uint32_t), EBufferUsage::kUnorderedAccess);
-	ICommandList& build = test.device.acquireCommandList(ECommandListType::kDirect, "Build alternate-root check BLAS");
+	ICommandList& build = test.beginDirect("Build alternate-root check BLAS");
 	test.upload(build, vertices, positions, State::kUnorderedAccess);
 	test.upload(build, index_buffer, indices, State::kUnorderedAccess);
 	build.transitionBuffer(blas, State::kCommon, State::kUnorderedAccess);
@@ -602,7 +849,7 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 	{
 		vertex[1] += 100.0f;
 	}
-	ICommandList& arena_build = test.device.acquireCommandList(ECommandListType::kDirect, "Build shared BLAS ranges");
+	ICommandList& arena_build = test.beginDirect("Build shared BLAS ranges");
 	arena_build.transitionBuffer(arena, State::kCommon, State::kUnorderedAccess);
 	arena_build.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
 	for (const bool dummy : { true, false })
@@ -640,7 +887,7 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 			index % 11 == 0 ? 0.0f : 10.0f };
 	}
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
-	ICommandList& upload_rays = test.device.acquireCommandList(ECommandListType::kDirect, "Upload alternate-root check rays");
+	ICommandList& upload_rays = test.beginDirect("Upload alternate-root check rays");
 	test.upload(upload_rays, ray_buffer, rays, State::kCommon);
 	test.flush(upload_rays);
 
@@ -655,9 +902,17 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 		IBuffer& wide_shared = buildTestScene(test, shared_inputs, ESceneKind::kSharedWide, first_world, mixed);
 		const auto closest = test.trace<Hit>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
 		const auto any = test.trace<uint32_t>(baseline, ray_buffer, C::kDisabled, S::kDisabled);
+		if (!mixed && world_offset == 0.0f && triangle_count > 1)
+		{
+			checkIndexedBatches(test, wide_shared, rays);
+		}
 		// Sorting packs primary rays and must scatter hits even when any-hit compaction is disabled.
 		compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, C::kDisabled, S::kOriginDirection));
-		for (const auto compaction : { C::kDisabled, C::kAnyHit })
+		for (const auto stage : { ERayTraceStage::kGiBounce, ERayTraceStage::kSpecularBounce })
+		{
+			compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, C::kAnyHitAndBounces, S::kDisabled, stage));
+		}
+		for (const auto compaction : { C::kDisabled, C::kAnyHit, C::kAnyHitAndBounces })
 		{
 			compareClosest(closest, test.trace<Hit>(wide_shared, ray_buffer, compaction, S::kDisabled));
 			compareAny(any, test.trace<uint32_t>(wide_shared, ray_buffer, compaction, S::kDisabled));
@@ -688,31 +943,33 @@ void checkAlternateRoots(RadeonTestContext& test, float world_offset = 0.0f, uin
 			throw std::runtime_error("Shared BLAS traversal failed to build alternate roots");
 		}
 		test.tracer.beginStats(true, 1, true);
-		test.scheduling().setCompactionMode(C::kDisabled);
+		const auto sampled_stage = mixed ? ERayTraceStage::kGiBounce : ERayTraceStage::kGiPrimary;
+		test.scheduling().setCompactionMode(mixed ? C::kAnyHitAndBounces : C::kDisabled);
 		IBuffer& sampled_hits = test.allocate(rays.size() * sizeof(Hit), sizeof(Hit), kStructuredUav);
-		ICommandList& sample = test.device.acquireCommandList(ECommandListType::kDirect, "Sample alternate-root visits");
+		ICommandList& sample = test.beginDirect("Sample alternate-root visits");
 		for (IBuffer* buffer : { &wide_shared, &ray_buffer, &sampled_hits })
 		{
 			sample.transitionBuffer(*buffer, State::kCommon, State::kUnorderedAccess);
 		}
-		if (!test.tracer.traceClosestHit(sample, { wide_shared, ray_buffer, sampled_hits, kRayCount, ERayTraceStage::kGiPrimary, kRayOffset }))
+		if (!test.tracer.traceClosestHit(sample, { wide_shared, ray_buffer, sampled_hits, kRayCount, sampled_stage, kRayOffset }))
 		{
 			throw std::runtime_error("Sampled alternate-root trace failed");
 		}
 		sample.transitionBuffer(ray_buffer, State::kUnorderedAccess, State::kCommon);
 		sample.transitionBuffer(wide_shared, State::kUnorderedAccess, State::kCommon);
-		test.device.submitCommandList(sample);
+		check(test.device.submitCommandList(sample), "Could not submit alternate-root sampling");
 		test.tracer.finishStats();
-		const auto sample_fence = test.device.executeDirectCommandLists();
-		test.tracer.recordSubmission(sample_fence);
-		test.device.waitForDirectQueue(sample_fence);
+		const QueueFence sample_fence = test.device.executeCommandLists(ECommandListType::kDirect);
+		check(sample_fence.valid(), "Alternate-root sampling execution failed");
+		test.tracer.recordSubmission(sample_fence.value);
+		check(test.device.waitForFence(sample_fence), "Alternate-root sampling did not complete");
 		test.tracer.beginStats(true, 2, true);
 		const auto measured = test.tracer.getStats();
 		if (!measured || measured->closest.sampled_rays == 0 || measured->closest.node_visits < measured->closest.sampled_rays)
 		{
 			throw std::runtime_error("Sampled alternate-root visits unavailable");
 		}
-		const auto& counts = measured->stages[static_cast<size_t>(ERayTraceStage::kGiPrimary)];
+		const auto& counts = measured->stages[static_cast<size_t>(sampled_stage)];
 		uint32_t valid = 0;
 		uint32_t hits = 0;
 		for (size_t i = kRayOffset; i < rays.size(); ++i)
@@ -855,7 +1112,7 @@ void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 		rays[kRayOffset + i] = { { x + 0.25f, 0.125f, 0 }, 0.001f, { 0, 0, 1 }, 10.0f };
 	}
 	IBuffer& ray_buffer = test.allocate(rays.size() * sizeof(Ray), sizeof(Ray), kStructuredUav);
-	ICommandList& upload = device.acquireCommandList(ECommandListType::kDirect, "Upload wide BVH motion test rays");
+	ICommandList& upload = test.beginDirect("Upload wide BVH motion test rays");
 	test.upload(upload, ray_buffer, rays, State::kCommon);
 	test.flush(upload);
 
@@ -998,7 +1255,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	texture.reset();
 	scene->setBvhMode(ERayTracingBvhMode::kSpatialSharedWide, kDefaultRayTracingClusterTriangles, 1);
 	TestContext test{ device, scene->tracer() };
-	ICommandList& upload = device.acquireCommandList(ECommandListType::kDirect, "Upload surface fixture");
+	ICommandList& upload = test.beginDirect("Upload surface fixture");
 	const uint32_t texel = 0xffffffffu;
 	white->uploadPixels(&texel, sizeof(texel), &upload);
 	asset::LoadedMeshData data[2];
@@ -1071,7 +1328,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 		throw std::runtime_error("Wide surface update replaced buffers or left the scene bounds or revision stale");
 	}
 
-	ICommandList& copy = device.acquireCommandList(ECommandListType::kDirect, "Read updated wide BVH surfaces");
+	ICommandList& copy = test.beginDirect("Read updated wide BVH surfaces");
 	const auto readback = [&](ICommandList& commands, IBuffer& buffer) -> IBuffer&
 	{
 		IBuffer& result = test.allocate(buffer.getDesc().size, 0, EBufferUsage::kCpuRead);
@@ -1120,7 +1377,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 	{
 		throw std::runtime_error("Sky-only movement dropped late GI surfaces");
 	}
-	ICommandList& late_copy = device.acquireCommandList(ECommandListType::kDirect, "Read late GI surface update");
+	ICommandList& late_copy = test.beginDirect("Read late GI surface update");
 	IBuffer& late = readback(late_copy, *late_vertices);
 	test.flush(late_copy);
 	if (!late.read(actual_positions.data(), sizeof(actual_positions)) || actual_positions[9] != 12.0f || actual_positions[12] != 9.0f)
@@ -1373,6 +1630,8 @@ try
 		throw std::runtime_error("Expected software tracing with instancing");
 	}
 	checkSharedSceneLimits(*optimization);
+	checkIndexedDispatch(test);
+	checkStackReuse(test);
 	checkTraceBufferGrowth(test);
 	for (uint32_t count : { 1u, 2u, 4u, 7u, 8u, 257u, 513u })
 	{
@@ -1385,6 +1644,7 @@ try
 	checkMergedLeafBounds(test);
 	checkTreeletRestructure(test);
 	checkConservativeBounds(test);
+	checkPendingGroupsAndRemap(test);
 	checkAlternateRoots(test);
 	checkAlternateRoots(test, 1048576.0f);
 	// A singleton BLAS compacts to a triangle-only arena.

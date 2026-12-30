@@ -2,6 +2,7 @@
 
 #include "d3d12renderdevice.hpp"
 #include "radeonrayscontext.hpp"
+#include "../../../../../shaders/shared/ray_traversal.hlsli"
 
 #include <algorithm>
 #include <utility>
@@ -44,24 +45,45 @@ void RadeonRaysResources::replace(UniqueBuffer& current, UniqueBuffer next)
 
 IBuffer* RadeonRaysResources::reserveTraceScratch(const RadeonRaysContext& sdk, uint32_t ray_count)
 {
-	if (ray_count <= trace_capacity_)
+	if (!ray_count) return nullptr;
+	if (ray_count != sdk_ray_count_)
 	{
-		return trace_scratch_.get();
+		size_t size = 0;
+		if (!sdk.getTraceSize(ray_count, size)) return nullptr;
+		sdk_trace_bytes_ = size;
+		sdk_ray_count_ = ray_count;
 	}
-	size_t size = 0;
-	if (!sdk.getTraceSize(ray_count, size))
+	return reserveTraceBytes(sdk_trace_bytes_);
+}
+
+
+IBuffer* RadeonRaysResources::reserveSharedWideStack(uint32_t ray_count)
+{
+	// Stack rows below the spill threshold are allocated in group shared memory.
+	static_assert(kSharedWideLocalStackSize < kWideStackCapacity);
+	constexpr size_t kOverflowWords = kWideStackCapacity - kSharedWideLocalStackSize;
+	if (!ray_count) return nullptr;
+	return reserveTraceBytes(kOverflowWords * sizeof(uint32_t) * std::min(ray_count, kSharedWideStackSlots));
+}
+
+
+bool RadeonRaysResources::reserveActiveIndices(uint32_t ray_count)
+{
+	// Indexed traversal stores a count, indirect dispatch arguments and the original batch indices.
+	// Sorting and SDK compaction can reuse the same storage for their inverse mapping.
+	const size_t bytes = (size_t{ ray_count } + kRayIndexHeaderWords) * sizeof(uint32_t);
+	if (compaction_.indices && compaction_.indices->getDesc().size >= bytes)
 	{
-		return nullptr;
+		return true;
 	}
-	auto next = allocate({ size, 0, sizeof(uint32_t), EBufferUsage::kUnorderedAccess }, "RadeonRaysTraceScratch", EGpuMemoryGroup::kRayTracing);
-	if (!next)
+	constexpr auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
+	auto indices = allocate({ bytes, 0, sizeof(uint32_t), usage }, "RadeonRaysCompactIndices", EGpuMemoryGroup::kRayTracing);
+	if (!indices)
 	{
-		return nullptr;
+		return false;
 	}
-	retired_.retire(std::move(trace_scratch_));
-	trace_scratch_ = std::move(next);
-	trace_capacity_ = ray_count;
-	return trace_scratch_.get();
+	replace(compaction_.indices, std::move(indices));
+	return true;
 }
 
 
@@ -73,21 +95,16 @@ bool RadeonRaysResources::reserveCompaction(uint32_t ray_count)
 	}
 	constexpr auto usage = EBufferUsage::kStructured | EBufferUsage::kUnorderedAccess;
 	const size_t count = ray_count;
-	CompactionBuffers next{
-		allocate({ count * 32, 0, 32, usage }, "RadeonRaysCompactedRays", EGpuMemoryGroup::kRayTracing),
-		allocate({ count * 16, 0, 16, usage }, "RadeonRaysCompactedHits", EGpuMemoryGroup::kRayTracing),
-		allocate({ count * 4, 0, 4, usage }, "RadeonRaysCompactIndices", EGpuMemoryGroup::kRayTracing),
-		allocate({ 4, 0, 4, usage }, "RadeonRaysActiveCount", EGpuMemoryGroup::kRayTracing)
-	};
-	if (!next.rays || !next.hits || !next.indices || !next.count)
+	auto rays = allocate({ count * 32, 0, 32, usage }, "RadeonRaysCompactedRays", EGpuMemoryGroup::kRayTracing);
+	auto hits = allocate({ count * 16, 0, 16, usage }, "RadeonRaysCompactedHits", EGpuMemoryGroup::kRayTracing);
+	auto active_count = allocate({ 4, 0, 4, usage }, "RadeonRaysActiveCount", EGpuMemoryGroup::kRayTracing);
+	if (!rays || !hits || !active_count || !reserveActiveIndices(ray_count))
 	{
 		return false;
 	}
-	retired_.retire(std::move(compaction_.rays));
-	retired_.retire(std::move(compaction_.hits));
-	retired_.retire(std::move(compaction_.indices));
-	retired_.retire(std::move(compaction_.count));
-	compaction_ = std::move(next);
+	replace(compaction_.rays, std::move(rays));
+	replace(compaction_.hits, std::move(hits));
+	replace(compaction_.count, std::move(active_count));
 	compaction_capacity_ = ray_count;
 	return true;
 }
@@ -106,7 +123,56 @@ bool RadeonRaysResources::reserveSorting()
 
 void RadeonRaysResources::recordSubmission(FenceValue fence)
 {
+	if (fence)
+	{
+		trimTraceScratch();
+		frame_trace_bytes_ = 0;
+	}
 	retired_.recordSubmission(device_, fence);
 }
+
+
+UniqueBuffer RadeonRaysResources::allocateTraceScratch(size_t size)
+{
+	return allocate({ size, 0, sizeof(uint32_t), EBufferUsage::kUnorderedAccess }, "RadeonRaysTraceScratch", EGpuMemoryGroup::kRayTracing);
+}
+
+
+void RadeonRaysResources::trimTraceScratch()
+{
+	// Measure the largest request across all traces on this submission. Avoid resizing on transient dips.
+	constexpr uint32_t kTrimFrames = 30;
+	if (!trace_scratch_ || frame_trace_bytes_ > trace_scratch_->getDesc().size / 2)
+	{
+		trim_frames_ = 0;
+		return;
+	}
+	if (trim_target_ != frame_trace_bytes_)
+	{
+		trim_target_ = frame_trace_bytes_;
+		trim_frames_ = 0;
+	}
+	if (++trim_frames_ < kTrimFrames) return;
+	trim_frames_ = 0;
+	// The current submission can still reference the larger buffer. Retire it under the same fence.
+	if (!trim_target_) retired_.retire(std::move(trace_scratch_));
+	else if (auto smaller = allocateTraceScratch(trim_target_)) replace(trace_scratch_, std::move(smaller));
+}
+
+
+// Both traversal paths reuse the same allocation. A wider SDK requirement can grow
+// the buffer even when the new batch has fewer rays than the preceding shared trace.
+IBuffer* RadeonRaysResources::reserveTraceBytes(size_t size)
+{
+	if (!trace_scratch_ || trace_scratch_->getDesc().size < size)
+	{
+		auto next = allocateTraceScratch(size);
+		if (!next) return nullptr;
+		replace(trace_scratch_, std::move(next));
+	}
+	frame_trace_bytes_ = std::max(frame_trace_bytes_, size);
+	return trace_scratch_.get();
+}
+
 
 }  // namespace render
