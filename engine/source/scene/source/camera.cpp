@@ -1,8 +1,11 @@
 #include "camera.h"
 
+#include <engine/core/utility/log.h>
 #include <engine/math/projection.h>
 #include <engine/math/math_utils.h>
 #include <engine/math/quaternion.h>
+
+#include <cmath>
 
 
 namespace scene {
@@ -31,12 +34,31 @@ Camera::Camera()
 
 void Camera::setLookAt(const math::Vector3& eye, const math::Vector3& target, const math::Vector3& up)
 {
+	const math::Vector3 direction = target - eye;
+	const float direction_length_sq = direction.lengthSq();
+	if (!std::isfinite(direction_length_sq) || direction_length_sq <= 0.0f)
+	{
+		LOG_WARNING("Camera", "Ignored invalid look-at direction. Eye and target must be finite and distinct.");
+		return;
+	}
+
+	const math::Vector3 fwd = math::normalize(direction);
+	const float right_length_sq = math::cross(up, fwd).lengthSq();
+	constexpr float kMinSinSquared = math::constants::kEpsilon * math::constants::kEpsilon;
+	if (!std::isfinite(right_length_sq) || right_length_sq <= kMinSinSquared * up.lengthSq())
+	{
+		LOG_WARNING("Camera", "Ignored invalid look-at up vector. It must be finite, nonzero and independent of the view direction.");
+		return;
+	}
+
+	// Arguments can reference this camera's current pose.
+	const math::Vector3 next_target = target;
+	const math::Vector3 next_up = up;
 	eye_    = eye;
-	target_ = target;
-	up_     = up;
+	target_ = next_target;
+	up_     = next_up;
 
 	// Derive yaw/pitch from the new forward vector
-	const math::Vector3 fwd = math::normalize(target_ - eye_);
 	pitch_ = std::asin(math::clamp(fwd.y, -1.0f, 1.0f));
 	yaw_   = std::atan2(fwd.x, fwd.z);
 
