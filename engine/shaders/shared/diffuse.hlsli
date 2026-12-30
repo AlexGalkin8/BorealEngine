@@ -18,15 +18,18 @@ struct SkyBatch
     ShaderUint height;
     ShaderUint rays_per_pixel;
     float sky_intensity;
+    ShaderUint first_sample;
+    ShaderUint sample_count;
 };
 
 struct DiffuseSkyRayConstants
 {
     ShaderMatrix inverse_view_projection;
-    SkyBatch batch;
     float trace_distance;
     ShaderUint jitter_rays;
     ShaderUint sample_index;
+    ShaderUint padding;
+    SkyBatch batch;
 };
 
 struct SkyFilterConstants

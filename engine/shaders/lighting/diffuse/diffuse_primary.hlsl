@@ -149,7 +149,7 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     {
         // Radeon Rays receives a fixed batch size. A zero-length ray occupies an unused slot.
         const RayTracingRay invalid = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
-        for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
+        for (uint sample_index = 0; sample_index < gBatch.sample_count; ++sample_index)
         {
             gRays[sample_index * sample_stride + pixel_index] = invalid;
         }
@@ -167,10 +167,12 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
     const float radial_offset = gSkyRays.jitter_rays != 0 ? frac(sampleBlueNoise2D(int2(receiver) + int2(19, 37)) + phase.y) : 0.0;
 
     // The fixed pattern starts at the pole. Jitter shifts samples inside their respective strata.
-    for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
+    for (uint sample_index = 0; sample_index < gBatch.sample_count; ++sample_index)
     {
-        const float radius_squared = (float(sample_index) + radial_offset) * inverse_ray_count;
-        const float azimuth = float(reversebits(sample_index)) * (1.0 / 4294967296.0) + 0.25 * inverse_ray_count;
+        // Preserve the full sequence even though buffer indices restart at zero.
+        const uint stratum = gBatch.first_sample + sample_index;
+        const float radius_squared = (float(stratum) + radial_offset) * inverse_ray_count;
+        const float azimuth = float(reversebits(stratum)) * (1.0 / 4294967296.0) + 0.25 * inverse_ray_count;
         const RayTracingRay ray = generateDiffuseRay(origin, shading_normal, geometric_normal,
             float2(radius_squared, azimuth + azimuth_offset), kMinDistance, gSkyRays.trace_distance);
         gRays[sample_index * sample_stride + pixel_index] = ray;
@@ -186,15 +188,20 @@ void computeShader(uint2 receiver : SV_DispatchThreadID)
         return;
     }
 
-    float3 visible_radiance = 0.0;
-    for (uint sample_index = 0; sample_index < gBatch.rays_per_pixel; ++sample_index)
+    // Carry the unscaled sum. Apply intensity and normalize only after the final window.
+    float3 visible_radiance = gBatch.first_sample != 0 ? gSkyIrradiance[receiver].rgb : 0.0;
+    for (uint sample_index = 0; sample_index < gBatch.sample_count; ++sample_index)
     {
         const uint index = sample_index * sample_stride + source_index;
         const RayTracingRay ray = gRays[index];
         visible_radiance += sampleUnoccludedSky(gEnvironment, ray, gHits[index].instance);
     }
     // The cosine-weighted PDF cancels Lambert's cosine / pi. Occluded rays contribute zero.
-    gSkyIrradiance[receiver] = float4(visible_radiance * (gBatch.sky_intensity / float(gBatch.rays_per_pixel)), 0.0);
+    if (gBatch.first_sample + gBatch.sample_count == gBatch.rays_per_pixel)
+    {
+        visible_radiance *= gBatch.sky_intensity / float(gBatch.rays_per_pixel);
+    }
+    gSkyIrradiance[receiver] = float4(visible_radiance, 0.0);
 #endif
 }
 #endif

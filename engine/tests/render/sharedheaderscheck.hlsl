@@ -15,16 +15,21 @@
 #include "shared/pixel_gi.hlsli"
 #include "shared/point_light.hlsli"
 #include "shared/postprocess.hlsli"
+#include "shared/ray_traversal.hlsli"
 #include "shared/shadows.hlsli"
 #include "shared/types.hlsli"
 
 #ifdef __cplusplus
 using namespace render;
 
-static_assert(sizeof(DiffuseSkyRayConstants) == 92);
+static_assert(kRayDispatchWord == 1 && kRayIndexHeaderWords == 4);
+static_assert(sizeof(DiffuseSkyRayConstants) == 104);
 static_assert(sizeof(SkyFilterConstants) == 12);
 static_assert(offsetof(SkyFilterConstants, filtered) == 8);
 static_assert(offsetof(SkyBatch, sky_intensity) == 12);
+static_assert(offsetof(DiffuseSkyRayConstants, batch) == 80);
+static_assert(offsetof(SkyBatch, first_sample) == 16);
+static_assert(sizeof(pixelgi::PixelLightingConstants) == 152);
 static_assert(sizeof(ToneMappingConstants) == 24);
 static_assert(offsetof(ToneMappingConstants, debug_view) == 4);
 static_assert(offsetof(ToneMappingConstants, taa_debug_view) == 8);

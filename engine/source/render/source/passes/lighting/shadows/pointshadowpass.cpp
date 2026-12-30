@@ -72,7 +72,7 @@ bool PointShadowPass::addPass(RenderGraph& graph, GraphValueHandle casters, std:
 		const auto& light = lights[index];
 		const float near_plane = std::min(kPointShadowNearPlane, light.radius * kPointShadowNearPlaneFraction);
 		if (!light.casts_shadows || near_plane <= 0.0f) continue;
-		output.maps[maps.size()] = { &light, nullptr, near_plane };
+		output.maps[maps.size()] = { index, near_plane };
 		maps.push_back(graph.createTexture("PointShadowCube", desc, EGpuMemoryGroup::kShadows));
 	}
 	if (maps.empty()) return true;
@@ -89,7 +89,7 @@ bool PointShadowPass::addPass(RenderGraph& graph, GraphValueHandle casters, std:
 			builder.allowParallelRecording();
 			builder.read(casters);
 			for (size_t i = begin; i < end; ++i) builder.write(maps[i], EResourceState::kDepthWrite);
-		}, [this, begin, end, &maps, &output, &draws, &batch](RenderGraphContext& context)
+		}, [this, begin, end, lights, &maps, &output, &draws, &batch](RenderGraphContext& context)
 		{
 			auto& commands = context.commands;
 			for (size_t i = begin; i < end; ++i)
@@ -98,7 +98,7 @@ bool PointShadowPass::addPass(RenderGraph& graph, GraphValueHandle casters, std:
 				auto& shadow_map = context.getTexture(maps[i]);
 				entry.texture = &shadow_map;
 				SET_RENDER_OBJECT_DEBUG_NAME(shadow_map, "PointShadowCube {}", i);
-				const auto& light = *entry.light;
+				const auto& light = lights[entry.light_index];
 				commands.setFullscreenViewport(shadow_map);
 				const auto projection = math::perspectiveFovLH(math::constants::kHalfPi, 1.0f, entry.near_plane, light.radius);
 				for (uint32_t face_index = 0; face_index < kCubeFaces.size(); ++face_index)

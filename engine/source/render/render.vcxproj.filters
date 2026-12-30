@@ -360,6 +360,9 @@
     <ClInclude Include="source\passes\lighting\diffuse\hitlightingcache.hpp">
       <Filter>source\passes\lighting\diffuse</Filter>
     </ClInclude>
+    <ClInclude Include="source\passes\lighting\diffuse\tracingcache.hpp">
+      <Filter>source\passes\lighting\diffuse</Filter>
+    </ClInclude>
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.hpp">
       <Filter>source\passes\lighting\ambientocclusion</Filter>
     </ClInclude>

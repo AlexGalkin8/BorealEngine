@@ -3,7 +3,6 @@
 
 #include "ambientocclusionconstants.hpp"
 #include "deferredrenderformats.hpp"
-#include "frametargetresize.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"

@@ -227,6 +227,8 @@ bool NrdDenoiser::Impl::configurePixelHistory(bool responsive)
 		settings.minBlurRadius = std::min(t.min_radius, t.max_radius);
 		settings.maxBlurRadius = t.max_radius;
 		settings.planeDistanceSensitivity = t.plane_distance;
+		settings.minHitDistanceWeight = std::clamp(t.min_hit_distance_weight, .001f, .2f);
+		settings.lobeAngleFraction = std::clamp(t.lobe_angle_fraction, .01f, 1.f);
 		settings.antilagSettings.luminanceSigmaScale = responsive ? std::min(2.f, t.antilag_sigma) : t.antilag_sigma;
 		if (input == EInput::kSoftwareSpecular)
 		{

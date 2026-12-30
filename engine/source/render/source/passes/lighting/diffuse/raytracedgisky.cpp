@@ -23,10 +23,10 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 	{
 		const uint32_t hit_count = std::min(hits_per_batch, ray_count - first_hit);
 		// The terminal path begins its single batch before entering this function.
-		const bool cached = terminal || (use_sky_cache && sky_cache->beginBatch(commands, *sky.environment, false));
+		const bool cached = terminal || (use_sky_cache && sky_cache.beginBatch(commands, *sky.environment, false));
 		const SkyBounceRayConstants constants{
 			config.pixel_count, first_hit, hit_count, sample_offset, sky_samples, geometry.distance, bounce_index,
-			cached ? sky_cache->batch() : 0u, cached ? sky_cache->mask() : 0u, terminal ? 1u : 0u, owner.specular_ ? 1u : 0u, sky_intensity
+			cached ? sky_cache.batch() : 0u, cached ? sky_cache.mask() : 0u, terminal ? 1u : 0u, owner.specular_ ? 1u : 0u, sky_intensity
 		};
 		const auto dispatch_sky = [&](IPipelineState& pipeline, [[maybe_unused]] const char* label,
 			std::initializer_list<DescriptorResource> bindings)
@@ -53,9 +53,9 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 		const auto generated = DescriptorResource::bufferUAV(buffers.shadow_rays);
 		if (cached)
 		{
-			IBuffer& owners = sky_cache->owners();
-			IBuffer& keys = sky_cache->keys();
-			IBuffer& lighting = sky_cache->lighting();
+			IBuffer& owners = sky_cache.owners();
+			IBuffer& keys = sky_cache.keys();
+			IBuffer& lighting = sky_cache.lighting();
 			if (!dispatch_sky(*owner.sky_cache_pipelines_.claim, "Claim sky cache slots",
 				{ primary_rays, primary_hits, vertices, weights, DescriptorResource::bufferUAV(&owners),
 					DescriptorResource::bufferUAV(&keys), DescriptorResource::bufferUAV(&lighting) }) ||
@@ -79,13 +79,13 @@ bool RayTracedGi::Execution::traceSkyAtHit(ICommandList& commands, IBuffer& rays
 		}
 		if (cached)
 		{
-			IBuffer& owners = sky_cache->owners();
-			IBuffer& keys = sky_cache->keys();
+			IBuffer& owners = sky_cache.owners();
+			IBuffer& keys = sky_cache.keys();
 			IPipelineState& reduce = terminal ? *owner.sky_cache_pipelines_.reduce_terminal : *owner.sky_cache_pipelines_.reduce;
 			if (!dispatch_sky(reduce, "Resolve sky cache",
 				{ sky_rays, sky_hits, environment, primary_rays, primary_hits, vertices,
 					DescriptorResource::bufferSRV(&owners), DescriptorResource::bufferSRV(&keys), weights, output,
-					DescriptorResource::bufferUAV(&sky_cache->lighting()) }))
+					DescriptorResource::bufferUAV(&sky_cache.lighting()) }))
 			{
 				return false;
 			}

@@ -80,13 +80,16 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 {
 	auto& graph = targets.graph;
 	const auto state = std::make_shared<Frame>(inputs);
-	bool preview_sky = false;
-#ifndef BOREAL_DEPLOY
-	preview_sky = inputs.preview_sky;
-#endif
 	state->plan = planLighting(state->passes, inputs.settings.debug_view, inputs.settings.lighting_model, {
-		inputs.prepared.isolated, inputs.prepared.specular_brdf_lut != nullptr, inputs.prepared.environment.radiance != nullptr,
-		inputs.prepared.environment.diffuse_irradiance != nullptr, inputs.prepared.lights.diffuse_ibl, preview_sky
+		.isolated_actor = inputs.prepared.isolated,
+		.has_specular_brdf = inputs.prepared.specular_brdf_lut != nullptr,
+		.has_radiance = inputs.prepared.environment.radiance != nullptr,
+		.has_irradiance = inputs.prepared.environment.diffuse_irradiance != nullptr,
+		.diffuse_ibl_intensity = inputs.prepared.lights.diffuse_ibl,
+#ifndef BOREAL_DEPLOY
+		.preview_sky = inputs.preview_sky,
+		.preview_ao = inputs.preview_ao,
+#endif
 	});
 
 	// Cover the software path and its screen-space fallback with one layout.
@@ -101,7 +104,6 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 
 	const auto paths = graph.createValue("Lighting paths");
 	const auto receivers = graph.createValue("Primary rays and depth pyramids");
-	const auto occlusion = graph.createValue("Ambient occlusion");
 	const bool needs_scene = diffuse.needsSoftwareScene() || requested.trace_sky_irradiance;
 	auto& gi = state->gi.emplace(GiGraph{ targets, diffuse, requested, state->paths, state->receivers, receivers, paths,
 		needs_scene ? getRayTracingScene() : nullptr });
@@ -118,7 +120,7 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 	})) return false;
 
 	// Sorting and tile masks only need light data. Shadow slots are resolved at the deferred draw.
-	const bool direct = state->passes.direct.enabled && !state->plan.show_gi_sky;
+	const bool direct = state->plan.draw_deferred;
 	if (direct && !graph.addGroup("Prepare direct lights", [&](RenderGraphBuilder& builder)
 	{
 		builder.read(paths);
@@ -137,7 +139,7 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 		inputs.prepared.lights, inputs.view.camera, inputs.prepared.draws.opaque,
 		inputs.prepared.opaque_mesh_count, inputs.prepared.instance_version,
 		state->draw_translucency ? static_cast<uint32_t>(inputs.prepared.draws.translucent.size()) : 0u
-	}, geometry, state->passes, state->plan.view, state->shadows)) return false;
+	}, geometry, state->passes, state->plan, state->shadows)) return false;
 
 	if (direct && !direct_->addPasses(targets, state->direct, inputs.view.camera, inputs.prepared.lights.points,
 		state->passes, state->plan.view == EDebugRenderView::kDiffuseIblOnly)) return false;
@@ -178,36 +180,36 @@ bool Lighting::addPasses(FrameGraph& targets, const FrameContext& inputs, const 
 		state->receivers.emplace(prepareReceivers(*state));
 	})) return false;
 
-	if (!diffuse_->addPrimary(gi)) return false;
-	const bool preview_ao = state->plan.view == EDebugRenderView::kAmbientOcclusion;
-	if (!ao_->addPasses(inputs.view.camera, { targets, diffuse.sky_result.texture, gi.sky, preview_ao },
-		state->passes, requested.use_diffuse_ibl, state->ao, receivers, occlusion)) return false;
-
-	if (!graph.addPass(direct ? "DeferredLighting" : "Clear Scene Lighting", [&](RenderGraphBuilder& builder)
+	const auto add_deferred = [&]
 	{
-		targets.readGeometry(builder);
-		builder.read(occlusion);
-		if (targets.ambient_occlusion) builder.read(*targets.ambient_occlusion);
-		if (gi.sky) builder.read(*gi.sky);
-		if (targets.shadow_visibility) builder.read(*targets.shadow_visibility);
-		for (auto map : targets.point_shadows) builder.read(map);
-		builder.read(receivers);
-		if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
-		if (direct) builder.read(targets.lights);
-		if (targets.point_order) builder.read(*targets.point_order);
-		if (targets.point_masks) builder.read(*targets.point_masks);
-		if (direct) builder.read(targets.depth, EResourceState::kShaderResource);
-		if (targets.reflection_ibl) builder.write(*targets.reflection_ibl, EResourceState::kRenderTarget);
-		if (targets.reflection_response) builder.write(*targets.reflection_response, EResourceState::kRenderTarget);
-		if (targets.ssgi_source) builder.write(*targets.ssgi_source, EResourceState::kRenderTarget);
-		builder.write(targets.hdr, EResourceState::kRenderTarget);
-	}, [this, state](RenderGraphContext& context)
-	{
-		if (state->direct) state->direct->bindPointShadows(state->inputs.prepared.lights.points, state->passes.shadows);
-		renderDeferred(context.commands, *state);
-	})) return false;
+		const AmbientOcclusionInputs ao{ targets, diffuse.sky_result.texture, gi.sky, state->plan.preview_ao, requested.ao_for_lighting };
+		if (!ao_->addPasses(inputs.view.camera, ao, state->passes)) return false;
 
-	if (!diffuse_->addDiffuse(gi, inputs.settings.lighting_model)) return false;
+		return graph.addPass(direct ? "DeferredLighting" : "Clear Scene Lighting", [&](RenderGraphBuilder& builder)
+		{
+			targets.readGeometry(builder);
+			if (targets.ambient_occlusion) builder.read(*targets.ambient_occlusion);
+			if (gi.sky) builder.read(*gi.sky);
+			if (targets.shadow_visibility) builder.read(*targets.shadow_visibility);
+			for (auto map : targets.point_shadows) builder.read(map);
+			builder.read(receivers);
+			if (targets.screen_pyramid) builder.read(*targets.screen_pyramid);
+			if (direct) builder.read(targets.lights);
+			if (targets.point_order) builder.read(*targets.point_order);
+			if (targets.point_masks) builder.read(*targets.point_masks);
+			if (direct) builder.read(targets.depth, EResourceState::kShaderResource);
+			if (targets.reflection_ibl) builder.write(*targets.reflection_ibl, EResourceState::kRenderTarget);
+			if (targets.reflection_response) builder.write(*targets.reflection_response, EResourceState::kRenderTarget);
+			if (targets.ssgi_source) builder.write(*targets.ssgi_source, EResourceState::kRenderTarget);
+			builder.write(targets.hdr, EResourceState::kRenderTarget);
+		}, [this, state, ao](RenderGraphContext& context)
+		{
+			state->ao = ao_->resolve(context, ao);
+			if (state->direct) state->direct->bindPointShadows(state->inputs.prepared.lights.points, state->passes.shadows);
+			renderDeferred(context.commands, *state);
+		});
+	};
+	if (!diffuse_->addPasses(gi, inputs.settings.lighting_model, add_deferred)) return false;
 
 	const scene::DirectionalLight& sun = inputs.prepared.lights.sun;
 	const bool show_sun_disk = inputs.prepared.lights.show_sun_disk && sun.enabled &&
@@ -313,6 +315,8 @@ LightingResult Lighting::finish(Frame& frame)
 			.sky_radiance = frame.sky_radiance,
 			.software_gi_output = frame.diffuse.software_output,
 			.hybrid_diffuse_active = frame.diffuse.software_output && diffuse_->usedScreenTrace(),
+			.ray_pairing = getRayPairingStatus(frame.passes.ray_tracing, frame.paths, frame.diffuse.shadow_pairing,
+				frame.diffuse.primary_pair_recorded, bool(frame.diffuse.paired.specular.sun), bool(frame.diffuse.paired.specular.point)),
 			.reflection_hits = frame.specular->hits,
 			.software_specular = frame.specular->software_output,
 			.reflection_composite = frame.specular->composite_output,
@@ -350,7 +354,7 @@ void Lighting::renderDeferred(ICommandList& commands, const Frame& frame)
 		const DeferredLightingInputs lighting_inputs = {
 			gbuffer.depth, gbuffer.base_color,
 			gbuffer.normal, gbuffer.material, gbuffer.geometric_normal, gbuffer.emissive, gbuffer.specular,
-			frame.ao.outputOr(inputs.resources.white()),
+			frame.ao.used_for_lighting ? *frame.ao.visibility : inputs.resources.white(),
 			frame.shadows.visibilityOr(inputs.resources.white()),
 			inputs.resources.white(),
 			inputs.resources.blackCube(),
@@ -420,9 +424,9 @@ void Lighting::recordSubmission(FenceValue fence)
 }
 
 
-bool Lighting::setAmbientOcclusion(EAmbientOcclusion method, uint32_t width, uint32_t height)
+bool Lighting::setAmbientOcclusion(EAmbientOcclusion method)
 {
-	return ao_->setImplementation(method, width, height);
+	return ao_->setImplementation(method);
 }
 
 

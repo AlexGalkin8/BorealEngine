@@ -51,7 +51,8 @@ float DiffuseScreenTrace::clampDistance(float distance, const ITexture* depth_py
 
 
 bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& camera, const ITexture& depth, const ITexture& geometric_normal,
-	const ITexture* depth_pyramid, IBuffer& rays, uint32_t width, uint32_t height, uint32_t ray_count, float max_distance)
+	const ITexture* depth_pyramid, IBuffer& rays, uint32_t width, uint32_t height, uint32_t ray_count, float max_distance,
+	uint32_t first_screen_hit)
 {
 	PROFILE_GPU(commands, "SSGI screen hits");
 	commands.setPipelineState(pipeline_);
@@ -64,7 +65,7 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 			camera.getNearPlane(), camera.getFarPlane(), distance, depth_pyramid ? depth_pyramid->getDesc().mipCount : 0u };
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),
 			DescriptorResource::textureSRV(depth_pyramid ? depth_pyramid : &depth),
-			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_, offset, count) });
+			DescriptorResource::bufferUAV(&rays, offset, count), DescriptorResource::bufferUAV(hits_, first_screen_hit + offset, count) });
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		success = !commands.hasDescriptorBindingFailure();
 		if (success)
@@ -79,7 +80,7 @@ bool DiffuseScreenTrace::execute(ICommandList& commands, const scene::Camera& ca
 void DiffuseScreenTrace::reproject(ICommandList& commands, const scene::Camera& camera, const ITexture& depth,
 	const ITexture& geometric_normal, IBuffer& rays, const IBuffer& hits, const IBuffer& vertices, IBuffer& screen_hits,
 	uint32_t width, uint32_t height,
-	uint32_t first_ray, uint32_t ray_count)
+	uint32_t first_ray, uint32_t ray_count, uint32_t first_screen_hit)
 {
 	PROFILE_GPU(commands, "Reproject confirmed GI hits");
 	commands.setPipelineState(reproject_);
@@ -91,7 +92,7 @@ void DiffuseScreenTrace::reproject(ICommandList& commands, const scene::Camera& 
 		commands.setDescriptorSet(0, { DescriptorResource::textureSRV(&depth), DescriptorResource::textureSRV(&geometric_normal),
 			DescriptorResource::bufferSRV(&hits, first_ray + offset, count), DescriptorResource::bufferSRV(&vertices),
 			DescriptorResource::bufferUAV(&rays, first_ray + offset, count),
-			DescriptorResource::bufferUAV(&screen_hits, first_ray + offset, count) });
+			DescriptorResource::bufferUAV(&screen_hits, first_screen_hit + offset, count) });
 		commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 		if (commands.hasDescriptorBindingFailure())
 		{

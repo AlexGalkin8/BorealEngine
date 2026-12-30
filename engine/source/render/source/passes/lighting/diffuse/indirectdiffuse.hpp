@@ -6,8 +6,11 @@
 
 #include "rendergraph/framegraph.hpp"
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 
 
 namespace render {
@@ -32,6 +35,10 @@ struct IndirectDiffuseFrame
 	SoftwareGiSky sky{};
 	SoftwareGiSky environment{};
 	PairedPrimaryRays paired{};
+	ShadowPairingPlan shadow_pairing{};
+#ifndef BOREAL_DEPLOY
+	bool primary_pair_recorded = false;
+#endif
 	DiffuseSkyResult sky_result{};
 	const ITexture* screen_output = nullptr;
 	const ITexture* software_output = nullptr;
@@ -66,6 +73,8 @@ struct GiGraph
 	std::vector<GraphBufferHandle> diffuse_buffers;
 	std::vector<GraphBufferHandle> specular_buffers;
 	const ITexture* specular_result = nullptr;
+	// Both paths must declare compatible shaders before diffuse execution can publish hit lighting.
+	bool share_hit_lighting = false;
 
 	SharedPrimaryRays& primary()
 	{
@@ -90,8 +99,7 @@ public:
 
 	void initialize(GiGraph& gi, const ITexture& white);
 	LightingPaths prepare(GiGraph& gi, const ITexture& lighting);
-	bool addPrimary(GiGraph& gi);
-	bool addDiffuse(GiGraph& gi, ELightingModel model);
+	bool addPasses(GiGraph& gi, ELightingModel model, const std::function<bool()>& add_deferred);
 
 	const ITexture& screenOutput(bool raw) const;
 	const ITexture& debugOutput(const IndirectDiffuseFrame& frame, const ITexture& fallback) const;
@@ -110,6 +118,10 @@ private:
 	std::unique_ptr<IGlobalIlluminationPass> screen_;
 	std::unique_ptr<DiffuseSkyPass> sky_;
 	std::unique_ptr<SoftwareGiPass> software_;
+	std::optional<std::pair<uint32_t, uint32_t>> failed_ssgi_size_;
+#ifndef BOREAL_DEPLOY
+	uint64_t shader_reload_revision_ = 0;
+#endif
 	bool software_initialized_ = false;
 	bool sky_initialized_ = false;
 	bool sky_fallback_reported_ = false;

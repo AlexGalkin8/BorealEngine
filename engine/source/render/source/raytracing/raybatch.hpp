@@ -3,6 +3,7 @@
 #include <engine/render/interface/raytracing.h>
 #include <engine/render/renderer.h>
 
+#include <algorithm>
 #include <cstdint>
 
 
@@ -12,6 +13,12 @@ class ICommandList;
 
 // One full-resolution sample per batch. Extra samples reuse the same scratch buffers.
 inline constexpr uint32_t kRayBatchSize = kSoftwareGiMaxTraceWidth * kSoftwareGiMaxTraceHeight;
+// A sample plane is indivisible. Sky and GI must use identical boundaries for partial batches.
+constexpr uint32_t raySamplesPerBatch(uint32_t pixels, uint32_t samples)
+{
+	return pixels ? std::min(samples, kRayBatchSize / pixels) : 0u;
+}
+
 inline constexpr uint32_t kRayStride = sizeof(RayTracingRay);
 inline constexpr uint32_t kRayHitStride = sizeof(RayTracingHit);
 inline constexpr uint32_t kRayAnyHitStride = sizeof(uint32_t);

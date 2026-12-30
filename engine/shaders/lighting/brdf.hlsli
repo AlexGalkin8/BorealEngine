@@ -15,6 +15,18 @@ float3 fresnelSchlick(float3 f0, float v_dot_h)
     return f0 + (1.0 - f0) * (grazing_squared * grazing_squared * grazing);
 }
 
+// Unpolarized reflection from air into a dielectric. Infer the relative IOR per channel from 0 < F0 < 1.
+float3 fresnelDielectric(float3 f0, float v_dot_h)
+{
+    const float3 root_f0 = sqrt(f0);
+    const float3 eta = (1.0 + root_f0) / (1.0 - root_f0);
+    const float cos_i = saturate(v_dot_h);
+    const float3 cos_t = sqrt(saturate(1.0 - (1.0 - cos_i * cos_i) / (eta * eta)));
+    const float3 rs = (cos_i - eta * cos_t) / (cos_i + eta * cos_t);
+    const float3 rp = (eta * cos_i - cos_t) / (eta * cos_i + cos_t);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
 // GGX alpha is perceptual roughness squared. Clamp roughness before converting.
 float distributionGGX(float n_dot_h, float alpha)
 {

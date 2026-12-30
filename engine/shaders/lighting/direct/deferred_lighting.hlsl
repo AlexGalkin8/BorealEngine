@@ -31,7 +31,7 @@ Texture2D<float4> gDiffuseSky : register(SKY_IRRADIANCE_REGISTER);
 
 ConstantBuffer<LightingConstants> gLighting : register(b0);
 
-float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float3 specular_response,
+float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_ibl, out float4 specular_response,
     out float3 ssgi_source)
 {
     specular_ibl = 0.0;
@@ -107,9 +107,11 @@ float4 shadeDeferred(float4 position, uint lighting_model, out float3 specular_i
         // Use the same corrected normal for the BRDF lookup and the environment direction.
         const float n_dot_v = saturate(dot(specular_normal, view_dir));
         const float3 reflection_dir = reflect(-view_dir, specular_normal);
-        const float2 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rg;
-        const float3 response = calculateSpecularIBL(1.0, integrated_brdf, f0);
-        specular_response = response * emissive_and_occlusion.a;
+        const float3 integrated_brdf = gSpecularBrdfLut.SampleLevel(gLinearClampSampler, float2(n_dot_v, material.r), 0).rgb;
+        const float3 response = calculateSpecularIBL(1.0, integrated_brdf.rg, f0);
+        specular_response.rgb = response * emissive_and_occlusion.a;
+        // A single scalar encodes the extra microfacet scattering of the standard dielectric.
+        specular_response.a = material.g == 0.0 && specular.a == 0.0 ? integrated_brdf.b : 1.0;
         if (gLighting.specular_mip_count > 0)
         {
             const float lod = material.r * (gLighting.specular_mip_count - 1);
@@ -212,12 +214,13 @@ struct LightingOutput
 
 LightingOutput pixelShader(float4 position : SV_POSITION)
 {
-    float3 specular_ibl, specular_response, ssgi_source;
+    float3 specular_ibl, ssgi_source;
+    float4 specular_response;
     LightingOutput output;
     output.lighting = shadeDeferred(position, gLighting.directional.lighting_model, specular_ibl, specular_response, ssgi_source);
 #ifdef SSR_COMPOSITION
     output.specular_ibl = float4(specular_ibl, 0.0);
-    output.specular_response = float4(specular_response, 0.0);
+    output.specular_response = specular_response;
 #endif
 #ifdef SSGI_SOURCE
     output.ssgi_source = float4(ssgi_source, 0.0);

@@ -23,9 +23,10 @@ class IRenderDevice;
 
 struct PointShadowMap
 {
-	const scene::PointLight* light = nullptr;
-	ITexture* texture = nullptr;
+	// Dense shadow slots retain the original scene light index, independent of distance sorting.
+	uint32_t light_index = scene::kMaxPointLights;
 	float near_plane = 0.0f;
+	ITexture* texture = nullptr;
 };
 
 using PointShadowMaps = std::array<PointShadowMap, scene::kMaxPointShadowMaps>;

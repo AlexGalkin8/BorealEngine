@@ -20,9 +20,9 @@ class AmbientOcclusion final
 public:
 	static std::unique_ptr<AmbientOcclusion> create(IRenderDevice& device, IPipelineStateManager& pipelines, EAmbientOcclusion method);
 
-	bool setImplementation(EAmbientOcclusion method, uint32_t width, uint32_t height);
-	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes,
-		bool use_diffuse_ibl, AmbientOcclusionFrame& result, GraphValueHandle receivers, GraphValueHandle ready);
+	bool setImplementation(EAmbientOcclusion method);
+	bool addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes);
+	AmbientOcclusionFrame resolve(RenderGraphContext& context, const AmbientOcclusionInputs& inputs);
 
 	void invalidateHistory();
 	void recordSubmission(FenceValue fence);

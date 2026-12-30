@@ -191,6 +191,7 @@
     <ClInclude Include="source\passes\lighting\diffuse\diffusescreentrace.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\adaptiveraysampling.hpp" />
     <ClInclude Include="source\passes\lighting\diffuse\hitlightingcache.hpp" />
+    <ClInclude Include="source\passes\lighting\diffuse\tracingcache.hpp" />
     <ClInclude Include="source\passes\lighting\ambientocclusion\ambientocclusionpass.hpp" />
     <ClInclude Include="source\passes\geometry\culling\gpucullingpass.hpp" />
     <ClInclude Include="source\passes\geometry\culling\gpumeshcullingpass.hpp" />

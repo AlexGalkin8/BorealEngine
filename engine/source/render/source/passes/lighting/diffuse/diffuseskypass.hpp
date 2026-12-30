@@ -6,6 +6,7 @@
 #include "passes/lighting/denoising/denoiser.hpp"
 #include "raytracing/raytracingscene.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -26,6 +27,17 @@ struct RenderPassSettings;
 struct RayTracingSceneGeometry;
 
 
+// Declaration-only callbacks. A shared window must be consumed by GI before
+// the next window reuses its buffers. Deferred lighting needs the complete sky.
+struct DiffusePrimaryBatches
+{
+	std::function<bool(uint32_t)> add_sky;
+	std::function<bool()> add_deferred;
+	uint32_t samples = 0;
+	uint32_t step = 0;
+};
+
+
 struct DiffuseSkyResult
 {
 	const ITexture* texture = nullptr;
@@ -38,8 +50,11 @@ class DiffuseSkyPass final
 public:
 	static std::unique_ptr<DiffuseSkyPass> create(IRenderDevice& device, IRayTracing& tracer);
 
-	bool addPasses(GiGraph& gi);
+	bool addPasses(GiGraph& gi, DiffusePrimaryBatches& batches);
 	void recordSubmission(FenceValue fence);
+#ifndef BOREAL_DEPLOY
+	void retryFailedPipelines();
+#endif
 	~DiffuseSkyPass();
 
 private:

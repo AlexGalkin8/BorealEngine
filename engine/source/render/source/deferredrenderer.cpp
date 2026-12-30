@@ -321,6 +321,7 @@ FrameContext DeferredRenderer::prepareFrame(RenderViewFrame& view, const RenderS
 		.depth_pyramids = passes_.depth_pyramids,
 #ifndef BOREAL_DEPLOY
 		.preview_sky = getPassResourcePreview() == EPassMapResource::kDiffuseSkyIrradiance,
+		.preview_ao = getPassResourcePreview() == EPassMapResource::kSsao,
 		.trace_stats = ray_trace_stats_enabled_,
 		.traversal_stats = bvh_traversal_stats_enabled_
 #endif
@@ -391,7 +392,7 @@ bool DeferredRenderer::hasModelResources(const std::string& path) const
 void DeferredRenderer::setAmbientOcclusion(EAmbientOcclusion implementation)
 {
 	if (render_settings_.ambient_occlusion != implementation &&
-		passes_.lighting->setAmbientOcclusion(implementation, render_settings_.render_width, render_settings_.render_height))
+		passes_.lighting->setAmbientOcclusion(implementation))
 	{
 		render_settings_.ambient_occlusion = implementation;
 	}

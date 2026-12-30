@@ -2,6 +2,7 @@
 
 #include "../../../../../../shaders/shared/gi_lighting.hlsli"
 
+#include "hitlightingcache.hpp"
 #include "interface/gpuresourcemanager.h"
 #include "rendergraph/transientresourcepool.hpp"
 
@@ -21,6 +22,7 @@ struct PointLight;
 
 namespace render {
 struct GiGraph;
+struct DiffusePrimaryBatches;
 
 class RayTracingScene;
 class IPipelineState;
@@ -28,7 +30,6 @@ class IPipelineStateManager;
 class ICommandList;
 class IRenderDevice;
 class RayTracedGi;
-class HitLightingCache;
 class DirectionalShadowPass;
 struct RenderPassSettings;
 enum class ERayTracingGeometryLod : uint32_t;
@@ -66,6 +67,7 @@ struct SoftwareGiSky
 	bool isolate = false;
 
 	bool active() const { return environment && intensity > 0.0f; }
+	bool allowsHitCache(const RenderPassSettings& settings) const;
 	bool operator==(const SoftwareGiSky&) const = default;
 };
 static_assert(sizeof(SoftwareGiLights) == 16 * sizeof(uint32_t));
@@ -74,7 +76,8 @@ static_assert(sizeof(SoftwareGiLightingConstants) == 20 * sizeof(uint32_t));
 class SkyBounceCache final
 {
 public:
-	static std::unique_ptr<SkyBounceCache> create(GpuResourceManager& resources);
+	bool prepare(GpuResourceManager& resources, bool brdf);
+	void recordSubmission(DeferredReleaseQueue& releases, FenceValue fence);
 	bool beginBatch(ICommandList& commands, const ITexture& environment, bool terminal);
 	void finishFrame() { batch_ = 0; }
 
@@ -85,10 +88,9 @@ public:
 	IBuffer& lighting() const { return *lighting_; }
 
 private:
-	SkyBounceCache() = default;
-
-private:
 	static constexpr uint32_t kCapacity = 1u << 20;
+	TracingCacheLifetime owners_lifetime_;
+	TracingCacheLifetime lighting_lifetime_;
 	UniqueBuffer owners_;
 	UniqueBuffer keys_;
 	UniqueBuffer lighting_;
@@ -106,10 +108,13 @@ public:
 	static SoftwareGiLights makeLights(const scene::PointLight* point, const scene::DirectionalLight& sun, bool sun_shadows);
 	bool prepareScene(std::span<const StaticMeshDraw> draws, uint64_t geometry_version, uint64_t mesh_snapshot, ERayTracingGeometryLod lod);
 	bool prepareDiffuse(const GiGraph& gi);
-	bool addTrace(GiGraph& gi, bool specular);
+	bool addTrace(GiGraph& gi, bool specular, const DiffusePrimaryBatches* batches = nullptr);
 	bool addPairedPrimary(GiGraph& gi);
 	bool addPairedShadows(GiGraph& gi);
 	void invalidateHistory();
+#ifndef BOREAL_DEPLOY
+	void retryFailedPipelines();
+#endif
 	void invalidatePixelHistory();
 	void invalidateSpecularHistory();
 	bool usedScreenTrace() const;
@@ -134,10 +139,9 @@ private:
 
 	bool prepareTrace(TracePath& path, const GiGraph& gi);
 	RayTracedGiGeometry getTraceGeometry() const;
-	SkyBounceCache* getSkyBounceCache(const SoftwareGiSky& sky, const RenderPassSettings& settings);
 	friend class RayTracedGi;
 	HitLightingCache* prepareHitCache(bool specular, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
-		const RenderPassSettings& settings, uint64_t version);
+		bool shared, bool local, uint64_t version);
 
 private:
 	IRenderDevice& device_;
@@ -145,8 +149,8 @@ private:
 	RayTracingScene& ray_scene_;
 	TracePath diffuse_;
 	TracePath specular_;
-	std::unique_ptr<SkyBounceCache> sky_bounce_cache_;
-	std::unique_ptr<HitLightingCache> hit_lighting_cache_;
+	SkyBounceCache sky_bounce_cache_;
+	HitLightingCache hit_lighting_cache_;
 	SoftwareGiLights cached_hit_lights_;
 	SoftwareGiSky cached_hit_sky_;
 	uint64_t cached_hit_geometry_version_ = 0;

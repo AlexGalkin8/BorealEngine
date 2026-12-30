@@ -39,7 +39,9 @@ StructuredBuffer<float4> gSkyIrradiance : register(t0, space2);
 StructuredBuffer<float4> gCachedHitLighting : register(t0, space3);
 #else
 RWBuffer<uint> gHitCacheOwners : register(u0, space3);
+#ifndef SOFTWARE_GI_LOCAL_SHARING
 RWStructuredBuffer<HitLightingCacheEntry> gHitCacheEntries : register(u1, space3);
+#endif
 #endif
 #endif
 #ifdef SOFTWARE_GI_SPECULAR
@@ -58,6 +60,16 @@ RWStructuredBuffer<float4> gRadiance : register(u0);
 Texture2D<float4> gPathEnvironment : register(t1, space2);
 StructuredBuffer<uint> gBrdfSkySources : register(t2, space2);
 RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u0);
+#ifdef SOFTWARE_GI_CONTINUE_BRDF
+#include "lighting/indirect/brdf_bounce.hlsli"
+RWStructuredBuffer<RayTracingRay> gContinuation : register(u1);
+#ifdef SOFTWARE_GI_BRDF_CACHE
+#include "lighting/diffuse/sky_bounce_cache.hlsli"
+RWBuffer<uint> gHitCacheOwners : register(u2);
+RWStructuredBuffer<uint> gSkySources : register(u3);
+#include "lighting/indirect/bounce_sharing.hlsli"
+#endif
+#endif
 #endif
 
 #include "lighting/indirect/ray_lighting_constants.hlsli"

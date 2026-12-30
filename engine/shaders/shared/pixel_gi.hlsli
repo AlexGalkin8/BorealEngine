@@ -47,6 +47,8 @@ struct PixelLightingConstants
     ShaderUint share_bounce_paths;
     ShaderUint brdf_bounces;
     float specular_sky_intensity;
+    ShaderUint screen_hit_offset;
+    ShaderUint defer_screen_lighting;
 };
 
 struct BounceLightingConstants
@@ -57,6 +59,8 @@ struct BounceLightingConstants
     ShaderUint terminal_bounce;
     ShaderUint brdf_bounces;
     ShaderUint cached_sky;
+    ShaderUint pixel_count;
+    ShaderUint sample_offset;
 };
 
 struct BounceRayConstants
@@ -68,7 +72,6 @@ struct BounceRayConstants
     ShaderUint specular_primary;
     float pixel_cone_spread;
     ShaderUint share_paths;
-    ShaderUint cached_sky;
     float trace_distance;
 };
 

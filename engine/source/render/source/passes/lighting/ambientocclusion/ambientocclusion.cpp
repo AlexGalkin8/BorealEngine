@@ -1,6 +1,5 @@
 #include "ambientocclusion.hpp"
 
-#include "frametargetresize.hpp"
 #include "interface/renderdevice.h"
 
 #include <engine/core/utility/assert.h>
@@ -28,7 +27,7 @@ AmbientOcclusion::AmbientOcclusion(IRenderDevice& device, IPipelineStateManager&
 {}
 
 
-bool AmbientOcclusion::setImplementation(EAmbientOcclusion method, uint32_t width, uint32_t height)
+bool AmbientOcclusion::setImplementation(EAmbientOcclusion method)
 {
 	auto replacement = IAmbientOcclusionPass::create(device_, pipelines_, method);
 	ASSERT_MSG_RETURN(replacement, false, "Failed to create the requested ambient occlusion pass");
@@ -40,28 +39,25 @@ bool AmbientOcclusion::setImplementation(EAmbientOcclusion method, uint32_t widt
 }
 
 
-bool AmbientOcclusion::addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes,
-	bool use_diffuse_ibl, AmbientOcclusionFrame& result, GraphValueHandle receivers, GraphValueHandle ready)
+bool AmbientOcclusion::addPasses(const scene::Camera& camera, AmbientOcclusionInputs inputs, const RenderPassSettings& passes)
 {
-	auto& graph = inputs.targets.graph;
-	const bool enabled = passes.ambient_occlusion.enabled && (use_diffuse_ibl || inputs.preview);
+	if (!inputs.for_lighting && !inputs.preview) return true;
 	GraphTextureHandle visibility{};
-	if (enabled && !pass_->addPasses(camera, inputs, passes, visibility)) return false;
-	if (enabled) inputs.targets.ambient_occlusion = visibility;
-	return graph.addPass("Ambient occlusion", [&](RenderGraphBuilder& builder)
+	if (!pass_->addPasses(camera, inputs, passes, visibility)) return false;
+	inputs.targets.ambient_occlusion = visibility;
+	return true;
+}
+
+
+AmbientOcclusionFrame AmbientOcclusion::resolve(RenderGraphContext& context, const AmbientOcclusionInputs& inputs)
+{
+	// Traced sky may suppress AO at execution time. Only read an output from a surviving pass.
+	if (!inputs.needed())
 	{
-		builder.read(receivers);
-		if (enabled) builder.read(visibility);
-		builder.write(ready);
-	}, [this, enabled, visibility, inputs, use_diffuse_ibl, &result](RenderGraphContext& context)
-	{
-		if (!enabled || !inputs.needed())
-		{
-			invalidateHistory();
-			return;
-		}
-		result = { &context.getTexture(visibility), use_diffuse_ibl && !inputs.sky, pass_->usedNrd() };
-	});
+		invalidateHistory();
+		return {};
+	}
+	return { &context.getTexture(*inputs.targets.ambient_occlusion), inputs.for_lighting && !inputs.sky, pass_->usedNrd() };
 }
 
 

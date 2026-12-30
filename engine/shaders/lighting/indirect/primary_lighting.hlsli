@@ -4,9 +4,11 @@
 #if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
 void publishHitLighting(uint slot, uint4 key, float3 indirect, uint visibility, bool valid)
 {
+#ifndef SOFTWARE_GI_LOCAL_SHARING
     if (gHit.lighting.lights.point_shadows == 0) visibility |= kPointVisible;
     const HitLightingCacheEntry entry = { key, float4(indirect, valid ? float(visibility + 1u) : 0.0) };
     gHitCacheEntries[slot] = entry;
+#endif
 }
 
 float3 shareHitLighting(uint index, RayTracingHit hit, float3 position, float3 normal, uint active, uint visibility, float3 indirect,
@@ -86,6 +88,17 @@ float3 shadePrimarySurface(RayTracingHit hit, float3 position, float3 geometric_
     return reflected;
 }
 
+#ifndef SOFTWARE_GI_SPECULAR
+float3 readScreenLighting(uint pixel)
+{
+    uint width, height;
+    gScreenSourceLighting.GetDimensions(width, height);
+    const int3 hit_pixel = int3(pixel % width, pixel / width, 0);
+    // The source includes the hit material. Resolve applies the receiver material.
+    return max(gScreenSourceLighting.Load(hit_pixel).rgb, 0.0);
+}
+#endif
+
 void shadePrimary(uint pixel_index)
 {
     if (pixel_index >= gHit.pixel_count)
@@ -95,18 +108,19 @@ void shadePrimary(uint pixel_index)
 #ifdef SOFTWARE_GI_SPECULAR
     float4 ssr_signal = 0.0;
     float ssr_confidence = 0.0;
+    uint width, height;
+    gSpecularResponse.GetDimensions(width, height);
+    const uint2 trace_pixel = uint2(pixel_index % gHit.trace_width, pixel_index / gHit.trace_width);
+    const int3 receiver = int3(getTraceReceiverPixel(trace_pixel, uint2(gHit.trace_width, gHit.trace_height), uint2(width, height)), 0);
+    const float4 response = gSpecularResponse.Load(receiver);
     if (gHit.use_ssr_fallback != 0)
     {
-        uint width, height;
-        gSsrHits.GetDimensions(width, height);
-        const uint2 trace_pixel = uint2(pixel_index % gHit.trace_width, pixel_index / gHit.trace_width);
-        const int3 receiver = int3(getTraceReceiverPixel(trace_pixel, uint2(gHit.trace_width, gHit.trace_height), uint2(width, height)), 0);
         const float4 ssr_hit = gSsrHits.Load(receiver);
         ssr_confidence = saturate(ssr_hit.a);
         if (ssr_confidence > 0.0)
         {
             const float3 reflected = gSsrSourceLighting.SampleLevel(gLinearClampSampler, ssr_hit.xy, 0.0).rgb;
-            ssr_signal = float4(max(reflected * gSpecularResponse.Load(receiver).rgb, 0.0), max(ssr_hit.z, 1e-4));
+            ssr_signal = float4(max(reflected * response.rgb, 0.0), max(ssr_hit.z, 1e-4));
             if (ssr_confidence >= kSoftwareSpecularSsrMinConfidence)
             {
                 // Confident screen hits have already skipped all software rays.
@@ -123,6 +137,18 @@ void shadePrimary(uint pixel_index)
     const float inverse_hit_distance_range = rcp(reblurDistanceRange(view_z));
     const float pixel_cone_spread = rcp(max(float(gHit.trace_height), 1.0));
     float4 signal = 0.0;
+#ifndef SOFTWARE_GI_SPECULAR
+    // Previous windows already contributed hit distances. Their screen colors become
+    // available once the last sky window has fed deferred lighting.
+    if (gHit.use_screen_hits != 0 && gHit.defer_screen_lighting == 0)
+    {
+        for (uint i = pixel_index; i < gHit.screen_hit_offset; i += gHit.pixel_count)
+        {
+            const uint pixel = gScreenHits[i].pixel;
+            if (pixel != kRayTracingMiss) signal.rgb += readScreenLighting(pixel);
+        }
+    }
+#endif
     for (uint index = pixel_index; index < gHit.lighting.ray_count; index += gHit.pixel_count)
     {
 #ifdef SOFTWARE_GI_SPECULAR
@@ -140,15 +166,10 @@ void shadePrimary(uint pixel_index)
 #ifndef SOFTWARE_GI_SPECULAR
         if (gHit.use_screen_hits != 0)
         {
-            const SoftwareGiScreenHit screen_hit = gScreenHits[index];
+            const SoftwareGiScreenHit screen_hit = gScreenHits[gHit.screen_hit_offset + index];
             if (screen_hit.pixel != kRayTracingMiss)
             {
-                uint width, height;
-                gScreenSourceLighting.GetDimensions(width, height);
-                const int3 hit_pixel = int3(screen_hit.pixel % width, screen_hit.pixel / width, 0);
-                // Screen lighting stores diffuse direct light, reflected sky lighting and emission.
-                // It already includes the hit material, so only the receiver material is applied during resolve.
-                signal.rgb += max(gScreenSourceLighting.Load(hit_pixel).rgb, 0.0);
+                if (gHit.defer_screen_lighting == 0) signal.rgb += readScreenLighting(screen_hit.pixel);
                 if (track_hit_distance)
                 {
                     signal.w += reblur ? saturate(screen_hit.distance * inverse_hit_distance_range) : screen_hit.distance;
@@ -237,6 +258,8 @@ void shadePrimary(uint pixel_index)
         signal.w += track_hit_distance ? hit_distance : 0.0;
     }
 #ifdef SOFTWARE_GI_SPECULAR
+    // Only the traced receiver uses GGX VNDF weights. Missing response data leaves the factor at unity.
+    signal.rgb *= max(response.a, 1.0);
     if (ssr_confidence > 0.0)
     {
         // Both inputs contain receiver-weighted HDR radiance. Blend before temporal and spatial filtering.

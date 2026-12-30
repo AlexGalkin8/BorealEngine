@@ -10,6 +10,7 @@
 namespace render {
 
 struct FrameLights;
+struct LightingPlan;
 
 struct ShadowInputs
 {
@@ -43,7 +44,7 @@ public:
 	static std::unique_ptr<Shadows> create(IRenderDevice& device, IPipelineStateManager& pipelines);
 
 	bool addPasses(FrameGraph& targets, const ShadowInputs& inputs, const GeometryFrame& geometry, const RenderPassSettings& passes,
-		EDebugRenderView view, ShadowFrame& frame);
+		const LightingPlan& plan, ShadowFrame& frame);
 	void recordSubmission(FenceValue fence);
 
 #ifndef BOREAL_DEPLOY

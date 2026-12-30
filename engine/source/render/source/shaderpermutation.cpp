@@ -198,6 +198,16 @@ void registerIndirect(Registry& r)
 		Defines material;
 		if (decals) material.push_back({ L"BOREAL_RAY_MESH_DECALS", L"1" });
 		r.kernels(L"lighting/indirect/hit_lighting", { L"SOFTWARE_GI_BOUNCE_RADIANCE" }, material);
+		Defines local = material;
+		local.push_back({ L"SOFTWARE_GI_PIXEL_RADIANCE", L"1" });
+		local.push_back({ L"SOFTWARE_GI_ACCUMULATED_BOUNCES", L"1" });
+		local.push_back({ L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1" });
+		local.push_back({ L"SOFTWARE_GI_LOCAL_SHARING", L"1" });
+		r.compute(L"lighting/indirect/hit_lighting", local);
+		Defines continuation = material;
+		continuation.push_back({ L"SOFTWARE_GI_BOUNCE_RADIANCE", L"1" });
+		continuation.push_back({ L"SOFTWARE_GI_CONTINUE_BRDF", L"1" });
+		r.kernels(L"lighting/indirect/hit_lighting", { nullptr, L"SOFTWARE_GI_BRDF_CACHE" }, continuation);
 		material.push_back({ L"SOFTWARE_GI_BOUNCE_RAYS", L"1" });
 		material.push_back({ L"SOFTWARE_GI_BRDF_BOUNCES", L"1" });
 		r.kernels(L"lighting/indirect/ray_generation", { nullptr, L"SOFTWARE_GI_BRDF_CACHE" }, material);

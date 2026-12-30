@@ -3,8 +3,64 @@
 #include <cstdio>
 
 
+static bool checkRayPairing()
+{
+	using namespace render;
+	using enum ERayPairingState;
+	RenderPassSettings passes{};
+	const LightingInputs inputs{ false, true, true, true, 1.0f, false };
+	const auto plan = planLighting(passes, EDebugRenderView::kFinal, ELightingModel::kPBR, inputs);
+	auto& settings = passes.ray_tracing;
+	ShadowPairingPlan shadows{ .sun_shadows = true, .point_shadows = true };
+	for (const bool primary : { false, true })
+	{
+		for (const bool shadow : { false, true })
+		{
+			settings.pair_gi_specular_primary_rays = primary;
+			settings.pair_gi_specular_shadows = shadow;
+			const auto paths = resolveLightingPaths(plan, passes, true, true);
+			if (paths.pair_primary_rays != (primary || shadow)) return false;
+#ifndef BOREAL_DEPLOY
+			const auto active = getRayPairingStatus(settings, paths, shadows, paths.pair_primary_rays, shadow, shadow);
+			if (active.primary != (primary || shadow ? kPaired : kOff) || active.sun != (shadow ? kPaired : kOff) ||
+				active.point != active.sun) return false;
+			const auto missed = getRayPairingStatus(settings, paths, shadows, false, false, false);
+			if (missed.primary != (primary || shadow ? kNotRecorded : kOff) || missed.point != (shadow ? kMissingPrimary : kOff)) return false;
+#endif
+		}
+	}
+	for (unsigned mask = 0; mask < 64; ++mask)
+	{
+		shadows = { bool(mask & 1), bool(mask & 2), bool(mask & 4), bool(mask & 8), bool(mask & 16), bool(mask & 32) };
+		if (shadows.pairSun() != ((mask & 47) == 8) || shadows.pairPoint() != ((mask & 23) == 16)) return false;
+#ifndef BOREAL_DEPLOY
+		const auto paths = resolveLightingPaths(plan, passes, true, true);
+		const auto active = getRayPairingStatus(settings, paths, shadows, true, shadows.pairSun(), shadows.pairPoint());
+		if (active.primary != kPaired || (active.sun == kPaired) != shadows.pairSun() ||
+			(active.point == kPaired) != shadows.pairPoint()) return false;
+		if (mask & 7)
+		{
+			const auto reason = mask & 1 ? kSkyOnly : mask & 2 ? kReprojection : kHitCache;
+			if (active.sun != reason || active.point != reason) return false;
+		}
+		else if (active.sun != (!(mask & 8) ? kNoShadowSource : mask & 32 ? kSunCsm : kPaired) ||
+			active.point != (mask & 16 ? kPaired : kNoShadowSource)) return false;
+#endif
+	}
+#ifndef BOREAL_DEPLOY
+	const auto no_gi = resolveLightingPaths(plan, passes, true, false);
+	if (getRayPairingStatus(settings, no_gi, shadows, false, false, false).primary != kMissingDiffuse) return false;
+	auto no_specular = resolveLightingPaths(plan, passes, true, true);
+	no_specular.trace_software_specular = false;
+	if (getRayPairingStatus(settings, no_specular, shadows, false, false, false).primary != kMissingSpecular) return false;
+#endif
+	return true;
+}
+
+
 int main()
 {
+	if (!checkRayPairing()) return 55;
 	using namespace render;
 	using View = EDebugRenderView;
 	RenderPassSettings passes{};
@@ -27,6 +83,74 @@ int main()
 	LightingInputs inputs{ false, true, true, true, 1.0f, false };
 	const auto plan = [&](View view) { return planLighting(passes, view, ELightingModel::kPBR, inputs); };
 	const auto resolve = [&](View view) { return resolveLightingPaths(plan(view), passes, true, true); };
+	// Isolate sky terms without shadow work. Direct, indirect and preview paths keep their receivers.
+	for (auto view : { View::kDiffuseIblOnly, View::kSoftwareGiSkyBounce })
+	{
+		const auto isolated = plan(view);
+		if (isolated.allow_direct_shadows || isolated.draw_deferred != (view == View::kDiffuseIblOnly)) return 53;
+	}
+	for (auto view : { View::kFinal, View::kDirectOnly, View::kIndirectOnly, View::kShadowMap, View::kShadowVisibility })
+	{
+		if (!plan(view).allow_direct_shadows || !plan(view).draw_deferred) return 54;
+	}
+
+	// Only the diffuse environment fallback consumes AO. A requested mask has its own consumer.
+	if (!resolve(View::kFinal).ao_for_lighting || resolve(View::kDirectOnly).ao_for_lighting ||
+		!plan(View::kAmbientOcclusion).preview_ao) return 55;
+	inputs.has_irradiance = false;
+	if (resolve(View::kFinal).ao_for_lighting || !resolve(View::kFinal).trace_sky_irradiance) return 56;
+	inputs.preview_ao = true;
+	if (!plan(View::kFinal).preview_ao || resolve(View::kFinal).ao_for_lighting) return 57;
+	passes.ambient_occlusion.enabled = false;
+	if (plan(View::kFinal).preview_ao || plan(View::kAmbientOcclusion).preview_ao) return 58;
+	passes.ambient_occlusion.enabled = true;
+	passes.geometry.gbuffer = false;
+	if (plan(View::kAmbientOcclusion).preview_ao || resolve(View::kFinal).ao_for_lighting) return 59;
+	passes.geometry.gbuffer = true;
+	inputs.preview_ao = false;
+	inputs.has_irradiance = true;
+
+	const auto original_diffuse = passes.indirect_diffuse;
+	// Standalone SSGI fallback and screen reuse inside software GI are independent switches.
+	for (bool fallback : { false, true })
+	{
+		for (bool screen : { false, true })
+		{
+			for (bool sky : { false, true })
+			{
+				for (uint32_t count : { 1u, 2u, 6u })
+				{
+					auto& diffuse = passes.indirect_diffuse;
+					diffuse.ssgi = fallback;
+					diffuse.ssgi_fallback = screen;
+					diffuse.sky_bounce = sky;
+					diffuse.bounces = count;
+					const bool reuse = screen && sky && count == 1;
+					const auto active = resolve(View::kFinal);
+					if (!active.use_software_gi || active.use_ssgi || active.hybrid_diffuse != reuse ||
+						active.output_ssgi_source != reuse || active.ssgi_hierarchy != reuse ||
+						resolve(View::kDiffuseSkyHdr).screen_trace_sky != reuse ||
+						resolve(View::kSoftwareGiSkyBounce).hybrid_diffuse) return 50;
+
+					// A traceable scene can reject diffuse GI after the specular passes have been declared.
+					const auto rejected = resolveLightingPaths(plan(View::kFinal), passes, true, false);
+					if (active.shouldLimitSpecularBounces(count) || !rejected.trace_software_specular ||
+						rejected.use_ssgi != fallback || rejected.shouldLimitSpecularBounces(count) != (count > 1)) return 60;
+
+					const auto unavailable = resolveLightingPaths(plan(View::kFinal), passes, false, false);
+					if (unavailable.use_software_gi || unavailable.hybrid_diffuse || unavailable.use_ssgi != fallback ||
+						unavailable.output_ssgi_source != fallback || unavailable.trace_software_specular ||
+						!unavailable.trace_reflections || unavailable.hybrid_specular || unavailable.shouldLimitSpecularBounces(count)) return 51;
+				}
+			}
+		}
+	}
+	passes.indirect_diffuse = original_diffuse;
+	passes.indirect_specular.ssr_fallback = false;
+	const auto separate = resolve(View::kFinal);
+	if (!separate.trace_reflections || !separate.trace_software_specular || separate.hybrid_specular) return 52;
+	passes.indirect_specular.ssr_fallback = true;
+
 	const auto full = resolve(View::kFinal);
 	if (!full.hybrid_diffuse || !full.hybrid_specular || !full.share_primary_rays || !full.pair_primary_rays ||
 		!full.ssgi_hierarchy || !full.ssr_hierarchy || full.use_ssgi)

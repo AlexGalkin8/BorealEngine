@@ -14,7 +14,6 @@ class Camera;
 
 namespace render {
 
-class FrameTargetResize;
 class IRenderDevice;
 class IPipelineStateManager;
 class ITexture;
@@ -25,8 +24,9 @@ struct AmbientOcclusionInputs
 	const ITexture*& sky;
 	std::optional<GraphTextureHandle> sky_handle;
 	bool preview;
+	bool for_lighting;
 
-	bool needed() const { return preview || !sky; }
+	bool needed() const { return preview || (for_lighting && !sky); }
 
 	void declare(RenderGraphBuilder& builder) const
 	{

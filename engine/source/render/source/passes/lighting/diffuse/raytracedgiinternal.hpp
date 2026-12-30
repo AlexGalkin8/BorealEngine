@@ -4,6 +4,7 @@
 
 #include "interface/gpuresourcemanager.h"
 #include "raytracedgi.hpp"
+#include "tracingcache.hpp"
 #include "raytracing/raybatch.hpp"
 #include "interface/commandlist.h"
 #include "raytracing/raytracingscene.hpp"
@@ -20,9 +21,9 @@ namespace render {
 namespace pixelgi {
 
 static_assert(sizeof(FrameConstants) == 59 * sizeof(uint32_t));
-static_assert(sizeof(PixelLightingConstants) == 36 * sizeof(uint32_t));
-static_assert(sizeof(BounceLightingConstants) == 25 * sizeof(uint32_t));
-static_assert(sizeof(BounceRayConstants) == 9 * sizeof(uint32_t));
+static_assert(sizeof(PixelLightingConstants) == 38 * sizeof(uint32_t));
+static_assert(sizeof(BounceLightingConstants) == 27 * sizeof(uint32_t));
+static_assert(sizeof(BounceRayConstants) == 8 * sizeof(uint32_t));
 static_assert(sizeof(SunShadowConstants) == 55 * sizeof(uint32_t));
 static_assert(sizeof(SkyBounceRayConstants) == 12 * sizeof(uint32_t));
 
@@ -36,11 +37,12 @@ enum class LightingPass
 	kGenerateBounce,
 	kGenerateBrdfBounce,
 	kGenerateBrdfHit,
-	kGenerateBrdfSky,
 	kGenerateSharedBounce,
 	kPrimary,
 	kPrimaryWithBounces,
 	kBounce,
+	kContinueBrdf,
+	kContinueBrdfSky,
 };
 
 // Append the grid after the path's existing root tables. Zero means this kernel never reads a material.
@@ -49,9 +51,10 @@ constexpr uint32_t meshDecalSlot(LightingPass pass, bool cache)
 	switch (pass)
 	{
 	case LightingPass::kGenerateBrdfBounce:
-	case LightingPass::kGenerateBrdfHit:
-	case LightingPass::kGenerateBrdfSky: return 3;
+	case LightingPass::kGenerateBrdfHit: return 3;
 	case LightingPass::kBounce: return 4;
+	case LightingPass::kContinueBrdf:
+	case LightingPass::kContinueBrdfSky: return 5;
 	case LightingPass::kPrimary: return cache ? 5 : 4;
 	case LightingPass::kPrimaryWithBounces: return cache ? 6 : 5;
 	default: return 0;
@@ -69,6 +72,7 @@ struct RayTracedGi::Buffers
 	}
 
 	UniqueTexture allocateTexture(const char* name);
+	bool ensureBilateralHistory();
 
 	GpuResourceManager& resources;
 	uint32_t width = 0;
@@ -86,9 +90,13 @@ struct RayTracedGi::Buffers
 	IBuffer* radiance = nullptr;
 	IBuffer* sky_irradiance = nullptr;
 	IBuffer* specular_weights = nullptr;
-	IBuffer* bounce_rays[2]{};
-	IBuffer* bounce_hits[2]{};
+	IBuffer* bounce_rays = nullptr;
+	IBuffer* alternate_bounce_rays = nullptr;
+	IBuffer* bounce_hits = nullptr;
 	IBuffer* bounce_paths = nullptr;
+	// NRD owns its own history. Only the bilateral fallback needs a previous surface and radiance pair.
+	TracingCacheLifetime lifetime;
+	TracingCacheLifetime bilateral_lifetime;
 	UniqueTexture light[2];
 	UniqueTexture surface[2];
 };
@@ -108,7 +116,7 @@ struct RayTracedGi::Execution
 	const RenderPassSettings& settings;
 	SharedPrimaryRays primary;
 	uint64_t previous_fence;
-	SkyBounceCache* sky_cache;
+	SkyBounceCache& sky_cache;
 	HitLightingCache* hit_cache;
 	const MeshDecalBindings* decals;
 
@@ -129,6 +137,8 @@ struct RayTracedGi::Execution
 	bool use_hit_cache = false;
 	bool share_bounce_paths = false;
 	bool use_screen_hits = false;
+	uint32_t screen_hit_offset = 0;
+	bool defer_screen_lighting = false;
 
 	bool use_history = false;
 	uint32_t history_sample_limit = 0;
@@ -136,7 +146,7 @@ struct RayTracedGi::Execution
 	bool screen_hierarchy = false;
 	bool screen_reprojection = false;
 	uint32_t adaptive_block_size = 1;
-	const uint32_t next = 1 - owner.history_index_;
+	uint32_t next = 1 - owner.history_index_;
 	const ITexture* filtered = nullptr;
 
 	void prepareSun();
@@ -153,7 +163,8 @@ struct RayTracedGi::Execution
 	DescriptorResource hitSrv(IBuffer& hits) const;
 	template<typename Constants>
 	bool recordShading(ICommandList& commands, IPipelineState& pipeline, const char* label, IBuffer& output, uint32_t thread_count,
-		const Constants& constants, IBuffer& rays, IBuffer& hits, pixelgi::LightingPass lighting = pixelgi::LightingPass::kNone);
+		const Constants& constants, IBuffer& rays, IBuffer& hits, pixelgi::LightingPass lighting = pixelgi::LightingPass::kNone,
+		IBuffer* continuation = nullptr);
 	bool filter(ICommandList& commands, bool raw);
 	bool accumulateHistory(ICommandList& commands);
 	bool resolve(ICommandList& commands, ITexture& result);

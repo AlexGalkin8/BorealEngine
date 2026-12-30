@@ -20,7 +20,6 @@ RWStructuredBuffer<RayTracingRay> gBounceRays : register(u0);
 #if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) || defined(SOFTWARE_GI_BRDF_CACHE)
 #include "lighting/indirect/hit_lighting_cache.hlsli"
 #ifdef SOFTWARE_GI_BRDF_CACHE
-#include "lighting/diffuse/sky_bounce_cache.hlsli"
 StructuredBuffer<float4> gCachedHitLighting : register(t5);
 RWBuffer<uint> gHitCacheOwners : register(u2);
 RWStructuredBuffer<uint> gSampleData : register(u3);
@@ -54,14 +53,13 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     RayTracingRay ray = { float3(0.0, 0.0, 0.0), 0.0, float3(0.0, 1.0, 0.0), 0.0 };
 #ifdef SOFTWARE_GI_BRDF_BOUNCES
     SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
-    if (gHit.bounce_index > 1) path = gBouncePaths[index];
 #endif
     float max_distance = incoming.max_t;
 #ifdef SOFTWARE_GI_BRDF_CACHE
     // The hit cache masks primary shadow queries. A private GGX continuation still needs the original reach.
     const float4 cached = gHit.specular_primary != 0 ? gCachedHitLighting[index] : 0.0;
     if (cached.w > 0.0) max_distance = gHit.trace_distance;
-    uint sample_data = gHit.cached_sky != 0 ? index : 0u;
+    uint sample_data = 0u;
 #endif
     if (max_distance > 0.0 && hit.instance != kRayTracingMiss)
     {
@@ -81,10 +79,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             // Use a separate sequence at each depth, indexed by the absolute sample number.
             const uint pixel_index = index % gHit.pixel_count;
             const uint sample_index = gHit.sample_offset + index / gHit.pixel_count;
-            uint hash = (pixel_index * 747796405u) ^ (sample_index * 2891336453u + gHit.bounce_index * 277803737u);
-            hash = (hash ^ (hash >> 16)) * 2246822519u;
-            hash ^= hash >> 13;
-            float2 xi = (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
+            float2 xi = bounceSample(pixel_index, sample_index, gHit.bounce_index);
 #ifdef SOFTWARE_GI_HIT_LIGHTING_CACHE
             if (owner == index + 1u)
             {
@@ -93,8 +88,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #endif
 #ifdef SOFTWARE_GI_BRDF_BOUNCES
             const float roughness = gHit.specular_primary != 0 ? gSpecularWeights[index].w : 1.0;
-            const float spread = gHit.bounce_index == 1
-                ? max(gHit.pixel_cone_spread, kDiffuseMaterialConeSpread * roughness * roughness) : kDiffuseMaterialConeSpread;
+            const float spread = max(gHit.pixel_cone_spread, kDiffuseMaterialConeSpread * roughness * roughness);
             const float distance = max(dot(position - incoming.origin, incoming.direction), 1e-4);
             const float footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, incoming.direction), spread);
             float3 normal;
@@ -114,17 +108,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             proposal = geometric_normal;
             if (xi.x >= probability)
             {
-                if (gHit.cached_sky != 0)
-                {
-                    const SkyCacheKey key = makeSkyCacheKey(position, hit.primitive_index, index);
-                    // Keep samples within the same batch independent, even when they hit the same cell.
-                    const uint layer = index / gHit.pixel_count;
-                    const uint hash = getSkyCacheSlot(key, 0xffffffffu) ^ (layer * 0x9e3779b9u);
-                    sample_data = claimSkySample(index, hit, key, hash, layer * gHit.pixel_count, gHit.pixel_count);
-                    trace = sample_data == index;
-                    cosine_sample = cellSample(hash, sample_index);
-                }
-                else if (gHit.specular_primary == 0)
+                if (gHit.specular_primary == 0)
                 {
                     const uint hash = getHitLightingCacheIndex(getHitLightingCacheKey(hit, position), 0xffffffffu);
                     if (gHit.share_paths != 0)
@@ -151,13 +135,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             ray.direction = sampleBrdfDirection(view, shading, proposal, material.roughness, xi, probability, cosine_sample);
             if (!defer_weight)
                 path.throughput *= brdfSampleWeight(material, view, shading, geometric_normal, proposal, ray.direction, probability);
-            bool needed = any(path.throughput > 0.0);
 #ifdef SOFTWARE_GI_BRDF_CACHE
             if (!trace && cached.w > 0.0) path.radiance = path.throughput * cached.rgb;
-            // A sky representative can have zero local weight while other views still need its visibility.
-            needed = needed || (gHit.cached_sky != 0 && xi.x >= probability);
 #endif
-            ray.max_t = trace && needed ? max_distance : 0.0;
+            ray.max_t = trace && any(path.throughput > 0.0) ? max_distance : 0.0;
 #else
             const float3 normal = getRayHitShadingNormal(gTriangles, gMaterials, gSurfaceVertices, hit, geometric_normal);
             ray = generateDiffuseRay(position + geometric_normal * kRayOriginBias, normal, geometric_normal,

@@ -80,10 +80,10 @@ bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, u
 		}
 	}
 	const auto& profiles = settings.denoising;
-	const auto& tuning = signal_ == Signal::kSpecular ? profiles.specular :
+	const auto tuning = signal_ == Signal::kSpecular ? profiles.specular :
 		signal_ == Signal::kSky ? profiles.sky :
 		signal_ == Signal::kXeGtao ? profiles.ao :
-		method == Method::kRelax ? profiles.gi_relax : profiles.gi_reblur;
+		method == Method::kRelax ? profiles.gi_relax : profiles.getGiReblurTuning(settings.indirect_diffuse.resolution);
 	if (inputs_ready && slot.instance && slot.instance->configure(tuning) && slot.instance->resize(width, height, previous_fence))
 	{
 		slot.prepared = true;

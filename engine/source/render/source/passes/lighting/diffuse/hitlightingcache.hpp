@@ -1,9 +1,9 @@
 #pragma once
 
 #include "interface/gpuresourcemanager.h"
+#include "tracingcache.hpp"
 
 #include <cstdint>
-#include <memory>
 
 namespace render {
 
@@ -15,9 +15,9 @@ class IRenderDevice;
 class HitLightingCache final
 {
 public:
-	static std::unique_ptr<HitLightingCache> create(IRenderDevice& device);
-	HitLightingCache(const HitLightingCache&) = delete;
-	HitLightingCache& operator=(const HitLightingCache&) = delete;
+	bool prepare(IRenderDevice& device, bool shared, bool local);
+	void recordSubmission(DeferredReleaseQueue& releases, FenceValue fence);
+	bool publishesEntries() const { return publish_; }
 	bool begin(ICommandList& commands);
 	bool query(ICommandList& commands, IBuffer& rays, IBuffer& hits, IBuffer& vertices, IBuffer& specular_weights, IBuffer& results,
 		uint32_t first_ray, uint32_t ray_count) const;
@@ -26,11 +26,11 @@ public:
 	IBuffer& entries() const { return *entries_; }
 
 private:
-	explicit HitLightingCache(IPipelineState& query);
-
-private:
 	static constexpr uint32_t kCapacity = 1u << 20;
-	IPipelineState& query_;
+	IPipelineState* query_ = nullptr;
+	bool publish_ = false;
+	TracingCacheLifetime owners_lifetime_;
+	TracingCacheLifetime entries_lifetime_;
 	UniqueBuffer owners_;
 	UniqueBuffer entries_;
 };

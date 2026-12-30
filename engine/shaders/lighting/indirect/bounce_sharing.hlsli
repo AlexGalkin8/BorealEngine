@@ -1,6 +1,7 @@
 #ifndef BOREAL_BOUNCE_SHARING_HLSLI
 #define BOREAL_BOUNCE_SHARING_HLSLI
 
+#ifndef SOFTWARE_GI_CONTINUE_BRDF
 // Return a one-based ray index. Zero means a hash collision and a private continuation.
 uint claimDiffuseSample(uint index, RayTracingHit hit, float3 position, float3 geometric_normal, uint hash)
 {
@@ -18,6 +19,7 @@ uint claimDiffuseSample(uint index, RayTracingHit hit, float3 position, float3 g
     }
     return 0;
 }
+#endif
 
 // Rotate the cosine proposal per world cell independently of which thread won the slot.
 float2 cellSample(uint hash, uint sample_index)
@@ -26,13 +28,13 @@ float2 cellSample(uint hash, uint sample_index)
     return (float2(phase >> 16) + 0.5) / 65536.0;
 }
 
-#ifdef SOFTWARE_GI_BRDF_CACHE
+#if defined(SOFTWARE_GI_BRDF_CACHE) && !defined(SOFTWARE_GI_CONTINUE_BRDF)
 uint encodeCosineSample(float2 xi)
 {
     const uint2 bits = min(uint2(saturate(xi) * 1024.0), 1023u);
     return 1u + (bits.x | (bits.y << 10));
 }
-
+#elif defined(SOFTWARE_GI_CONTINUE_BRDF)
 // Only cosine proposals enter this table. The immutable input hit identifies the owner even within one dispatch.
 uint claimSkySample(uint index, RayTracingHit hit, SkyCacheKey key, uint hash, uint first, uint count)
 {

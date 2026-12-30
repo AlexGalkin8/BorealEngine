@@ -28,7 +28,6 @@ struct ReflectionHit
     float2 uv;
     float distance;
     float confidence;
-    float depth_error;
 };
 
 static const float kOriginBias = 0.01;
@@ -44,7 +43,7 @@ ReflectionHit resolveReflectionHit(ScreenSpaceHit hit, float roughness_weight)
     const float depth_weight = 1.0 - smoothstep(kDepthFadeStart, kScreenHitThickness, hit.depth_delta);
     const float distance_weight = 1.0 - smoothstep(gMaxTraceDistance * kDistanceFadeStartFraction, gMaxTraceDistance, hit.distance);
     const float confidence = roughness_weight * edge_weight * depth_weight * distance_weight;
-    const ReflectionHit reflection = { hit.uv, hit.distance, confidence, hit.depth_delta };
+    const ReflectionHit reflection = { hit.uv, hit.distance, confidence };
     return reflection;
 }
 

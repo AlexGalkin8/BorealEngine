@@ -140,9 +140,9 @@ void DeferredLightingPass::record(ICommandList& command_list, const scene::Camer
 	constants.camera_position[1] = camera_position.y;
 	constants.camera_position[2] = camera_position.z;
 	const FenceValue previous_use = lighting_fences_[lighting_slot_];
-	if (previous_use != 0 && !render_device_.isDirectQueueComplete(previous_use))
+	if (previous_use && !render_device_.isDirectQueueComplete(previous_use) && !render_device_.waitForDirectQueue(previous_use))
 	{
-		render_device_.waitForDirectQueue(previous_use);
+		return;
 	}
 	IBuffer& lighting_buffer = *lighting_buffers_[lighting_slot_];
 	used_this_frame_ = true;

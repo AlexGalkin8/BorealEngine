@@ -1,4 +1,5 @@
 #include "indirectdiffuse.hpp"
+#include "pipelinestatemanager.hpp"
 #include "renderscene.hpp"
 
 #include "screenspaceglobalilluminationpass.hpp"
@@ -63,6 +64,17 @@ IndirectDiffuse::~IndirectDiffuse() = default;
 void IndirectDiffuse::initialize(GiGraph& gi, const ITexture& white)
 {
 	if (!gi.scene) return;
+#ifndef BOREAL_DEPLOY
+	const uint64_t revision = pipelines_.getShaderReloadRevision();
+	if (revision != shader_reload_revision_)
+	{
+		shader_reload_revision_ = revision;
+		software_initialized_ = software_ != nullptr;
+		sky_initialized_ = sky_ != nullptr;
+		if (software_) software_->retryFailedPipelines();
+		if (sky_) sky_->retryFailedPipelines();
+	}
+#endif
 	if (gi.frame.needsSoftwareScene() && !software_initialized_)
 	{
 		software_ = SoftwareGiPass::create(device_, pipelines_, white, *gi.scene);
@@ -84,9 +96,18 @@ LightingPaths IndirectDiffuse::prepare(GiGraph& gi, const ITexture& lighting)
 		software_->prepareScene(frame.draws, frame.geometry_version, frame.mesh_snapshot, lod);
 	const bool diffuse_ready = scene_ready && frame.needsDiffuse() && software_->prepareDiffuse(gi);
 	auto paths = resolveLightingPaths(frame.plan, frame.passes, scene_ready, diffuse_ready);
-	if (!screen_->prepareTargets(lighting, paths.use_ssgi))
+	if (screen_->prepareTargets(lighting, paths.use_ssgi))
 	{
-		LOG_WARNING("SSGI", "Failed to allocate screen-space targets. Skipping SSGI.");
+		failed_ssgi_size_.reset();
+	}
+	else
+	{
+		const std::pair size{ lighting.getWidth(), lighting.getHeight() };
+		if (failed_ssgi_size_ != size)
+		{
+			LOG_WARNING("SSGI", "Failed to allocate screen-space targets for {}x{}. Skipping SSGI.", size.first, size.second);
+			failed_ssgi_size_ = size;
+		}
 		paths.disableScreenDiffuse();
 	}
 	if (software_ && !paths.use_software_gi) software_->invalidatePixelHistory();
@@ -96,27 +117,40 @@ LightingPaths IndirectDiffuse::prepare(GiGraph& gi, const ITexture& lighting)
 		gi.sky_ready = sky_ && gi.scene && gi.scene->prepare(frame.draws, frame.geometry_version, lod, nullptr, frame.mesh_snapshot);
 		if (!gi.sky_ready && !sky_fallback_reported_)
 			LOG_WARNING("Diffuse IBL", "Ray-traced sky unavailable, using unoccluded sky irradiance.");
-		sky_fallback_reported_ = !gi.sky_ready;
 	}
+	sky_fallback_reported_ = paths.trace_sky_irradiance && !gi.sky_ready;
 	return paths;
 }
 
 
-bool IndirectDiffuse::addPrimary(GiGraph& gi)
+bool IndirectDiffuse::addPasses(GiGraph& gi, ELightingModel model, const std::function<bool()>& add_deferred)
 {
 	if (gi.requested.share_primary_rays && !sky_) gi.requested.share_primary_rays = false;
 	if (gi.requested.pair_primary_rays && software_ && !software_->addPairedPrimary(gi)) return false;
-	return !gi.requested.trace_sky_irradiance || !sky_ || !gi.scene || sky_->addPasses(gi);
-}
 
-
-bool IndirectDiffuse::addDiffuse(GiGraph& gi, ELightingModel model)
-{
-	if (gi.frame.plan.allow_ssgi && !screen_->addPasses(gi, model)) return false;
-	if (!software_ || !gi.requested.use_software_gi) return true;
-	if (gi.specular_scratch && gi.frame.passes.ray_tracing.pair_gi_specular_shadows &&
-		!software_->addPairedShadows(gi)) return false;
-	return software_->addTrace(gi, false);
+	DiffusePrimaryBatches batches;
+	batches.add_deferred = [&]
+	{
+		return add_deferred() && (!gi.frame.plan.allow_ssgi || screen_->addPasses(gi, model));
+	};
+	if (gi.requested.trace_sky_irradiance && sky_ && gi.scene && !sky_->addPasses(gi, batches)) return false;
+	if (!batches.add_sky && !batches.add_deferred()) return false;
+	if (software_ && gi.requested.use_software_gi)
+	{
+		if (gi.specular_scratch && gi.frame.passes.ray_tracing.pair_gi_specular_shadows &&
+			!software_->addPairedShadows(gi)) return false;
+		if (!software_->addTrace(gi, false, batches.add_sky ? &batches : nullptr)) return false;
+	}
+	if (batches.add_sky && !gi.diffuse)
+	{
+		// Software GI pipelines unavailable. The sky and screen-space fallback still need every window.
+		for (uint32_t first = batches.step; first < batches.samples; first += batches.step)
+		{
+			if (!batches.add_sky(first)) return false;
+		}
+		return batches.add_deferred();
+	}
+	return true;
 }
 
 

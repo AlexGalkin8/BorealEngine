@@ -17,6 +17,14 @@ struct SoftwareGiBouncePath
     float3 radiance;
 };
 
+float2 bounceSample(uint pixel_index, uint sample_index, uint bounce_index)
+{
+    uint hash = (pixel_index * 747796405u) ^ (sample_index * 2891336453u + bounce_index * 277803737u);
+    hash = (hash ^ (hash >> 16)) * 2246822519u;
+    hash ^= hash >> 13;
+    return (float2(hash & 65535u, hash >> 16) + 0.5) / 65536.0;
+}
+
 bool isUnlitHit(StructuredBuffer<RaySurfaceTriangle> triangles, StructuredBuffer<RaySurfaceMaterial> materials, RayTracingHit hit)
 {
     return (materials[triangles[hit.primitive_index].material].flags & kMaterialFlagUnlit) != 0;

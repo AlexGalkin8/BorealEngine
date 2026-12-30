@@ -260,6 +260,7 @@ asset::LoadedHdrImage buildSpecularBrdfLut()
 		const float alpha = clamped_roughness * clamped_roughness;
 		const float alpha_squared = alpha * alpha;
 		const std::array<math::Vector3, kSpecularSamples> half_vectors = buildGgxHalfVectors(roughness);
+		float average_albedo = 0.0f;
 		for (uint32_t column = 0; column < kExtent; ++column)
 		{
 			const float n_dot_v = (column + 0.5f) / kExtent;
@@ -288,6 +289,20 @@ asset::LoadedHdrImage buildSpecularBrdfLut()
 			result.pixels[offset] = scale / kSpecularSamples;
 			result.pixels[offset + 1] = bias / kSpecularSamples;
 			result.pixels[offset + 3] = 1.0f;
+			// With unit Fresnel, scale + bias is the directional albedo E(mu) of single-scatter GGX.
+			const float albedo = std::min(result.pixels[offset] + result.pixels[offset + 1], 1.0f);
+			average_albedo += 2.0f * n_dot_v * albedo / kExtent;
+		}
+
+		// Store the compensation for the default dielectric in the unused blue channel.
+		// This is the cosine-weighted mean of exact unpolarized Fresnel at IOR 1.5 (F0 = 0.04).
+		constexpr float kAverageFresnel = 0.09177796f;
+		const float multiscatter = kAverageFresnel * average_albedo / (1.0f - kAverageFresnel * (1.0f - average_albedo));
+		for (uint32_t column = 0; column < kExtent; ++column)
+		{
+			const size_t offset = (static_cast<size_t>(row) * kExtent + column) * 4;
+			const float albedo = std::clamp(result.pixels[offset] + result.pixels[offset + 1], 1e-6f, 1.0f);
+			result.pixels[offset + 2] = 1.0f + multiscatter * ((1.0f - albedo) / albedo);
 		}
 	}
 	return result;

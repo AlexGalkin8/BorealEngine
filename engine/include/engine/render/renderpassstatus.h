@@ -67,6 +67,7 @@ enum class ERenderPassStatus : uint8_t
 	kNoEnvironment,
 	kNoReflectionInputs,
 	kNoTranslucency,
+	kUsingTracedSky,
 };
 
 inline constexpr size_t kRenderPassCount = static_cast<size_t>(ERenderPass::kCount);
@@ -77,6 +78,46 @@ enum class EGlobalIlluminationMethod : uint8_t
 	kSsgi,
 	kSoftwarePixels,
 	kSsgiWithSoftwareGi,
+};
+
+enum class EReflectionMethod : uint8_t
+{
+	kNone,
+	kSsr,
+	kSoftware,
+	kHybrid,
+	kSeparate,
+};
+
+constexpr EReflectionMethod getReflectionMethod(bool ssr, bool software, bool reuse_hits)
+{
+	using enum EReflectionMethod;
+	if (ssr && software) return reuse_hits ? kHybrid : kSeparate;
+	if (ssr) return kSsr;
+	return software ? kSoftware : kNone;
+}
+
+enum class ERayPairingState : uint8_t
+{
+	kOff,
+	kPaired,
+	kMissingDiffuse,
+	kMissingSpecular,
+	kNotRecorded,
+	kMissingPrimary,
+	kSkyOnly,
+	kReprojection,
+	kHitCache,
+	kNoShadowSource,
+	kSunCsm,
+};
+
+
+struct RayPairingStatus
+{
+	ERayPairingState primary = ERayPairingState::kOff;
+	ERayPairingState sun = ERayPairingState::kOff;
+	ERayPairingState point = ERayPairingState::kOff;
 };
 
 enum class EAmbientOcclusion;
@@ -97,6 +138,8 @@ struct RenderPassFrameStatus
 
 	std::array<ERenderPassStatus, kRenderPassCount> statuses{};
 	EGlobalIlluminationMethod gi_method = EGlobalIlluminationMethod::kNone;
+	EReflectionMethod reflection_method = EReflectionMethod::kNone;
+	RayPairingStatus ray_pairing{};
 	EAmbientOcclusion ao_method{};
 	bool ao_nrd_active = false;
 };

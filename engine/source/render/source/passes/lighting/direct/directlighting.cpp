@@ -125,12 +125,15 @@ uint32_t DirectLighting::updateLights(std::span<const scene::PointLight> scene_l
 		{
 			PROFILE_CPU("Upload deferred point lights");
 			// Camera-only frames share the current buffer. Recycle a version only after its last reader finishes.
-			point_light_slot_ = (point_light_slot_ + 1) % kBackBufferCount;
-			const FenceValue previous_light_use = point_light_fences_[point_light_slot_];
-			if (previous_light_use != 0 && !render_device_.isDirectQueueComplete(previous_light_use))
+			const uint32_t next_slot = (point_light_slot_ + 1) % kBackBufferCount;
+			const FenceValue previous_light_use = point_light_fences_[next_slot];
+			if (previous_light_use && !render_device_.isDirectQueueComplete(previous_light_use) &&
+				!render_device_.waitForDirectQueue(previous_light_use))
 			{
-				render_device_.waitForDirectQueue(previous_light_use);
+				// Keep the last uploaded version and retry the change on the next frame.
+				return 0;
 			}
+			point_light_slot_ = next_slot;
 			point_light_buffers_[point_light_slot_]->upload(point_lights_.data(), point_light_bytes);
 		}
 		uploaded_point_lights_.swap(point_lights_);
@@ -145,14 +148,10 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 {
 	const uint32_t frame_slot = frame_slot_;
 	const FenceValue previous_use = frame_fences_[frame_slot];
-	if (previous_use && !render_device_.isDirectQueueComplete(previous_use))
-	{
-		render_device_.waitForDirectQueue(previous_use);
-	}
+	const bool slot_ready = !previous_use || render_device_.isDirectQueueComplete(previous_use) || render_device_.waitForDirectQueue(previous_use);
 	used_this_frame_ = true;
 	scene_lights = scene_lights.first(std::min<size_t>(scene_lights.size(), scene::kMaxPointLights));
-	const uint32_t active_count = updateLights(scene_lights);
-	const uint32_t count = diffuse_ibl_only ? 0u : active_count;
+	const uint32_t count = diffuse_ibl_only || !slot_ready ? 0u : updateLights(scene_lights);
 	const bool sort = passes.geometry.gpu_sorting && point_light_sort_pipeline_ && count > 1;
 	if (!sort && count) uploadOrder(scene_lights, camera.getPosition());
 #ifndef BOREAL_DEPLOY
@@ -184,30 +183,19 @@ DirectLightingBindings DirectLighting::prepare(const scene::DirectionalLight& li
 
 void DirectLightingBindings::bindPointShadows(std::span<const scene::PointLight> lights_in_scene, const ShadowSettings& settings)
 {
-	lights_in_scene = lights_in_scene.first(std::min<size_t>(lights_in_scene.size(), scene::kMaxPointLights));
-	for (uint32_t light_index = 0; light_index < lights_in_scene.size(); ++light_index)
+	for (uint32_t slot = 0; slot < shadows.size(); ++slot)
 	{
-		const auto& point = lights_in_scene[light_index];
-		if (point.casts_shadows)
+		const auto& shadow = shadows[slot];
+		const uint32_t index = shadow.light_index;
+		if (index >= scene::kMaxPointLights || index >= lights_in_scene.size()) break;
+
+		// Slot zero in the shader denotes an unshadowed light.
+		slots[index / kPointShadowSlotsPerWord] |= (slot + 1) << pointShadowSlotShift(index);
+		near_planes[slot] = shadow.near_plane;
+		const auto& light = lights_in_scene[index];
+		if (settings.point_filtering && settings.point_pcss && std::isfinite(light.source_radius))
 		{
-			const auto shadow = std::find_if(shadows.begin(), shadows.end(),
-				[&point](const PointShadowMap& map) { return map.light == &point; });
-			if (shadow != shadows.end())
-			{
-				const uint32_t slot = static_cast<uint32_t>(shadow - shadows.begin());
-				const uint32_t shift = pointShadowSlotShift(light_index);
-				const uint32_t packed_slot = slot + 1;
-				slots[light_index / kPointShadowSlotsPerWord] |= packed_slot << shift;
-			}
-		}
-	}
-	for (uint32_t index = 0; index < scene::kMaxPointShadowMaps; ++index)
-	{
-		const PointShadowMap& shadow = shadows[index];
-		near_planes[index] = shadow.near_plane;
-		if (settings.point_filtering && settings.point_pcss && shadow.light && std::isfinite(shadow.light->source_radius))
-		{
-			source_radii[index] = std::clamp(shadow.light->source_radius, 0.0f, shadow.light->radius);
+			source_radii[slot] = std::clamp(light.source_radius, 0.0f, light.radius);
 		}
 	}
 }
@@ -271,6 +259,7 @@ bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLighting
 			builder.write(indices, EResourceState::kUnorderedAccess);
 		}, [this, &bindings, &camera, lights, indices](RenderGraphContext& context)
 		{
+			if (!bindings->count) return;
 			auto& commands = context.commands;
 			auto& output = context.getBuffer(indices);
 			commands.setPipelineState(*point_light_sort_pipeline_);
@@ -303,6 +292,7 @@ bool DirectLighting::addPasses(FrameGraph& targets, std::optional<DirectLighting
 		builder.write(masks, EResourceState::kUnorderedAccess);
 	}, [this, &bindings, &camera, masks, size](RenderGraphContext& context)
 	{
+		if (!bindings->count) return;
 		const auto result = point_light_culling_pass_->record(context.commands, context.getBuffer(masks), camera,
 			bindings->lights, *bindings->indices, bindings->count, size.width, size.height, frame_slot_);
 		if (result.masks)

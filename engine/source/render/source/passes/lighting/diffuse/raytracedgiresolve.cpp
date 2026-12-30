@@ -44,14 +44,17 @@ bool RayTracedGi::Execution::filter(ICommandList& commands, bool raw)
 	screen_reprojection = owner.used_screen_trace_ && settings.indirect_diffuse.reproject_hits;
 	const auto resolution = owner.specular_ ? settings.indirect_specular.resolution : settings.indirect_diffuse.resolution;
 	adaptive_block_size = frame_adaptive ? getAdaptiveRayBlockSize(resolution) : 1u;
-	if (screen_distance != owner.previous_screen_distance_ || screen_hierarchy != owner.previous_screen_hierarchy_ ||
+	if (use_sky_cache != owner.previous_sky_cache_ || screen_distance != owner.previous_screen_distance_ ||
+		screen_hierarchy != owner.previous_screen_hierarchy_ ||
 		screen_reprojection != owner.previous_screen_reprojection_ || owner.used_hit_cache_ != owner.previous_hit_cache_ ||
 		adaptive_block_size != owner.previous_adaptive_block_size_)
 	{
 		use_history = false;
 		history_sample_limit = 0;
 	}
-	filtered = owner.denoiser_.filterRays(commands, camera, receivers, *buffers.radiance, *buffers.surface[next],
+	// Keep the previous bilateral surface intact if NRD fails and falls back in this frame.
+	const uint32_t surface_index = buffers.surface[1] ? next : 0;
+	filtered = owner.denoiser_.filterRays(commands, camera, receivers, *buffers.radiance, *buffers.surface[surface_index],
 		config.rays_per_pixel, use_history, owner.previous_lights_, lights, settings.indirect_specular.anti_aliasing);
 	if (raw)
 	{
@@ -59,7 +62,13 @@ bool RayTracedGi::Execution::filter(ICommandList& commands, bool raw)
 		if (filtered) filtered = owner.denoiser_.noisyInput();
 		history_sample_limit = 0;
 	}
-	return filtered || accumulateHistory(commands);
+	if (filtered)
+	{
+		next = surface_index;
+		return true;
+	}
+	if (!buffers.surface[1]) history_sample_limit = 0;
+	return buffers.ensureBilateralHistory() && accumulateHistory(commands);
 }
 
 
@@ -134,7 +143,7 @@ void RayTracedGi::Execution::commitHistory()
 	owner.previous_rays_per_pixel_ = config.rays_per_pixel;
 	owner.previous_bounce_count_ = config.bounce_count;
 	owner.previous_shared_primary_ = primary.from_sky;
-	owner.previous_sky_cache_ = config.use_sky_cache;
+	owner.previous_sky_cache_ = use_sky_cache;
 	owner.previous_adaptive_block_size_ = adaptive_block_size;
 	owner.previous_merge_sky_bounces_ = config.merge_sky_bounces;
 	owner.previous_brdf_bounces_ = config.brdf_bounces;

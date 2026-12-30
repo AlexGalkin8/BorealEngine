@@ -22,13 +22,11 @@ ConstantBuffer<GlobalIlluminationConstants> gSsgi : register(b0);
 static const float kOriginBias = 0.01;
 static const float kGoldenAngleFraction = 0.38196601125;
 static const float kElevationSequenceStep = 0.75487766625;
-static const float kConfidenceEdgeFade = 0.05;
 
 bool traceSsgiRay(float3 ray_origin, float3 ray_direction, int2 receiver_pixel, ScreenSpaceTraceView trace_view,
-    uint probe_count, bool origin_in_front, out int3 hit_coordinates, out float confidence)
+    uint probe_count, bool origin_in_front, out int3 hit_coordinates)
 {
     hit_coordinates = 0;
-    confidence = 0.0;
     if (gSsgi.pyramid_mips != 0)
     {
         ScreenSpaceHit hit;
@@ -153,29 +151,25 @@ TraceOutput pixelShader(float4 position : SV_POSITION)
     const uint probe_count = uint(gSsgi.max_trace_distance * (1.0 / kDiffuseTraceStep));
 
     float3 incoming_lighting = 0.0;
-    float confidence_sum = 0.0;
     for (uint ray_index = 0; ray_index < gSsgi.ray_count; ++ray_index)
     {
         const float3 ray_direction = sampleSsgiDirection(ray_index, inverse_ray_count, rotation, elevation_offset, tangent, bitangent, world_normal);
         // Нормаль материала задаёт выборку, геометрическая нормаль отсекает лучи внутрь меша.
         if (dot(ray_direction, face_normal) > 0.0)
         {
-            float confidence;
             int3 hit_coordinates;
-            if (traceSsgiRay(ray_origin, ray_direction, pixel.xy, trace_view, probe_count, origin_in_front, hit_coordinates, confidence))
+            if (traceSsgiRay(ray_origin, ray_direction, pixel.xy, trace_view, probe_count, origin_in_front, hit_coordinates))
             {
                 // Read both lighting contributions at the same depth-tested hit.
                 incoming_lighting += gSsgiSourceLighting.Load(hit_coordinates).rgb;
-                confidence_sum += confidence;
             }
         }
     }
 
     // Плотность выборки cos / pi сокращается с таким же множителем в ламбертовском интеграле.
     // Усредняем по всем лучам, чтобы промахи уменьшали вклад. Цвет приёмника применим после фильтра.
-    // An alpha of one marks a valid receiver even if all rays miss. The excess encodes screen coverage.
-    const float coverage = 1.0 + confidence_sum * inverse_ray_count;
+    // Alpha marks a valid diffuse receiver even when every ray misses.
     TraceOutput output;
-    output.lighting = float4(incoming_lighting * inverse_ray_count, coverage);
+    output.lighting = float4(incoming_lighting * inverse_ray_count, 1.0);
     return output;
 }

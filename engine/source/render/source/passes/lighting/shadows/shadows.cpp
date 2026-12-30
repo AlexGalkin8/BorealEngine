@@ -3,6 +3,7 @@
 #include "renderscene.hpp"
 
 #include "passes/geometry/culling/gpumeshcullingpass.hpp"
+#include "passes/lighting/lightingplan.hpp"
 #include "passes/lighting/pointlightorder.hpp"
 
 #include <engine/scene/camera.h>
@@ -37,9 +38,10 @@ Shadows::Shadows(IRenderDevice& device, std::unique_ptr<DirectionalShadowPass> d
 
 
 bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const GeometryFrame& geometry,
-	const RenderPassSettings& passes, EDebugRenderView view, ShadowFrame& frame)
+	const RenderPassSettings& passes, const LightingPlan& plan, ShadowFrame& frame)
 {
 	auto sun = inputs.lights.sun;
+	sun.enabled = sun.enabled && plan.allow_direct_shadows;
 	const auto limit = passes.shadows.directional_filter_limit;
 	if (limit == EDirectionalFilterLimit::kHard)
 	{
@@ -52,8 +54,8 @@ bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const G
 	const auto& lights = inputs.lights.points;
 	const uint32_t budget = inputs.lights.shadow_budget;
 	frame.use_point_shadows = passes.shadows.point && passes.shadows.point_strength_percent > 0 &&
-		passes.direct.enabled && passes.geometry.gbuffer && view != EDebugRenderView::kDiffuseIblOnly;
-	if (frame.use_point_shadows)
+		plan.draw_deferred && passes.geometry.gbuffer && plan.allow_direct_shadows;
+	if (frame.use_point_shadows && budget > 0)
 	{
 		buildPointLightOrder(lights, inputs.camera.getPosition(), point_order_, true);
 	}
@@ -74,7 +76,7 @@ bool Shadows::addPasses(FrameGraph& targets, const ShadowInputs& inputs, const G
 	})) return false;
 
 	if (passes.shadows.directional && !directional_->addPasses(targets, casters, sun, inputs, geometry,
-		view == EDebugRenderView::kShadowMap, passes.geometry.gbuffer, frame.batch, frame)) return false;
+		plan.view == EDebugRenderView::kShadowMap, passes.geometry.gbuffer, frame.batch, frame)) return false;
 	return !frame.use_point_shadows || point_->addPass(targets.graph, casters, lights, point_order_, inputs.opaque,
 		budget, frame.batch, frame.points, targets.point_shadows);
 }

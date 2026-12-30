@@ -40,7 +40,7 @@ static const float kMaxHistoryFrames = 8.0;
 static const float kMinHistoryNormalAlignment = 0.90;
 static const float kStaticMotionTolerancePixels = 1.5;
 
-float4 sampleSsgiHistory(float2 history_uv, float expected_depth, float3 normal, int2 dimensions, out float confidence)
+float4 sampleSsgiHistory(float2 history_uv, float expected_depth, float3 normal, int2 dimensions)
 {
     const float2 texel = history_uv * dimensions - 0.5;
     const int2 base_pixel = int2(floor(texel));
@@ -48,7 +48,6 @@ float4 sampleSsgiHistory(float2 history_uv, float expected_depth, float3 normal,
     const float depth_tolerance = clamp(expected_depth * 0.01, 0.02, 0.12);
     float4 accumulated = 0.0;
     float total_weight = 0.0;
-    confidence = 0.0;
 
     // Validate each bilinear tap before mixing colors across a depth or normal discontinuity.
     [unroll]
@@ -71,21 +70,19 @@ float4 sampleSsgiHistory(float2 history_uv, float expected_depth, float3 normal,
             }
             const float weight = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
             accumulated += gHistoryColor.Load(coordinates) * weight;
-            confidence += surface.w * weight;
             total_weight += weight;
         }
     }
 
     if (total_weight > 0.0)
     {
-        confidence /= total_weight;
         return float4(accumulated.rgb / total_weight, accumulated.a);
     }
     return 0.0;
 }
 
 float4 resolveSsgiHistory(float3 current, float3 min_color, float3 max_color, float2 pixel_center, int2 dimensions,
-    float3 world_position, float3 normal, inout float confidence)
+    float3 world_position, float3 normal)
 {
     const float4 previous_clip = mul(gFilter.previous_view_projection, float4(world_position, 1.0));
     if (gFilter.history_valid == 0 || previous_clip.w <= 0.0)
@@ -104,12 +101,10 @@ float4 resolveSsgiHistory(float3 current, float3 min_color, float3 max_color, fl
         return float4(current, 1.0);
     }
 
-    float history_confidence;
-    const float4 history = sampleSsgiHistory(history_uv, previous_clip.w, normal, dimensions, history_confidence);
+    const float4 history = sampleSsgiHistory(history_uv, previous_clip.w, normal, dimensions);
     const float3 margin = max(0.003, current * 0.15);
     const float3 clamped_history = clamp(history.rgb, max(0.0, min_color - margin), max_color + margin);
     const float frame_count = min(history.a + 1.0, kMaxHistoryFrames);
-    confidence = lerp(history_confidence, confidence, rcp(frame_count));
     return float4(lerp(clamped_history, current, rcp(frame_count)), frame_count);
 }
 #endif
@@ -132,7 +127,7 @@ FilterOutput pixelShader(float4 position : SV_POSITION)
     const float center_depth = gDepth.Load(coordinates);
     const float3 center_position = reconstructWorldPosition(position.xy, center_depth, dimensions, gInverseViewProjection);
     const float center_weight = kSpatialWeights[kKernelRadius] * kSpatialWeights[kKernelRadius];
-    float4 filtered_lighting = center_lighting * center_weight;
+    float3 filtered_lighting = center_lighting.rgb * center_weight;
     float weight_sum = center_weight;
     float3 min_lighting = center_lighting.rgb;
     float3 max_lighting = center_lighting.rgb;
@@ -163,7 +158,7 @@ FilterOutput pixelShader(float4 position : SV_POSITION)
             const float3 sample_position = reconstructWorldPosition(getPixelCenter(sample_pixel), sample_depth, dimensions, gInverseViewProjection);
             const float weight = calculateFilterWeight(center_position, center_normal, sample_position, sample_normal,
                 rsqrt(dot(sample_normal, sample_normal)), offset);
-            filtered_lighting += sample_lighting * weight;
+            filtered_lighting += sample_lighting.rgb * weight;
             weight_sum += weight;
             if (weight > 0.0)
             {
@@ -176,15 +171,14 @@ FilterOutput pixelShader(float4 position : SV_POSITION)
     // Окрашиваем усреднённый свет материалом центрального пикселя, сохраняя границы материалов.
     const float3 diffuse_reflectance = loadIndirectDiffuseReflectance(coordinates, gBaseColor.Load(coordinates).rgb,
         gEmissive.Load(coordinates).a, gMaterial, gSpecular);
-    const float3 current = diffuse_reflectance * (filtered_lighting.rgb / weight_sum);
-    float confidence = saturate(filtered_lighting.a / weight_sum - 1.0);
+    const float3 current = diffuse_reflectance * (filtered_lighting / weight_sum);
     FilterOutput output;
 #ifdef SSGI_TEMPORAL
     output.lighting = resolveSsgiHistory(current, min_lighting * diffuse_reflectance, max_lighting * diffuse_reflectance,
-        position.xy, int2(dimensions), center_position, center_normal, confidence);
-    output.surface = float4(linearizeDepth(center_depth, gFilter.near_plane, gFilter.far_plane), encodeOctahedralNormal(center_normal), confidence);
+        position.xy, int2(dimensions), center_position, center_normal);
+    output.surface = float4(linearizeDepth(center_depth, gFilter.near_plane, gFilter.far_plane), encodeOctahedralNormal(center_normal), 0.0);
 #else
-    output.lighting = float4(current, 1.0 + confidence);
+    output.lighting = float4(current, 1.0);
 #endif
     return output;
 }

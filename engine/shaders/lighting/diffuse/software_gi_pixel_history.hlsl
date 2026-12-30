@@ -84,6 +84,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         const float2 material = gMaterial.Load(texel);
         const float4 specular = gSpecular.Load(texel);
         const float3 f0 = materialF0(base_color.rgb, material.g, specular);
+        // Keep Schlick for metallic blends and explicit F0 values unsuitable for IOR reconstruction.
+        const bool dielectric = material.g < 0.001 && all(f0 > 0.0) && all(f0 < 0.99);
         const float roughness = max(kMinPbrRoughness, max(material.r, gFrame.specular_anti_aliasing != 0 ? normal_data.w : 0.0));
         const float alpha = roughness * roughness;
         float3 tangent, bitangent;
@@ -106,8 +108,14 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             const float n_dot_l = dot(normal, ray.direction);
             const bool visible = n_dot_l > 0.0 && dot(face_normal, ray.direction) > 0.0 && local_view.z > 0.0;
             ray.max_t = visible ? gFrame.distance : 0.0;
-            // Visible-normal PDF cancels GGX D, view masking, and the hemisphere cosine.
-            const float3 weight = visible ? fresnelSchlick(f0, dot(view, half_dir)) * maskingSmithGGX(n_dot_l, alpha) * occlusion : 0.0;
+            float3 weight = 0.0;
+            if (visible)
+            {
+                const float v_dot_h = dot(view, half_dir);
+                const float3 fresnel = dielectric ? fresnelDielectric(f0, v_dot_h) : fresnelSchlick(f0, v_dot_h);
+                // Visible-normal PDF cancels GGX D, view masking, and the hemisphere cosine.
+                weight = fresnel * maskingSmithGGX(n_dot_l, alpha) * occlusion;
+            }
             // Preserve material roughness for cache eligibility, independent of specular anti-aliasing.
             gSpecularWeights[sample_address] = float4(weight, saturate(material.r));
 #else

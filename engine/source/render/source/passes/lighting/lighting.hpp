@@ -35,6 +35,7 @@ struct LightingDiagnostics
 	const ITexture* sky_radiance;
 	const ITexture* software_gi_output;
 	bool hybrid_diffuse_active;
+	RayPairingStatus ray_pairing;
 	const ITexture* reflection_hits;
 	const ITexture* software_specular;
 	const ITexture* reflection_composite;
@@ -71,7 +72,7 @@ public:
 	void resize(uint32_t width, uint32_t height, FrameTargetResize& targets);
 	void invalidateHistory();
 	void recordSubmission(FenceValue fence);
-	bool setAmbientOcclusion(EAmbientOcclusion method, uint32_t width, uint32_t height);
+	bool setAmbientOcclusion(EAmbientOcclusion method);
 
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const;

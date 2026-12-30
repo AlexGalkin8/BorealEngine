@@ -10,6 +10,7 @@
 #include "rendergraph/rendergraph.hpp"
 #include "pipelinestatemanager.hpp"
 
+#include <engine/core/utility/log.h>
 #include <engine/render/debug/gpuprofiler.h>
 #include <engine/render/renderer.h>
 #include <engine/scene/camera.h>
@@ -109,12 +110,31 @@ UniqueTexture RayTracedGi::Buffers::allocateTexture(const char* name)
 }
 
 
+bool RayTracedGi::Buffers::ensureBilateralHistory()
+{
+	if (!surface[1])
+	{
+		auto previous_surface = allocateTexture("PixelGiHistorySurface1");
+		auto first = allocateTexture("PixelGiHistoryLight0");
+		auto second = allocateTexture("PixelGiHistoryLight1");
+		if (!previous_surface || !first || !second) return false;
+		surface[1] = std::move(previous_surface);
+		light[0] = std::move(first);
+		light[1] = std::move(second);
+	}
+	bilateral_lifetime.touch();
+	return true;
+}
+
+
 std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTracing& tracer,
 	IPipelineState& composite, bool specular, bool mesh_decals)
 {
+	enum class Cache { kNone, kSky, kHit, kLocal };
 	auto& pipeline_states = device.getPipelineStateManager();
+	bool incomplete = false;
 	const auto compute = [&](const char* name, const wchar_t* define, uint32_t srv_count, uint32_t uav_count, uint32_t constants,
-		LightingPass lighting = LightingPass::kNone, bool specular_variant = false, bool sky_cache = false, bool hit_cache = false)
+		LightingPass lighting = LightingPass::kNone, bool specular_variant = false, Cache cache = Cache::kNone)
 	{
 		ComputePipelineDesc desc{};
 		desc.shader_state.shader_name = name;
@@ -129,7 +149,8 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_SPECULAR", L"1");
 		}
-		if (sky_cache)
+		const bool hit_cache = cache == Cache::kHit || cache == Cache::kLocal;
+		if (cache == Cache::kSky)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_SKY_CACHE", L"1");
 		}
@@ -159,6 +180,14 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 			desc.resource_layout_state[3] = RootParameter::makeDescriptorTable({
 				DescriptorRange{ DescriptorType::kSRV, 0, specular_variant ? 6u : 3u, 2 } });
 		}
+		if (lighting == LightingPass::kContinueBrdf || lighting == LightingPass::kContinueBrdfSky)
+		{
+			const bool cached = lighting == LightingPass::kContinueBrdfSky;
+			desc.shader_state.addDefine(L"SOFTWARE_GI_CONTINUE_BRDF", L"1");
+			if (cached) desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_CACHE", L"1");
+			desc.resource_layout_state[4] = RootParameter::makeDescriptorTable({
+				DescriptorRange{ DescriptorType::kUAV, 1, cached ? 3u : 1u } });
+		}
 		if (lighting == LightingPass::kPrimaryWithBounces)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_ACCUMULATED_BOUNCES", L"1");
@@ -168,9 +197,11 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		if (hit_cache)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1");
+			if (cache == Cache::kLocal) desc.shader_state.addDefine(L"SOFTWARE_GI_LOCAL_SHARING", L"1");
 			const uint32_t slot = lighting == LightingPass::kPrimaryWithBounces ? 5u : 4u;
 			desc.resource_layout_state[slot] = RootParameter::makeDescriptorTable({
-				DescriptorRange{ specular_variant ? DescriptorType::kSRV : DescriptorType::kUAV, 0, specular_variant ? 1u : 2u, 3 } });
+				DescriptorRange{ specular_variant ? DescriptorType::kSRV : DescriptorType::kUAV, 0,
+					specular_variant || cache == Cache::kLocal ? 1u : 2u, 3 } });
 		}
 		const uint32_t decal_slot = meshDecalSlot(lighting, hit_cache);
 		if (mesh_decals && decal_slot)
@@ -179,7 +210,9 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 			desc.shader_state.addDefine(L"BOREAL_RAY_MESH_DECALS", L"1");
 			MeshDecalBindings::addLayout(desc.resource_layout_state, decal_slot);
 		}
-		return pipeline_states.createPipelineState(desc);
+		auto* pipeline = pipeline_states.createPipelineState(desc);
+		if (!pipeline) incomplete = true;
+		return pipeline;
 	};
 	constexpr uint32_t kFrameConstants = sizeof(FrameConstants) / sizeof(uint32_t);
 	constexpr uint32_t kLightConstants = sizeof(SoftwareGiLightingConstants) / sizeof(uint32_t);
@@ -197,6 +230,10 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfBounce);
 	auto* shade_bounce = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
 		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kBounce);
+	auto* continue_brdf = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
+		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kContinueBrdf);
+	auto* continue_brdf_sky = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
+		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kContinueBrdfSky);
 	auto* shade_with_bounces = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 		LightingPass::kPrimaryWithBounces, specular);
 	const HitCachePipelines hit_cache{
@@ -205,18 +242,21 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 8, 4,
 			sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfHit),
 		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
-			LightingPass::kPrimary, specular, false, true),
+			LightingPass::kPrimary, specular, Cache::kHit),
 		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
-			LightingPass::kPrimaryWithBounces, specular, false, true)
+			LightingPass::kPrimaryWithBounces, specular, Cache::kHit),
+		specular ? nullptr : compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+			LightingPass::kPrimaryWithBounces, false, Cache::kLocal)
 	};
 	constexpr uint32_t kSkyConstants = sizeof(SkyBounceRayConstants) / sizeof(uint32_t);
 	auto* generate_sky = compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 6, 1, kSkyConstants);
 	auto* reduce_sky = compute("lighting/diffuse/software_gi_sky", nullptr, 3, 1, kSkyConstants);
 	const SkyCachePipelines sky_cache{
-		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_CLAIM_SKY_CACHE", 4, 3, kSkyConstants, LightingPass::kNone, false, true),
-		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 10, 1, kSkyConstants, LightingPass::kNone, false, true),
-		compute("lighting/diffuse/software_gi_sky", nullptr, 9, 2, kSkyConstants, LightingPass::kNone, false, true),
-		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_TERMINAL_SKY", 9, 2, kSkyConstants, LightingPass::kNone, false, true)
+		continue_brdf_sky,
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_CLAIM_SKY_CACHE", 4, 3, kSkyConstants, LightingPass::kNone, false, Cache::kSky),
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_GENERATE_SKY_RAYS", 10, 1, kSkyConstants, LightingPass::kNone, false, Cache::kSky),
+		compute("lighting/diffuse/software_gi_sky", nullptr, 9, 2, kSkyConstants, LightingPass::kNone, false, Cache::kSky),
+		compute("lighting/diffuse/software_gi_sky", L"SOFTWARE_GI_TERMINAL_SKY", 9, 2, kSkyConstants, LightingPass::kNone, false, Cache::kSky)
 	};
 	auto* history = compute("lighting/diffuse/software_gi_pixel_history", nullptr, 5, 2, kFrameConstants);
 
@@ -233,54 +273,58 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 	desc.output_merger_state.depth_stencil.depth_write = false;
 	auto* resolve = pipeline_states.createPipelineState(desc);
 	if (!generate || !shadow || !shade || !generate_bounce || !generate_brdf_bounce || !shade_bounce || !shade_with_bounces ||
-		!hit_cache.generate_cached_brdf || !generate_sky || !reduce_sky || !history || !resolve)
+		!continue_brdf || !generate_sky || !reduce_sky || !history || !resolve)
 	{
+		LOG_WARNING("Ray Tracing", "{} unavailable because a required pipeline failed.", specular ? "Software Specular" : "Software GI");
 		return nullptr;
 	}
-	return std::unique_ptr<RayTracedGi>(
+	if (incomplete)
+	{
+		LOG_WARNING("Ray Tracing", "{} will skip unavailable cache or CSM variants.", specular ? "Software Specular" : "Software GI");
+	}
+	auto trace = std::unique_ptr<RayTracedGi>(
 		new RayTracedGi(device, tracer, *generate, *shadow, *shade, *generate_bounce, *generate_brdf_bounce,
-			*shade_bounce, *shade_with_bounces,
+			*shade_bounce, *shade_with_bounces, *continue_brdf,
 			*generate_sky, *reduce_sky, sky_cache, hit_cache, *history, *resolve, composite, csm_shadow, csm_merge, specular));
+	trace->incomplete_pipelines_ = incomplete;
+	return trace;
 }
 
 
 RayTracedGi::TraceFrame RayTracedGi::layout(uint32_t pixel_count, const SoftwareGiLights& lights,
-	const SoftwareGiSky& sky, const RenderPassSettings& settings) const
+	const SoftwareGiSky& sky, const RenderPassSettings& settings, bool diffuse_active) const
 {
 	if (!pixel_count) return {};
 	const uint32_t rays_per_pixel = specular_ ? 1 :
 		std::clamp(settings.indirect_diffuse.rays_per_pixel, kSoftwareGiMinRaysPerPixel, kSoftwareGiMaxRaysPerPixel);
-	const uint32_t rays_per_batch = std::min(rays_per_pixel, kRayBatchSize / pixel_count);
+	const uint32_t rays_per_batch = raySamplesPerBatch(pixel_count, rays_per_pixel);
 	const bool trace_sky = sky.active();
 	// Both paths share the continuation budget. Standalone reflections stop at the first surface.
-	const bool trace_indirect = !specular_ || (settings.indirect_diffuse.enabled && settings.indirect_diffuse.software_gi);
-	const uint32_t bounce_count = trace_indirect && (trace_sky || lights.active())
+	const uint32_t bounce_count = diffuse_active && (trace_sky || lights.active())
 		? std::clamp(settings.indirect_diffuse.bounces, kSoftwareGiMinDiffuseBounces, kSoftwareGiMaxDiffuseBounces) : 1u;
 	const bool brdf_bounces = bounce_count > 1 && settings.indirect_diffuse.usesBrdfBounces();
 	const bool merge_sky_bounces = trace_sky && (specular_ || brdf_bounces || settings.indirect_diffuse.merge_sky_bounces);
-	return { pixel_count, rays_per_pixel, rays_per_batch, bounce_count, false, merge_sky_bounces, brdf_bounces };
+	const bool cache_sky = trace_sky && settings.ray_tracing.sky_bounce_cache && sky_cache_pipelines_.supports(brdf_bounces, merge_sky_bounces);
+	return { pixel_count, rays_per_pixel, rays_per_batch, bounce_count, cache_sky, merge_sky_bounces, brdf_bounces };
 }
 
 
-RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& receivers, const SoftwareGiLights& lights,
-	const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence,
-	SkyBounceCache* sky_cache)
+bool RayTracedGi::prepareFrame(const SoftwareGiReceivers& receivers, const TraceFrame& config,
+	const SoftwareGiSky& sky, const RenderPassSettings& settings, const SharedPrimaryRays& primary, uint64_t previous_fence)
 {
 	const auto resolution = specular_ ? settings.indirect_specular.resolution : settings.indirect_diffuse.resolution;
 	const auto [trace_width, trace_height] = getSoftwareGiPixelTraceSize(receivers.depth.getWidth(), receivers.depth.getHeight(), resolution);
 	const uint32_t pixel_count = trace_width * trace_height;
-	if (pixel_count == 0 || !receivers.geometric_normal || (specular_ && !sky.environment))
+	if (!pixel_count || pixel_count != config.pixel_count || !receivers.geometric_normal || (specular_ && !sky.environment))
 	{
-		return {};
+		return false;
 	}
-	auto config = layout(pixel_count, lights, sky, settings);
-	config.use_sky_cache = sky.active() && sky_cache && sky_cache_pipelines_;
 	const auto& [pixels, rays_per_pixel, rays_per_batch, bounce_count, use_sky_cache, merge_sky_bounces, brdf_bounces] = config;
 	const bool separate_sky = sky.active() && !merge_sky_bounces;
 	const uint32_t ray_capacity = std::max(pixel_count * rays_per_batch, separate_sky ? kSkySamplesPerHit : 1u);
 	if (!resize(trace_width, trace_height, ray_capacity, previous_fence))
 	{
-		return {};
+		return false;
 	}
 	const float screen_distance = !specular_ && receivers.diffuse_screen_source
 		? DiffuseScreenTrace::clampDistance(settings.indirect_diffuse.ssgi_max_trace_distance, receivers.depth_pyramid) : 0.0f;
@@ -288,7 +332,7 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 	const bool screen_reprojection = screen_distance > 0.0f && settings.indirect_diffuse.reproject_hits;
 	if (previous_rays_per_pixel_ != rays_per_pixel || previous_shared_primary_ != primary.from_sky ||
 		previous_brdf_bounces_ != brdf_bounces ||
-		previous_bounce_count_ != bounce_count || previous_sky_cache_ != use_sky_cache || previous_merge_sky_bounces_ != merge_sky_bounces ||
+		previous_bounce_count_ != bounce_count || previous_merge_sky_bounces_ != merge_sky_bounces ||
 		previous_sun_csm_ != settings.ray_tracing.sun_csm || previous_ssr_fallback_ != (specular_ && receivers.ssr_hits != nullptr) ||
 		previous_ssr_hierarchical_ != (specular_ && receivers.ssr_hits != nullptr && receivers.ssr_hierarchical) ||
 		previous_screen_distance_ != screen_distance || previous_screen_hierarchy_ != screen_hierarchy ||
@@ -296,13 +340,13 @@ RayTracedGi::TraceFrame RayTracedGi::prepareFrame(const SoftwareGiReceivers& rec
 	{
 		invalidateHistory();
 	}
-	return config;
+	return true;
 }
 
 
 bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 	const RenderPassSettings& settings, SharedPrimaryRays& output, float distance, uint32_t sample_offset, uint32_t sample_count,
-	bool allow_adaptive)
+	bool allow_adaptive, uint32_t first_screen_hit)
 {
 	PROFILE_GPU(commands, "Generate rays");
 	auto& buffers = *buffers_;
@@ -349,7 +393,7 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 	if (success && use_screen_trace)
 	{
 		success = screen_trace_->execute(commands, camera, receivers.depth, *receivers.geometric_normal, receivers.depth_pyramid,
-			*output.rays, buffers.width, buffers.height, output.ray_count, settings.indirect_diffuse.ssgi_max_trace_distance);
+			*output.rays, buffers.width, buffers.height, output.ray_count, settings.indirect_diffuse.ssgi_max_trace_distance, first_screen_hit);
 		output.screen_hits = success ? screen_trace_->getHits() : nullptr;
 	}
 	return success && !commands.hasDescriptorBindingFailure();
@@ -358,10 +402,11 @@ bool RayTracedGi::generatePrimary(ICommandList& commands, const scene::Camera& c
 
 bool RayTracedGi::preparePrimary(RenderGraphContext& context, const PrimaryScratch& scratch, const scene::Camera& camera, const SoftwareGiReceivers& receivers,
 	const RayTracedGiGeometry& geometry, const SoftwareGiLights& lights, const SoftwareGiSky& sky,
-	const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence, SkyBounceCache* sky_cache)
+	const RenderPassSettings& settings, SharedPrimaryRays& output, uint64_t previous_fence)
 {
-	const auto frame = prepareFrame(receivers, lights, sky, settings, output, previous_fence, sky_cache);
-	if (!frame.pixel_count || output.ray_count != frame.pixel_count) return false;
+	// Paired primaries are only scheduled when both software paths are active.
+	const auto config = layout(output.ray_count, lights, sky, settings, true);
+	if (!prepareFrame(receivers, config, sky, settings, output, previous_fence)) return false;
 	bindScratch(context, scratch);
 	return generatePrimary(context.commands, camera, receivers, settings, output, geometry.distance, sample_offset_, 1);
 }
@@ -382,7 +427,7 @@ bool RayTracedGi::generateShadowRays(ICommandList& commands, const RayTracedGiGe
 }
 
 
-bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
+bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software, const DiffusePrimaryBatches* batches)
 {
 	auto& targets = gi.targets;
 	auto& graph = targets.graph;
@@ -392,7 +437,8 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 	const auto [width, height] = getSoftwareGiPixelTraceSize(size.width, size.height, resolution);
 	const auto& sky = specular_ ? gi.frame.environment : gi.frame.sky;
 	const auto lights = sky.isolate ? SoftwareGiLights{} : gi.frame.lights;
-	const auto config = layout(width * height, lights, sky, settings);
+	// A failed diffuse pipeline leaves no GI producer. Plan standalone reflections exactly as for explicit SSGI.
+	const auto config = layout(width * height, lights, sky, settings, !specular_ || gi.diffuse.has_value());
 	if (!config.rays_per_batch) return false;
 	const bool composite = !specular_ && !gi.frame.plan.show_indirect;
 	const auto output = graph.createTexture(specular_ ? "SoftwareSpecularRadiance" : "SoftwareGiIndirect",
@@ -431,10 +477,15 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 	if (separate_sky) allocate(&Buffers::sky_irradiance, 16, "PixelGiSkyIrradiance");
 	if (lights.sun_shadows && settings.ray_tracing.sun_csm && targets.shadow_coverage)
 		allocate(&Buffers::sun_csm_results, 4, "PixelGiSunCsmResults");
-	const bool cached_hits = settings.ray_tracing.hit_lighting_cache && gi.diffuse;
-	if (config.brdf_bounces && cached_hits && !sky.isolate)
+	const bool cache_allowed = sky.allowsHitCache(settings);
+	const bool local_cache = !specular_ && cache_allowed && hit_cache_pipelines_.supportsLocal(config.brdf_bounces, config.rays_per_pixel);
+	const bool share = cache_allowed && gi.frame.sky == gi.frame.environment && gi.requested.trace_software_specular &&
+		hit_cache_pipelines_.supportsSharing(config.brdf_bounces, config.segmentCount() != 0);
+	gi.share_hit_lighting = share && (!specular_ || gi.share_hit_lighting);
+	const bool cached_hits = local_cache || gi.share_hit_lighting;
+	if (config.brdf_bounces && cached_hits)
 		allocate(&Buffers::brdf_samples, 4, "BrdfCosineSamples");
-	if (config.brdf_bounces && sky.active() && settings.ray_tracing.sky_bounce_cache)
+	if (config.brdf_bounces && config.use_sky_cache)
 		allocate(&Buffers::brdf_sky_sources, 4, "BrdfSkySources");
 	if (specular_ && cached_hits)
 		allocate(&Buffers::cached_hit_lighting, 16, "CachedSpecularHitLighting");
@@ -448,14 +499,13 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 	const PrimaryScratch local_primary(graph, config.pixel_count, capacity,
 		local && !shared && getAdaptiveRayBlockSize(resolution) > 1,
 		local && !specular_ && gi.requested.hybrid_diffuse, local && specular_);
-	std::vector<std::pair<GraphBufferHandle, GraphBufferHandle>> bounces;
-	for (uint32_t slot = 0; slot < std::min(config.bounce_count - 1, 2u); ++slot)
+	if (config.bounce_count > 1)
 	{
-		bounces.emplace_back(
-			graph.createBuffer(slot ? "PixelGiBounceRays1" : "PixelGiBounceRays0",
-				{ size_t(capacity) * kRayStride, 0, kRayStride, usage }, EGpuMemoryGroup::kRayTracing),
-			graph.createBuffer(slot ? "PixelGiBounceHits1" : "PixelGiBounceHits0",
-				{ size_t(capacity) * kRayHitStride, 0, kRayHitStride, usage }, EGpuMemoryGroup::kRayTracing));
+		// Generation reads the previous ray while writing its successor. The next trace
+		// starts only after generation has consumed the previous hit attributes.
+		allocate(&Buffers::bounce_rays, kRayStride, "PixelGiBounceRays0");
+		allocate(&Buffers::bounce_hits, kRayHitStride, "PixelGiBounceHits0");
+		if (config.bounce_count > 2) allocate(&Buffers::alternate_bounce_rays, kRayStride, "PixelGiBounceRays1");
 	}
 	const auto readInputs = [&](RenderGraphBuilder& builder)
 	{
@@ -463,7 +513,6 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 		gi.readReceivers(builder);
 		if (targets.shadow_atlas) builder.read(*targets.shadow_atlas);
 		if (targets.shadow_coverage) builder.read(*targets.shadow_coverage);
-		if (targets.ssgi_source && !specular_) builder.read(*targets.ssgi_source);
 		if (specular_)
 		{
 			builder.read(targets.hdr);
@@ -480,18 +529,21 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 			if (write) builder.write(handle);
 		};
 		for (const auto& slot : work->scratch) access(slot.handle);
-		for (auto [rays, hits] : bounces)
-		{
-			access(rays);
-			access(hits);
-		}
 	};
-	const uint32_t segments = config.bounce_count - 1 + (config.merge_sky_bounces ? 1u : 0u);
+	const uint32_t segments = config.segmentCount();
 	for (uint32_t first = 0; first < config.rays_per_pixel;)
 	{
 		const auto batch = graph.createValue("Primary hits");
 		const auto end = first < shared ? shared : config.rays_per_pixel;
 		const auto count = std::min(config.rays_per_batch, end - first);
+		const bool defer_screen = batches && first + count < config.rays_per_pixel;
+		const uint32_t screen_offset = batches ? first * config.pixel_count : 0u;
+		if (batches)
+		{
+			// The first window was declared with the optional paired specular tail.
+			if (first && !batches->add_sky(first)) return false;
+			if (!defer_screen && !batches->add_deferred()) return false;
+		}
 		const auto updateBatch = [&](RenderGraphBuilder& builder)
 		{
 			builder.read(batch);
@@ -526,16 +578,19 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 				auto geometry = software.getTraceGeometry();
 				auto lighting = lights;
 				lighting.sun_trace_distance = geometry.distance;
-				auto* sky_cache = software.getSkyBounceCache(sky, settings);
-				auto* hit_cache = software.prepareHitCache(specular_, lighting, sky, settings, geometry.version);
 				auto primary = specular_ ? gi.frame.paired.specular : gi.primary();
 				// The paired sky producer only generates rays. Its hits become valid at sky resolve.
 				if (gi.requested.share_primary_rays && !gi.frame.sky_result.primary) primary = {};
-				const auto frame = prepareFrame(*gi.receivers, lighting, sky, settings, primary, software.last_use_, sky_cache);
-				if (!frame.pixel_count) return;
+				// Scene preparation can reject diffuse GI after graph declaration, e.g. for a flat mesh.
+				// Keep the allocated scratch and use the standalone reflection layout for this frame.
+				const bool standalone = specular_ && gi.paths.shouldLimitSpecularBounces(config.bounce_count);
+				const auto active = standalone ? layout(config.pixel_count, lights, sky, settings, false) : config;
+				if (!prepareFrame(*gi.receivers, active, sky, settings, primary, software.last_use_)) return;
+				const bool shared_cache = gi.share_hit_lighting && gi.specular && gi.paths.trace_software_specular;
+				auto* hit_cache = software.prepareHitCache(specular_, lighting, sky, shared_cache, local_cache, geometry.version);
 				work->shared_samples = primary ? shared : 0;
-				auto& execution = work->execution.emplace(Execution{ *this, *buffers_, frame, gi.frame.camera, *gi.receivers,
-					geometry, lighting, sky, settings, primary, software.last_use_, sky_cache, hit_cache, gi.targets.mesh_decals });
+				auto& execution = work->execution.emplace(Execution{ *this, *buffers_, active, gi.frame.camera, *gi.receivers,
+					geometry, lighting, sky, settings, primary, software.last_use_, software.sky_bounce_cache_, hit_cache, gi.targets.mesh_decals });
 				execution.prepareSun();
 				execution.prepareFilter();
 				work->success = true;
@@ -544,6 +599,9 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 				buffers_->brdf_samples = nullptr;
 				buffers_->brdf_sky_sources = nullptr;
 			}
+			// A later sky window failed. Never reuse the previous window's hits.
+			if (first && work->shared_samples && gi.requested.share_primary_rays && !gi.frame.sky_result.primary)
+				work->success = false;
 			if (!work->success) return;
 			auto& execution = *work->execution;
 			for (auto& slot : work->scratch)
@@ -551,11 +609,6 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 				auto& buffer = context.getBuffer(slot.handle);
 				execution.buffers.*slot.binding = &buffer;
 				SET_RENDER_OBJECT_DEBUG_NAME(buffer, slot.name);
-			}
-			for (size_t i = 0; i < bounces.size(); ++i)
-			{
-				buffers_->bounce_rays[i] = &context.getBuffer(bounces[i].first);
-				buffers_->bounce_hits[i] = &context.getBuffer(bounces[i].second);
 			}
 			if (first >= shared) bindScratch(context, local_primary);
 			else if (!work->shared_samples)
@@ -565,6 +618,8 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 				buffers_->local_hits = &context.getBuffer(*gi.hits);
 				bindScratch(context, *(specular_ ? gi.specular_scratch : gi.diffuse_scratch));
 			}
+			execution.defer_screen_lighting = defer_screen;
+			execution.screen_hit_offset = screen_offset;
 			if (!first) execution.beginCaches(context.commands);
 			work->success = execution.prepareBatch(context.commands, first, work->shared_samples, count);
 		})) return false;
@@ -577,7 +632,8 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 				if (targets.mesh_decals) targets.mesh_decals->read(graph, builder);
 			}, [work, bounce](RenderGraphContext& context)
 			{
-				work->success = work->success && work->execution->traceBounce(context.commands, bounce);
+				if (work->success && bounce <= work->execution->config.segmentCount())
+					work->success = work->execution->traceBounce(context.commands, bounce);
 			})) return false;
 		}
 		if (!graph.addPass(specular_ ? "Specular visibility" : "Diffuse visibility", updateBatch, [work](RenderGraphContext& context)
@@ -589,6 +645,7 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 			builder.read(batch);
 			readInputs(builder);
 			if (targets.mesh_decals) targets.mesh_decals->read(graph, builder);
+			if (!defer_screen && targets.ssgi_source && !specular_) builder.read(*targets.ssgi_source);
 			if (first >= shared) local_primary.read(builder);
 			accessScratch(builder, true, false);
 			if (first) builder.read(radiance);
@@ -634,7 +691,7 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 		}
 		execution.commitHistory();
 		(specular_ ? gi.specular_result : gi.frame.software_output) = &texture;
-		if (!specular_ && execution.hit_cache && usedHitCache())
+		if (!specular_ && execution.hit_cache && execution.hit_cache->publishesEntries() && usedHitCache())
 		{
 			software.cached_hit_lights_ = execution.lights;
 			software.cached_hit_sky_ = execution.sky;
@@ -678,6 +735,21 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software)
 void RayTracedGi::recordSubmission(FenceValue fence)
 {
 	denoiser_.recordSubmission(fence);
+	if (!buffers_ || !fence) return;
+
+	auto& releases = device_.getResourceManager().deferredReleases();
+	if (const auto last = buffers_->lifetime.recordSubmission(fence))
+	{
+		releases.retire(std::move(buffers_), last);
+		invalidateHistory();
+	}
+	else if (const auto last_bilateral = buffers_->bilateral_lifetime.recordSubmission(fence))
+	{
+		for (auto& light : buffers_->light) releases.retire(std::move(light), last_bilateral);
+		// NRD may still have written the second surface for this submission's resolve.
+		releases.retire(std::move(buffers_->surface[1]), fence);
+		history_index_ = 0;
+	}
 }
 
 
@@ -693,7 +765,7 @@ RayTracedGi::~RayTracedGi() = default;
 
 RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineState& generate,
 	IPipelineState& shadow, IPipelineState& shade, IPipelineState& generate_bounce, IPipelineState& generate_brdf_bounce,
-	IPipelineState& shade_bounce, IPipelineState& shade_with_bounces,
+	IPipelineState& shade_bounce, IPipelineState& shade_with_bounces, IPipelineState& continue_brdf,
 	IPipelineState& generate_sky, IPipelineState& reduce_sky, SkyCachePipelines sky_cache_pipelines, HitCachePipelines hit_cache_pipelines,
 	IPipelineState& history,
 	IPipelineState& resolve, IPipelineState& composite, IPipelineState* csm_shadow, IPipelineState* csm_merge, bool specular)
@@ -706,6 +778,7 @@ RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineSt
 	, generate_brdf_bounce_(generate_brdf_bounce)
 	, shade_bounce_(shade_bounce)
 	, shade_with_bounces_(shade_with_bounces)
+	, continue_brdf_(continue_brdf)
 	, generate_sky_(generate_sky)
 	, reduce_sky_(reduce_sky)
 	, sky_cache_pipelines_(sky_cache_pipelines)
@@ -723,8 +796,10 @@ RayTracedGi::RayTracedGi(IRenderDevice& device, IRayTracing& tracer, IPipelineSt
 
 bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity, uint64_t previous_fence)
 {
-	if (buffers_ && buffers_->width == width && buffers_->height == height && buffers_->ray_capacity == ray_capacity)
+	if (buffers_ && buffers_->width == width && buffers_->height == height)
 	{
+		buffers_->ray_capacity = ray_capacity;
+		buffers_->lifetime.touch();
 		return true;
 	}
 	if (width == 0 || height == 0)
@@ -735,16 +810,15 @@ bool RayTracedGi::resize(uint32_t width, uint32_t height, uint32_t ray_capacity,
 	next->width = width;
 	next->height = height;
 	next->ray_capacity = ray_capacity;
-	next->light[0] = next->allocateTexture("PixelGiHistoryLight0");
-	next->light[1] = next->allocateTexture("PixelGiHistoryLight1");
+	next->lifetime.touch();
 	next->surface[0] = next->allocateTexture("PixelGiHistorySurface0");
-	next->surface[1] = next->allocateTexture("PixelGiHistorySurface1");
-	if (!next->light[0] || !next->light[1] || !next->surface[0] || !next->surface[1])
+	if (!next->surface[0])
 	{
 		return false;
 	}
 	device_.getResourceManager().deferredReleases().retire(std::move(buffers_), previous_fence);
 	buffers_ = std::move(next);
+	history_index_ = 0;
 	invalidateHistory();
 	return true;
 }

@@ -2,7 +2,6 @@
 #include "ambientocclusionpass.hpp"
 
 #include "deferredrenderformats.hpp"
-#include "frametargetresize.hpp"
 #include "passes/lighting/denoising/denoiser.hpp"
 #include "interface/commandlist.h"
 #include "interface/renderdevice.h"

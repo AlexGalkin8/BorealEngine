@@ -23,6 +23,7 @@ struct FrameContext
 	DepthPyramids& depth_pyramids;
 #ifndef BOREAL_DEPLOY
 	bool preview_sky = false;
+	bool preview_ao = false;
 	bool trace_stats = false;
 	bool traversal_stats = false;
 #endif
