@@ -51,8 +51,9 @@ bool checkBudgetPressure(render::IRenderDevice& device)
 		geometry.indices = manager.createUniqueBuffer({ mib, 0, 0, EBufferUsage::kIndex }, EGpuMemoryGroup::kGeometry);
 		if (!geometry.vertices || !geometry.indices) return false;
 	}
-	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Budget pressure test");
-	device.submitCommandList(commands);
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Budget pressure test");
+	if (!commands) return false;
+	if (!device.submitCommandList(*commands)) return false;
 	const auto fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
@@ -997,13 +998,16 @@ bool checkMultiQueueGraph(render::IRenderDevice& device)
 	core::Profiler::setLocalTimingEnabled(was_enabled);
 	const auto frame = core::GpuTimingFrameScope::getCurrent();
 	if (!frame->tryRead() || !diagnostics.list_timings || diagnostics.list_timings->size() != 3) return false;
+#endif
 	constexpr std::array queues{ Queue::kDirect, Queue::kCompute, Queue::kCopy };
 	for (size_t i = 0; i < queues.size(); ++i)
 	{
 		const auto& node = diagnostics.nodes[i];
 		const size_t slot = i == 2 ? 3 : i; // The disabled overwrite still occupies a compiled slot.
-		if (node.schedule_position != slot || node.waits != plan.queueSteps()[slot].waits ||
-			node.signal != plan.queueSteps()[slot].signal || node.recordings.size() != 1) return false;
+		if (node.queue != queues[i] || node.schedule_position != slot || node.waits != plan.queueSteps()[slot].waits ||
+			node.signal != plan.queueSteps()[slot].signal) return false;
+#ifdef BOREAL_PROFILING
+		if (node.recordings.size() != 1) return false;
 		const auto& lane = node.recordings.front();
 		if (lane.thread.empty() || lane.end < lane.begin) return false;
 		const auto& sample = (*diagnostics.list_timings)[i];
@@ -1015,7 +1019,9 @@ bool checkMultiQueueGraph(render::IRenderDevice& device)
 			const auto& zone = frame->tryRead()->gpu.at("Deferred renderer/" + sample.name);
 			if (zone.gpu_frame != frame->getId() || zone.statistics.getLatest() != static_cast<float>(sample.milliseconds)) return false;
 		}
+#endif
 	}
+#ifdef BOREAL_PROFILING
 	std::printf("PASS: graph timestamps Direct, Compute, Copy (%s)\n", copy_timestamps ? "supported" : "unavailable");
 #endif
 	std::array<uint32_t, 4> actual{};
@@ -1118,10 +1124,11 @@ bool checkTransientTextures(render::IRenderDevice& device)
 	const auto next = device.getResourceManager().deferredReleases().lastSubmission() + 1;
 	auto* target = pool.acquireTexture(desc);
 	if (!target || target->getID() != id) return false;
-	auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Transient texture test");
-	commands.requireTextureState(*target, EResourceState::kRenderTarget);
-	commands.setRenderTarget(*target);
-	device.submitCommandList(commands);
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Transient texture test");
+	if (!commands) return false;
+	commands->requireTextureState(*target, EResourceState::kRenderTarget);
+	commands->setRenderTarget(*target);
+	if (!device.submitCommandList(*commands)) return false;
 	pool.recordSubmission(next);
 	pool.trim();
 	auto* concurrent = pool.acquireTexture(desc);
@@ -1153,13 +1160,14 @@ bool checkDeferredRelease(render::IRenderDevice& device)
 	auto& releases = manager.deferredReleases();
 	const auto submit = [&]()
 	{
-		ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Deferred release test");
-		device.submitCommandList(commands);
+		ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Deferred release test");
+		if (!commands) return kInvalidFenceValue;
+		if (!device.submitCommandList(*commands)) return kInvalidFenceValue;
 		return device.executeDirectCommandLists();
 	};
 
 	const FenceValue start = submit();
-	if (!start || device.executeDirectCommandLists() || releases.lastSubmission() != start)
+	if (!start || start == kInvalidFenceValue || device.executeDirectCommandLists() || releases.lastSubmission() != start)
 	{
 		return false;
 	}
@@ -1312,8 +1320,9 @@ bool checkEviction(render::ResourceCache& cache, render::IRenderDevice& device, 
 	{
 		return false;
 	}
-	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Model retirement");
-	device.submitCommandList(commands);
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Model retirement");
+	if (!commands) return false;
+	if (!device.submitCommandList(*commands)) return false;
 	const FenceValue next = device.executeDirectCommandLists();
 	if (next <= fence)
 	{
@@ -1335,19 +1344,20 @@ bool checkResourceCache(render::IRenderDevice& device)
 
 	ResourceCache cache;
 	GpuResourceManager& manager = device.getResourceManager();
-	ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Shared texture test");
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Shared texture test");
+	if (!commands) return false;
 	asset::LoadedTextureData texture;
 	texture.width = 2;
 	texture.height = 2;
 	asset::MaterialTextureMips first_mips;
 	first_mips.pixels.resize(20, 42);
 	asset::MaterialTextureMips second_mips = first_mips;
-	TextureHandle first = cache.getOrCreateTexture(manager, texture, first_mips, true, commands);
-	TextureHandle second = cache.getOrCreateTexture(manager, texture, second_mips, true, commands);
-	TextureHandle linear = cache.getOrCreateTexture(manager, texture, second_mips, false, commands);
+	TextureHandle first = cache.getOrCreateTexture(manager, texture, first_mips, true, *commands);
+	TextureHandle second = cache.getOrCreateTexture(manager, texture, second_mips, true, *commands);
+	TextureHandle linear = cache.getOrCreateTexture(manager, texture, second_mips, false, *commands);
 	second_mips.pixels.back() = 43;
-	TextureHandle changed = cache.getOrCreateTexture(manager, texture, second_mips, true, commands);
-	device.submitCommandList(commands);
+	TextureHandle changed = cache.getOrCreateTexture(manager, texture, second_mips, true, *commands);
+	if (!device.submitCommandList(*commands)) return false;
 	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence)
 	{
@@ -1392,8 +1402,9 @@ bool checkTerrainBuffers(render::IRenderDevice& device, render::ITexture& white)
 	auto& releases = device.getResourceManager().deferredReleases();
 	const auto submit = [&]()
 	{
-		auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Terrain lifetime");
-		device.submitCommandList(commands);
+		ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Terrain lifetime");
+		if (!commands) return kInvalidFenceValue;
+		if (!device.submitCommandList(*commands)) return kInvalidFenceValue;
 		return device.executeDirectCommandLists();
 	};
 
@@ -1489,14 +1500,16 @@ bool checkQueueFences(render::IRenderDevice& device)
 	auto result = resources.createUniqueBuffer({ sizeof(expected), 0, 0, EBufferUsage::kCpuRead });
 	if (!buffer || !result) return false;
 	const auto previous = releases.lastSubmission();
-	auto& copy = device.acquireCommandList(Queue::kCopy, "Queue fence upload");
-	if (!copy.uploadBuffer(*buffer, &expected, sizeof(expected))) return false;
-	device.submitCommandList(copy);
+	ICommandList* copy = device.acquireCommandList(Queue::kCopy, "Queue fence upload");
+	if (!copy) return false;
+	if (!copy->uploadBuffer(*buffer, &expected, sizeof(expected))) return false;
+	if (!device.submitCommandList(*copy)) return false;
 	const auto uploaded = device.executeCommandLists(Queue::kCopy);
 	if (!uploaded.valid() || !device.waitQueue(Queue::kCompute, uploaded).valid()) return false;
-	auto& compute = device.acquireCommandList(Queue::kCompute, "Queue fence readback");
-	compute.copyBufferToReadback(*buffer, *result, sizeof(expected));
-	device.submitCommandList(compute);
+	ICommandList* compute = device.acquireCommandList(Queue::kCompute, "Queue fence readback");
+	if (!compute) return false;
+	compute->copyBufferToReadback(*buffer, *result, sizeof(expected));
+	if (!device.submitCommandList(*compute)) return false;
 	const auto copied = device.executeCommandLists(Queue::kCompute);
 	if (!copied.valid() || releases.lastSubmission() != previous) return false;
 	const auto done = device.waitQueue(Queue::kDirect, copied);
@@ -1525,33 +1538,37 @@ bool checkMultiQueueStates(render::IRenderDevice& device)
 	if (!pixels) return false;
 
 	// Queue the consumers first. Execution order alone must establish dependencies.
-	auto& copy = device.acquireCommandList(Queue::kCopy, "Tracked Copy readback");
-	copy.requireTextureState(*texture, State::kCopySrc);
-	copy.requireBufferState(*buffer, State::kCopySrc);
-	device.copyTextureToReadback(copy, *texture, *pixels);
-	copy.copyBufferToReadback(*buffer, *result, 16);
-	device.submitCommandList(copy);
+	ICommandList* copy = device.acquireCommandList(Queue::kCopy, "Tracked Copy readback");
+	if (!copy) return false;
+	copy->requireTextureState(*texture, State::kCopySrc);
+	copy->requireBufferState(*buffer, State::kCopySrc);
+	device.copyTextureToReadback(*copy, *texture, *pixels);
+	copy->copyBufferToReadback(*buffer, *result, 16);
+	if (!device.submitCommandList(*copy)) return false;
 
-	auto& compute = device.acquireCommandList(Queue::kCompute, "Tracked Compute clear");
-	compute.requireTextureState(*texture, State::kShaderResource);
-	compute.requireBufferState(*buffer, State::kUnorderedAccess);
+	ICommandList* compute = device.acquireCommandList(Queue::kCompute, "Tracked Compute clear");
+	if (!compute) return false;
+	compute->requireTextureState(*texture, State::kShaderResource);
+	compute->requireBufferState(*buffer, State::kUnorderedAccess);
 	constexpr uint32_t value = 0xcafebabe;
-	if (!compute.clearBufferUavUint(*buffer, value)) return false;
-	device.submitCommandList(compute);
+	if (!compute->clearBufferUavUint(*buffer, value)) return false;
+	if (!device.submitCommandList(*compute)) return false;
 
-	auto& direct = device.acquireCommandList(Queue::kDirect, "Tracked Direct clear");
-	direct.requireTextureState(*texture, State::kRenderTarget);
-	direct.clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
-	direct.requireBufferState(*buffer, State::kUnorderedAccess);
-	if (!direct.clearBufferUavUint(*buffer, 0)) return false;
-	device.submitCommandList(direct);
+	ICommandList* direct = device.acquireCommandList(Queue::kDirect, "Tracked Direct clear");
+	if (!direct) return false;
+	direct->requireTextureState(*texture, State::kRenderTarget);
+	direct->clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
+	direct->requireBufferState(*buffer, State::kUnorderedAccess);
+	if (!direct->clearBufferUavUint(*buffer, 0)) return false;
+	if (!device.submitCommandList(*direct)) return false;
 	const auto drawn = device.executeCommandLists(Queue::kDirect);
 
 	// This pending list must survive both Direct handoff prologues.
-	auto& tail = device.acquireCommandList(Queue::kDirect, "Reacquire after Copy decay");
-	tail.requireTextureState(*texture, State::kShaderResource);
-	tail.requireBufferState(*buffer, State::kShaderResource);
-	device.submitCommandList(tail);
+	ICommandList* tail = device.acquireCommandList(Queue::kDirect, "Reacquire after Copy decay");
+	if (!tail) return false;
+	tail->requireTextureState(*texture, State::kShaderResource);
+	tail->requireBufferState(*buffer, State::kShaderResource);
+	if (!device.submitCommandList(*tail)) return false;
 	const auto cleared = device.executeCommandLists(Queue::kCompute);
 	const auto copied = device.executeCommandLists(Queue::kCopy);
 	const auto done = device.executeCommandLists(Queue::kDirect);
@@ -1569,14 +1586,16 @@ bool checkMultiQueueStates(render::IRenderDevice& device)
 
 	// A buffer-only dependency cannot piggyback on the texture handoff.
 	constexpr std::array upload{ 7u, 11u, 13u, 17u };
-	auto& write = device.acquireCommandList(Queue::kCopy, "Buffer-only producer");
-	if (!write.uploadBuffer(*buffer, upload.data(), sizeof(upload))) return false;
-	device.submitCommandList(write);
+	ICommandList* write = device.acquireCommandList(Queue::kCopy, "Buffer-only producer");
+	if (!write) return false;
+	if (!write->uploadBuffer(*buffer, upload.data(), sizeof(upload))) return false;
+	if (!device.submitCommandList(*write)) return false;
 	const auto written = device.executeCommandLists(Queue::kCopy);
-	auto& read = device.acquireCommandList(Queue::kCompute, "Buffer-only consumer");
-	read.requireBufferState(*buffer, State::kCopySrc);
-	read.copyBufferToReadback(*buffer, *result, sizeof(upload));
-	device.submitCommandList(read);
+	ICommandList* read = device.acquireCommandList(Queue::kCompute, "Buffer-only consumer");
+	if (!read) return false;
+	read->requireBufferState(*buffer, State::kCopySrc);
+	read->copyBufferToReadback(*buffer, *result, sizeof(upload));
+	if (!device.submitCommandList(*read)) return false;
 	const auto consumed = device.executeCommandLists(Queue::kCompute);
 	if (!written.valid() || !consumed.valid() || !device.waitForFence(consumed)) return false;
 	return device.isFenceComplete(written) && result->read(data.data(), sizeof(data)) && data == upload;
@@ -1600,13 +1619,14 @@ bool checkCommandQueues(render::IRenderDevice& device)
 			const uint32_t base = 100 * (1 + static_cast<uint32_t>(type)) + 10 * round;
 			for (uint32_t index = 0; index < readbacks.size(); ++index)
 			{
-				auto& list = device.acquireCommandList(type, "Queue batch smoke");
+				ICommandList* list = device.acquireCommandList(type, "Queue batch smoke");
+				if (!list) return false;
 				const uint32_t value = base + index;
-				const auto upload = list.allocateUpload(sizeof(value));
+				const auto upload = list->allocateUpload(sizeof(value));
 				if (!upload.isValid()) return false;
 				std::memcpy(upload.data, &value, sizeof(value));
-				list.copyBufferToReadback(*upload.buffer, *readbacks[index], sizeof(value), upload.offset);
-				device.submitCommandList(list);
+				list->copyBufferToReadback(*upload.buffer, *readbacks[index], sizeof(value), upload.offset);
+				if (!device.submitCommandList(*list)) return false;
 			}
 
 			const QueueFence fence = device.executeCommandLists(type);
@@ -1636,13 +1656,14 @@ bool checkDescriptorTables(render::IRenderDevice& device)
 
 	for (uint32_t index = 0; index < 3; ++index)
 	{
-		auto& commands = device.acquireCommandList(ECommandListType::kDirect, "Descriptor reuse");
+		ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Descriptor reuse");
+		if (!commands) return false;
 		if (used() != baseline) return false;
-		commands.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
-		if (!commands.clearBufferUavUint(*buffer, 0)) return false;
-		commands.bufferUavBarrier(*buffer);
-		if (!commands.clearBufferUavUint(*buffer, index + 1) || used() != baseline + 1) return false;
-		device.submitCommandList(commands);
+		commands->requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+		if (!commands->clearBufferUavUint(*buffer, 0)) return false;
+		commands->bufferUavBarrier(*buffer);
+		if (!commands->clearBufferUavUint(*buffer, index + 1) || used() != baseline + 1) return false;
+		if (!device.submitCommandList(*commands)) return false;
 		const auto fence = device.executeDirectCommandLists();
 		if (!fence) return false;
 		device.waitForDirectQueue(fence);
@@ -1667,25 +1688,28 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	if (!buffer || !readback || !texture) return false;
 
 	core::DebugStats::endFrame();
-	auto& reader = device.acquireCommandList(ECommandListType::kDirect, "Stale buffer reader");
-	reader.requireBufferState(*buffer, EResourceState::kCopySrc);
-	reader.copyBufferToReadback(*buffer, *readback, 16);
+	ICommandList* reader = device.acquireCommandList(ECommandListType::kDirect, "Stale buffer reader");
+	if (!reader) return false;
+	reader->requireBufferState(*buffer, EResourceState::kCopySrc);
+	reader->copyBufferToReadback(*buffer, *readback, 16);
 
-	auto& writer = device.acquireCommandList(ECommandListType::kDirect, "Mixed barriers");
-	writer.requireTextureState(*texture, EResourceState::kRenderTarget);
-	writer.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
-	writer.requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+	ICommandList* writer = device.acquireCommandList(ECommandListType::kDirect, "Mixed barriers");
+	if (!writer) return false;
+	writer->requireTextureState(*texture, EResourceState::kRenderTarget);
+	writer->requireBufferState(*buffer, EResourceState::kUnorderedAccess);
+	writer->requireBufferState(*buffer, EResourceState::kUnorderedAccess);
 	constexpr uint32_t value = 0x12345678;
-	if (!writer.clearBufferUavUint(*buffer, value)) return false;
+	if (!writer->clearBufferUavUint(*buffer, value)) return false;
 	// clearBufferUavUint already orders the clear. The counters below require exactly one UAV barrier.
-	writer.requireTextureState(*texture, EResourceState::kShaderResource);
-	device.submitCommandList(writer);
-	device.submitCommandList(reader);
+	writer->requireTextureState(*texture, EResourceState::kShaderResource);
+	if (!device.submitCommandList(*writer)) return false;
+	if (!device.submitCommandList(*reader)) return false;
 
 	// Lists in the same execution share state, even if the last list emits no work.
-	auto& tail = device.acquireCommandList(ECommandListType::kDirect, "Pending buffer state");
-	tail.requireBufferState(*buffer, EResourceState::kCopySrc);
-	device.submitCommandList(tail);
+	ICommandList* tail = device.acquireCommandList(ECommandListType::kDirect, "Pending buffer state");
+	if (!tail) return false;
+	tail->requireBufferState(*buffer, EResourceState::kCopySrc);
+	if (!device.submitCommandList(*tail)) return false;
 	const auto fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
@@ -1700,11 +1724,12 @@ bool checkBufferTransitions(render::IRenderDevice& device)
 	if (!readback->read(result.data(), sizeof(result)) || result != expected) return false;
 
 	// After execution the same buffer must start in COMMON.
-	auto& next = device.acquireCommandList(ECommandListType::kDirect, "Buffer decay");
-	next.requireBufferState(*buffer, EResourceState::kCommon);
-	next.requireBufferState(*buffer, EResourceState::kCopySrc);
-	next.copyBufferToReadback(*buffer, *readback, 16);
-	device.submitCommandList(next);
+	ICommandList* next = device.acquireCommandList(ECommandListType::kDirect, "Buffer decay");
+	if (!next) return false;
+	next->requireBufferState(*buffer, EResourceState::kCommon);
+	next->requireBufferState(*buffer, EResourceState::kCopySrc);
+	next->copyBufferToReadback(*buffer, *readback, 16);
+	if (!device.submitCommandList(*next)) return false;
 	const auto next_fence = device.executeDirectCommandLists();
 	if (!next_fence) return false;
 	device.waitForDirectQueue(next_fence);
@@ -1739,24 +1764,26 @@ bool checkTextureTransitions(render::IRenderDevice& device)
 
 	core::DebugStats::endFrame();
 	// Record the reader before the writer. Its initial SRV assumption is stale at submission.
-	ICommandList& reader = device.acquireCommandList(ECommandListType::kDirect, "Tracked texture readback");
-	reader.requireTextureStates({}, EResourceState::kCopySrc);
-	reader.requireTextureStates(textures, EResourceState::kShaderResource);
-	reader.requireTextureStates(textures, EResourceState::kCopySrc);
-	reader.requireTextureState(*textures.back(), EResourceState::kCopySrc);
-	device.copyTextureToReadback(reader, *textures.back(), *readback);
-	reader.transitionTextures(textures, EResourceState::kCopySrc, EResourceState::kShaderResource);
+	ICommandList* reader = device.acquireCommandList(ECommandListType::kDirect, "Tracked texture readback");
+	if (!reader) return false;
+	reader->requireTextureStates({}, EResourceState::kCopySrc);
+	reader->requireTextureStates(textures, EResourceState::kShaderResource);
+	reader->requireTextureStates(textures, EResourceState::kCopySrc);
+	reader->requireTextureState(*textures.back(), EResourceState::kCopySrc);
+	device.copyTextureToReadback(*reader, *textures.back(), *readback);
+	reader->transitionTextures(textures, EResourceState::kCopySrc, EResourceState::kShaderResource);
 
-	ICommandList& writer = device.acquireCommandList(ECommandListType::kDirect, "Texture transition batches");
-	writer.transitionTextures({}, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	writer.transitionTextures(textures, EResourceState::kShaderResource, EResourceState::kRenderTarget);
-	writer.requireTextureStates(textures, EResourceState::kRenderTarget);
+	ICommandList* writer = device.acquireCommandList(ECommandListType::kDirect, "Texture transition batches");
+	if (!writer) return false;
+	writer->transitionTextures({}, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	writer->transitionTextures(textures, EResourceState::kShaderResource, EResourceState::kRenderTarget);
+	writer->requireTextureStates(textures, EResourceState::kRenderTarget);
 	for (auto* texture : textures)
 	{
-		writer.clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
+		writer->clearRenderTarget(*texture, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
-	device.submitCommandList(writer);
-	device.submitCommandList(reader);
+	if (!device.submitCommandList(*writer)) return false;
+	if (!device.submitCommandList(*reader)) return false;
 	const FenceValue fence = device.executeDirectCommandLists();
 	if (!fence) return false;
 	device.waitForDirectQueue(fence);
@@ -1908,24 +1935,26 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 	std::array<const IBuffer*, 2> upload_pages{};
 	const auto record_upload = [&](size_t index)
 	{
-		ICommandList& commands = device.acquireCommandList(ECommandListType::kDirect, "Upload allocator smoke");
-		const UploadAllocation first = commands.allocateUpload(sizeof(Payload));
-		const UploadAllocation second = commands.allocateUpload(sizeof(Payload), 256);
-		const UploadAllocation large = commands.allocateUpload(512 * 1024);
+		ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Upload allocator smoke");
+		if (!commands) return;
+		const UploadAllocation first = commands->allocateUpload(sizeof(Payload));
+		const UploadAllocation second = commands->allocateUpload(sizeof(Payload), 256);
+		const UploadAllocation large = commands->allocateUpload(512 * 1024);
 		if (first.isValid() && second.isValid() && large.isValid() && first.offset == 0 && first.buffer == second.buffer &&
-			second.offset == 256 && large.buffer != first.buffer && !commands.allocateUpload(0).isValid())
+			second.offset == 256 && large.buffer != first.buffer && !commands->allocateUpload(0).isValid())
 		{
 			const Payload values{ static_cast<uint32_t>(index), 29, 31, 37 };
 			std::memcpy(second.data, values.data(), sizeof(values));
-			commands.copyBufferToReadback(*second.buffer, *readbacks[index], sizeof(values), second.offset);
+			commands->copyBufferToReadback(*second.buffer, *readbacks[index], sizeof(values), second.offset);
 			upload_pages[index] = first.buffer;
 		}
-		device.submitCommandList(commands);
+		if (!device.submitCommandList(*commands)) upload_pages[index] = nullptr;
 	};
 
 	std::thread other_thread(record_upload, size_t{ 1 });
 	record_upload(0);
 	other_thread.join();
+	if (!upload_pages[0] || !upload_pages[1]) return false;
 	const FenceValue fence = device.executeDirectCommandLists();
 	if (fence == 0)
 	{
@@ -1935,7 +1964,7 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 	for (size_t i = 0; i < upload_pages.size(); ++i)
 	{
 		Payload actual{};
-		if (!upload_pages[i] || !readbacks[i]->read(actual.data(), sizeof(actual)) || actual != Payload{ static_cast<uint32_t>(i), 29, 31, 37 })
+		if (!readbacks[i]->read(actual.data(), sizeof(actual)) || actual != Payload{ static_cast<uint32_t>(i), 29, 31, 37 })
 		{
 			return false;
 		}
@@ -1945,18 +1974,19 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 		return false;
 	}
 
-	ICommandList& reused = device.acquireCommandList(ECommandListType::kDirect, "Upload allocator reuse");
-	const UploadAllocation recycled = reused.allocateUpload(sizeof(Payload));
+	ICommandList* reused = device.acquireCommandList(ECommandListType::kDirect, "Upload allocator reuse");
+	if (!reused) return false;
+	const UploadAllocation recycled = reused->allocateUpload(sizeof(Payload));
 	const Payload expected{ 41, 43, 47, 53 };
 	const bool reused_page = recycled.isValid() && recycled.offset == 0 &&
 		(recycled.buffer == upload_pages[0] || recycled.buffer == upload_pages[1]);
-	const bool uploaded = reused_page && reused.uploadBuffer(destination, expected.data(), sizeof(expected));
+	const bool uploaded = reused_page && reused->uploadBuffer(destination, expected.data(), sizeof(expected));
 	if (uploaded)
 	{
-		reused.requireBufferState(destination, EResourceState::kCopySrc);
-		reused.copyBufferToReadback(destination, *readbacks[0], sizeof(expected));
+		reused->requireBufferState(destination, EResourceState::kCopySrc);
+		reused->copyBufferToReadback(destination, *readbacks[0], sizeof(expected));
 	}
-	device.submitCommandList(reused);
+	if (!device.submitCommandList(*reused)) return false;
 	const FenceValue reuse_fence = device.executeDirectCommandLists();
 	if (!uploaded || reuse_fence == 0)
 	{
