@@ -38,6 +38,9 @@ public:
 		void transferTo(Buffers& destination, IBuffer& buffer);
 
 		IBuffer* registered_bvh = nullptr;
+		IBuffer* native_blas = nullptr;
+		// Indexed in TLAS order. Refit must bind the same immutable BLAS region for each instance.
+		std::vector<size_t> native_blas_offsets;
 		std::unordered_map<const RenderMesh*, CachedBlas> mesh_blas;
 		std::vector<const RenderMesh*> wide_instances;
 		std::vector<RayTracingGeometry::WideDraw> wide_draws;

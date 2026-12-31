@@ -237,6 +237,13 @@ void D3D12CommandList::transitionBuffer(IBuffer& buffer, EResourceState from, ER
 }
 
 
+void D3D12CommandList::trackAccelerationStructure(const IBuffer& buffer)
+{
+	ASSERT_MSG_RETURN_VOID(is_recording_, "Acceleration structure tracking requires a recording list");
+	state_tracker_.trackAccelerationStructure(buffer);
+}
+
+
 void D3D12CommandList::bufferUavBarrier(const IBuffer& buffer)
 {
 	ASSERT_MSG_RETURN_VOID(is_recording_ && getType() != ECommandListType::kCopy, "Buffer UAV barriers require a direct or compute list");
@@ -269,6 +276,7 @@ UploadAllocation D3D12CommandList::allocateTextureUpload(size_t size, bool batch
 
 bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t size)
 {
+	ASSERT_MSG_RETURN(!isAccelerationStructure(buffer.getDesc().usage), false, "Cannot upload directly to an acceleration structure");
 	ASSERT_MSG_RETURN(is_recording_ && data && size != 0 && size <= buffer.getDesc().size, false,
 		"Buffer upload requires a recording list and valid data");
 	D3D12Buffer& destination = static_cast<D3D12Buffer&>(buffer);
@@ -306,6 +314,7 @@ bool D3D12CommandList::uploadBuffer(IBuffer& buffer, const void* data, size_t si
 
 void D3D12CommandList::copyBufferToReadback(const IBuffer& source, IBuffer& destination, size_t size, size_t source_offset)
 {
+	ASSERT_MSG_RETURN_VOID(!isAccelerationStructure(source.getDesc().usage), "Cannot copy an acceleration structure as raw buffer data");
 	if (access_tracker_)
 	{
 		access_tracker_->buffer(const_cast<IBuffer&>(source), EResourceState::kCopySrc);

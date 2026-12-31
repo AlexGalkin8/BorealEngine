@@ -14,10 +14,12 @@
 
 #include "interface/commandlist.h"
 #include "interface/raytracing.h"
+#include "interface/raytracingselection.hpp"
 #include "interface/renderdevice.h"
 #include "interface/texture.h"
 
 #include <engine/core/utility/framediagnostics.h>
+#include <engine/core/utility/log.h>
 #include <engine/scene/scene.h>
 
 
@@ -55,7 +57,18 @@ Lighting::~Lighting() = default;
 
 std::unique_ptr<Lighting> Lighting::create(IRenderDevice& device, IPipelineStateManager& pipelines, const RenderSettings& settings)
 {
+	const auto request = readRayTracingRequest();
+	if (!request)
+	{
+		LOG_ERROR("Ray Tracing", "Invalid BOREAL_RAY_TRACING. Expected software, auto or dxr.");
+		return nullptr;
+	}
+
 	std::unique_ptr<Lighting> lighting(new Lighting(device));
+	lighting->ray_selection_.requested = *request;
+	// A forced DXR run must fail at startup even when the first scene has all tracing passes disabled.
+	if (*request == ERayTracingRequest::kDxr && !lighting->getRayTracingScene()) return nullptr;
+
 	PipelineJobs jobs(device.getPipelineJobs());
 	jobs.schedule("Shadow pipelines", [&] { lighting->shadows_ = Shadows::create(device, pipelines); });
 	jobs.schedule("Sky pipelines", [&] { lighting->sky_ = ISkyPass::create(pipelines); });
@@ -379,10 +392,9 @@ void Lighting::renderDeferred(ICommandList& commands, const Frame& frame)
 
 RayTracingScene* Lighting::getRayTracingScene()
 {
-	if (!ray_scene_initialized_)
+	if (ray_selection_.active == ERayTracingBackend::kPending)
 	{
-		ray_scene_ = RayTracingScene::create(device_);
-		ray_scene_initialized_ = true;
+		ray_scene_ = RayTracingScene::create(device_, &ray_selection_);
 	}
 	return ray_scene_.get();
 }

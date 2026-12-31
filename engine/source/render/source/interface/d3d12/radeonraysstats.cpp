@@ -7,6 +7,7 @@
 #include "pipelinestatemanager.hpp"
 
 #include <engine/render/debug/gpuprofiler.h>
+#include <engine/render/interface/raytracing.h>
 
 
 namespace render {
@@ -79,7 +80,7 @@ void RadeonRaysStats::beginFrame(bool enabled, uint64_t frame, bool sample_trave
 		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(1);
 		desc.resource_layout_state[2] = RootParameter::makeSRVDescriptor(2);
 		desc.resource_layout_state[3] = RootParameter::makeUAVDescriptor(0);
-		desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 4);
+		desc.resource_layout_state[4] = RootParameter::makeConstants32Bits(0, 5);
 		pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
 	}
 	if (!pipeline_)
@@ -147,6 +148,14 @@ void RadeonRaysStats::bindTraversalCounters(D3D12CommandList& commands, uint32_t
 }
 
 
+void RadeonRaysStats::countBatch(D3D12CommandList& commands, const RayTraceBatch& batch, bool closest_hit)
+{
+	const uint32_t first_count = batch.ray_count - batch.second_ray_count;
+	countRays(commands, batch.rays, batch.hits, first_count, closest_hit, batch.stage, batch.first_ray, batch.csm_results);
+	countRays(commands, batch.rays, batch.hits, batch.second_ray_count, closest_hit, batch.second_stage, batch.first_ray + first_count, nullptr);
+}
+
+
 void RadeonRaysStats::countRays(D3D12CommandList& commands, IBuffer& rays, IBuffer& hits, uint32_t count, bool closest_hit,
 	ERayTraceStage stage, uint32_t first_ray, IBuffer* csm_results)
 {
@@ -165,15 +174,15 @@ void RadeonRaysStats::countRays(D3D12CommandList& commands, IBuffer& rays, IBuff
 	}
 	commands.setPipelineState(*pipeline_);
 	auto* native = commands.getD3D12CommandList();
-	native->SetComputeRootShaderResourceView(0, getBufferGpuAddress(rays) + uint64_t{first_ray} * rays.getDesc().stride);
-	native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(hits) + uint64_t{first_ray} * hits.getDesc().stride);
+	native->SetComputeRootShaderResourceView(0, getBufferGpuAddress(rays));
+	native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(hits));
 	native->SetComputeRootUnorderedAccessView(3, getBufferGpuAddress(*counters_));
 	native->SetComputeRootShaderResourceView(2, getBufferGpuAddress(csm_results ? *csm_results : rays));
 
 	commands.bufferUavBarrier(*counters_);
 	const auto row = static_cast<uint32_t>(stage);
-	const uint32_t constants[] = { count, row, closest_hit ? 1u : 0u, csm_results ? 1u : 0u };
-	commands.setComputeRoot32BitConstants(4, 4, constants);
+	const uint32_t constants[] = { count, row, closest_hit ? 1u : 0u, csm_results ? 1u : 0u, first_ray };
+	commands.setComputeRoot32BitConstants(4, 5, constants);
 	commands.dispatch((count + 1023) / 1024, 1, 1);
 	active_->stats.stages[row].submitted += count;
 

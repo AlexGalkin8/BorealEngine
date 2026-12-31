@@ -62,6 +62,7 @@
     <File Path="shaders/common/screenspace/screen_space_trace.hlsli" />
   </Folder>
   <Folder Name="/shaders/debug/">
+    <File Path="shaders/debug/debug_visualization.hlsli" />
     <File Path="shaders/debug/frame_preview.hlsl" />
     <File Path="shaders/debug/pass_resource_preview.hlsl" />
   </Folder>
@@ -101,6 +102,7 @@
     <File Path="shaders/lighting/brdf.hlsli" />
     <File Path="shaders/lighting/diffuse_lighting.hlsli" />
     <File Path="shaders/lighting/environment_sampling.hlsli" />
+    <File Path="shaders/lighting/ggx_sampling.hlsli" />
     <File Path="shaders/lighting/pbr_lighting.hlsli" />
     <File Path="shaders/lighting/sky.hlsl" />
     <File Path="shaders/lighting/surface_material.hlsli" />
@@ -118,6 +120,7 @@
   </Folder>
   <Folder Name="/shaders/lighting/denoising/">
     <File Path="shaders/lighting/denoising/nrd_denoiser_input.hlsl" />
+    <File Path="shaders/lighting/denoising/radiance_range.hlsli" />
     <File Path="shaders/lighting/denoising/reblur_distance.hlsli" />
     <File Path="shaders/lighting/denoising/specular_denoising.hlsli" />
   </Folder>
@@ -144,6 +147,8 @@
   <Folder Name="/shaders/lighting/indirect/">
     <File Path="shaders/lighting/indirect/adaptive_ray_sampling.hlsl" />
     <File Path="shaders/lighting/indirect/bounce_lighting.hlsli" />
+    <File Path="shaders/lighting/indirect/bounce_sharing.hlsli" />
+    <File Path="shaders/lighting/indirect/brdf_bounce.hlsli" />
     <File Path="shaders/lighting/indirect/hit_lighting.hlsl" />
     <File Path="shaders/lighting/indirect/hit_lighting_cache.hlsl" />
     <File Path="shaders/lighting/indirect/hit_lighting_cache.hlsli" />
@@ -207,12 +212,14 @@
   </Folder>
   <Folder Name="/shaders/raytracing/traversal/">
     <File Path="shaders/raytracing/traversal/radeon_intersections.hlsli" />
+    <File Path="shaders/raytracing/traversal/dxr_trace.hlsl" />
     <File Path="shaders/raytracing/traversal/radeon_shared_wide_trace.hlsl" />
     <File Path="shaders/raytracing/traversal/radeon_wide_trace.hlsl" />
     <File Path="shaders/raytracing/traversal/wide_stack.hlsli" />
   </Folder>
   <Folder Name="/shaders/shared/">
     <File Path="shaders/shared/culling.hlsli" />
+    <File Path="shaders/shared/debug_views.hlsli" />
     <File Path="shaders/shared/diffuse.hlsli" />
     <File Path="shaders/shared/geometry.hlsli" />
     <File Path="shaders/shared/mesh_decals.hlsli" />

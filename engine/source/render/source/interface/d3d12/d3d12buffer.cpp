@@ -1,5 +1,6 @@
 #include "d3d12buffer.hpp"
 #include "d3d12common.hpp"
+#include "d3d12dxrblaslayout.hpp"
 #include "d3d12renderdevice.hpp"
 
 
@@ -7,6 +8,20 @@ namespace render {
 
 std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_device, const IBuffer::Desc& desc)
 {
+	const bool is_acceleration_structure = isAccelerationStructure(desc.usage);
+	constexpr uint32_t kAsAlignment = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+	if (is_acceleration_structure)
+	{
+		ASSERT_MSG_RETURN_NULL(desc.usage == EBufferUsage::kBottomLevelAS || desc.usage == EBufferUsage::kTopLevelAS,
+			"D3D12Buffer: acceleration structure usage must be exclusive");
+		ASSERT_MSG_RETURN_NULL(desc.stride == 0 && (desc.alignment == 0 || desc.alignment == kAsAlignment),
+			"D3D12Buffer: acceleration structures require zero stride and default or 256-byte alignment");
+		ASSERT_MSG_RETURN_NULL(desc.size != 0 && desc.size % kAsAlignment == 0,
+			"D3D12Buffer: acceleration structure capacity must be a nonzero multiple of 256 bytes");
+		const auto& support = render_device.getInfo().ray_tracing;
+		if (!support.tier_query_succeeded || !support.dxr_tier) return nullptr;
+	}
+
 	const bool is_typed_uint = (desc.usage & EBufferUsage::kTypedUint32) != EBufferUsage(0);
 	const EBufferUsage incompatible = EBufferUsage::kRaw | EBufferUsage::kStructured;
 	ASSERT_MSG_RETURN_NULL(!is_typed_uint || ((desc.usage & incompatible) == EBufferUsage(0) && desc.size % sizeof(uint32_t) == 0),
@@ -25,7 +40,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	const auto heap = is_readback ? D3D12_HEAP_TYPE_READBACK : (is_cpu_writable ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT);
 
 	D3D12_RESOURCE_FLAGS resource_flags = D3D12_RESOURCE_FLAG_NONE;
-	if ((desc.usage & EBufferUsage::kUnorderedAccess) != EBufferUsage(0))
+	if (is_acceleration_structure || (desc.usage & EBufferUsage::kUnorderedAccess) != EBufferUsage(0))
 		resource_flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
 	D3D12_RESOURCE_DESC resource_desc = {};
@@ -39,8 +54,10 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	resource_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 	resource_desc.Flags = resource_flags;
 
-	const D3D12_RESOURCE_STATES initial_state = is_readback ? D3D12_RESOURCE_STATE_COPY_DEST
-		: (is_cpu_writable ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON);
+	D3D12_RESOURCE_STATES initial_state = D3D12_RESOURCE_STATE_COMMON;
+	if (is_acceleration_structure) initial_state = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+	else if (is_readback) initial_state = D3D12_RESOURCE_STATE_COPY_DEST;
+	else if (is_cpu_writable) initial_state = D3D12_RESOURCE_STATE_GENERIC_READ;
 
 	D3D12Resource resource;
 	if (!render_device.allocateResource(resource, heap, resource_desc, initial_state)) return nullptr;
@@ -49,7 +66,25 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 	D3D12OwnedDescriptor cbv_descriptor;
 	D3D12OwnedDescriptor uav_descriptor;
 
-	if (is_typed_uint || (desc.usage & EBufferUsage::kStructured) != EBufferUsage(0))
+	if (is_acceleration_structure)
+	{
+		const D3D12_GPU_VIRTUAL_ADDRESS address = resource->GetGPUVirtualAddress();
+		ASSERT_MSG_RETURN_NULL(address && address % kAsAlignment == 0, "D3D12Buffer: invalid acceleration structure address");
+		if (desc.usage == EBufferUsage::kTopLevelAS)
+		{
+			D3D12DescriptorHeap* descriptor_heap = render_device.getCbvSrvUavCpuDescriptorHeap();
+			const auto alloc = descriptor_heap->allocate();
+			ASSERT_MSG_RETURN_NULL(alloc.isValid(), "D3D12Buffer: failed to allocate TLAS SRV");
+
+			D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
+			srv_desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+			srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			srv_desc.RaytracingAccelerationStructure.Location = address;
+			render_device.getD3D12Device()->CreateShaderResourceView(nullptr, &srv_desc, alloc.cpu);
+			srv_descriptor.reset(descriptor_heap, alloc);
+		}
+	}
+	else if (is_typed_uint || (desc.usage & EBufferUsage::kStructured) != EBufferUsage(0))
 	{
 		const uint32_t stride = is_typed_uint ? sizeof(uint32_t) : desc.stride;
 		ASSERT_MSG_RETURN_NULL(stride > 0, "D3D12Buffer: stride must be > 0 for structured buffer");
@@ -70,7 +105,7 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 			resource.get(), &srv_desc, alloc.cpu);
 		srv_descriptor.reset(render_device.getCbvSrvUavCpuDescriptorHeap(), alloc);
 	}
-	// SRV РІР‚вЂќ raw byte address buffer
+	// SRV — raw byte address buffer
 	else if ((desc.usage & EBufferUsage::kRaw) != EBufferUsage(0))
 	{
 		auto alloc = render_device.getCbvSrvUavCpuDescriptorHeap()->allocate();
@@ -135,6 +170,8 @@ std::unique_ptr<D3D12Buffer> D3D12Buffer::create(D3D12RenderDevice& render_devic
 		std::move(srv_descriptor),
 		std::move(cbv_descriptor),
 		std::move(uav_descriptor)));
+	if (is_acceleration_structure) buffer->timeline_->state = initial_state;
+	if (desc.usage == EBufferUsage::kBottomLevelAS) buffer->blas_layout_ = std::make_unique<D3D12DxrBlasLayout>(desc.size);
 	if (is_cpu_writable)
 	{
 		// Callers publish a new data revision immediately after upload(). Make a failed Map a creation failure.

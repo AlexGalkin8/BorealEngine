@@ -13,6 +13,7 @@ namespace render {
 
 
 class D3D12RenderDevice;
+class D3D12DxrBlasLayout;
 
 
 class D3D12Buffer final : public IBuffer
@@ -29,6 +30,8 @@ public:
 	ID3D12Resource2* getResource() const { return resource_.get(); }
 
 	uint64_t getAllocationSize() const { return resource_.getAllocationSize(); }
+
+	D3D12DxrBlasLayout* getBlasLayout() { return blas_layout_.get(); }
 
 	bool hasSrv() const { return srv_descriptor_.isValid(); }
 	bool hasCbv() const { return cbv_descriptor_.isValid(); }
@@ -55,6 +58,7 @@ private:
 private:
 	std::shared_ptr<D3D12ResourceTimeline> timeline_ = std::make_shared<D3D12ResourceTimeline>();
 	D3D12Resource resource_;
+	std::unique_ptr<D3D12DxrBlasLayout> blas_layout_;
 	std::byte* upload_address_ = nullptr;
 	D3D12OwnedDescriptor srv_descriptor_;
 	D3D12OwnedDescriptor cbv_descriptor_;

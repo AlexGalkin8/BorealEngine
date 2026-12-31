@@ -139,7 +139,7 @@ void D3D12CommandBatch::recordSubmission(FenceValue fence)
 
 void D3D12CommandBatch::reset()
 {
-	// DEFAULT buffers decay to COMMON between executions.
+	// Ordinary buffers decay to COMMON. DXR result state is permanent and its last-use fence lives on the timeline.
 	states_.clear();
 	lists_.clear();
 	native_lists_.clear();

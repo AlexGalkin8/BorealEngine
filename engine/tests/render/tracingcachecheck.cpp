@@ -2,6 +2,7 @@
 #include "interface/pipelinestate.hpp"
 #include "raytracing/raybatch.hpp"
 #include "passes/lighting/diffuse/softwaregipass.hpp"
+#include "raytracingchecks.hpp"
 
 #include <engine/core/jobs/jobmanager.h>
 #include <engine/render/interface/commandlist.h>
@@ -164,6 +165,7 @@ void checkPrimaryBatches(IRenderDevice& device, scene::Scene& scene)
 	auto renderer = IRenderer::create<EShadingTechnique::kDeferred>(device, settings);
 	auto output = resources.createUniqueTexture({ settings.render_width, settings.render_height, 1, 1, kBackBufferFormat, true });
 	check(renderer && output, "Test renderer creation failed");
+	test::checkRequestedTracing(*renderer);
 	if (const auto uploaded = renderer->prepareSceneResources(scene)) device.waitForDirectQueue(uploaded);
 
 	constexpr uint32_t pixels = 512 * 288;
@@ -178,6 +180,7 @@ void checkPrimaryBatches(IRenderDevice& device, scene::Scene& scene)
 		renderer->render(scene, scene.getCamera(), *output, ERenderOutput::kTexture);
 		device.waitForDirectQueue(resources.deferredReleases().lastSubmission());
 		resources.deferredReleases().collect();
+		test::checkTracingQueues(*renderer);
 	}
 	const auto& recording = renderer->getPassMapFrameGraph().recording;
 	const auto check_buffer = [&](const char* name, uint32_t count, uint32_t stride)
@@ -401,6 +404,7 @@ void checkPasses(IRenderDevice& device, const char* data, std::string_view mode)
 	auto renderer = IRenderer::create<EShadingTechnique::kDeferred>(device, settings);
 	auto output = resources.createUniqueTexture({ settings.render_width, settings.render_height, 1, 1, kBackBufferFormat, true });
 	check(renderer && output, "Test renderer creation failed");
+	test::checkRequestedTracing(*renderer);
 	if (const auto uploaded = renderer->prepareSceneResources(*scene)) device.waitForDirectQueue(uploaded);
 	const auto render_frame = [&]()
 	{
@@ -408,6 +412,7 @@ void checkPasses(IRenderDevice& device, const char* data, std::string_view mode)
 		renderer->render(*scene, scene->getCamera(), *output, ERenderOutput::kTexture);
 		device.waitForDirectQueue(resources.deferredReleases().lastSubmission());
 		resources.deferredReleases().collect();
+		test::checkTracingQueues(*renderer);
 	};
 	if (mode == "--switches") return checkLightingSwitches(device, *renderer, *output, passes, render_frame);
 	if (mode == "--late-fallback")

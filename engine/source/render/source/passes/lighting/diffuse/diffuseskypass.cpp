@@ -169,7 +169,7 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi, DiffusePrimaryBatches& batches)
 	char mode[8]{};
 	size_t mode_size = 0;
 	const bool allow_async = share_primary && !pair_primary && !gi.requested.ssgi_hierarchy && gi.targets.shadow_atlas &&
-		passes.ray_tracing.bvh_mode == ERayTracingBvhMode::kSpatialSharedWide &&
+		passes.ray_tracing.bvh_mode == ERayTracingBvhMode::kSpatialSharedWide && !tracer_.getCapabilities().hardware_accelerated &&
 		getenv_s(&mode_size, mode, sizeof(mode), "BOREAL_ASYNC_GI") == 0 && std::string_view(mode) == "1";
 	const float screen_limit = passes.indirect_diffuse.ssgi_max_trace_distance;
 	const float minimum_distance = std::clamp(passes.indirect_diffuse.sky_trace_distance, kMinSkyTraceDistance, kMaxSkyTraceDistance);

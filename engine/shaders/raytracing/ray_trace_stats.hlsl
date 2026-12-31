@@ -11,6 +11,7 @@ cbuffer RayTraceStats : register(b0)
     uint gStage;
     uint gClosestHit;
     uint gCsmUsed;
+    uint gFirstRay;
 }
 
 groupshared uint gValidInGroup;
@@ -44,10 +45,12 @@ void computeShader(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     for (uint sample_index = 0; sample_index < 4; ++sample_index)
     {
         const uint index = group.x * 1024 + lane + sample_index * 256;
-        if (index < gRayCount && gRays[index].max_t > 0.0)
+        // Keep the raw hit view aligned even when the visibility batch starts at an odd element.
+        const uint slot = gFirstRay + index;
+        if (index < gRayCount && gRays[slot].max_t > 0.0)
         {
             // Full hits store the instance ID after two barycentric coordinates.
-            const uint hit_offset = gClosestHit != 0 ? index * kRayHitStride + kRayInstanceOffset : index * kRayAnyHitStride;
+            const uint hit_offset = gClosestHit != 0 ? slot * kRayHitStride + kRayInstanceOffset : slot * kRayAnyHitStride;
             ++valid;
             hits += gHits.Load(hit_offset) != kRayTracingMiss ? 1u : 0u;
         }

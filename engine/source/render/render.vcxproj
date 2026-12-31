@@ -118,6 +118,7 @@
     <ClInclude Include="..\..\include\engine\render\raytracestats.h" />
     <ClInclude Include="..\..\include\engine\render\resourcecachestats.h" />
     <ClInclude Include="..\..\include\engine\render\raytracing.h" />
+    <ClInclude Include="..\..\include\engine\render\raytracingbackend.h" />
     <ClInclude Include="source\deferredpasses.hpp" />
     <ClInclude Include="source\deferredrenderer.hpp" />
     <ClInclude Include="source\renderscene.hpp" />
@@ -200,6 +201,9 @@
     <ClInclude Include="source\debug\gpuframecapturebackends.hpp" />
     <ClInclude Include="source\interface\submissionretirement.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12dxr.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12dxracceleration.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12dxrblaslayout.hpp" />
     <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h" />
     <ClInclude Include="source\interface\d3d12\d3d12resource.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12uploadallocator.hpp" />
@@ -221,6 +225,9 @@
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestate.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12pipelinestatemanager.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12raybatch.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12raypipelines.hpp" />
+    <ClInclude Include="source\interface\d3d12\d3d12raysurfaceupdate.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp" />
     <ClInclude Include="source\interface\d3d12\radeonraysblas.hpp" />
     <ClInclude Include="source\interface\d3d12\radeonrayscompaction.hpp" />
@@ -237,6 +244,7 @@
     <ClInclude Include="source\interface\d3d12\d3d12swapchain.hpp" />
     <ClInclude Include="source\interface\d3d12\d3d12texture.hpp" />
     <ClInclude Include="source\interface\fence.hpp" />
+    <ClInclude Include="source\interface\raytracingselection.hpp" />
     <ClInclude Include="source\interface\resourcelayoutstate.hpp" />
     <ClInclude Include="source\interface\pipelinestate.hpp" />
     <ClInclude Include="source\interface\pipelinestatedesc.hpp" />
@@ -340,6 +348,9 @@
       <ExcludedFromBuild Condition="'$(BorealProfilingEnabled)' != 'true'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12buffer.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12dxr.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12dxracceleration.cpp" />
+    <ClCompile Include="source\interface\d3d12\d3d12raysurfaceupdate.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12uploadallocator.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12commandbatch.cpp" />
     <ClCompile Include="source\interface\d3d12\d3d12submissionthread.cpp" />

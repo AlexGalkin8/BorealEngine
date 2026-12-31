@@ -53,6 +53,7 @@ public:
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const override;
 	std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const override;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const override;
+	const RayTracingSelection& getRayTracingSelection() const override;
 	std::optional<RayTraceStats> getRayTraceStats() const override;
 	ResourceCacheStats getResourceCacheStats() const override;
 	std::optional<BvhStats> getBvhStats() const override;

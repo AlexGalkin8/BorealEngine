@@ -26,6 +26,8 @@ struct RayTracingGeometry
 		bool build_bvh;
 		bool instanced;
 		bool track_surface_offsets;
+		// Use the local BLAS filter for both native builds and late material uploads.
+		bool native_instances = false;
 	};
 
 	struct WideDraw
@@ -37,6 +39,10 @@ struct RayTracingGeometry
 		math::AABB world_bounds;
 		bool mirrored;
 		uint32_t instance;
+		double min_kept_area_sq = 0;
+		double max_rejected_area_sq = 0;
+
+		bool canPreserveTopology(const math::Matrix4x4& next_world) const;
 	};
 
 	struct BlasBuild

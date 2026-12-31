@@ -241,6 +241,7 @@ void registerIndirect(Registry& r)
 
 void registerTraversal(Registry& r)
 {
+	r.kernels(L"raytracing/traversal/dxr_trace", { nullptr, L"RAY_TRACE_ANY" });
 	r.kernels(L"raytracing/ray_compaction", { nullptr, L"RAY_COMPACT_SCATTER", L"RAY_COMPACT_INDICES" });
 	r.kernels(L"raytracing/ray_sorting", { nullptr, L"RAY_SORT_HISTOGRAM", L"RAY_SORT_PREFIX" });
 	r.kernels(L"raytracing/bvh/radeon_alternate_roots", { nullptr, L"SHARED_WIDE_REFIT" });

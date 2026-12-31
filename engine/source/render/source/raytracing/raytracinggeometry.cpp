@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <unordered_map>
 
@@ -14,6 +15,34 @@
 namespace render {
 
 namespace {
+
+constexpr float kMinAreaSquared = 1e-20f;
+
+struct InstanceAxes
+{
+	explicit InstanceAxes(const math::Matrix4x4& world)
+		: x{ world.m00, world.m10, world.m20 }
+		, y{ world.m01, world.m11, world.m21 }
+		, z{ world.m02, world.m12, world.m22 }
+	{
+	}
+
+	float determinant() const { return x.dot(y.cross(z)); }
+
+	bool operator==(const InstanceAxes&) const = default;
+
+	// Triangle cross products transform by C = det(M) * inverse(transpose(M)).
+	// Frobenius norms of C and its inverse bound area changes without revisiting mesh vertices.
+	double maxAreaScaleSquared() const { return y.cross(z).lengthSq() + z.cross(x).lengthSq() + x.cross(y).lengthSq(); }
+	double minAreaScaleSquared() const
+	{
+		const double det = determinant();
+		return det * det / (x.lengthSq() + y.lengthSq() + z.lengthSq());
+	}
+
+	math::Vector3 x, y, z;
+};
+
 
 std::span<const uint32_t> getRayTracingIndices(const RenderMesh& mesh, ERayTracingGeometryLod lod)
 {
@@ -34,18 +63,29 @@ std::span<const uint32_t> getRayTracingIndices(const RenderMesh& mesh, ERayTraci
 
 }  // namespace
 
+
+bool RayTracingGeometry::WideDraw::canPreserveTopology(const math::Matrix4x4& next_world) const
+{
+	const InstanceAxes next(next_world);
+	if (next == InstanceAxes(world)) return true;
+	// Both sides of the cutoff must stay on the same side. Repeated indices always have zero area.
+	return min_kept_area_sq * next.minAreaScaleSquared() > kMinAreaSquared &&
+		max_rejected_area_sq * next.maxAreaScaleSquared() <= kMinAreaSquared;
+}
+
+
 bool RayTracingGeometry::isValidInstanceTransform(const math::Matrix4x4& world)
 {
-	const math::Vector3 x{ world.m00, world.m10, world.m20 };
-	const math::Vector3 y{ world.m01, world.m11, world.m21 };
-	const math::Vector3 z{ world.m02, world.m12, world.m22 };
-	const float determinant = x.dot(y.cross(z));
+	if (world.m30 != 0 || world.m31 != 0 || world.m32 != 0 || world.m33 != 1 ||
+		!std::isfinite(world.m03) || !std::isfinite(world.m13) || !std::isfinite(world.m23)) return false;
+	const float determinant = InstanceAxes(world).determinant();
 	return std::isfinite(determinant) && std::abs(determinant) > 1e-12f;
 }
 
 std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const StaticMeshDraw> draws, const Options& options,
 	const std::unordered_set<uint64_t>& previous_moving_meshes)
 {
+	if (options.native_instances && options.instanced != options.build_bvh) return std::nullopt;
 	RayTracingGeometry result;
 	std::unordered_map<const RenderMesh*, size_t> instance_counts;
 	size_t triangle_count = 0;
@@ -53,11 +93,11 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 	{
 		if (draw.mesh.hasRayTracingGeometry())
 		{
-			if (options.instanced)
+			if (options.instanced && !options.native_instances)
 			{
 				++instance_counts[&draw.mesh];
 			}
-			if (options.build_bvh && !draw.movable && draw.mesh.vertex_buffer)
+			if (options.build_bvh && !options.native_instances && !draw.movable && draw.mesh.vertex_buffer)
 			{
 				const uint64_t id = draw.mesh.vertex_buffer->getID();
 				if (previous_moving_meshes.contains(id) || (draw.motion.has_history && draw.previous_world != draw.world))
@@ -73,7 +113,8 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 			triangle_count += mesh_triangle_count;
 		}
 	}
-	std::unordered_map<const RenderMesh*, size_t> mesh_blas;
+	// Each build uses one immutable mesh snapshot and LOD. Scale can still change which triangles survive filtering.
+	std::unordered_multimap<const RenderMesh*, size_t> mesh_blas;
 	result.vertices.reserve(triangle_count * 3);
 	std::optional<RayTracingMaterials::Builder> surfaces;
 	if (options.white_texture)
@@ -91,16 +132,16 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 		const uint64_t vertex_id = draw.mesh.vertex_buffer ? draw.mesh.vertex_buffer->getID() : 0;
 		const uint64_t index_id = draw.mesh.index_buffer ? draw.mesh.index_buffer->getID() : 0;
 		// Retain local geometry before the first movement. Unmarked meshes can still be promoted on demand.
-		const bool mesh_instance = options.instanced &&
-			(draw.movable || instance_counts.at(&draw.mesh) > 1 || result.moving_meshes.contains(vertex_id));
+		const bool mesh_instance = options.instanced && (options.native_instances || draw.movable ||
+			instance_counts.at(&draw.mesh) > 1 || result.moving_meshes.contains(vertex_id));
 		const uint32_t first_triangle = static_cast<uint32_t>(result.vertices.size() / 3);
 		std::vector<uint32_t> local_indices;
+		if ((mesh_instance || options.native_instances) && !isValidInstanceTransform(draw.world))
+		{
+			return std::nullopt;
+		}
 		if (mesh_instance)
 		{
-			if (!isValidInstanceTransform(draw.world))
-			{
-				return std::nullopt;
-			}
 			local_indices.reserve(mesh_indices.size());
 		}
 		if (surfaces && !surfaces->beginDraw(draw))
@@ -108,9 +149,15 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 			return std::nullopt;
 		}
 		math::AABB draw_bounds;
+		const InstanceAxes axes(draw.world);
+		const auto area_x = axes.y.cross(axes.z);
+		const auto area_y = axes.z.cross(axes.x);
+		const auto area_z = axes.x.cross(axes.y);
+		double min_kept_area_sq = std::numeric_limits<double>::infinity();
+		double max_rejected_area_sq = 0;
 		for (size_t i = 0; i + 2 < mesh_indices.size(); i += 3)
 		{
-			std::array<math::Vector3, 3> world_vertices;
+			std::array<math::Vector3, 3> local_vertices, world_vertices;
 			std::array<uint32_t, 3> indices;
 			for (uint32_t corner = 0; corner < 3; ++corner)
 			{
@@ -127,13 +174,29 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 				{
 					return std::nullopt;
 				}
+				local_vertices[corner] = { position[0], position[1], position[2] };
 				world_vertices[corner] = point;
 				indices[corner] = index;
 			}
-			const float area_squared = (world_vertices[1] - world_vertices[0]).cross(world_vertices[2] - world_vertices[0]).lengthSq();
-			if (!std::isfinite(area_squared) || area_squared <= 1e-20f)
+			if (options.native_instances)
 			{
-				continue;
+				// Subtracting translated FP32 positions can collapse a thin local BLAS triangle.
+				// Transform its area vector instead so a late upload keeps the original primitive IDs.
+				const auto area = (local_vertices[1] - local_vertices[0]).cross(local_vertices[2] - local_vertices[0]);
+				const double local_sq = double(area.x) * area.x + double(area.y) * area.y + double(area.z) * area.z;
+				const float world_sq = (area_x * area.x + area_y * area.y + area_z * area.z).lengthSq();
+				if (!std::isfinite(local_sq) || !std::isfinite(world_sq)) return std::nullopt;
+				if (world_sq <= kMinAreaSquared)
+				{
+					max_rejected_area_sq = std::max(max_rejected_area_sq, local_sq);
+					continue;
+				}
+				min_kept_area_sq = std::min(min_kept_area_sq, local_sq);
+			}
+			else
+			{
+				const float area_sq = (world_vertices[1] - world_vertices[0]).cross(world_vertices[2] - world_vertices[0]).lengthSq();
+				if (!std::isfinite(area_sq) || area_sq <= kMinAreaSquared) continue;
 			}
 			for (const auto& point : world_vertices)
 			{
@@ -157,20 +220,28 @@ std::optional<RayTracingGeometry> RayTracingGeometry::build(std::span<const Stat
 		{
 			const uint32_t instance = local_indices.empty() ? UINT32_MAX : static_cast<uint32_t>(result.instances.size());
 			result.wide_draws.push_back({ &draw.mesh, vertex_id, index_id, draw.world, draw_bounds, draw.mirrored, instance });
+			if (options.native_instances)
+			{
+				auto& cached = result.wide_draws.back();
+				cached.min_kept_area_sq = min_kept_area_sq;
+				cached.max_rejected_area_sq = max_rejected_area_sq;
+			}
 		}
 		if (mesh_instance && !local_indices.empty())
 		{
-			const auto [entry, inserted] = mesh_blas.try_emplace(&draw.mesh, result.blas_builds.size());
-			if (inserted)
+			const auto [first, last] = mesh_blas.equal_range(&draw.mesh);
+			auto entry = std::find_if(first, last, [&](const auto& candidate)
 			{
+				return result.blas_builds[candidate.second].indices == local_indices;
+			});
+			if (entry == last)
+			{
+				// The software wide hierarchy caches one filtered index stream per mesh.
+				if (first != last && !options.native_instances) return std::nullopt;
+				entry = mesh_blas.emplace(&draw.mesh, result.blas_builds.size());
 				auto& blas = result.blas_builds.emplace_back();
 				blas.mesh = &draw.mesh;
 				blas.indices = std::move(local_indices);
-			}
-			else if (result.blas_builds[entry->second].indices != local_indices)
-			{
-				// Degenerate triangles can depend on the instance transform.
-				return std::nullopt;
 			}
 			result.instances.push_back({ nullptr, draw.world });
 			result.instance_blas.push_back(entry->second);

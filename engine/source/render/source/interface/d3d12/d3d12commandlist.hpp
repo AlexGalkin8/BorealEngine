@@ -78,6 +78,8 @@ public:
 	void transitionTextures(std::span<ITexture* const> textures, EResourceState from, EResourceState to) override;
 	void requireBufferState(IBuffer& buffer, EResourceState state) override;
 	void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to) override;
+	// Register native DXR reads and writes, including BLAS addresses referenced indirectly by a TLAS.
+	void trackAccelerationStructure(const IBuffer& buffer);
 	void bufferUavBarrier(const IBuffer& buffer) override;
 	void textureUavBarrier(const ITexture& texture) override;
 

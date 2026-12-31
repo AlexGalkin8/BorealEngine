@@ -28,9 +28,9 @@ using WideDraw = RayTracingGeometry::WideDraw;
 }  // namespace
 
 
-std::unique_ptr<RayTracingScene> RayTracingScene::create(IRenderDevice& device)
+std::unique_ptr<RayTracingScene> RayTracingScene::create(IRenderDevice& device, RayTracingSelection* selection)
 {
-	auto tracer = IRayTracing::create(device);
+	auto tracer = IRayTracing::create(device, selection);
 	if (!tracer)
 	{
 		return nullptr;
@@ -57,7 +57,7 @@ RayTracingScene::RayTracingScene(IRenderDevice& device, std::unique_ptr<IRayTrac
 RayTracingScene::~RayTracingScene() = default;
 
 
-void RayTracingScene::clearGeometry(uint64_t version, ERayTracingGeometryLod lod)
+void RayTracingScene::clearGeometry()
 {
 	resources_->clear();
 	const uint64_t next_version = geometry_.version + 1;
@@ -65,9 +65,6 @@ void RayTracingScene::clearGeometry(uint64_t version, ERayTracingGeometryLod lod
 	geometry_.version = next_version;
 	geometry_.history_version = next_version;
 	moving_meshes_.clear();
-	source_version_ = version;
-	geometry_lod_ = lod;
-	empty_geometry_ = true;
 #ifndef BOREAL_DEPLOY
 	bvh_stats_.reset();
 #endif
@@ -83,28 +80,31 @@ bool RayTracingScene::prepare(std::span<const StaticMeshDraw> draws, uint64_t ve
 		return false;
 	}
 	empty_geometry_ = false;
-	const bool instanced = requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide;
-	const bool build_bvh = !geometry_.bvh || source_changed ||
-		requested_mode_ != previous_requested_mode_ ||
-		(instanced && requested_cluster_triangles_ != previous_cluster_triangles_) ||
-		(requested_mode_ == ERayTracingBvhMode::kCompressedWide4 && requested_leaf_triangles_ != previous_leaf_triangles_);
+	const auto capabilities = tracer_->getCapabilities();
+	const bool native = capabilities.native_blas_alignment != 0;
+	const bool wide = requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide;
+	const bool layout_changed = !native && (requested_mode_ != previous_requested_mode_ ||
+		(wide && requested_cluster_triangles_ != previous_cluster_triangles_) ||
+		(requested_mode_ == ERayTracingBvhMode::kCompressedWide4 && requested_leaf_triangles_ != previous_leaf_triangles_));
+	const bool build_bvh = !geometry_.bvh || source_changed || layout_changed;
 	if (!build_bvh && (!white_texture || geometry_.vertices))
 	{
 		return true;
 	}
 	if (geometry_.bvh && version != source_version_ && mesh_snapshot && mesh_snapshot == mesh_snapshot_ &&
-		requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide && previous_requested_mode_ == requested_mode_ &&
-		requested_cluster_triangles_ == previous_cluster_triangles_ && lod == geometry_lod_ && (!white_texture || geometry_.vertices) &&
+		(native || wide) && !layout_changed && lod == geometry_lod_ && (native || !white_texture || geometry_.vertices) &&
 		updateTransforms(draws, version))
 	{
-		return true;
+		// First material use can coincide with a TLAS refit after a sky-only frame.
+		return !white_texture || geometry_.vertices || build(draws, version, lod, white_texture, false, requested_mode_);
 	}
-	const bool build_instances = build_bvh && instanced;
-	bool ready = build_instances && tracer_->getCapabilities().instancing && build(draws, version, lod, white_texture, true, requested_mode_);
-	if (!ready && !empty_geometry_)
+	// A native query cannot traverse a flat BLAS. Only the software backend can fall back to that layout.
+	const bool can_build = !build_bvh || !wide || capabilities.instancing;
+	bool ready = can_build && build(draws, version, lod, white_texture, build_bvh, requested_mode_);
+	if (!ready && !empty_geometry_ && !native && wide && build_bvh)
 	{
-		ready = build(draws, version, lod, white_texture, build_bvh, instanced ? ERayTracingBvhMode::kFlat : requested_mode_);
-		if (ready && build_instances)
+		ready = build(draws, version, lod, white_texture, true, ERayTracingBvhMode::kFlat);
+		if (ready)
 		{
 			LOG_WARNING("Ray Tracing", "Instanced BVH unavailable for this scene, using the flat hierarchy.");
 		}
@@ -112,6 +112,12 @@ bool RayTracingScene::prepare(std::span<const StaticMeshDraw> draws, uint64_t ve
 	if (ready || empty_geometry_)
 	{
 		mesh_snapshot_ = mesh_snapshot;
+	}
+	else if (geometry_.bvh && mesh_snapshot != mesh_snapshot_)
+	{
+		// A replacement may not fit alongside the old snapshot. Retire it and retry on the next frame.
+		// A failed allocation is not an empty scene and must not suppress the retry.
+		clearGeometry();
 	}
 	if (ready)
 	{
@@ -168,6 +174,7 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 	PROFILE_CPU("Update ray tracing transforms");
 	auto& hierarchy = *resources_->hierarchy();
 	if (hierarchy.wide_draws.empty() || hierarchy.registered_bvh != geometry_.bvh ||
+		(hierarchy.native_blas && hierarchy.native_blas_offsets.size() != hierarchy.local_remap.size()) ||
 		(geometry_.vertices && resources_->surface().surface_offsets.size() != hierarchy.wide_draws.size()))
 	{
 		return false;
@@ -206,7 +213,10 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 		}
 		if (cached.instance != UINT32_MAX)
 		{
-			instances.push_back({ nullptr, draw.world });
+			if (cached.instance != instances.size() || cached.instance >= hierarchy.local_remap.size()) return false;
+			const auto& remap = hierarchy.local_remap[cached.instance];
+			const size_t offset = hierarchy.native_blas ? hierarchy.native_blas_offsets[cached.instance] : 0;
+			instances.push_back({ hierarchy.native_blas, draw.world, remap.triangle_count, offset });
 		}
 		if (cached.world == draw.world)
 		{
@@ -217,9 +227,14 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 			continue;
 		}
 
-		// A world-space cluster cannot be moved as a unit. Promote the mesh on the full build path.
-		if (cached.instance == UINT32_MAX || !RayTracingGeometry::isValidInstanceTransform(draw.world))
+		if (!RayTracingGeometry::isValidInstanceTransform(draw.world) || (hierarchy.native_blas && !cached.canPreserveTopology(draw.world)))
 		{
+			return false;
+		}
+		if (cached.instance == UINT32_MAX)
+		{
+			// A native draw with no surviving triangles is still empty. A software world cluster needs promotion.
+			if (hierarchy.native_blas) continue;
 			return false;
 		}
 		const math::AABB local = math::AABB::fromCenterExtent(mesh.bounds_center, mesh.bounds_half_extents);
@@ -257,7 +272,8 @@ bool RayTracingScene::updateTransforms(std::span<const StaticMeshDraw> draws, ui
 	{
 		surfaces.emplace(*geometry_.vertices, *geometry_.triangles, *geometry_.materials, std::span<const RayTracingSurfaceUpdate>(updates));
 	}
-	ICommandList* commands = device_.acquireCommandList(ECommandListType::kDirect, "Update compressed wide TLAS");
+	const char* label = hierarchy.native_blas ? "Update DXR TLAS" : "Update compressed wide TLAS";
+	ICommandList* commands = device_.acquireCommandList(ECommandListType::kDirect, label);
 	if (!commands) return false;
 	const bool ready = tracer_->updateTLAS(*commands, *geometry_.bvh, instances, hierarchy.local_remap, surfaces ? &*surfaces : nullptr);
 	if (!device_.submitCommandList(*commands) || !ready)
@@ -290,8 +306,10 @@ bool RayTracingScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 {
 	PROFILE_CPU("Prepare ray tracing scene");
 	if (device_.hasSubmissionFailure()) return false;
-	const bool instanced = build_bvh && mode == ERayTracingBvhMode::kSpatialSharedWide;
-	const RayTracingGeometry::Options options{ lod, white_texture, build_bvh, instanced, requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide };
+	const bool native = tracer_->getCapabilities().native_blas_alignment != 0;
+	const bool instanced = build_bvh && (native || mode == ERayTracingBvhMode::kSpatialSharedWide);
+	const bool track_offsets = native || requested_mode_ == ERayTracingBvhMode::kSpatialSharedWide;
+	const RayTracingGeometry::Options options{ lod, white_texture, build_bvh, instanced, track_offsets, native };
 	auto prepared = RayTracingGeometry::build(draws, options, moving_meshes_);
 	if (!prepared)
 	{
@@ -301,7 +319,10 @@ bool RayTracingScene::build(std::span<const StaticMeshDraw> draws, uint64_t vers
 	if (prepared->vertices.empty())
 	{
 		// No traceable triangles remain after material and degenerate triangle filtering.
-		clearGeometry(version, lod);
+		clearGeometry();
+		source_version_ = version;
+		geometry_lod_ = lod;
+		empty_geometry_ = true;
 		return false;
 	}
 

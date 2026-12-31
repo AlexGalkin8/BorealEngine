@@ -69,8 +69,14 @@ void run()
 		if (!decals) other.defines.insert(other.defines.begin(), ShaderDefine{ L"BOREAL_RAY_MESH_DECALS", L"1" });
 		check(validatePermutation(other, error), "Missing paired hit material permutation");
 	}
-	check(sources.size() == 65 && variants.size() == 238, "Unexpected shader registry coverage");
+	check(sources.size() == 66 && variants.size() == 240, "Unexpected shader registry coverage");
 	check(std::ranges::count_if(variants, &ShaderPermutation::developmentOnly) == 33, "Unexpected development-only shader count");
+	ShaderPermutation dxr{ L"engine:/raytracing/traversal/dxr_trace.hlsl", L"computeShader", L"cs_6_6", {} };
+	check(validatePermutation(dxr, error) && !dxr.developmentOnly(), "Missing DXR closest-hit query");
+	dxr.defines.push_back({ L"RAY_TRACE_ANY", L"1" });
+	check(validatePermutation(dxr, error) && !dxr.developmentOnly(), "Missing DXR visibility query");
+	dxr.defines.push_back({ L"RAY_TRACE_INDIRECT", L"1" });
+	check(!validatePermutation(dxr, error), "DXR must reject software scheduling options");
 	for (const auto* size : { L"1", L"2", L"4", L"8" })
 	{
 		ShaderPermutation build{ L"engine:/raytracing/bvh/radeon_wide_build.hlsl", L"computeShader", L"cs_6_6",

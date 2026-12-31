@@ -4,6 +4,7 @@
 #include "shadows/shadows.hpp"
 #include "lightingplan.hpp"
 
+#include <engine/render/raytracingbackend.h>
 #include <engine/render/renderer.h>
 
 #include <memory>
@@ -77,6 +78,7 @@ public:
 #ifndef BOREAL_DEPLOY
 	std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const;
 	std::optional<PointLightCullingStats> getPointLightCullingStats() const;
+	const RayTracingSelection& getRayTracingSelection() const { return ray_selection_; }
 	std::optional<RayTraceStats> getRayTraceStats() const;
 	std::optional<BvhStats> getBvhStats() const;
 #endif
@@ -99,7 +101,7 @@ private:
 	std::unique_ptr<DeferredLightingPass> deferred_;
 	std::unique_ptr<ISkyPass> sky_;
 	std::unique_ptr<IndirectSpecular> specular_;
-	bool ray_scene_initialized_ = false;
+	RayTracingSelection ray_selection_;
 };
 
 }  // namespace render

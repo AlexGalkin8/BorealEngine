@@ -3,6 +3,8 @@
 #include "d3d12buffer.hpp"
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
+#include "d3d12raypipelines.hpp"
+#include "d3d12raysurfaceupdate.hpp"
 #include "d3d12renderdevice.hpp"
 #include "radeonraysstats.hpp"
 #include "pipelinestatemanager.hpp"
@@ -35,29 +37,6 @@ size_t getSceneTransformOffset(uint32_t instance_count)
 }
 
 static_assert(sizeof(RayTracingInstanceHitRemap) == 4 * sizeof(uint32_t));
-
-constexpr uint32_t kSurfaceTransformWords = kRadeonTransformStride / sizeof(uint32_t);
-constexpr uint32_t kSurfaceRangeWords = 5;
-
-bool validateSurfaceUpdates(const RayTracingSurfaceUpdates& surfaces, std::span<const RayTracingInstanceHitRemap> remap)
-{
-	for (const RayTracingSurfaceUpdate& draw : surfaces.draws)
-	{
-		if (draw.instance >= remap.size() || !draw.vertex_buffer || draw.vertex_stride < 3 * sizeof(float) ||
-			draw.vertex_stride % sizeof(float) != 0 || draw.vertex_buffer->getDesc().size > UINT32_MAX)
-		{
-			return false;
-		}
-		const auto& range = remap[draw.instance];
-		const size_t end = size_t{ range.first_triangle } + range.triangle_count;
-		if (!range.triangle_count || end > surfaces.triangles.getDesc().size / (4 * sizeof(uint32_t)) ||
-			end > surfaces.vertices.getDesc().size / (9 * sizeof(float)))
-		{
-			return false;
-		}
-	}
-	return true;
-}
 
 }  // namespace
 
@@ -114,14 +93,7 @@ bool RadeonRaysTLAS::prepareTransformPipelines()
 {
 	if (!surface_update_pipeline_)
 	{
-		ComputePipelineDesc desc{};
-		desc.shader_state.shader_name = "raytracing/bvh/radeon_surface_update";
-		desc.resource_layout_state[0] = RootParameter::makeConstants32Bits(0, kSurfaceTransformWords + kSurfaceRangeWords);
-		desc.resource_layout_state[1] = RootParameter::makeSRVDescriptor(0);
-		desc.resource_layout_state[2] = RootParameter::makeSRVDescriptor(1);
-		desc.resource_layout_state[3] = RootParameter::makeUAVDescriptor(0);
-		desc.resource_layout_state[4] = RootParameter::makeUAVDescriptor(1);
-		surface_update_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
+		surface_update_pipeline_ = device_.getPipelineStateManager().createPipelineState(makeRaySurfaceUpdateDesc());
 	}
 	if (!shared_wide_refit_pipeline_)
 	{
@@ -135,43 +107,6 @@ bool RadeonRaysTLAS::prepareTransformPipelines()
 		shared_wide_refit_pipeline_ = device_.getPipelineStateManager().createPipelineState(desc);
 	}
 	return surface_update_pipeline_ && shared_wide_refit_pipeline_;
-}
-
-
-void RadeonRaysTLAS::updateSurfaces(D3D12CommandList& commands, const RayTracingSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
-	std::span<const RayTracingInstanceHitRemap> remap)
-{
-	PROFILE_GPU(commands, "Update moved ray tracing surfaces");
-	using State = EResourceState;
-	commands.transitionBuffer(surfaces.triangles, State::kCommon, State::kShaderResource);
-	commands.transitionBuffer(surfaces.vertices, State::kCommon, State::kUnorderedAccess);
-	commands.transitionBuffer(surfaces.materials, State::kCommon, State::kUnorderedAccess);
-	commands.setPipelineState(*surface_update_pipeline_);
-	auto* native = commands.getD3D12CommandList();
-	native->SetComputeRootShaderResourceView(2, getBufferGpuAddress(surfaces.triangles));
-	native->SetComputeRootUnorderedAccessView(3, getBufferGpuAddress(surfaces.vertices));
-	native->SetComputeRootUnorderedAccessView(4, getBufferGpuAddress(surfaces.materials));
-
-	// Draws write disjoint triangle and material ranges. Mesh vertex buffers promote to read-only use.
-	constexpr uint32_t kGroupSize = 64;
-	constexpr uint32_t kMaxTriangles = kGroupSize * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
-	for (const RayTracingSurfaceUpdate& draw : surfaces.draws)
-	{
-		const auto& range = remap[draw.instance];
-		native->SetComputeRootShaderResourceView(1, getBufferGpuAddress(*draw.vertex_buffer));
-		commands.setComputeRoot32BitConstants(0, kSurfaceTransformWords, roots[draw.instance].world);
-		for (uint32_t offset = 0; offset < range.triangle_count;)
-		{
-			const uint32_t count = std::min(kMaxTriangles, range.triangle_count - offset);
-			const uint32_t constants[] = { range.first_triangle, range.triangle_count, draw.vertex_stride, draw.surface_offset, offset };
-			commands.setComputeRoot32BitConstants(0, kSurfaceRangeWords, constants, kSurfaceTransformWords);
-			commands.dispatch((count + kGroupSize - 1) / kGroupSize, 1, 1);
-			offset += count;
-		}
-	}
-	commands.transitionBuffer(surfaces.triangles, State::kShaderResource, State::kCommon);
-	commands.transitionBuffer(surfaces.vertices, State::kUnorderedAccess, State::kCommon);
-	commands.transitionBuffer(surfaces.materials, State::kUnorderedAccess, State::kCommon);
 }
 
 
@@ -414,7 +349,7 @@ bool RadeonRaysTLAS::updateWideScene(ICommandList& commands, IBuffer& scene, std
 		return false;
 	}
 	const bool update_surfaces = surfaces && !surfaces->draws.empty();
-	if (update_surfaces && !validateSurfaceUpdates(*surfaces, remap))
+	if (update_surfaces && !validateRaySurfaceUpdates(*surfaces, remap))
 	{
 		return false;
 	}
@@ -472,7 +407,7 @@ bool RadeonRaysTLAS::updateWideScene(ICommandList& commands, IBuffer& scene, std
 	copy(*registered.hit_remap, 0, roots_bytes + transform_bytes, remap.size_bytes());
 	if (update_surfaces)
 	{
-		updateSurfaces(native, *surfaces, roots, remap);
+		recordRaySurfaceUpdates(native, *surface_update_pipeline_, *surfaces, local_instances, remap);
 	}
 	hierarchy.blas.instances = std::move(roots);
 	return true;

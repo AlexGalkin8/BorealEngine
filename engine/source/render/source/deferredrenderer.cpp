@@ -499,6 +499,12 @@ std::optional<PointLightCullingStats> DeferredRenderer::getPointLightCullingStat
 		? passes_.lighting->getPointLightCullingStats() : std::nullopt;
 }
 
+const RayTracingSelection& DeferredRenderer::getRayTracingSelection() const
+{
+	return passes_.lighting->getRayTracingSelection();
+}
+
+
 std::optional<RayTraceStats> DeferredRenderer::getRayTraceStats() const
 {
 	return passes_.lighting->getRayTraceStats();

@@ -62,6 +62,9 @@ struct BvhStats
 	std::optional<uint32_t> wide_leaves;
 	std::optional<uint32_t> wide_records;
 	uint64_t wide_record_capacity = 0;
+	BvhMemoryStats native_blas_memory;
+	BvhMemoryStats native_tlas_memory;
+	BvhMemoryStats update_scratch;
 	BvhMemoryStats binary_memory;
 	BvhMemoryStats wide_memory;
 	BvhMemoryStats alternate_tlas_memory;
@@ -71,6 +74,9 @@ struct BvhStats
 	BvhMemoryStats getTotalMemory() const
 	{
 		auto total = binary_memory;
+		total += native_blas_memory;
+		total += native_tlas_memory;
+		total += update_scratch;
 		total += wide_memory;
 		total += alternate_tlas_memory;
 		total += remap_memory;

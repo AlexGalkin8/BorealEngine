@@ -2,6 +2,7 @@
 
 #include "d3d12commandlist.hpp"
 #include "d3d12common.hpp"
+#include "d3d12raybatch.hpp"
 #include "d3d12renderdevice.hpp"
 #include "d3d12widebvh.hpp"
 #include "radeonraysblas.hpp"
@@ -206,39 +207,11 @@ bool D3D12RadeonRays::traceAnyHit(ICommandList& commands, const RayTraceBatch& b
 bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, bool closest_hit)
 {
 	const auto& [geometry, rays, hits, ray_count, stage, first_ray, second_ray_count, second_stage, csm_results] = batch;
-	if (rays.getDesc().stride != sizeof(RayTracingRay) ||
-		hits.getDesc().stride != (closest_hit ? sizeof(RayTracingHit) : sizeof(uint32_t)))
-	{
-		return false;
-	}
 	auto& native = static_cast<D3D12CommandList&>(commands);
-	if (native.getType() == ECommandListType::kCopy) return false;
-	if (auto* tracker = commands.getAccessTracker())
-	{
-		tracker->buffer(geometry, EResourceState::kUnorderedAccess, true);
-		tracker->buffer(rays, EResourceState::kUnorderedAccess, true);
-		tracker->buffer(hits, EResourceState::kUnorderedAccess);
-		if (csm_results) tracker->buffer(*csm_results, EResourceState::kCommon);
-	}
-	// SDK dispatches use native root views and manage their internal scratch barriers.
-	struct NativeScope
-	{
-		ICommandList& commands;
-		ICommandAccessTracker* tracker;
-		~NativeScope() { commands.setAccessTracker(tracker); }
-	} scope{ commands, commands.getAccessTracker() };
-	commands.setAccessTracker(nullptr);
-	// Radeon Rays 4.1 dispatches 64 rays per group along the X dimension.
-	constexpr uint32_t kMaxDispatchRays = 64 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+	if (native.getType() == ECommandListType::kCopy || !validRayBatch(batch, closest_hit)) return false;
+	D3D12RayBatchScope scope(commands, batch, EResourceState::kUnorderedAccess);
 	const size_t ray_offset = size_t{first_ray} * rays.getDesc().stride;
 	const size_t hit_offset = size_t{first_ray} * hits.getDesc().stride;
-	if (ray_count == 0 || ray_count > kMaxDispatchRays ||
-		second_ray_count >= ray_count ||
-		ray_offset + size_t{ray_count} * rays.getDesc().stride > rays.getDesc().size ||
-		hit_offset + size_t{ray_count} * hits.getDesc().stride > hits.getDesc().size)
-	{
-		return false;
-	}
 	const auto* scene = impl_->tlas.find(geometry);
 	if (scene && !scene->ready)
 	{
@@ -322,12 +295,7 @@ bool D3D12RadeonRays::trace(ICommandList& commands, const RayTraceBatch& batch, 
 		}
 	}
 #ifndef BOREAL_DEPLOY
-	if (success)
-	{
-		const uint32_t first_count = ray_count - second_ray_count;
-		impl_->counters.countRays(native, rays, hits, first_count, closest_hit, stage, first_ray, csm_results);
-		impl_->counters.countRays(native, rays, hits, second_ray_count, closest_hit, second_stage, first_ray + first_count, nullptr);
-	}
+	if (success) impl_->counters.countBatch(native, batch, closest_hit);
 #endif
 	return success;
 }

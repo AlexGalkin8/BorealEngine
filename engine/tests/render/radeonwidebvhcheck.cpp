@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <span>
@@ -1067,9 +1068,18 @@ void checkMergedLeafBounds(RadeonTestContext& test)
 	checkGeometry(test, positions, rays, expected);
 }
 
+std::unique_ptr<RayTracingScene> createSoftwareScene(IRenderDevice& device)
+{
+	RayTracingSelection selection{ ERayTracingRequest::kSoftware };
+	auto scene = RayTracingScene::create(device, &selection);
+	check(selection.active == ERayTracingBackend::kSoftware, "Wide BVH tests require Radeon Rays");
+	return scene;
+}
+
+
 void checkWideTransformUpdates(IRenderDevice& device, bool movable)
 {
-	auto scene = RayTracingScene::create(device);
+	auto scene = createSoftwareScene(device);
 	if (!scene)
 	{
 		throw std::runtime_error("Unable to create the wide BVH transform test scene");
@@ -1240,7 +1250,7 @@ void checkRayTracingMaterials(const ITexture& white, ITexture& texture)
 
 void checkWideSurfaceUpdates(IRenderDevice& device)
 {
-	auto scene = RayTracingScene::create(device);
+	auto scene = createSoftwareScene(device);
 	auto white = device.getResourceManager().createUniqueTexture({ 1, 1, 1, 1, ETextureFormat::kRGBA8_Unorm });
 	if (!scene || !white)
 	{
@@ -1389,7 +1399,7 @@ void checkWideSurfaceUpdates(IRenderDevice& device)
 
 void checkEmptyScene(IRenderDevice& device)
 {
-	std::unique_ptr<RayTracingScene> scene = RayTracingScene::create(device);
+	std::unique_ptr<RayTracingScene> scene = createSoftwareScene(device);
 	if (!scene)
 	{
 		throw std::runtime_error("Unable to create the scene for the empty BVH check");

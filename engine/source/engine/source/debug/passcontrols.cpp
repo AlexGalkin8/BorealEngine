@@ -122,7 +122,7 @@ bool drawGiMethodPicker(const char* label, render::IRenderer& renderer, RenderPa
 		}
 		if (hybrid)
 		{
-			ImGui::SetItemTooltip("Trace in screen space first, then use Radeon Rays for misses. "
+			ImGui::SetItemTooltip("Trace in screen space first, then trace misses against scene geometry. "
 				"Enables Sky Bounce and sets the shared GI and reflection bounce limit to one.");
 		}
 		if (selected)

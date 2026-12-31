@@ -210,12 +210,30 @@ static void printAdapterInfo(IDXGIAdapter4* adapter)
 #endif
 
 
-static bool isDirectXRaytracingSupport(ID3D12Device* device)
+static RayTracingDeviceSupport queryRayTracingSupport(ID3D12Device9& device)
 {
-	D3D12_FEATURE_DATA_D3D12_OPTIONS5 feature_support = {};
-	if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &feature_support, sizeof(feature_support))))
-		return false;
-	return feature_support.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+	RayTracingDeviceSupport support = {};
+	D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
+	support.tier_query_succeeded = SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)));
+	if (support.tier_query_succeeded)
+		support.dxr_tier = static_cast<uint32_t>(options.RaytracingTier);
+
+	D3D12_FEATURE_DATA_SHADER_MODEL shader_model = { D3D_SHADER_MODEL_6_6 };
+	support.shader_model_query_succeeded = SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model, sizeof(shader_model)));
+	support.shader_model_6_6 = support.shader_model_query_succeeded && shader_model.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
+
+	if (support.tier_query_succeeded && options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1)
+	{
+		// ID3D12Device9 already includes the device-side AS methods. Probe a closed list without submitting GPU work.
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList4> command_list;
+		support.build_interfaces = SUCCEEDED(device.CreateCommandList1(
+			0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&command_list)));
+	}
+
+	LOG_INFO("D3D12", "DXR probe: tier={}.{} (query={}), SM 6.6={} (query={}), build interfaces={}.",
+		support.dxr_tier / 10, support.dxr_tier % 10, support.tier_query_succeeded ? "ok" : "failed",
+		support.shader_model_6_6, support.shader_model_query_succeeded ? "ok" : "failed", support.build_interfaces);
+	return support;
 }
 
 
@@ -258,7 +276,7 @@ std::unique_ptr<D3D12RenderDevice> D3D12RenderDevice::create(const CreationDesc&
 	// GBV loses precise COMMON state tracking after ExecuteIndirect changes VB/IB/root bindings (#1044).
 	// A DRAW_INDEXED-only signature still validates the GPU-generated draw arguments.
 	render_device->render_info_.supports_indirect_geometry_bindings = !gpu_validation;
-	render_device->render_info_.is_ray_tracing_support = isDirectXRaytracingSupport(device.Get());
+	render_device->render_info_.ray_tracing = queryRayTracingSupport(*device.Get());
 	D3D12_FEATURE_DATA_D3D12_OPTIONS1 options = {};
 	render_device->render_info_.supports_wave_operations =
 		SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options, sizeof(options))) && options.WaveOps;

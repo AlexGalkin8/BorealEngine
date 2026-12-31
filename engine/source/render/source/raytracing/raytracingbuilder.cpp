@@ -8,6 +8,7 @@
 #include <engine/core/utility/profiler.h>
 
 #include <algorithm>
+#include <bit>
 #include <numeric>
 
 
@@ -96,10 +97,12 @@ std::optional<SharedBLASLayout> RayTracingBuilder::preparePartition(uint32_t clu
 }
 
 
-bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout)
+bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout, bool native)
 {
 	auto& hierarchy = build_.hierarchy;
 	auto& temporary = build_.temporary;
+	if (!std::has_single_bit(layout.alignment) || geometry_.instances.empty() || geometry_.instances.size() > UINT32_MAX ||
+		geometry_.instances.size() != geometry_.hit_remap.size() || geometry_.instances.size() != geometry_.instance_blas.size()) return false;
 	hierarchy->wide_instances = std::move(geometry_.wide_instances);
 	size_t result_size = 0;
 	size_t scratch_size = 0;
@@ -107,7 +110,8 @@ bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout)
 	{
 		return false;
 	}
-	next_.bvh = hierarchy->allocate(result_size, 4, kUav, "RaySceneTLAS");
+	next_.bvh = native ? hierarchy->allocate(result_size, 0, EBufferUsage::kTopLevelAS, "RayNativeTLAS") :
+		hierarchy->allocate(result_size, 4, kUav, "RaySceneTLAS");
 	remap_buffer_ = hierarchy->allocate(geometry_.hit_remap.size() * sizeof(geometry_.hit_remap.front()),
 		sizeof(geometry_.hit_remap.front()), kStructured,
 		"RaySceneInstanceRemap");
@@ -119,16 +123,15 @@ bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout)
 		max_vertices = std::max(max_vertices, blas.positions.size());
 		max_indices = std::max(max_indices, blas.indices.size());
 	}
-	if (max_vertices != 0)
+	if (!max_vertices || max_vertices > UINT32_MAX || !max_indices || max_indices > UINT32_MAX) return false;
+	// Reuse the same GPU build inputs for all mesh BLAS builds on this command list.
+	const auto input_usage = native ? kStructured : kUav;
+	blas_vertices_ = temporary->allocate(max_vertices * sizeof(math::Vector3), sizeof(math::Vector3), input_usage, "RayBLASVertices");
+	blas_indices_ = temporary->allocate(max_indices * sizeof(uint32_t), sizeof(uint32_t), input_usage, "RayBLASIndices");
+	if (!blas_vertices_ || !blas_indices_)
 	{
-		// Reuse the same GPU build inputs for all mesh BLAS builds on this command list.
-		blas_vertices_ = temporary->allocate(max_vertices * sizeof(math::Vector3), sizeof(math::Vector3), kUav, "RayBLASVertices");
-		blas_indices_ = temporary->allocate(max_indices * sizeof(uint32_t), sizeof(uint32_t), kUav, "RayBLASIndices");
-		if (!blas_vertices_ || !blas_indices_)
-		{
-			LOG_WARNING("Ray Tracing", "Unable to allocate shared BLAS build inputs.");
-			return false;
-		}
+		LOG_WARNING("Ray Tracing", "Unable to allocate shared BLAS build inputs.");
+		return false;
 	}
 	for (auto& blas : geometry_.blas_builds)
 	{
@@ -146,19 +149,28 @@ bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout)
 	size_t total_bytes = 0;
 	for (auto& blas : geometry_.blas_builds)
 	{
-		total_bytes = (total_bytes + layout.alignment - 1) & ~(layout.alignment - 1);
+		const size_t mask = layout.alignment - 1;
+		if (total_bytes > SIZE_MAX - mask) return false;
+		total_bytes = (total_bytes + mask) & ~mask;
+		if (!blas.result_size || blas.result_size > SIZE_MAX - total_bytes) return false;
 		blas.result_offset = total_bytes;
 		total_bytes += blas.result_size;
 	}
-	// The compressed build consumes this arena once; fence-retire it with the build inputs.
-	binary_arena_ = temporary->allocate(total_bytes, layout.stride, kStructured | kUav, "RayTemporaryBinaryBLAS");
-	if (!binary_arena_)
+	// DXR traversal follows the original BLAS addresses. Software compression consumes its binary input once.
+	blas_arena_ = native ? hierarchy->allocate(total_bytes, 0, EBufferUsage::kBottomLevelAS, "RayNativeBLAS") :
+		temporary->allocate(total_bytes, layout.stride, kStructured | kUav, "RayTemporaryBinaryBLAS");
+	if (!blas_arena_)
 	{
 		return false;
 	}
+	if (native)
+	{
+		hierarchy->native_blas = blas_arena_;
+		hierarchy->native_blas_offsets.reserve(geometry_.instances.size());
+	}
 	for (auto& blas : geometry_.blas_builds)
 	{
-		if (blas.mesh)
+		if (!native && blas.mesh)
 		{
 			const uint64_t vertex_id = blas.mesh->vertex_buffer ? blas.mesh->vertex_buffer->getID() : 0;
 			const uint64_t index_id = blas.mesh->index_buffer ? blas.mesh->index_buffer->getID() : 0;
@@ -167,16 +179,14 @@ bool RayTracingBuilder::prepareInstances(const SharedBLASLayout& layout)
 	}
 	for (size_t i = 0; i < geometry_.instances.size(); ++i)
 	{
-		geometry_.instances[i].geometry = binary_arena_;
+		if (geometry_.instance_blas[i] >= geometry_.blas_builds.size()) return false;
+		geometry_.instances[i].geometry = blas_arena_;
 		geometry_.instances[i].geometry_offset = geometry_.blas_builds[geometry_.instance_blas[i]].result_offset;
 		geometry_.instances[i].triangle_count = geometry_.hit_remap[i].triangle_count;
+		if (native) hierarchy->native_blas_offsets.push_back(geometry_.instances[i].geometry_offset);
 	}
 	scratch_ = temporary->allocate(scratch_size, 4, kUav, "RaySceneBuildScratch");
-	if (!next_.bvh || !scratch_ || !remap_buffer_)
-	{
-		return false;
-	}
-	return true;
+	return next_.bvh && remap_buffer_ && (scratch_ || (native && scratch_size == 0));
 }
 
 
@@ -204,54 +214,53 @@ bool RayTracingBuilder::prepareFlat()
 }
 
 
-bool RayTracingBuilder::recordInstances(ICommandList& commands)
+bool RayTracingBuilder::recordInstances(ICommandList& commands, bool native)
 {
 	auto& hierarchy = build_.hierarchy;
-	bool ready = true;
-	if (hierarchy->primitive_remap)
+	if (hierarchy->primitive_remap && !RayTracingResources::upload(commands, *hierarchy->primitive_remap, partition_.primitive_ids))
 	{
-		ready = RayTracingResources::upload(commands, *hierarchy->primitive_remap, partition_.primitive_ids);
+		return false;
 	}
-	commands.transitionBuffer(*scratch_, State::kCommon, State::kUnorderedAccess);
-	commands.transitionBuffer(*binary_arena_, State::kCommon, State::kUnorderedAccess);
-	for (auto& blas : geometry_.blas_builds)
+	// The native backend manages AS barriers and ignores the scratch argument for zero-byte prebuild requests.
+	IBuffer& scratch = scratch_ ? *scratch_ : *next_.bvh;
+	const auto input_state = native ? State::kShaderResource : State::kUnorderedAccess;
+	if (!native)
 	{
-		if (!ready)
+		commands.transitionBuffer(scratch, State::kCommon, State::kUnorderedAccess);
+		commands.transitionBuffer(*blas_arena_, State::kCommon, State::kUnorderedAccess);
+	}
+	for (const auto& blas : geometry_.blas_builds)
+	{
+		if (!RayTracingResources::upload(commands, *blas_vertices_, blas.positions, input_state) ||
+			!RayTracingResources::upload(commands, *blas_indices_, blas.indices, input_state) ||
+			!tracer_.buildBLAS(commands, *blas_vertices_, *blas_indices_, static_cast<uint32_t>(blas.positions.size()),
+				static_cast<uint32_t>(blas.indices.size() / 3), *blas_arena_, scratch, blas.result_offset))
 		{
-			break;
+			return false;
 		}
-		ready = RayTracingResources::upload(commands, *blas_vertices_, blas.positions, State::kUnorderedAccess) &&
-			RayTracingResources::upload(commands, *blas_indices_, blas.indices, State::kUnorderedAccess);
-		if (!ready)
+		if (!native)
 		{
-			break;
-		}
-		ready = tracer_.buildBLAS(commands, *blas_vertices_, *blas_indices_, static_cast<uint32_t>(blas.positions.size()),
-			static_cast<uint32_t>(blas.indices.size() / 3), *binary_arena_, *scratch_, blas.result_offset);
-		commands.bufferUavBarrier(*binary_arena_);
-		commands.transitionBuffer(*blas_vertices_, State::kUnorderedAccess, State::kCommon);
-		commands.transitionBuffer(*blas_indices_, State::kUnorderedAccess, State::kCommon);
-		if (!ready)
-		{
-			break;
+			commands.bufferUavBarrier(*blas_arena_);
+			commands.transitionBuffer(*blas_vertices_, input_state, State::kCommon);
+			commands.transitionBuffer(*blas_indices_, input_state, State::kCommon);
 		}
 	}
-	commands.transitionBuffer(*binary_arena_, State::kUnorderedAccess, State::kShaderResource);
-	if (ready && RayTracingResources::upload(commands, *remap_buffer_, geometry_.hit_remap))
+	if (!RayTracingResources::upload(commands, *remap_buffer_, geometry_.hit_remap)) return false;
+
+	hierarchy->registered_bvh = next_.bvh;
+	if (native)
 	{
-		commands.transitionBuffer(*next_.bvh, State::kCommon, State::kUnorderedAccess);
-		hierarchy->registered_bvh = next_.bvh;
-		const uint32_t first_world_instance = static_cast<uint32_t>(geometry_.instances.size() - hierarchy->cluster_count);
-		ready = tracer_.buildTLAS(commands, geometry_.instances, *next_.bvh, *scratch_, *remap_buffer_, hierarchy->primitive_remap,
-			first_world_instance);
-		commands.transitionBuffer(*next_.bvh, State::kUnorderedAccess, State::kCommon);
+		return tracer_.buildTLAS(commands, geometry_.instances, *next_.bvh, scratch, *remap_buffer_);
 	}
-	else
-	{
-		ready = false;
-	}
-	commands.transitionBuffer(*binary_arena_, State::kShaderResource, State::kCommon);
-	commands.transitionBuffer(*scratch_, State::kUnorderedAccess, State::kCommon);
+
+	commands.transitionBuffer(*blas_arena_, State::kUnorderedAccess, State::kShaderResource);
+	commands.transitionBuffer(*next_.bvh, State::kCommon, State::kUnorderedAccess);
+	const uint32_t first_world_instance = static_cast<uint32_t>(geometry_.instances.size() - hierarchy->cluster_count);
+	const bool ready = tracer_.buildTLAS(commands, geometry_.instances, *next_.bvh, scratch, *remap_buffer_, hierarchy->primitive_remap,
+		first_world_instance);
+	commands.transitionBuffer(*next_.bvh, State::kUnorderedAccess, State::kCommon);
+	commands.transitionBuffer(*blas_arena_, State::kShaderResource, State::kCommon);
+	commands.transitionBuffer(scratch, State::kUnorderedAccess, State::kCommon);
 	return ready;
 }
 
@@ -302,11 +311,21 @@ void RayTracingBuilder::collectStats(ERayTracingBvhMode mode, ERayTracingGeometr
 	stats.mode = !instanced && !active.registered_bvh ? ERayTracingBvhMode::kFlat : mode;
 	stats.geometry_lod = static_cast<uint32_t>(lod);
 	stats.triangles = vertex_count / 3;
+	if (scratch_) stats.build_scratch = tracer_.getBufferMemory(*scratch_);
+	if (active.native_blas)
+	{
+		stats.native_blas_memory = tracer_.getBufferMemory(*active.native_blas);
+		stats.native_tlas_memory = tracer_.getBufferMemory(*next_.bvh);
+		stats.remap_memory = tracer_.getBufferMemory(*remap_buffer_);
+		stats.blas_count = static_cast<uint32_t>(geometry_.blas_builds.size());
+		stats.instance_count = static_cast<uint32_t>(geometry_.instances.size());
+		stats_ = stats;
+		return;
+	}
 	if (stats.mode != ERayTracingBvhMode::kCompressedWide4)
 	{
 		stats.binary_memory = tracer_.getBufferMemory(*next_.bvh);
 	}
-	stats.build_scratch = tracer_.getBufferMemory(*scratch_);
 	if (instanced)
 	{
 		stats.blas_count = static_cast<uint32_t>(geometry_.blas_builds.size());
@@ -332,9 +351,13 @@ void RayTracingBuilder::collectStats(ERayTracingBvhMode mode, ERayTracingGeometr
 
 bool RayTracingBuilder::build(const RayTracingGeometry::Options& options, const Settings& settings, uint64_t version)
 {
-	const bool reuse_wide = options.instanced && settings.allow_reuse && canReuseHierarchy();
+	const bool reuse_wide = options.instanced && !options.native_instances && settings.allow_reuse && canReuseHierarchy();
 	std::optional<SharedBLASLayout> layout;
-	if (options.instanced && !reuse_wide)
+	if (options.native_instances && options.build_bvh)
+	{
+		layout = SharedBLASLayout{ tracer_.getCapabilities().native_blas_alignment, 0 };
+	}
+	else if (options.instanced && !reuse_wide)
 	{
 		if (!optimization_)
 		{
@@ -352,15 +375,15 @@ bool RayTracingBuilder::build(const RayTracingGeometry::Options& options, const 
 	}
 	if (options.build_bvh && !reuse_wide)
 	{
-		const bool prepared = layout ? prepareInstances(*layout) : prepareFlat();
+		const bool prepared = layout ? prepareInstances(*layout, options.native_instances) : prepareFlat();
 		if (!prepared)
 		{
 			return false;
 		}
 	}
 
-	const char* label = reuse_wide ? "Update compressed wide TLAS" :
-		options.build_bvh ? "Build ray tracing scene BVH" : "Upload ray tracing surfaces";
+	const char* label = !options.build_bvh ? "Upload ray tracing surfaces" : reuse_wide ? "Update compressed wide TLAS" :
+		options.native_instances ? "Build DXR BLAS/TLAS" : "Build ray tracing scene BVH";
 	ICommandList* commands = device_.acquireCommandList(ECommandListType::kDirect, label);
 	if (!commands) return false;
 	const auto vertex_state = options.build_bvh && !options.instanced ? State::kUnorderedAccess : State::kCommon;
@@ -371,7 +394,7 @@ bool RayTracingBuilder::build(const RayTracingGeometry::Options& options, const 
 	}
 	else if (ready && options.build_bvh)
 	{
-		ready = options.instanced ? recordInstances(*commands) : recordFlat(*commands, settings);
+		ready = options.instanced ? recordInstances(*commands, options.native_instances) : recordFlat(*commands, settings);
 	}
 
 	using Result = RayTracingResources::Result;
@@ -388,7 +411,7 @@ bool RayTracingBuilder::build(const RayTracingGeometry::Options& options, const 
 	else
 	{
 		const size_t cluster_count = active.cluster_count;
-		const char* hierarchy_name = options.instanced ? "compressed wide BLAS/TLAS" : "flat BVH";
+		const char* hierarchy_name = options.native_instances ? "DXR BLAS/TLAS" : options.instanced ? "compressed wide BLAS/TLAS" : "flat BVH";
 		if (!options.instanced && active.registered_bvh)
 		{
 			hierarchy_name = "Compressed BVH4";

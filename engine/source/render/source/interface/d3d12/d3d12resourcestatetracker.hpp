@@ -66,6 +66,7 @@ public:
 	void transitionTextures(std::span<ITexture* const> textures, EResourceState from, EResourceState to);
 	void requireBufferState(IBuffer& buffer, EResourceState state);
 	void transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to);
+	void trackAccelerationStructure(const IBuffer& buffer);
 	void bufferUavBarrier(const IBuffer& buffer);
 	void textureUavBarrier(const ITexture& texture);
 	void trackDescriptorTexture(const D3D12Texture& texture);

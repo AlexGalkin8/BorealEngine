@@ -9,6 +9,7 @@
 #include <engine/render/renderpassstatus.h>
 #include <engine/render/passmapresources.h>
 #include <engine/render/raytracestats.h>
+#include <engine/render/raytracingbackend.h>
 #include <engine/render/resourcecachestats.h>
 #include <optional>
 #include <span>
@@ -112,6 +113,7 @@ public:
 	virtual std::span<const DirectionalShadowVolume> getDirectionalShadowVolumes() const = 0;
 	virtual std::optional<GpuMeshCullingStats> getGpuMeshCullingStats() const = 0;
 	virtual std::optional<PointLightCullingStats> getPointLightCullingStats() const = 0;
+	virtual const RayTracingSelection& getRayTracingSelection() const = 0;
 	virtual std::optional<RayTraceStats> getRayTraceStats() const = 0;
 	virtual ResourceCacheStats getResourceCacheStats() const = 0;
 	virtual std::optional<BvhStats> getBvhStats() const = 0;

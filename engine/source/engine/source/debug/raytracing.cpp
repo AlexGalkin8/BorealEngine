@@ -5,6 +5,7 @@
 #include "widgets.hpp"
 #include <engine/render/debug/raytracezones.h>
 #include <engine/render/imguibackend.h>
+#include <engine/render/interface/renderdevice.h>
 #include <engine/scene/scene.h>
 #include <imgui_internal.h>
 
@@ -36,8 +37,8 @@ constexpr Stage kStages[] = {
 	{ "Specular bounces", "Closest / Any hit", "Trace lighting at reflected surfaces, including sky visibility on the final segment." },
 	{ "Sun visibility", "Any hit", "Test direct sunlight at reflected surfaces. Cascade reuse is shared with GI." },
 	{ "Point visibility", "Any hit", "Test the segment between a reflected surface and the point light." },
-	{ "BVH geometry", "Shared", "Geometry representation used by all software ray queries. Changes can rebuild the acceleration structure." },
-	{ "Traversal", "Shared", "Control how ray batches are compacted, sorted and scheduled across lighting passes." },
+	{ "BVH geometry", "Shared", "All ray queries share the same scene geometry. Changing its LOD rebuilds the acceleration structure." },
+	{ "Traversal", "Shared", "Configure ray pairing, shadow reuse and lighting caches across passes." },
 	{ "SSGI", "Screen space", "Trace diffuse paths against screen depth. Hybrid mode sends unresolved rays to Software GI." },
 	{ "SSR", "Screen space", "Trace reflections against screen depth. Hybrid mode uses Software Specular for unresolved rays." }
 };
@@ -351,6 +352,11 @@ void drawTree(RayTracingWindow& window, const TraceReport& report)
 
 void drawStatistics(TracePage page, const TraceReport& report, RayTracingWindow& window, render::IRenderer& renderer)
 {
+	if (renderer.getRayTracingSelection().active == render::ERayTracingBackend::kUnavailable && page != kSsgi && page != kSsr)
+	{
+		ImGui::TextWrapped("Ray tracing unavailable. See the startup log.");
+		return;
+	}
 	if (ImGui::Checkbox("Counters", &window.counters)) ImGui::MarkIniSettingsDirty();
 	ImGui::SetItemTooltip("Count active BVH rays, hits and misses. Adds GPU work while this window is visible.");
 	if (report.frame)
@@ -557,7 +563,22 @@ void DebugMenu::drawRayTracing(scene::Scene& scene, render::IRenderer& renderer)
 	if (beginPinnableWindow(kRayTracingWindowName, window.open, window.pinned))
 	{
 		const auto report = collectReport(window, renderer, scene);
-		ImGui::TextColored(kNormalMetricColor, "Radeon Rays");
+		const auto& selection = renderer.getRayTracingSelection();
+		ImGui::TextColored(kNormalMetricColor, "%s", render::translateRayTracingBackendToString(selection.active));
+		if (ImGui::IsItemHovered())
+		{
+			const auto& support = render_device_.getInfo().ray_tracing;
+			ImGui::BeginTooltip();
+			ImGui::Text("Requested: %s", render::translateRayTracingRequestToString(selection.requested));
+			if (!support.tier_query_succeeded) ImGui::TextUnformatted("DXR tier query failed");
+			else if (!support.dxr_tier) ImGui::TextUnformatted("DXR unsupported");
+			else ImGui::Text("DXR tier: %u.%u", support.dxr_tier / 10, support.dxr_tier % 10);
+			if (!support.shader_model_query_succeeded) ImGui::TextUnformatted("Shader Model query failed");
+			else ImGui::Text("Shader Model 6.6: %s", support.shader_model_6_6 ? "Yes" : "No");
+			if (support.dxr_tier >= 11) ImGui::Text("Build interfaces: %s", support.build_interfaces ? "Available" : "Unavailable");
+			if (!selection.dxr_failure.empty()) ImGui::TextUnformatted(selection.dxr_failure.c_str());
+			ImGui::EndTooltip();
+		}
 		ImGui::SameLine();
 		ImGui::TextUnformatted(active_scene_name_.c_str());
 		ImGui::Separator();

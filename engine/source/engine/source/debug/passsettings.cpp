@@ -278,7 +278,14 @@ static const char* getRayTraceResolutionLabel(render::ESoftwareGiPixelResolution
 }
 
 
-bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope, RenderQualityPreferences& preferences)
+static bool usesDxr(const render::IRenderer& renderer)
+{
+	return renderer.getRayTracingSelection().active == render::ERayTracingBackend::kDxr;
+}
+
+
+bool drawRenderQuality(const render::IRenderer& renderer, RenderPassSettings& settings, RenderQualityScope scope,
+	RenderQualityPreferences& preferences)
 {
 	using Quality = ERenderQuality;
 	const auto selected = getRenderQuality(settings, scope);
@@ -337,12 +344,15 @@ bool drawRenderQuality(RenderPassSettings& settings, RenderQualityScope scope, R
 			}
 			else if (diffuse.bounces > 1)
 			{
-				using Compaction = render::ERayCompactionMode;
-				const auto mode = settings.ray_tracing.compaction;
-				const char* label = mode == Compaction::kAnyHitAndBounces ? "Any Hit + Bounces" : mode == Compaction::kAnyHit ? "Any Hit" : "Off";
 				ImGui::Text("Bounces  %s", diffuse.usesBrdfBounces() ? "Full BRDF" : "Diffuse");
-				ImGui::Text("Ray compaction  %s", label);
-				ImGui::SetItemTooltip("Shared by Software GI and Software Specular. Change it in Ray Tracing.");
+				if (!usesDxr(renderer))
+				{
+					using Compaction = render::ERayCompactionMode;
+					const auto mode = settings.ray_tracing.compaction;
+					const char* label = mode == Compaction::kAnyHitAndBounces ? "Any Hit + Bounces" : mode == Compaction::kAnyHit ? "Any Hit" : "Off";
+					ImGui::Text("Ray compaction  %s", label);
+					ImGui::SetItemTooltip("Shared by Software GI and Software Specular. Change it in Ray Tracing.");
+				}
 			}
 			if (diffuse.enabled && diffuse.requestsScreenReuse())
 			{
@@ -498,7 +508,7 @@ static bool drawReflectionMode(RenderPassSettings& settings)
 			selectReflectionMethod(specular, mode);
 			changed = true;
 		}
-		if (mode == kHybrid) ImGui::SetItemTooltip("Reuse confident SSR hits. Trace only unresolved reflections in software.");
+		if (mode == kHybrid) ImGui::SetItemTooltip("Reuse confident SSR hits. Trace only unresolved reflections against the scene.");
 		if (mode == kSeparate) ImGui::SetItemTooltip("Trace both paths independently before combining them.");
 		if (selected) ImGui::SetItemDefaultFocus();
 	}
@@ -616,30 +626,45 @@ static bool drawRayPairing(render::RayTracingSettings& rays, const render::RayPa
 }
 
 
-static bool drawShadowTraversal(bool sun, RenderPassSettings& settings, const render::RenderPassFrameStatus& frame)
+static bool drawShadowTraversal(bool sun, RenderPassSettings& settings, const render::IRenderer& renderer)
 {
-	bool changed = drawRayCompaction(settings);
+	bool changed = !usesDxr(renderer) && drawRayCompaction(settings);
 	if (sun)
 	{
 		changed |= ImGui::Checkbox("Reuse Sun CSM", &settings.ray_tracing.sun_csm);
 		ImGui::SetItemTooltip("Reuse confirmed CSM blockers at diffuse and specular hits. Trace clear, uncovered, or ambiguous samples.");
 	}
-	changed |= drawRayPairing(settings.ray_tracing, frame.ray_pairing);
+	changed |= drawRayPairing(settings.ray_tracing, renderer.getPassFrameStatus().ray_pairing);
 	return changed;
 }
 
 
-static bool drawSharedRayTracingSettings(RenderPassSettings& settings, const render::RenderPassFrameStatus& frame)
+static bool drawSharedRayTracingSettings(RenderPassSettings& settings, const render::IRenderer& renderer)
 {
+	const bool dxr = usesDxr(renderer);
 	ImGui::SeparatorText("Shared ray tracing");
 	bool changed = ImGui::SmallButton("Reset shared tracing");
 	if (changed)
 	{
-		settings.ray_tracing = {};
+		auto& rays = settings.ray_tracing;
+		if (dxr)
+		{
+			const render::RayTracingSettings defaults{};
+			rays.geometry_lod = defaults.geometry_lod;
+			rays.hit_lighting_cache = defaults.hit_lighting_cache;
+			rays.sky_bounce_cache = defaults.sky_bounce_cache;
+			rays.sun_csm = defaults.sun_csm;
+			rays.pair_gi_specular_primary_rays = defaults.pair_gi_specular_primary_rays;
+			rays.pair_gi_specular_shadows = defaults.pair_gi_specular_shadows;
+		}
+		else rays = {};
 	}
-	changed |= drawBvhGeometry(settings);
-	changed |= drawPrimaryTraversal(settings);
-	changed |= drawShadowTraversal(true, settings, frame);
+	if (!dxr)
+	{
+		changed |= drawBvhGeometry(settings);
+		changed |= drawPrimaryTraversal(settings);
+	}
+	changed |= drawShadowTraversal(true, settings, renderer);
 	return changed;
 }
 
@@ -822,7 +847,7 @@ static bool drawPassSettings(const PassControls& pass, scene::Scene& scene, rend
 	{
 		changed |= drawRayTracingGeometryLod(settings);
 		changed |= drawRayTraceResolution(renderer, settings.indirect_specular.resolution, false);
-		changed |= drawSharedRayTracingSettings(settings, renderer.getPassFrameStatus());
+		changed |= drawSharedRayTracingSettings(settings, renderer);
 	}
 	else if (pass.pass == Pass::kTaa)
 	{
@@ -930,7 +955,7 @@ static bool drawDiffuseSampling(render::IRenderer& renderer, RenderPassSettings&
 	changed |= drawRayTraceResolution(renderer, settings.indirect_diffuse.resolution, true);
 	changed |= ImGui::SliderScalar("Rays per Pixel", ImGuiDataType_U32, &settings.indirect_diffuse.rays_per_pixel,
 		&render::kSoftwareGiMinRaysPerPixel, &render::kSoftwareGiMaxRaysPerPixel, "%u", ImGuiSliderFlags_AlwaysClamp);
-	ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame, shared by Software GI and Radeon Rays HDR sky.");
+	ImGui::SetItemTooltip("Diffuse rays per trace pixel per frame, shared by Software GI and Diffuse Sky HDR.");
 	return changed;
 }
 
@@ -940,7 +965,7 @@ static bool drawBounceCount(RenderPassSettings& settings)
 	auto& diffuse = settings.indirect_diffuse;
 	if (!diffuse.enabled || !diffuse.software_gi)
 	{
-		ImGui::TextWrapped("Enable Software GI for additional bounces. Standalone software reflections use one surface hit.");
+		ImGui::TextWrapped("Enable Software GI for additional bounces. Standalone reflections use one surface hit.");
 		return false;
 	}
 
@@ -964,7 +989,7 @@ static bool drawHybridDiffuse(RenderPassSettings& settings)
 	changed |= ImGui::DragFloat("Screen trace distance", &diffuse.ssgi_max_trace_distance, 0.1f,
 		render::kMinSsgiTraceDistance, render::getSsgiMaxTraceDistance(diffuse.ssgi_trace_method),
 		"%.1f m", ImGuiSliderFlags_AlwaysClamp);
-	ImGui::SetItemTooltip("Screen-space range before falling back to Radeon Rays for the same ray.");
+	ImGui::SetItemTooltip("Screen-space range before tracing the same ray against scene geometry.");
 	changed |= ImGui::Checkbox("Reuse confirmed screen hits", &diffuse.reproject_hits);
 	ImGui::SetItemTooltip("Projects BVH hits onto the G-buffer to reuse visible surface lighting and skip secondary rays.");
 	return changed;
@@ -1017,7 +1042,7 @@ static bool drawSkyBounces(RenderPassSettings& settings)
 static bool drawHitCache(RenderPassSettings& settings)
 {
 	const bool changed = ImGui::Checkbox("Shared hit lighting cache", &settings.ray_tracing.hit_lighting_cache);
-	ImGui::SetItemTooltip("Reuse indirect light and visibility for rough software reflections. Full BRDF keeps GGX samples private. "
+	ImGui::SetItemTooltip("Reuse indirect light and visibility for rough reflections. Full BRDF keeps GGX samples private. "
 		"With 1 ray per pixel and 2 or more bounces, nearby diffuse hits on the same triangle can also share a continuation. "
 		"This saves tracing time but may increase noise. Sharp reflections keep their own rays.");
 	return changed;
@@ -1031,7 +1056,7 @@ static bool drawSoftwareGiSettings(render::IRenderer& renderer, RenderPassSettin
 	changed |= drawBounceCount(settings);
 	changed |= drawHybridDiffuse(settings);
 	changed |= drawGiDenoiser(settings);
-	changed |= drawSharedRayTracingSettings(settings, renderer.getPassFrameStatus());
+	changed |= drawSharedRayTracingSettings(settings, renderer);
 	ImGui::SeparatorText("Diffuse sky");
 	changed |= drawSkyBounces(settings);
 	changed |= drawHitCache(settings);
@@ -1048,11 +1073,11 @@ bool drawTraceSettings(TracePage page, scene::Scene& scene, render::IRenderer& r
 	{
 	case kGeometry:
 		changed |= drawRayTracingGeometryLod(settings);
-		changed |= drawBvhGeometry(settings);
+		if (!usesDxr(renderer)) changed |= drawBvhGeometry(settings);
 		break;
 	case kTraversal:
-		changed |= drawPrimaryTraversal(settings);
-		changed |= drawShadowTraversal(true, settings, renderer.getPassFrameStatus());
+		if (!usesDxr(renderer)) changed |= drawPrimaryTraversal(settings);
+		changed |= drawShadowTraversal(true, settings, renderer);
 		changed |= drawHitCache(settings);
 		changed |= ImGui::Checkbox("Sky Bounce Cache", &settings.ray_tracing.sky_bounce_cache);
 		break;
@@ -1109,7 +1134,7 @@ bool drawTraceSettings(TracePage page, scene::Scene& scene, render::IRenderer& r
 		ImGui::SeparatorText("GI and reflections");
 		changed |= drawBounceCount(settings);
 		changed |= drawSkyBounces(settings);
-		changed |= drawRayCompaction(settings);
+		if (!usesDxr(renderer)) changed |= drawRayCompaction(settings);
 		changed |= drawHitCache(settings);
 		drawSkyIntensity(scene);
 		if (page == kSpecularBounce)
@@ -1123,7 +1148,7 @@ bool drawTraceSettings(TracePage page, scene::Scene& scene, render::IRenderer& r
 		const bool sun = page == kGiSun || page == kSpecularSun;
 		ImGui::SeparatorText("Shared visibility");
 		if (sun) changed |= drawPassEnabled("Directional shadows", *findPassMapPass(Pass::kDirectionalShadows), settings);
-		changed |= drawShadowTraversal(sun, settings, renderer.getPassFrameStatus());
+		changed |= drawShadowTraversal(sun, settings, renderer);
 		changed |= drawHitCache(settings);
 		break;
 	}
@@ -1447,7 +1472,7 @@ void drawGraphSettings(const PassControls& pass, scene::Scene& scene, render::IR
 		}
 		else
 		{
-			changed |= drawRenderQuality(settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion }, preferences);
+			changed |= drawRenderQuality(renderer, settings, { pass.pass, renderer.getRenderSettings().ambient_occlusion }, preferences);
 		}
 	}
 	else if (gi_group)

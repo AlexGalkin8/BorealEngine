@@ -29,9 +29,9 @@ public:
 private:
 	bool canReuseHierarchy() const;
 	std::optional<SharedBLASLayout> preparePartition(uint32_t cluster_triangles);
-	bool prepareInstances(const SharedBLASLayout& layout);
+	bool prepareInstances(const SharedBLASLayout& layout, bool native);
 	bool prepareFlat();
-	bool recordInstances(ICommandList& commands);
+	bool recordInstances(ICommandList& commands, bool native);
 	bool recordFlat(ICommandList& commands, const Settings& settings);
 #ifndef BOREAL_DEPLOY
 	void collectStats(ERayTracingBvhMode mode, ERayTracingGeometryLod lod);
@@ -51,7 +51,7 @@ private:
 	IBuffer* remap_buffer_ = nullptr;
 	IBuffer* blas_vertices_ = nullptr;
 	IBuffer* blas_indices_ = nullptr;
-	IBuffer* binary_arena_ = nullptr;
+	IBuffer* blas_arena_ = nullptr;
 	std::vector<uint32_t> indices_;
 };
 

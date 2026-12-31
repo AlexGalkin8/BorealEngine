@@ -78,8 +78,6 @@ public:
 
 private:
 	bool prepareTransformPipelines();
-	void updateSurfaces(D3D12CommandList& commands, const RayTracingSurfaceUpdates& surfaces, std::span<const SharedBlasInstance> roots,
-		std::span<const RayTracingInstanceHitRemap> remap);
 	bool buildAlternateRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,
 		uint64_t roots_address);
 	void refitWideRoots(D3D12CommandList& commands, SharedHierarchy& hierarchy, uint32_t first_world_instance,

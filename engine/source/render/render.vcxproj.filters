@@ -135,6 +135,9 @@
     <ClInclude Include="..\..\include\engine\render\raytracing.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\engine\render\raytracingbackend.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\buffer.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -381,6 +384,15 @@
     <ClInclude Include="source\interface\d3d12\d3d12buffer.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12dxr.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12dxracceleration.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12dxrblaslayout.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\third_party\d3d12ma\include\D3D12MemAlloc.h">
       <Filter>third_party\d3d12ma</Filter>
     </ClInclude>
@@ -462,6 +474,9 @@
     <ClInclude Include="source\interface\fence.hpp">
       <Filter>source\interface</Filter>
     </ClInclude>
+    <ClInclude Include="source\interface\raytracingselection.hpp">
+      <Filter>source\interface</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\engine\render\interface\commandlist.h">
       <Filter>include\interface</Filter>
     </ClInclude>
@@ -496,6 +511,15 @@
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12renderdevice.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12raybatch.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12raypipelines.hpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClInclude>
+    <ClInclude Include="source\interface\d3d12\d3d12raysurfaceupdate.hpp">
       <Filter>source\interface\d3d12</Filter>
     </ClInclude>
     <ClInclude Include="source\interface\d3d12\d3d12radeonrays.hpp">
@@ -783,6 +807,15 @@
       <Filter>source\interface</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12buffer.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12dxr.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12dxracceleration.cpp">
+      <Filter>source\interface\d3d12</Filter>
+    </ClCompile>
+    <ClCompile Include="source\interface\d3d12\d3d12raysurfaceupdate.cpp">
       <Filter>source\interface\d3d12</Filter>
     </ClCompile>
     <ClCompile Include="source\interface\d3d12\d3d12uploadallocator.cpp">

@@ -4,6 +4,7 @@
 
 #include "texture.h"
 #include "buffer.h"
+#include <engine/render/raytracingbackend.h>
 #ifndef BOREAL_DEPLOY
 #include <engine/render/debug/gpuframecapturer.h>
 
@@ -97,7 +98,7 @@ class IRenderDevice : public utility::NonCopyable
 public:
 	struct Info
 	{
-		bool is_ray_tracing_support = false;
+		RayTracingDeviceSupport ray_tracing;
 		bool supports_wave_operations = false;
 		bool supports_unbounded_srv_tables = false;
 		// Indexed draws can change vertex/index buffers and root constants inside a command stream.

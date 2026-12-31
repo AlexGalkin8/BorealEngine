@@ -17,6 +17,7 @@ namespace render {
 class IRayTracing;
 class RayTracingResources;
 class IRayScheduling;
+struct RayTracingSelection;
 struct RayTracingSettings;
 class IBuffer;
 class IRenderDevice;
@@ -78,7 +79,7 @@ struct RayTracingSceneGeometry
 class RayTracingScene final
 {
 public:
-	static std::unique_ptr<RayTracingScene> create(IRenderDevice& device);
+	static std::unique_ptr<RayTracingScene> create(IRenderDevice& device, RayTracingSelection* selection = nullptr);
 	~RayTracingScene();
 
 	// The white texture opts into closest-hit shading. A nonzero snapshot identifies immutable draws, meshes and materials.
@@ -97,7 +98,7 @@ public:
 
 private:
 	RayTracingScene(IRenderDevice& device, std::unique_ptr<IRayTracing> tracer);
-	void clearGeometry(uint64_t version, ERayTracingGeometryLod lod);
+	void clearGeometry();
 	bool updateTransforms(std::span<const StaticMeshDraw> draws, uint64_t version);
 	bool build(std::span<const StaticMeshDraw> draws, uint64_t version, ERayTracingGeometryLod lod,
 		const ITexture* white_texture, bool build_bvh, ERayTracingBvhMode mode);

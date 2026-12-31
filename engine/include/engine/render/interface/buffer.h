@@ -22,8 +22,17 @@ enum class EBufferUsage : uint32_t
 	kCpuRead = 1 << 8,
 	// CPU-written source for copy commands. Each copied range must be initialized before use.
 	kCopyUpload = 1 << 9,
+	// Exclusive GPU-only result buffers. Only a top-level structure has a shader view.
+	kBottomLevelAS = 1 << 10,
+	kTopLevelAS = 1 << 11,
 };
 ENUM_CLASS_BITWISE_OPERATORS(EBufferUsage);
+
+
+constexpr bool isAccelerationStructure(EBufferUsage usage)
+{
+	return (usage & (EBufferUsage::kBottomLevelAS | EBufferUsage::kTopLevelAS)) != EBufferUsage{};
+}
 
 
 class IBuffer : public internal::IResource

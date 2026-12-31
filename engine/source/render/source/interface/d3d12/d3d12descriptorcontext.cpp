@@ -123,6 +123,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12DescriptorContext::getOrCreate(D3D12CommandList
 			{
 			case DescriptorResource::EViewType::kSRV:
 				ASSERT_MSG_RETURN_EMPTY(buf.hasSrv(), "Descriptor set contains buffer with no SRV descriptor");
+				if (isAccelerationStructure(buf.getDesc().usage)) commands.trackAccelerationStructure(buf);
 				src_handle = buf.getSrvHandle();
 				break;
 			case DescriptorResource::EViewType::kCBV:

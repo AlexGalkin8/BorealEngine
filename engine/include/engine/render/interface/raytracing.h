@@ -2,6 +2,7 @@
 
 #include <engine/math/matrix.h>
 #include <engine/render/raytracestats.h>
+#include <engine/render/raytracingbackend.h>
 
 #include <array>
 #include <cstddef>
@@ -58,6 +59,8 @@ struct RayTracingCapabilities
 {
 	bool instancing;
 	bool hardware_accelerated;
+	// Nonzero requires a native TLAS over persistent local BLAS, even for one static draw.
+	size_t native_blas_alignment = 0;
 };
 
 struct RayTracingInstance
@@ -129,7 +132,8 @@ protected:
 class IRayTracing
 {
 public:
-	static std::unique_ptr<IRayTracing> create(IRenderDevice& device);
+	// An optional selection supplies the startup request and receives the outcome even on failure.
+	static std::unique_ptr<IRayTracing> create(IRenderDevice& device, RayTracingSelection* selection = nullptr);
 	virtual ~IRayTracing() = default;
 	virtual RayTracingCapabilities getCapabilities() const = 0;
 

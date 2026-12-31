@@ -292,24 +292,30 @@ void drawBvhStats(render::IRenderer& renderer, bool& sample_traversal)
 	const auto stats = renderer.getBvhStats();
 	if (!stats)
 	{
-		ImGui::TextDisabled("Waiting for the shared Radeon Rays BVH.");
+		if (renderer.getRayTracingSelection().active == render::ERayTracingBackend::kUnavailable)
+			ImGui::TextDisabled("Ray tracing unavailable. See the startup log.");
+		else ImGui::TextDisabled("Waiting for the shared tracing scene.");
 		return;
 	}
+	const bool dxr = renderer.getRayTracingSelection().active == render::ERayTracingBackend::kDxr;
 	constexpr std::array names = { "Flat BVH", "Compressed BVH4", "Compressed Wide BLAS/TLAS" };
 	const auto mode = static_cast<size_t>(stats->mode);
-	ImGui::Text("%s | LOD%u", names[mode], stats->geometry_lod);
+	ImGui::Text("%s | LOD%u", dxr ? "DXR BLAS/TLAS" : names[mode], stats->geometry_lod);
 	ImGui::TextDisabled("Revision %llu", static_cast<unsigned long long>(stats->revision));
 	ImGui::SeparatorText("Geometry");
 	ImGui::Text("Triangles  %u", stats->triangles);
 	if (stats->instance_count != 0)
 	{
 		ImGui::Text("BLAS  %u   Instances  %u", stats->blas_count, stats->instance_count);
-		ImGui::Text("TLAS nodes  %llu", static_cast<unsigned long long>(stats->tlas_nodes));
+		if (!dxr) ImGui::Text("TLAS nodes  %llu", static_cast<unsigned long long>(stats->tlas_nodes));
 	}
-	ImGui::Text("Binary nodes  %llu", static_cast<unsigned long long>(stats->binary_nodes));
-	ImGui::Text("Internal  %llu   Leaves  %llu", static_cast<unsigned long long>(stats->binary_nodes - stats->binary_leaves),
-		static_cast<unsigned long long>(stats->binary_leaves));
-	if (stats->wide_memory.buffer_bytes != 0)
+	if (!dxr)
+	{
+		ImGui::Text("Binary nodes  %llu", static_cast<unsigned long long>(stats->binary_nodes));
+		ImGui::Text("Internal  %llu   Leaves  %llu", static_cast<unsigned long long>(stats->binary_nodes - stats->binary_leaves),
+			static_cast<unsigned long long>(stats->binary_leaves));
+	}
+	if (!dxr && stats->wide_memory.buffer_bytes != 0)
 	{
 		if (stats->wide_nodes && stats->wide_leaves && stats->wide_records)
 		{
@@ -332,7 +338,7 @@ void drawBvhStats(render::IRenderer& renderer, bool& sample_traversal)
 			ImGui::TextDisabled("Wide node count awaiting GPU readback.");
 		}
 	}
-	if (stats->alternate_roots != 0)
+	if (!dxr && stats->alternate_roots != 0)
 	{
 		ImGui::Text("Alternate entry roots  %u", stats->alternate_roots);
 		ImGui::Text("Alternate TLAS internal nodes  %u", stats->alternate_tlas_nodes);
@@ -362,6 +368,9 @@ void drawBvhStats(render::IRenderer& renderer, bool& sample_traversal)
 			ImGui::TableNextColumn();
 			ImGui::Text("%.2f", memory.allocated_bytes / kBytesPerMiB);
 		};
+		row("DXR BLAS", stats->native_blas_memory);
+		row("DXR TLAS", stats->native_tlas_memory);
+		row("TLAS update scratch", stats->update_scratch);
 		row("Binary BVH", stats->binary_memory);
 		row("Wide BVH", stats->wide_memory);
 		row("Alternate TLAS", stats->alternate_tlas_memory);
@@ -369,8 +378,9 @@ void drawBvhStats(render::IRenderer& renderer, bool& sample_traversal)
 		ImGui::EndTable();
 	}
 	ImGui::Text("Build scratch (temporary)  %.2f MiB", stats->build_scratch.allocated_bytes / kBytesPerMiB);
-	ImGui::TextWrapped("Active hierarchy GPU allocations, including retained binary fallback. "
-		"Build scratch, retired hierarchies, ray buffers and surface shading data are excluded from the total.");
+	ImGui::TextWrapped("The total includes the active hierarchy and any retained update scratch. "
+		"Temporary build scratch, retired hierarchies, ray buffers and surface shading data are excluded.");
+	if (dxr) return;
 	ImGui::SeparatorText("Traversal");
 	ImGui::Checkbox("Sample traversal", &sample_traversal);
 	ImGui::SetItemTooltip("Sample one in 64 ray slots in engine-owned scene traversal. Disable when measuring GPU time.");
@@ -407,7 +417,9 @@ void drawGiRayStats(render::IRenderer& renderer)
 	const auto stats = renderer.getRayTraceStats();
 	if (!stats)
 	{
-		ImGui::TextDisabled("Waiting for Radeon Rays traces.");
+		if (renderer.getRayTracingSelection().active == render::ERayTracingBackend::kUnavailable)
+			ImGui::TextDisabled("Ray tracing unavailable. See the startup log.");
+		else ImGui::TextDisabled("Waiting for ray tracing counters.");
 		return;
 	}
 
@@ -418,8 +430,9 @@ void drawGiRayStats(render::IRenderer& renderer)
 	};
 	static_assert(labels.size() == static_cast<size_t>(render::ERayTraceStage::kCount));
 
-	ImGui::TextDisabled("Radeon Rays | Frame %llu", static_cast<unsigned long long>(stats->frame));
-	if (!ImGui::BeginTable("Radeon Rays counters", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+	const auto* backend = render::translateRayTracingBackendToString(renderer.getRayTracingSelection().active);
+	ImGui::TextDisabled("%s | Frame %llu", backend, static_cast<unsigned long long>(stats->frame));
+	if (!ImGui::BeginTable("Ray tracing counters", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
 	{
 		return;
 	}

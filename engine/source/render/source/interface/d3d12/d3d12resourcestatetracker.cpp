@@ -166,13 +166,14 @@ D3D12ResourceStateTracker::Submission D3D12ResourceStateTracker::prepare(
 			auto& wait = waits[static_cast<size_t>(producer.queue)];
 			if (producer.value > wait) wait = producer.value;
 		}
+		// All buffers participate in queue waits. Ordinary buffers decay and DXR results keep their fixed state.
+		if (!entry.texture) continue;
 		if (entry.target && entry.target->needs_initialization_.load(std::memory_order_relaxed))
 			submission.targets.push_back(entry.target);
 
-		// Buffers decay after every execution. Copy also decays textures.
 		const auto before = entry.timeline->state.load(std::memory_order_relaxed);
 		const auto after = type == ECommandListType::kCopy ? D3D12_RESOURCE_STATE_COMMON : entry.initial;
-		if (entry.texture && before != after)
+		if (before != after)
 		{
 			D3D12_RESOURCE_BARRIER barrier{};
 			barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after };
@@ -304,6 +305,11 @@ void D3D12ResourceStateTracker::queueBufferTransition(ID3D12Resource* resource, 
 void D3D12ResourceStateTracker::requireBufferState(IBuffer& buffer, EResourceState state)
 {
 	ASSERT_MSG_RETURN_VOID(supports(state), "Unsupported buffer state for this command queue");
+	if (isAccelerationStructure(buffer.getDesc().usage))
+	{
+		trackAccelerationStructure(buffer);
+		return;
+	}
 	constexpr auto fixed = EBufferUsage::kCpuWrite | EBufferUsage::kCpuRead | EBufferUsage::kConstant | EBufferUsage::kCopyUpload;
 	ASSERT_MSG_RETURN_VOID((buffer.getDesc().usage & fixed) == EBufferUsage(0), "Upload and readback buffers have fixed states");
 	auto* resource = static_cast<D3D12Buffer&>(buffer).getResource();
@@ -329,8 +335,13 @@ void D3D12ResourceStateTracker::requireBufferState(IBuffer& buffer, EResourceSta
 
 void D3D12ResourceStateTracker::transitionBuffer(IBuffer& buffer, EResourceState from, EResourceState to)
 {
-	auto* resource = static_cast<D3D12Buffer&>(buffer).getResource();
 	ASSERT_MSG_RETURN_VOID(supports(from) && supports(to), "Unsupported buffer transition for this queue");
+	if (isAccelerationStructure(buffer.getDesc().usage))
+	{
+		trackAccelerationStructure(buffer);
+		return;
+	}
+	auto* resource = static_cast<D3D12Buffer&>(buffer).getResource();
 	const auto after = translate(to);
 	auto& entry = buffer_states_[resource];
 	entry.timeline = static_cast<D3D12Buffer&>(buffer).timeline_;
@@ -340,10 +351,28 @@ void D3D12ResourceStateTracker::transitionBuffer(IBuffer& buffer, EResourceState
 }
 
 
+void D3D12ResourceStateTracker::trackAccelerationStructure(const IBuffer& buffer)
+{
+	ASSERT_MSG_RETURN_VOID(type_ != ECommandListType::kCopy && isAccelerationStructure(buffer.getDesc().usage),
+		"DXR tracking requires an acceleration structure and a direct or compute list");
+	const auto& structure = static_cast<const D3D12Buffer&>(buffer);
+	// DXR never transitions, including between lists in the same submission. UAV barriers order dependent builds and queries.
+	constexpr auto state = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+	buffer_states_.try_emplace(structure.getResource(), structure.timeline_, state, state, false);
+}
+
+
 void D3D12ResourceStateTracker::bufferUavBarrier(const IBuffer& buffer)
 {
 	const D3D12Buffer& d3d12_buffer = static_cast<const D3D12Buffer&>(buffer);
-	ASSERT_MSG_RETURN_VOID(d3d12_buffer.hasUav(), "Buffer UAV barriers require a UAV buffer");
+	if (isAccelerationStructure(buffer.getDesc().usage))
+	{
+		trackAccelerationStructure(buffer);
+	}
+	else
+	{
+		ASSERT_MSG_RETURN_VOID(d3d12_buffer.hasUav(), "Buffer UAV barriers require a UAV buffer");
+	}
 
 	D3D12_RESOURCE_BARRIER barrier = {};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;

@@ -796,7 +796,8 @@ float DebugMenu::drawMenuBar(scene::Scene& scene, render::IRenderer& renderer, M
 			if (beginRenderOption("Render quality", EMenuIcon::kQuality, quality_name))
 			{
 				RenderPassSettings settings = renderer.getRenderSettings().passes;
-				if (drawRenderQuality(settings, { Pass::kGlobalIllumination, render_settings.ambient_occlusion, true }, quality_preferences_))
+				const RenderQualityScope scope{ Pass::kGlobalIllumination, render_settings.ambient_occlusion, true };
+				if (drawRenderQuality(renderer, settings, scope, quality_preferences_))
 				{
 					renderer.setPassSettings(settings);
 				}
