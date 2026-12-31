@@ -27,9 +27,11 @@
 #include <fstream>
 #include <format>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 
@@ -168,26 +170,81 @@ static ProductPaths matchProductPaths(const asset::AssetRegistry& source, const 
 }
 
 
-// Stage only the transitive dependencies of the selected binary levels. Never invoke an importer here.
-static bool stageProducts(const std::filesystem::path& root, const std::filesystem::path& output, std::span<wchar_t*> levels,
-	const asset::AssetRegistry* project = nullptr)
+// A distribution may point a copy of one native scene at a different HDR product.
+// The scene ID and the original environment must both match the release recipe.
+struct DeployEnvironment
+{
+	asset::Guid scene_id;
+	asset::Guid original;
+	asset::Guid replacement;
+	std::filesystem::path path;
+	asset::SceneAsset product;
+};
+
+
+static bool readDeployEnvironment(const std::filesystem::path& path, DeployEnvironment& env)
+{
+	std::ifstream stream(path, std::ios::binary);
+	if (!stream) return false;
+	const auto recipe = nlohmann::json::parse(stream, nullptr, false);
+	if (!recipe.is_object() || recipe.size() != 3) return false;
+	const auto scene_id = asset::readProductGuid(recipe, "scene_id");
+	const auto original = asset::readProductGuid(recipe, "source_environment_id");
+	const auto replacement = asset::readProductGuid(recipe, "environment_id");
+	if (!scene_id || !original || !replacement || *original == *replacement) return false;
+	env.scene_id = *scene_id;
+	env.original = *original;
+	env.replacement = *replacement;
+	return true;
+}
+
+
+static bool replaceEnvironment(asset::SceneAsset& scene, const DeployEnvironment& env)
+{
+	using Json = nlohmann::json;
+	// writeSceneAsset emits schema 3. Never silently upgrade a legacy scene on this path.
+	if (scene.schema != 3) return false;
+	auto data = Json::from_cbor(scene.document, true, false);
+	if (!data.contains("settings") || asset::readProductGuid(data.at("settings"), "environment_id") != env.original)
+	{
+		return false;
+	}
+	data["settings"]["environment_id"] = env.replacement.toString();
+	scene.document = Json::to_cbor(data);
+	return true;
+}
+
+
+// Stage and verify the same dependency closure. Neither path invokes an importer.
+static bool collectProducts(const std::filesystem::path& root, std::span<wchar_t*> levels,
+	asset::AssetRegistry& registry, scene::SceneFiles& files, DeployEnvironment* env, const asset::AssetRegistry* project = nullptr)
 {
 	namespace fs = std::filesystem;
-	asset::AssetRegistry registry;
 	if (!registry.scan(root, asset::EScanMode::kReadOnly, false))
 	{
 		for (const auto& issue : registry.diagnostics()) LOG_ERROR("Texture cooker", "{}", issue);
 		return false;
 	}
-	scene::SceneFiles files;
 	for (const auto* level : levels)
 	{
 		const fs::path name(level);
 		if (name.empty() || name != name.filename() || name == "." || name == "..") return false;
 		const auto relative = asset::sceneRelativePath(root, name);
-		const auto scene = asset::readSceneAsset(registry.root() / relative);
-		if (!scene || !registry.find(scene->id.guid) || registry.find(scene->id.guid)->relative_path != relative ||
-			!scene::resolveSceneProducts(registry, *scene, &files))
+		auto scene = asset::readSceneAsset(registry.root() / relative);
+		const auto* record = scene ? registry.find(scene->id.guid) : nullptr;
+		if (!record || record->relative_path != relative)
+		{
+			LOG_ERROR("Texture cooker", "Missing or invalid scene '{}'.", asset::assetPathText(relative));
+			return false;
+		}
+		const bool replace = env && scene->id.guid == env->scene_id;
+		if (replace && (!env->path.empty() || !replaceEnvironment(*scene, *env)))
+		{
+			LOG_ERROR("Texture cooker", "Environment override does not match scene '{}'.", asset::assetPathText(relative));
+			return false;
+		}
+		// Follow the new dependency before collecting files. The original HDR stays in the project.
+		if (!scene::resolveSceneProducts(registry, *scene, &files))
 		{
 			LOG_ERROR("Texture cooker", "Cannot stage scene '{}' and its dependencies.", asset::assetPathText(relative));
 			return false;
@@ -197,13 +254,45 @@ static bool stageProducts(const std::filesystem::path& root, const std::filesyst
 			const auto* previous = project->find(relative);
 			if (!previous || previous->metadata.guid != scene->id.guid) return false;
 		}
+		if (replace)
+		{
+			env->path = relative;
+			env->product = std::move(*scene);
+		}
 		files.insert(relative);
 	}
+	if (env)
+	{
+		const auto* original = registry.find(env->original);
+		if (env->path.empty() || (original && files.contains(original->relative_path)))
+		{
+			LOG_ERROR("Texture cooker", "Missing override scene or another selected scene still uses the original environment.");
+			return false;
+		}
+	}
+	return true;
+}
+
+
+static bool stageProducts(const std::filesystem::path& root, const std::filesystem::path& output, std::span<wchar_t*> levels,
+	const asset::AssetRegistry* project = nullptr, DeployEnvironment* env = nullptr)
+{
+	namespace fs = std::filesystem;
+	asset::AssetRegistry registry;
+	scene::SceneFiles files;
+	if (!collectProducts(root, levels, registry, files, env, project)) return false;
 	std::error_code error;
 	const auto paths = project ? matchProductPaths(registry, *project) : ProductPaths{};
 	for (const auto& relative : files)
 	{
 		auto destination = output / relative;
+		if (env && relative == env->path)
+		{
+			if (fs::exists(destination, error) || error ||
+				!asset::writeSceneAsset(destination, env->product.id, env->product.document, asset::ECompressionPolicy::kMaximum)) return false;
+			std::printf("Staged environment %s for %s.\n", env->replacement.toString().c_str(), asset::assetPathText(relative).c_str());
+			continue;
+		}
 		if (project && relative.extension() != L".bscene")
 		{
 			const auto it = paths.find(relative);
@@ -218,7 +307,88 @@ static bool stageProducts(const std::filesystem::path& root, const std::filesyst
 		fs::create_directories(destination.parent_path(), error);
 		if (error || !fs::copy_file(registry.root() / relative, destination, fs::copy_options::none, error)) return false;
 	}
-	std::printf("Staged %zu existing binary files for %zu levels without conversion.\n", files.size(), levels.size());
+	std::printf("Staged %zu binary files for %zu levels without reimport.\n", files.size(), levels.size());
+	return true;
+}
+
+
+// Compare original files byte for byte and any rewritten scene by its validated header and complete CBOR payload.
+// Read the package through AssetInput so encrypted and plain archives use the same test.
+static bool verifyPackage(const std::filesystem::path& root, std::span<wchar_t*> levels,
+	const std::filesystem::path& products = {}, DeployEnvironment* env = nullptr)
+{
+	const auto package = asset::Package::open(root / asset::kPackageName);
+	if (!package) return false;
+
+	scene::SceneFiles files;
+	if (!products.empty())
+	{
+		asset::AssetRegistry registry;
+		if (asset::Package::required(products) || !collectProducts(products, levels, registry, files, env)) return false;
+		if (files.size() != package->entries().size())
+		{
+			std::fprintf(stderr, "Expected %zu products, found %zu packaged files.\n", files.size(), package->entries().size());
+			return false;
+		}
+	}
+
+	std::vector<char> buffer(256 * 1024);
+	std::vector<char> reference(products.empty() ? 0 : buffer.size());
+	for (const auto& [path, entry] : package->entries())
+	{
+		std::ifstream expected;
+		if (!products.empty())
+		{
+			if (!files.contains(path))
+			{
+				std::fprintf(stderr, "Unexpected packaged path: %s\n", asset::assetPathText(path).c_str());
+				return false;
+			}
+			if (env && path == env->path)
+			{
+				const auto scene = asset::readSceneAsset(root / asset::kPackageName / path);
+				if (!scene || scene->id != env->product.id || scene->schema != env->product.schema ||
+					scene->document != env->product.document)
+				{
+					std::fprintf(stderr, "Packaged scene differs: %s\n", asset::assetPathText(path).c_str());
+					return false;
+				}
+				continue;
+			}
+			expected.open(products / path, std::ios::binary | std::ios::ate);
+			if (!expected || expected.tellg() != static_cast<std::streamoff>(entry.size))
+			{
+				std::fprintf(stderr, "Missing or resized product: %s\n", asset::assetPathText(path).c_str());
+				return false;
+			}
+			expected.seekg(0);
+		}
+		asset::AssetInput input(root / asset::kPackageName / path);
+		for (uint64_t pos = 0; pos < entry.size; pos += buffer.size())
+		{
+			const auto size = std::min<uint64_t>(buffer.size(), entry.size - pos);
+			if (!input.read(buffer.data(), size)) return false;
+			if (!products.empty() && (!expected.read(reference.data(), size) ||
+				!std::equal(buffer.data(), buffer.data() + size, reference.data())))
+			{
+				std::fprintf(stderr, "Packaged product differs: %s\n", asset::assetPathText(path).c_str());
+				return false;
+			}
+		}
+	}
+
+	const auto data_root = asset::assetPathText(root);
+	auto names = scene::SceneLoader::listSceneNames(data_root);
+	if (names.size() != levels.size()) return false;
+	for (const auto* name : levels)
+	{
+		const auto requested = utility::translateWStringToString(name);
+		if (std::erase(names, requested) != 1) return false;
+		const auto level = scene::SceneLoader::loadFromFile(requested, data_root);
+		if (!level || (!level->getEnvironmentPath().empty() &&
+			asset::loadEnvironmentImage(level->getEnvironmentPath()).pixels.empty())) return false;
+	}
+	std::printf("Verified %zu packaged files, %zu scenes.\n", package->entries().size(), levels.size());
 	return true;
 }
 
@@ -232,9 +402,24 @@ int wmain(int argc, wchar_t* argv[])
 		return project.scan(argv[4], asset::EScanMode::kReadOnly, false) &&
 			stageProducts(argv[2], argv[3], { argv + 5, static_cast<size_t>(argc - 5) }, &project) ? 0 : 1;
 	}
-	if (argc >= 2 && std::wstring_view(argv[1]) == L"--stage-products")
+	const std::wstring_view mode = argc >= 2 ? argv[1] : L"";
+	if (mode == L"--stage-products" || mode == L"--verify-package-products")
 	{
-		return argc >= 5 && stageProducts(argv[2], argv[3], { argv + 4, static_cast<size_t>(argc - 4) }) ? 0 : 1;
+		if (argc < 5 || !*argv[2] || !*argv[3]) return 1;
+		std::span<wchar_t*> levels{ argv + 4, static_cast<size_t>(argc - 4) };
+		DeployEnvironment env;
+		const bool override_sky = std::wstring_view(levels.front()) == L"--environment";
+		if (override_sky)
+		{
+			if (levels.size() < 3 || !readDeployEnvironment(levels[1], env))
+			{
+				std::fprintf(stderr, "Expected --environment <recipe.json> followed by the selected scene names.\n");
+				return 1;
+			}
+			levels = levels.subspan(2);
+		}
+		if (mode == L"--stage-products") return stageProducts(argv[2], argv[3], levels, nullptr, override_sky ? &env : nullptr) ? 0 : 1;
+		return verifyPackage(argv[2], levels, argv[3], override_sky ? &env : nullptr) ? 0 : 1;
 	}
 	if (argc >= 2 && std::wstring_view(argv[1]) == L"--pack")
 	{
@@ -244,29 +429,7 @@ int wmain(int argc, wchar_t* argv[])
 	}
 	if (argc >= 2 && std::wstring_view(argv[1]) == L"--verify-package")
 	{
-		if (argc < 4) return 1;
-		const auto root = std::filesystem::path(argv[2]);
-		const auto package = asset::Package::open(root / asset::kPackageName);
-		if (!package) return 1;
-		std::vector<char> buffer(256 * 1024);
-		for (const auto& [path, entry] : package->entries())
-		{
-			asset::AssetInput input(root / asset::kPackageName / path);
-			for (uint64_t pos = 0; pos < entry.size; pos += buffer.size())
-			{
-				if (!input.read(buffer.data(), std::min<uint64_t>(buffer.size(), entry.size - pos))) return 1;
-			}
-		}
-		const auto data_root = utility::translateWStringToString(argv[2]);
-		if (scene::SceneLoader::listSceneNames(data_root).size() != static_cast<size_t>(argc - 3)) return 1;
-		for (int i = 3; i < argc; ++i)
-		{
-			const auto level = scene::SceneLoader::loadFromFile(utility::translateWStringToString(argv[i]), data_root);
-			if (!level || (!level->getEnvironmentPath().empty() &&
-				asset::loadEnvironmentImage(level->getEnvironmentPath()).pixels.empty())) return 1;
-		}
-		std::printf("Verified %zu packaged files, %d scenes.\n", package->entries().size(), argc - 3);
-		return 0;
+		return argc >= 4 && verifyPackage(argv[2], { argv + 3, static_cast<size_t>(argc - 3) }) ? 0 : 1;
 	}
 	if (argc >= 2 && std::wstring_view(argv[1]) == L"--scene")
 	{
@@ -277,7 +440,6 @@ int wmain(int argc, wchar_t* argv[])
 		}
 		return cookSceneAsset(argv[2], argv[3], argv[4]) ? 0 : 1;
 	}
-	const std::wstring_view mode = argc >= 2 ? argv[1] : L"";
 	const bool model = mode == L"--material" || mode == L"--mesh";
 	if (model || (argc >= 2 && std::wstring_view(argv[1]) == L"--texture"))
 	{

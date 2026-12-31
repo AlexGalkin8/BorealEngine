@@ -1,7 +1,8 @@
 #include <engine/asset/assetmanager.h>
 #include <engine/asset/textureasset.h>
 #include <engine/asset/meshasset.h>
-#include <span>
+#include <engine/asset/sceneasset.h>
+#include <engine/core/asset/package.h>
 #include <engine/render/interface/renderdevice.h>
 #include <engine/render/interface/gpuresourcemanager.h>
 
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <span>
 
 
 namespace {
@@ -56,15 +58,13 @@ bool checkCorruption(const fs::path& product, const asset::TextureAssetInfo& inf
 }
 
 
-bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialTextureMips& expected, bool srgb)
+bool checkGpu(render::IRenderDevice& device, const asset::LoadedTextureData& texture,
+	const asset::MaterialTextureMips& expected, bool srgb)
 {
 	using namespace render;
-	IRenderDevice::CreationDesc settings{};
-	auto device = IRenderDevice::create<ERenderAPI::kD3D12>(settings);
-	if (!device) return false;
-	auto& resources = device->getResourceManager();
+	auto& resources = device.getResourceManager();
 	ResourceCache cache;
-	ICommandList* commands = device->acquireCommandList(ECommandListType::kDirect, "Texture Asset Check");
+	ICommandList* commands = device.acquireCommandList(ECommandListType::kDirect, "Texture Asset Check");
 	if (!commands) return false;
 	const auto& mips = srgb ? texture.srgb_mips : texture.linear_mips;
 	auto gpu = cache.getOrCreateTexture(resources, texture, mips, srgb, *commands);
@@ -104,9 +104,9 @@ bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialText
 		to.PlacedFootprint = layouts[i];
 		list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 	}
-	if (!device->submitCommandList(*commands)) return false;
-	const auto fence = device->executeCommandLists(ECommandListType::kDirect);
-	if (!fence.valid() || !device->waitForFence(fence)) return false;
+	if (!device.submitCommandList(*commands)) return false;
+	const auto fence = device.executeCommandLists(ECommandListType::kDirect);
+	if (!fence.valid() || !device.waitForFence(fence)) return false;
 	std::vector<uint8_t> copy(bytes);
 	if (!readback->read(copy.data(), copy.size())) return false;
 	size_t offset = 0;
@@ -124,6 +124,58 @@ bool checkGpu(const asset::LoadedTextureData& texture, const asset::MaterialText
 		unsigned(desc.MipLevels), offset);
 	return true;
 }
+
+
+// Exercise the real .pak reader and compare GPU footprints with independent loose mip chains.
+bool checkPackagedTextures(const fs::path& data, const fs::path& products)
+{
+	using namespace asset;
+	const auto package = Package::open(data / kPackageName);
+	if (!package || Package::required(products)) return false;
+	auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>({});
+	if (!device) return false;
+	size_t textures = 0;
+	size_t levels = 0;
+	size_t environments = 0;
+	for (const auto& [path, entry] : package->entries())
+	{
+		if (path.extension() != ".btex") continue;
+		const auto source = products / path;
+		const auto staged = data / kPackageName / path;
+		const auto info = inspectTextureAsset(source);
+		if (!info)
+		{
+			// Radiance maps use a separate CPU reader and have no cooked material mip chain.
+			const auto id = inspectEnvironmentAsset(source);
+			if (!id || id != inspectEnvironmentAsset(staged)) return false;
+			const auto loose = loadEnvironmentImage(assetPathText(source));
+			const auto packed = loadEnvironmentImage(assetPathText(staged));
+			if (loose.pixels.empty() || loose.width != packed.width || loose.height != packed.height || loose.pixels != packed.pixels)
+			{
+				return false;
+			}
+			++environments;
+			continue;
+		}
+
+		const auto loose = readTextureAsset(source, info->id);
+		const auto packed = readTextureAsset(staged, info->id);
+		const auto actual = inspectTextureAsset(staged);
+		if (!loose || !packed || !actual || actual->srgb != info->srgb || actual->width != info->width || actual->height != info->height ||
+			actual->compression != info->compression || actual->mip_count != info->mip_count) return false;
+		const auto& expected = info->srgb ? loose->srgb_mips : loose->linear_mips;
+		if (!checkGpu(*device, *packed, expected, info->srgb))
+		{
+			std::fprintf(stderr, "D3D12 mismatch for %s\n", assetPathText(path).c_str());
+			return false;
+		}
+		++textures;
+		levels += info->mip_count;
+	}
+	std::printf("Matched %zu packaged textures and %zu mips on D3D12, %zu environments on CPU.\n", textures, levels, environments);
+	return textures != 0 && levels != 0;
+}
+
 
 bool checkBuffer(render::IRenderDevice& device, render::EBufferUsage usage, std::span<const std::byte> bytes,
 	std::span<const std::byte> original)
@@ -205,6 +257,7 @@ bool checkMeshes(const fs::path& source, const fs::path& directory)
 int wmain(int argc, wchar_t** argv)
 {
 	using namespace asset;
+	if (argc == 4 && std::wstring_view(argv[1]) == L"--package") return checkPackagedTextures(argv[2], argv[3]) ? 0 : 13;
 	if (argc == 4 && std::wstring_view(argv[1]) == L"--mesh") return checkMeshes(argv[2], argv[3]) ? 0 : 12;
 	if (argc != 3) return 1;
 	const fs::path source(argv[1]);
@@ -237,6 +290,7 @@ int wmain(int argc, wchar_t** argv)
 	auto wrong = id;
 	wrong.guid.bytes[0] ^= 1;
 	if (readTextureAsset(product, wrong) || !checkCorruption(product, *info)) return 10;
-	if (!checkGpu(*loaded.data, expected, info->srgb)) return 9;
+	auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>({});
+	if (!device || !checkGpu(*device, *loaded.data, expected, info->srgb)) return 9;
 	return 0;
 }

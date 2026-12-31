@@ -144,7 +144,8 @@
   <Import Project="..\..\engine\applicationdeploy.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\..\engine\applicationruntime.targets" />
-  <Target Name="StageShowcaseUi" AfterTargets="Build">
+  <!-- Restaging the stock package replaces data/, including loose loading screen resources. -->
+  <Target Name="StageShowcaseUi" AfterTargets="StageDeploySample;Build">
     <ItemGroup>
       <ShowcaseUi Include="$(ProjectDir)data\ui\**\*" />
     </ItemGroup>
@@ -177,7 +178,7 @@
       <SampleLevel Include="test_pbr_material;motion_vectors" />
     </ItemGroup>
     <Exec Condition="'@(SampleLevel)' != ''"
-          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(ProjectDir)..\..\engine\deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; -TextureCooker &quot;$(BorealTextureCookerPath)&quot; -SceneName motion_vectors -SceneList &quot;@(SampleLevel, '|')&quot; -LegacyBackupRoot &quot;$(IntDir)legacy-data&quot; $(BorealEncryptArgument)" />
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;$(ProjectDir)..\..\engine\deploy\stage_scene.ps1&quot; -ProjectRoot &quot;$(ProjectDir).&quot; -OutputRoot &quot;$(OutDir).&quot; -TextureCooker &quot;$(BorealTextureCookerPath)&quot; -SceneName motion_vectors -EnvironmentOverride &quot;$(ProjectDir)deploy\environment.json&quot; -SceneList &quot;@(SampleLevel, '|')&quot; -LegacyBackupRoot &quot;$(IntDir)legacy-data&quot; $(BorealEncryptArgument)" />
     <Copy SourceFiles="$(ProjectDir)config\motion_vectors_settings.json" DestinationFiles="$(OutDir)config\settings.json"
           Condition="'@(SampleLevel)' != ''" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)deploy\third-party-notices.md" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />

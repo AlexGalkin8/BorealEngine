@@ -25,6 +25,10 @@ set "model=samples\borealshowcase\authoring\scenes\cornell_box_spheres\models\co
 if errorlevel 1 goto failed
 "%out%\textureassetcheck.exe" --mesh "%model%" "%out%\meshes"
 if errorlevel 1 goto failed
+if not "%~1"=="" (
+  "%out%\textureassetcheck.exe" --package "%~1" "samples\borealshowcase\data"
+  if errorlevel 1 goto failed
+)
 popd
 exit /b 0
 :failed

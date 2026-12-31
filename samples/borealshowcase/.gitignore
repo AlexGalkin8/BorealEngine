@@ -6,6 +6,9 @@ build/
 .vs/
 *.user
 
+# Local ImGui layout written by the debug tools
+/imgui.ini
+
 # Logs
 *.log
 *.tlog

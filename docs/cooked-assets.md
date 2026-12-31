@@ -306,6 +306,16 @@ It also cooks Cornell Box spheres, verifies mesh identity and cache reuse,
 compares D3D12 vertex and index readbacks against the imported primitives
 and rejects a wrong ID and damaged payload.
 
+Pass the packaged data directory as the optional first argument to also validate
+the stock Showcase archive. The test uploads each material texture read through
+the package reader and compares every mip row with the corresponding loose
+`.btex` under `samples/borealshowcase/data`. It compares the separate HDR
+environment reader on the CPU. Set the normal runtime key for an encrypted copy.
+
+```bat
+engine\tests\asset\check_texture.cmd samples\borealshowcase\build\bin\x64\Deploy\data
+```
+
 ## Package the bundled scenes
 
 After building Showcase Deploy x64, run this from the repository root:
@@ -336,6 +346,28 @@ products only, edits a level, reloads it by GUID, places a model in another
 level, checks failure recovery and verifies terrain and foliage round trips.
 
 ## Deploy archives
+
+For a distribution-specific environment, pass `-EnvironmentOverride <file.json>` to
+[stage_scene.ps1](../engine/deploy/stage_scene.ps1) with a native selection. The
+[Showcase recipe](../samples/borealshowcase/deploy/environment.json) identifies the scene,
+the expected source HDR and the replacement by GUID. The cooker modifies only the
+schema 3 scene copy before resolving its product references. A missing target, an
+unexpected source, an invalid HDR product or another level retaining the source
+environment fails staging. Other levels and original source products stay unchanged.
+
+To check the stock archive in a developer shell at the repository root, run
+
+```powershell
+$sample = 'samples/borealshowcase'
+$cooker = 'engine/build/bin/texturecooker/x64/Deploy/BorealTextureCooker.exe'
+& $cooker --verify-package-products "$sample/build/bin/x64/Deploy/data" "$sample/data" `
+    --environment "$sample/deploy/environment.json" motion_vectors test_pbr_material
+```
+
+`--stage-products` accepts the same optional `--environment` argument before the scene list.
+Omit it for an exact copy of the development selection. Run
+[check_binary_deploy.ps1](../engine/tests/asset/check_binary_deploy.ps1) for the staging
+and rejection tests. The check uses private copies.
 
 The staging script collects the selected levels in a temporary tree, builds content.pak,
 verifies every block and loads each scene through SceneLoader. Only then

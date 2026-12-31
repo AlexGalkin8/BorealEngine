@@ -5,6 +5,7 @@ param(
     [string]$SceneName,
     [string]$SceneList,
     [string]$LegacyBackupRoot,
+    [string]$EnvironmentOverride,
     [switch]$Encrypt
 )
 
@@ -278,8 +279,14 @@ function Write-PackageData([string]$Destination) {
         Write-PackageJson (Join-Path $Destination "scenes/$name/$name.json") $scenes[$name]
     }
 
+    $options = @()
+    if ($EnvironmentOverride) {
+        Require-File $EnvironmentOverride 'environment override'
+        if ($binary_levels.Count -ne $level_names.Count) { throw 'Environment overrides require native binary scenes.' }
+        $options = @('--environment', $EnvironmentOverride)
+    }
     if ($binary_levels.Count) {
-        & $TextureCooker --stage-products $source_data $Destination @binary_levels
+        & $TextureCooker --stage-products $source_data $Destination @options @binary_levels
         if ($LASTEXITCODE) { throw 'Cannot resolve the selected binary levels or their dependencies.' }
         if ($binary_levels.Count -eq $level_names.Count) { return }
     }
@@ -356,8 +363,13 @@ function Replace-PackageData {
             & $TextureCooker --pack $loose (Join-Path $staging 'content.pak') @flags
             if ($LASTEXITCODE) { throw 'Cannot build content.pak. Encryption requires BOREAL_PAK_KEY_FILE (32 bytes).' }
             [IO.File]::WriteAllText((Join-Path $staging '.pak-required'), 'BPAK')
-            & $TextureCooker --verify-package $staging @level_names
-            if ($LASTEXITCODE) { throw 'Unable to reload packaged scenes.' }
+            if ($EnvironmentOverride) {
+                # Check the adapted scene and its entire dependency set before replacing a working package.
+                & $TextureCooker --verify-package-products $staging $source_data --environment $EnvironmentOverride @level_names
+            } else {
+                & $TextureCooker --verify-package $staging @level_names
+            }
+            if ($LASTEXITCODE) { throw 'Unable to verify packaged scenes.' }
         } else {
             if ($Encrypt) { throw 'Encryption requires GUIDs for every level.' }
             Write-PackageData $staging

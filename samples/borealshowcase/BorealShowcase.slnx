@@ -199,6 +199,7 @@
   </Folder>
   <Folder Name="/shaders/raytracing/traversal/">
     <File Path="../../engine/shaders/raytracing/traversal/radeon_intersections.hlsli" />
+    <File Path="../../engine/shaders/raytracing/traversal/dxr_trace.hlsl" />
     <File Path="../../engine/shaders/raytracing/traversal/radeon_shared_wide_trace.hlsl" />
     <File Path="../../engine/shaders/raytracing/traversal/radeon_wide_trace.hlsl" />
     <File Path="../../engine/shaders/raytracing/traversal/wide_stack.hlsli" />
