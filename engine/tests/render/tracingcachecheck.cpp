@@ -42,7 +42,7 @@ void checkDependencies()
 		void setGpuDebugName() override {}
 	} pso;
 
-	for (uint32_t mask = 0; mask < 32; ++mask)
+	for (uint32_t mask = 0; mask < 64; ++mask)
 	{
 		auto pipeline = [&](uint32_t bit) -> IPipelineState* { return mask & bit ? &pso : nullptr; };
 		const SkyCachePipelines sky{ pipeline(1), pipeline(2), pipeline(4), pipeline(8), pipeline(16) };
@@ -50,11 +50,11 @@ void checkDependencies()
 		check(sky.supports(false, true) == ((mask & 22) == 22), "Wrong terminal sky requirements");
 		check(sky.supports(false, false) == ((mask & 14) == 14), "Wrong separate sky requirements");
 
-		const HitCachePipelines hit{ pipeline(1), pipeline(2), pipeline(4), pipeline(8), pipeline(16) };
+		const HitCachePipelines hit{ pipeline(1), pipeline(2), pipeline(4), pipeline(8), pipeline(16), pipeline(32) };
 		check(hit.supportsSharing(false, false) == bool(mask & 4), "Wrong primary requirements");
 		check(hit.supportsSharing(false, true) == bool(mask & 8), "Wrong accumulated requirements");
-		check(hit.supportsSharing(true, true) == ((mask & 10) == 10), "Wrong BRDF cache requirements");
-		check(hit.supportsLocal(true, 1) == ((mask & 18) == 18), "Wrong local cache requirements");
+		check(hit.supportsSharing(true, true) == ((mask & 18) == 18), "Wrong BRDF cache requirements");
+		check(hit.supportsLocal(true, 1) == ((mask & 34) == 34), "Wrong local cache requirements");
 		check(!hit.supportsLocal(true, 2) && !hit.supportsLocal(false, 1), "Invalid local path sharing");
 	}
 
@@ -420,6 +420,15 @@ void checkPasses(IRenderDevice& device, const char* data, std::string_view mode)
 	const auto frame = [&](uint32_t expected)
 	{
 		render_frame();
+		// Only the diffuse generator produces BRDF sample records, including with specular reuse enabled.
+		uint32_t records = 0;
+		for (const auto& entry : renderer->getPassMapFrameGraph().recording.resources)
+		{
+			if (entry.name == "BrdfCosineSamples") ++records;
+		}
+		const auto& diffuse = passes.indirect_diffuse;
+		const bool cached_samples = diffuse.bounces > 1 && diffuse.usesBrdfBounces() && passes.ray_tracing.hit_lighting_cache;
+		check(records == (cached_samples ? 1u : 0u), "Unexpected BRDF sample buffer count");
 		uint64_t bytes = 0;
 		for (const auto& entry : resources.getGpuMemoryBreakdown())
 		{
@@ -541,26 +550,33 @@ void checkPasses(IRenderDevice& device, const char* data, std::string_view mode)
 int main(int argc, char** argv) try
 {
 	checkDependencies();
-	const bool cpu_only = argc > 1 && std::string_view(argv[argc - 1]) == "--cpu-validation";
-	if (cpu_only) --argc;
+	for (int i = 1; i < argc; ++i)
+	{
+		if (std::string_view(argv[i]) != "--cpu-only") continue;
+		check(argc == 2, "--cpu-only cannot be combined with a scene or D3D12 checks");
+		std::puts("Tracing cache dependencies and lifetime checks passed (CPU only).");
+		return 0;
+	}
+	const bool cpu_validation = argc > 1 && std::string_view(argv[argc - 1]) == "--cpu-validation";
+	if (cpu_validation) --argc;
 	Microsoft::WRL::ComPtr<ID3D12Debug1> debug;
 	const bool available = SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
-	if (cpu_only && available) debug->EnableDebugLayer();
+	if (cpu_validation && available) debug->EnableDebugLayer();
 	auto jobs = core::JobManager::create(3);
 	render::IRenderDevice::CreationDesc desc{};
-	desc.enable_debug_validation_layer = !cpu_only;
+	desc.enable_debug_validation_layer = !cpu_validation;
 	desc.pipeline_jobs = jobs.get();
 	auto device = render::IRenderDevice::create<render::ERenderAPI::kD3D12>(desc);
 	check(device != nullptr, "Device creation failed");
 	Microsoft::WRL::ComPtr<ID3D12InfoQueue> info;
 	static_cast<render::D3D12RenderDevice&>(*device).getD3D12Device()->QueryInterface(IID_PPV_ARGS(&info));
 	check(!available || info, "D3D12 debug layer did not start");
-	const bool gpu_validation = available && !cpu_only;
+	const bool gpu_validation = available && !cpu_validation;
 	check(device->getInfo().supports_indirect_geometry_bindings == !gpu_validation, "Unexpected geometry binding capability");
 	checkMemory(*device);
 	const std::string_view mode = argc == 3 ? argv[2] : "";
 	check(argc <= 2 || mode == "--expect-fallback" || mode == "--batches" || mode == "--switches" || mode == "--late-fallback",
-		"Usage: tracingcachecheck [data-root [--expect-fallback|--batches|--switches|--late-fallback]] [--cpu-validation]");
+		"Usage: tracingcachecheck --cpu-only | [data-root [--expect-fallback|--batches|--switches|--late-fallback]] [--cpu-validation]");
 	if (argc >= 2) checkPasses(*device, argv[1], mode);
 	if (info)
 	{

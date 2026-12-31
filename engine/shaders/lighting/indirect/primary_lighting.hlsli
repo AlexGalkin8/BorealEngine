@@ -1,19 +1,21 @@
 #ifndef BOREAL_PRIMARY_LIGHTING_HLSLI
 #define BOREAL_PRIMARY_LIGHTING_HLSLI
 
-#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR) && !defined(SOFTWARE_GI_LOCAL_SHARING)
 void publishHitLighting(uint slot, uint4 key, float3 indirect, uint visibility, bool valid)
 {
-#ifndef SOFTWARE_GI_LOCAL_SHARING
     if (gHit.lighting.lights.point_shadows == 0) visibility |= kPointVisible;
     const HitLightingCacheEntry entry = { key, float4(indirect, valid ? float(visibility + 1u) : 0.0) };
     gHitCacheEntries[slot] = entry;
-#endif
 }
 
 float3 shareHitLighting(uint index, RayTracingHit hit, float3 position, float3 normal, uint active, uint visibility, float3 indirect,
-    uint cosine_code)
+    uint cosine_code, uint probe)
 {
+#ifdef SOFTWARE_GI_BRDF_CACHE
+    // Private GGX proposals, followers and failed claims must not publish a cache entry.
+    if (cosine_code == 0 || (gHit.share_bounce_paths != 0 && probe == 0)) return indirect;
+#endif
     const SoftwareGiLights lights = gHit.lighting.lights;
     const bool valid = canCachePointVisibility(position, lights, (active & kPointVisible) != 0);
     // The low two bits select lights. The remaining bits identify the unweighted cosine sample.
@@ -25,6 +27,12 @@ float3 shareHitLighting(uint index, RayTracingHit hit, float3 position, float3 n
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
     if (gHit.share_bounce_paths != 0)
     {
+#ifdef SOFTWARE_GI_BRDF_CACHE
+        // Generation already validated the owner. Check the slot before publishing across shaders.
+        const uint slot = (start + probe - 1u) & gHit.hit_cache_mask;
+        if (gHitCacheOwners[slot] == index + 1u) publishHitLighting(slot, key, indirect, visibility, valid);
+#else
+        // Lambert paths have no BRDF sample buffer.
         [loop]
         for (uint i = 0; i < kHitLightingCacheProbes; ++i)
         {
@@ -39,6 +47,7 @@ float3 shareHitLighting(uint index, RayTracingHit hit, float3 position, float3 n
             }
             if (canShareDiffusePath(owner, key, hit, normal)) return gBouncePaths[owner - 1u].radiance;
         }
+#endif
         return indirect;
     }
 #endif
@@ -56,20 +65,23 @@ float3 shadePrimarySurface(RayTracingHit hit, float3 position, float3 geometric_
     float log_footprint, uint visibility, float3 indirect, uint cosine_code)
 {
     const bool dark = visibility == 0 && !any(indirect > 0.0);
-#ifdef SOFTWARE_GI_SPECULAR
     const bool unlit = isUnlitHit(gTriangles, gMaterials, hit);
+#ifdef SOFTWARE_GI_SPECULAR
     if (dark && !unlit) return 0.0;
 #else
     // Match the screen-space diffuse source. Unlit surfaces appear in reflections only.
-    if (dark || isUnlitHit(gTriangles, gMaterials, hit)) return 0.0;
+    if (dark || unlit) return 0.0;
 #endif
+    // Private BRDF paths already include the material weight. Shared cosine samples still need it below.
+    if (!unlit && gHit.brdf_bounces != 0 && visibility == 0 && cosine_code == 0) return indirect;
+
     float3 shading;
     const HitMaterial material = loadHitMaterial(gTriangles, hit, position, ab, ac, log_footprint, geometric_normal,
         visibility != 0 || cosine_code != 0, shading);
 #ifdef SOFTWARE_GI_SPECULAR
     if (unlit) return material.base_color;
 #endif
-#if defined(SOFTWARE_GI_ACCUMULATED_BOUNCES) && defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+#ifdef SOFTWARE_GI_BRDF_CACHE
     if (cosine_code != 0)
     {
         // Same world direction for every hit on this triangle, but a private material, view and mixture PDF.
@@ -79,7 +91,6 @@ float3 shadePrimarySurface(RayTracingHit hit, float3 position, float3 geometric_
         indirect *= brdfSampleWeight(material, view, normal, geometric_normal, geometric_normal, direction, probability);
     }
 #endif
-    // Private paths already applied the first BRDF in the generator.
     float3 reflected = gHit.brdf_bounces != 0 ? indirect : material.indirect_reflectance * indirect;
     if (visibility != 0)
     {
@@ -201,6 +212,22 @@ void shadePrimary(uint pixel_index)
                 uint visibility;
                 float3 indirect = 0.0;
                 uint cosine_code = 0;
+                uint probe = 0;
+                uint path_index = index;
+#ifdef SOFTWARE_GI_BRDF_CACHE
+                // Read the selected path directly. All receivers still evaluate their own material and view.
+                const uint record = gBrdfSamples[index];
+                path_index = brdfSampleSource(record, index);
+                if (path_index == index)
+                {
+                    cosine_code = record & kBrdfSampleMask;
+                    probe = record >> kBrdfSampleBits;
+                }
+                else
+                {
+                    cosine_code = gBrdfSamples[path_index] & kBrdfSampleMask;
+                }
+#endif
                 if (cache_hit)
                 {
                     // With Full BRDF the generator either weighted cached incident light or traced a private GGX ray.
@@ -215,20 +242,15 @@ void shadePrimary(uint pixel_index)
                 {
                     visibility = hitVisibility(index, active);
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
-                    indirect = gBouncePaths[index].radiance;
+                    indirect = gBouncePaths[path_index].radiance;
 #endif
                     if (gHit.sky_intensity > 0.0)
                     {
                         indirect += gHit.sky_intensity * gSkyIrradiance[index].rgb;
                     }
                 }
-#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
-#ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
-                if (gHit.brdf_bounces != 0) cosine_code = gBrdfSamples[index];
-#endif
-                // A GGX proposal is view-dependent. It never owns or consumes a diffuse slot.
-                if (gHit.brdf_bounces == 0 || cosine_code != 0)
-                    indirect = shareHitLighting(index, hit, position, geometric_normal, active, visibility, indirect, cosine_code);
+#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR) && !defined(SOFTWARE_GI_LOCAL_SHARING)
+                indirect = shareHitLighting(index, hit, position, geometric_normal, active, visibility, indirect, cosine_code, probe);
 #endif
                 const float log_footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, ray.direction), material_cone_spread);
                 const float3 reflected = shadePrimarySurface(hit, position, geometric_normal, ab, ac, -ray.direction, log_footprint,

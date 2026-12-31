@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 
 
@@ -35,6 +36,80 @@ math::Vector4 color(const MaterialConstants& material, const asset::LoadedMeshDa
 	const auto& f = material.base_color_factor;
 	const auto& c = vertex.color;
 	return { f[0] * c[0], f[1] * c[1], f[2] * c[2], f[3] * c[3] };
+}
+
+
+// Test the whole cell against the GPU's projection planes. A triangle's world AABB
+// can otherwise fill many cells that never contribute to a hit or a raster pixel.
+bool mayCoverCell(const MeshDecalTriangle& tri, int32_t x, int32_t y, int32_t z, float edge = 1.f / kDecalCellsPerMeter)
+{
+	const math::Vector3 center{ (x + .5f) * edge, (y + .5f) * edge, (z + .5f) * edge };
+	const auto delta = center - tri.origin;
+
+	// Expand the box for rounding in the cell center, GPU subtraction and dot products.
+	math::Vector3 extent;
+	for (uint32_t i = 0; i < 3; ++i)
+	{
+		const float scale = std::abs(center[i]) + std::abs(tri.origin[i]) + edge;
+		extent[i] = .5f * edge + 16.f * std::numeric_limits<float>::epsilon() * scale;
+	}
+	const auto radius = [&](const math::Vector3& axis)
+	{
+		return extent.x * std::abs(axis.x) + extent.y * std::abs(axis.y) + extent.z * std::abs(axis.z);
+	};
+	const float depth = -delta.dot(tri.normal);
+	const float depth_radius = radius(tri.normal);
+	if (depth + depth_radius < -kDecalFrontTolerance || depth - depth_radius > kDecalDepth) return false;
+
+	const float b = delta.dot(tri.gradient_b), c = delta.dot(tri.gradient_c);
+	const float rb = radius(tri.gradient_b), rc = radius(tri.gradient_c);
+	if (b + rb < -kDecalBarycentricTolerance || c + rc < -kDecalBarycentricTolerance) return false;
+
+	// The third edge uses a single plane. Bound FP32 cancellation in the two dot products separately.
+	const auto sum = tri.gradient_b + tri.gradient_c;
+	const auto absoluteDot = [&](const math::Vector3& axis)
+	{
+		return std::abs(delta.x * axis.x) + std::abs(delta.y * axis.y) + std::abs(delta.z * axis.z);
+	};
+	const float error = 16.f * std::numeric_limits<float>::epsilon() *
+		(absoluteDot(tri.gradient_b) + absoluteDot(tri.gradient_c) + rb + rc);
+	return b + c - radius(sum) <= 1.f + kDecalBarycentricTolerance + error;
+}
+
+
+// Subdivide only long lists. Most hits use the original range without an extra buffer lookup.
+void appendCell(const Cell& key, const std::vector<uint32_t>& ids, MeshDecalGrid& grid, MeshDecalCell& cell)
+{
+	constexpr int32_t kSide = kDecalSubdivisions;
+	static_assert(std::has_single_bit(kDecalSubdivisions));
+	constexpr uint32_t kChildren = kSide * kSide * kSide;
+	constexpr size_t kMinTriangles = 9;
+	constexpr float kEdge = 1.f / (kDecalCellsPerMeter * kSide);
+
+	// Keep the flat list if fine coordinates or the largest possible table would overflow.
+	const auto can_scale = [](int32_t v) { return v >= INT32_MIN / kSide && v <= INT32_MAX / kSide; };
+	const size_t max_words = kChildren + 1 + ids.size() * kChildren;
+	if (ids.size() < kMinTriangles || max_words > UINT32_MAX - grid.references.size() || !std::ranges::all_of(key, can_scale))
+	{
+		grid.references.insert(grid.references.end(), ids.begin(), ids.end());
+		return;
+	}
+
+	cell.count = kDecalSubgrid;
+	uint32_t offset = cell.first;
+	grid.references.resize(grid.references.size() + kChildren + 1);
+	grid.references[offset] = static_cast<uint32_t>(grid.references.size());
+	for (int32_t z = 0; z < kSide; ++z)
+		for (int32_t y = 0; y < kSide; ++y)
+			for (int32_t x = 0; x < kSide; ++x)
+			{
+				const Cell sub{ key[0] * kSide + x, key[1] * kSide + y, key[2] * kSide + z };
+				for (const auto id : ids)
+				{
+					if (mayCoverCell(grid.triangles[id], sub[0], sub[1], sub[2], kEdge)) grid.references.push_back(id);
+				}
+				grid.references[++offset] = static_cast<uint32_t>(grid.references.size());
+			}
 }
 
 
@@ -73,8 +148,12 @@ bool insertTriangle(const MeshDecalSource& source, uint32_t layer, size_t first,
 	for (uint32_t axis = 0; axis < 3; ++axis)
 	{
 		const float back = -normal[axis] * kDecalDepth;
-		const float low = std::min({ p[axis], q[axis], r[axis] }) + std::min(back, 0.0f) - kDecalFrontTolerance;
-		const float high = std::max({ p[axis], q[axis], r[axis] }) + std::max(back, 0.0f) + kDecalFrontTolerance;
+		const auto [min_coord, max_coord] = std::minmax({ p[axis], q[axis], r[axis] });
+		// Two barycentric weights can be negative by the projection tolerance at a vertex.
+		const float margin = std::abs(normal[axis]) * kDecalFrontTolerance + 2.f * kDecalBarycentricTolerance * (max_coord - min_coord);
+		const float padding = std::max(kDecalFrontTolerance, margin);
+		const float low = min_coord + std::min(back, 0.0f) - padding;
+		const float high = max_coord + std::max(back, 0.0f) + padding;
 		const float start = std::floor(low * kDecalCellsPerMeter);
 		const float end = std::floor(high * kDecalCellsPerMeter);
 		if (start < -1e9f || end > 1e9f) return false;
@@ -91,7 +170,7 @@ bool insertTriangle(const MeshDecalSource& source, uint32_t layer, size_t first,
 	for (int32_t z = lo[2]; z <= hi[2]; ++z)
 		for (int32_t y = lo[1]; y <= hi[1]; ++y)
 			for (int32_t x = lo[0]; x <= hi[0]; ++x)
-				bins[{ x, y, z }].push_back(id);
+				if (mayCoverCell(grid.triangles[id], x, y, z)) bins[{ x, y, z }].push_back(id);
 	return true;
 }
 
@@ -120,14 +199,14 @@ bool buildMeshDecalGrid(std::span<const MeshDecalSource> sources, MeshDecalGrid&
 	const uint32_t mask = static_cast<uint32_t>(grid.cells.size() - 1);
 	for (const auto& [key, ids] : bins)
 	{
-		if (ids.size() > UINT32_MAX - grid.references.size()) return false;
+		if (ids.size() == kDecalSubgrid || ids.size() > UINT32_MAX - grid.references.size()) return false;
 		const auto x = static_cast<uint32_t>(key[0]);
 		const auto y = static_cast<uint32_t>(key[1]);
 		const auto z = static_cast<uint32_t>(key[2]);
 		uint32_t slot = meshDecalHash(x, y, z) & mask;
 		while (grid.cells[slot].count) slot = (slot + 1) & mask;
 		grid.cells[slot] = { x, y, z, static_cast<uint32_t>(grid.references.size()), static_cast<uint32_t>(ids.size()) };
-		grid.references.insert(grid.references.end(), ids.begin(), ids.end());
+		appendCell(key, ids, grid, grid.cells[slot]);
 	}
 	return true;
 }

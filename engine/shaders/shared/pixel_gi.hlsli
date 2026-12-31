@@ -63,13 +63,29 @@ struct BounceLightingConstants
     ShaderUint sample_offset;
 };
 
+// A cosine sample uses 1..2^20 (zero is GGX). Only the owner needs its one-based probe for publication.
+// A follower stores a batch-local path index instead. Its owner is read only after generation has finished.
+static const ShaderUint kBrdfSampleBits = 21u;
+static const ShaderUint kBrdfSampleMask = (1u << kBrdfSampleBits) - 1u;
+static const ShaderUint kBrdfFollowerBit = 0x80000000u;
+
+inline ShaderUint packBrdfSample(ShaderUint code, ShaderUint probe)
+{
+    return code | (probe << kBrdfSampleBits);
+}
+
+inline ShaderUint brdfSampleSource(ShaderUint record, ShaderUint index)
+{
+    return (record & kBrdfFollowerBit) != 0u ? record & ~kBrdfFollowerBit : index;
+}
+
 struct BounceRayConstants
 {
     ShaderUint pixel_count;
     ShaderUint ray_count;
     ShaderUint sample_offset;
     ShaderUint bounce_index;
-    ShaderUint specular_primary;
+    ShaderUint hit_cache_mask;
     float pixel_cone_spread;
     ShaderUint share_paths;
     float trace_distance;

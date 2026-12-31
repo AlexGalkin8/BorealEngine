@@ -65,8 +65,6 @@ bool D3D12CommandList::beginRecording()
 
 	D3D12_ASSERT_RETURN(command_allocator_->Reset(), false);
 	D3D12_ASSERT_RETURN(command_list_->Reset(command_allocator_, nullptr), false);
-	// The queue's pool only reacquires a submitted list after its fence completes.
-	upload_allocator_.reset();
 	state_tracker_.reset();
 
 	context_.resetBindings();

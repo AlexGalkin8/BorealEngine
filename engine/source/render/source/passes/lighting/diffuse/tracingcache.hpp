@@ -63,11 +63,18 @@ struct HitCachePipelines
 	IPipelineState* generate_cached_brdf;
 	IPipelineState* shade;
 	IPipelineState* shade_with_bounces;
+	IPipelineState* shade_brdf;
 	IPipelineState* shade_local;
+
+	IPipelineState* primary(bool brdf, bool trace_bounces) const
+	{
+		if (!trace_bounces) return shade;
+		return brdf ? shade_brdf : shade_with_bounces;
+	}
 
 	bool supportsSharing(bool brdf, bool trace_bounces) const
 	{
-		return (!brdf || generate_cached_brdf) && (trace_bounces ? shade_with_bounces : shade);
+		return (!brdf || generate_cached_brdf) && primary(brdf, trace_bounces);
 	}
 
 	bool supportsLocal(bool brdf, uint32_t rays_per_pixel) const

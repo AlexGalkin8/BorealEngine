@@ -19,9 +19,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #endif
 
@@ -32,6 +35,44 @@ namespace render {
 namespace {
 
 constexpr nrd::Identifier kDenoiser = 0;
+
+#if defined(BOREAL_PROFILING)
+// Extra timestamp queries flush pending barriers. Keep them out of normal frame timings.
+bool profileNrdStages()
+{
+	static const bool enabled = []
+	{
+		char mode[2]{};
+		size_t length = 0;
+		return getenv_s(&length, mode, sizeof(mode), "BOREAL_PROFILE_NRD") == 0 && mode[0] == '1';
+	}();
+	return enabled;
+}
+
+
+std::string stageName(const nrd::DispatchDesc* dispatches, uint32_t index)
+{
+	const auto& dispatch = dispatches[index];
+	// NRD prefixes stage names with the denoiser. The parent zone already identifies it.
+	const std::string_view name = dispatch.name ? dispatch.name : "";
+	const auto separator = name.find(" - ");
+	std::string label = name.empty() ? "Pipeline " + std::to_string(dispatch.pipelineIndex) :
+		std::string(name.substr(separator == name.npos ? 0 : separator + 3));
+	std::ranges::replace(label, '/', '-');
+
+	// Count only matches so a history clear cannot renumber the regular passes.
+	uint32_t occurrence = 1;
+	for (uint32_t i = 0; i < index; ++i)
+	{
+		const auto& previous = dispatches[i];
+		const std::string_view previous_name = previous.name ? previous.name : "";
+		if (previous_name == name && (!name.empty() || previous.pipelineIndex == dispatch.pipelineIndex)) ++occurrence;
+	}
+	if (occurrence > 1) label += " " + std::to_string(occurrence);
+	return label;
+}
+#endif
+
 
 struct LightEdit
 {
@@ -345,9 +386,15 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 		return false;
 	}
 	std::vector<DescriptorResource> bindings;
+	UploadAllocation constants{};
 	for (uint32_t index = 0; index < count; ++index)
 	{
 		const auto& dispatch = dispatches[index];
+#if defined(BOREAL_PROFILING)
+		// Leave room for the rest of the command list, including resampling and fallbacks.
+		std::optional<GpuProfileScope> timing;
+		if (profileNrdStages() && index < kMaxTimeQueries / 2) timing.emplace(commands, stageName(dispatches, index));
+#endif
 		bindings.clear();
 		for (uint32_t slot = 0; slot < dispatch.resourcesNum; ++slot)
 		{
@@ -366,8 +413,12 @@ bool NrdDenoiser::Impl::recordDispatches(ICommandList& commands, const nrd::Comm
 				bindings.push_back(DescriptorResource::textureUAV(*texture));
 			}
 		}
-		UploadAllocation constants{};
-		if (dispatch.constantBufferDataSize)
+		// Rebind on every PSO, but reuse the upload when NRD reports identical consecutive constants.
+		if (!dispatch.constantBufferDataSize)
+		{
+			constants = {};
+		}
+		else if (!dispatch.constantBufferDataMatchesPreviousDispatch || !constants.isValid())
 		{
 			constexpr size_t kConstantAlignment = 256;
 			const size_t size = (dispatch.constantBufferDataSize + kConstantAlignment - 1) & ~(kConstantAlignment - 1);
@@ -480,9 +531,14 @@ void NrdDenoiser::releaseTextures(uint64_t last_use)
 }
 
 
-bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fence)
+bool NrdDenoiser::resize(uint32_t width, uint32_t height, float far_plane, uint64_t previous_fence)
 {
-	if (impl_->textures && impl_->textures->width == width && impl_->textures->height == height)
+	// NRD accepts R16F view depth. The background marker in nrd_denoiser_input.hlsl must also fit (2 * far).
+	constexpr float kMaxHalf = 65504.f;
+	const bool half_depth = impl_->input != EInput::kXeGtao && far_plane > 0.f && far_plane <= .5f * kMaxHalf;
+	const auto depth_format = half_depth ? ETextureFormat::kR16_Float : ETextureFormat::kR32_Float;
+	if (impl_->textures && impl_->textures->width == width && impl_->textures->height == height &&
+		impl_->textures->depth->getDesc().format == depth_format)
 	{
 		return true;
 	}
@@ -499,7 +555,7 @@ bool NrdDenoiser::resize(uint32_t width, uint32_t height, uint64_t previous_fenc
 	next->noisy = next->allocate(ETextureFormat::kRGBA16_Float, 1, specular ? "NrdSpecularRadiance" : "NrdDiffuseRadiance");
 	next->normal = next->allocate(ETextureFormat::kRGB10A2_Unorm, 1, "NrdNormalRoughness");
 	next->motion = next->allocate(ETextureFormat::kRG16_Float, 1, "NrdMotion");
-	next->depth = next->allocate(ETextureFormat::kR32_Float, 1, "NrdViewZ");
+	next->depth = next->allocate(depth_format, 1, "NrdViewZ");
 	next->filtered = next->allocate(ETextureFormat::kRGBA16_Float, 1, specular ? "NrdSpecularOutput" : "NrdDiffuseOutput");
 	const auto& desc = *impl_->description;
 	if (!next->noisy || !next->normal || !next->motion || !next->depth || !next->filtered ||
@@ -518,6 +574,10 @@ void NrdDenoiser::Impl::prepareInputs(ICommandList& commands, const scene::Camer
 	DescriptorResource radiance, ITexture* resolve_surface, uint32_t sample_count,
 	const ITexture* specular_response, bool specular_anti_aliasing)
 {
+#if defined(BOREAL_PROFILING)
+	std::optional<GpuProfileScope> timing;
+	if (profileNrdStages()) timing.emplace(commands, "Pack inputs");
+#endif
 	const auto& buffers = *textures;
 	const std::array all_outputs{ buffers.noisy.get(), buffers.normal.get(), buffers.motion.get(), buffers.depth.get(),
 		resolve_surface, buffers.confidence.get() };
@@ -666,7 +726,7 @@ std::unique_ptr<NrdDenoiser> NrdDenoiser::createForSoftwareSpecular(IRenderDevic
 void NrdDenoiser::releaseTextures(uint64_t) {}
 const ITexture* NrdDenoiser::noisyInput() const { return nullptr; }
 bool NrdDenoiser::configure(const NrdTuning&) { return false; }
-bool NrdDenoiser::resize(uint32_t, uint32_t, uint64_t) { return false; }
+bool NrdDenoiser::resize(uint32_t, uint32_t, float, uint64_t) { return false; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const SoftwareGiReceivers&,
 	IBuffer&, ITexture&, uint32_t, History, const SoftwareGiLights&, const SoftwareGiLights&, bool) { return nullptr; }
 ITexture* NrdDenoiser::execute(ICommandList&, const scene::Camera&, const NrdGuides&,

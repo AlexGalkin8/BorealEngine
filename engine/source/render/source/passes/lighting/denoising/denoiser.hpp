@@ -17,7 +17,7 @@ public:
 	explicit Denoiser(Signal signal) : signal_(signal) {}
 
 	void recordSubmission(uint64_t fence);
-	bool prepare(IRenderDevice& device, uint32_t width, uint32_t height, uint64_t previous_fence,
+	bool prepare(IRenderDevice& device, uint32_t width, uint32_t height, float far_plane, uint64_t previous_fence,
 		const RenderPassSettings& settings, bool inputs_ready = true);
 
 	const ITexture* filterTexture(ICommandList& commands, const scene::Camera& camera, const NrdGuides& guides,

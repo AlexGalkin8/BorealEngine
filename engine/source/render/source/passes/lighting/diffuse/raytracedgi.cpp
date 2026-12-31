@@ -130,7 +130,7 @@ bool RayTracedGi::Buffers::ensureBilateralHistory()
 std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTracing& tracer,
 	IPipelineState& composite, bool specular, bool mesh_decals)
 {
-	enum class Cache { kNone, kSky, kHit, kLocal };
+	enum class Cache { kNone, kSky, kHit, kBrdfHit, kLocal };
 	auto& pipeline_states = device.getPipelineStateManager();
 	bool incomplete = false;
 	const auto compute = [&](const char* name, const wchar_t* define, uint32_t srv_count, uint32_t uav_count, uint32_t constants,
@@ -149,7 +149,8 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_SPECULAR", L"1");
 		}
-		const bool hit_cache = cache == Cache::kHit || cache == Cache::kLocal;
+		const bool brdf_samples = cache == Cache::kBrdfHit || cache == Cache::kLocal;
+		const bool hit_cache = cache == Cache::kHit || brdf_samples;
 		if (cache == Cache::kSky)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_SKY_CACHE", L"1");
@@ -159,19 +160,15 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 			desc.shader_state.addDefine(L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1");
 			desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kUAV, 0, 1, 3 } });
 		}
-		else if (lighting == LightingPass::kGenerateBrdfHit)
+		else if (lighting == LightingPass::kGenerateBrdfHit || lighting == LightingPass::kGenerateBrdfBounce)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_BOUNCES", L"1");
-			desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_CACHE", L"1");
-			desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
-		}
-		else if (lighting == LightingPass::kGenerateBrdfBounce)
-		{
-			desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_BOUNCES", L"1");
-			// t0..4 hold the incident path and geometry. Match hit lighting's material layout from t6 onwards.
+			if (lighting == LightingPass::kGenerateBrdfHit) desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_CACHE", L"1");
+			// Only reflections read t4 (receiver roughness) and optionally t5 (cached lighting).
+			// Both generators use the same material registers at t6, t7 and t8+.
 			desc.resource_layout_state[0] = RootParameter::makeDescriptorTable({
-				DescriptorRange{ DescriptorType::kSRV, 0, 5 }, DescriptorRange{ DescriptorType::kSRV, 6, 2 },
-				DescriptorRange{ DescriptorType::kUAV, 0, 2 } });
+				DescriptorRange{ DescriptorType::kSRV, 0, srv_count - 2 }, DescriptorRange{ DescriptorType::kSRV, 6, 2 },
+				DescriptorRange{ DescriptorType::kUAV, 0, uav_count } });
 			desc.resource_layout_state[2] = RootParameter::makeDescriptorTable({ DescriptorRange{ DescriptorType::kSRV, 8, UINT32_MAX } });
 		}
 		else if (lighting != LightingPass::kNone && lighting != LightingPass::kGenerateBounce)
@@ -191,19 +188,24 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		if (lighting == LightingPass::kPrimaryWithBounces)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_ACCUMULATED_BOUNCES", L"1");
+			if (brdf_samples) desc.shader_state.addDefine(L"SOFTWARE_GI_BRDF_CACHE", L"1");
 			desc.resource_layout_state[4] = RootParameter::makeDescriptorTable({
-				DescriptorRange{ DescriptorType::kSRV, 0, hit_cache && !specular_variant ? 2u : 1u, 1 } });
+				DescriptorRange{ DescriptorType::kSRV, 0, brdf_samples ? 2u : 1u, 1 } });
 		}
 		if (hit_cache)
 		{
 			desc.shader_state.addDefine(L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1");
 			if (cache == Cache::kLocal) desc.shader_state.addDefine(L"SOFTWARE_GI_LOCAL_SHARING", L"1");
+		}
+		// Local sharing reads the path record directly and never publishes to the specular cache.
+		const bool cache_table = hit_cache && cache != Cache::kLocal;
+		if (cache_table)
+		{
 			const uint32_t slot = lighting == LightingPass::kPrimaryWithBounces ? 5u : 4u;
 			desc.resource_layout_state[slot] = RootParameter::makeDescriptorTable({
-				DescriptorRange{ specular_variant ? DescriptorType::kSRV : DescriptorType::kUAV, 0,
-					specular_variant || cache == Cache::kLocal ? 1u : 2u, 3 } });
+				DescriptorRange{ specular_variant ? DescriptorType::kSRV : DescriptorType::kUAV, 0, specular_variant ? 1u : 2u, 3 } });
 		}
-		const uint32_t decal_slot = meshDecalSlot(lighting, hit_cache);
+		const uint32_t decal_slot = meshDecalSlot(lighting, cache_table);
 		if (mesh_decals && decal_slot)
 		{
 			ASSERT_MSG(desc.resource_layout_state.getNumRootParameters() == decal_slot, "Invalid mesh decal root slot");
@@ -226,8 +228,8 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 	auto* generate_bounce =
 		compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1, sizeof(BounceRayConstants) / sizeof(uint32_t),
 			LightingPass::kGenerateBounce);
-	auto* generate_brdf_bounce = compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 7, 2,
-		sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfBounce);
+	auto* generate_brdf_bounce = compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", specular ? 7u : 6u, 2,
+		sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfBounce, specular);
 	auto* shade_bounce = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
 		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kBounce);
 	auto* continue_brdf = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_BOUNCE_RADIANCE", 8, 1,
@@ -236,15 +238,18 @@ std::unique_ptr<RayTracedGi> RayTracedGi::create(IRenderDevice& device, IRayTrac
 		sizeof(BounceLightingConstants) / sizeof(uint32_t), LightingPass::kContinueBrdfSky);
 	auto* shade_with_bounces = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 		LightingPass::kPrimaryWithBounces, specular);
+	auto* shade_cached_bounces = compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+		LightingPass::kPrimaryWithBounces, specular, Cache::kHit);
 	const HitCachePipelines hit_cache{
 		specular ? nullptr : compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 6, 1,
 			sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateSharedBounce),
-		compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", 8, 4,
-			sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfHit),
+		compute("lighting/indirect/ray_generation", L"SOFTWARE_GI_BOUNCE_RAYS", specular ? 8u : 6u, specular ? 2u : 4u,
+			sizeof(BounceRayConstants) / sizeof(uint32_t), LightingPass::kGenerateBrdfHit, specular),
 		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimary, specular, Cache::kHit),
-		compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
-			LightingPass::kPrimaryWithBounces, specular, Cache::kHit),
+		shade_cached_bounces,
+		specular ? shade_cached_bounces : compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
+			LightingPass::kPrimaryWithBounces, false, Cache::kBrdfHit),
 		specular ? nullptr : compute("lighting/indirect/hit_lighting", L"SOFTWARE_GI_PIXEL_RADIANCE", 8, 1, kPixelLightConstants,
 			LightingPass::kPrimaryWithBounces, false, Cache::kLocal)
 	};
@@ -483,7 +488,7 @@ bool RayTracedGi::addPasses(GiGraph& gi, SoftwareGiPass& software, const Diffuse
 		hit_cache_pipelines_.supportsSharing(config.brdf_bounces, config.segmentCount() != 0);
 	gi.share_hit_lighting = share && (!specular_ || gi.share_hit_lighting);
 	const bool cached_hits = local_cache || gi.share_hit_lighting;
-	if (config.brdf_bounces && cached_hits)
+	if (!specular_ && config.brdf_bounces && cached_hits)
 		allocate(&Buffers::brdf_samples, 4, "BrdfCosineSamples");
 	if (config.brdf_bounces && config.use_sky_cache)
 		allocate(&Buffers::brdf_sky_sources, 4, "BrdfSkySources");

@@ -18,23 +18,13 @@ float brdfSpecularProbability(HitMaterial material, float n_dot_v)
 float3 brdfSampleWeight(HitMaterial material, float3 view, float3 normal, float3 geometric_normal, float3 proposal_normal,
     float3 direction, float probability)
 {
-    const float n_dot_v = clamp(dot(normal, view), kMinSpecularNdotV, 1.0);
-    const float roughness = max(material.roughness, kMinPbrRoughness);
-    const float alpha = roughness * roughness;
+    if (dot(geometric_normal, direction) <= 0.0) return 0.0;
     const float n_dot_l = saturate(dot(normal, direction));
-    const float3 half_sum = view + direction;
-    const float half_length_squared = dot(half_sum, half_sum);
-    if (dot(geometric_normal, direction) <= 0.0 || n_dot_l <= 0.0 || half_length_squared <= kMinHalfVectorLengthSquared)
-    {
-        return 0.0;
-    }
-
-    // Convert the visible GGX half-vector density to a reflected-direction PDF.
-    const float n_dot_h = dot(normal, half_sum * rsqrt(half_length_squared));
-    const float pdf_ggx = distributionGGX(n_dot_h, alpha) * maskingSmithGGX(n_dot_v, alpha) / (4.0 * n_dot_v);
-    const float pdf = lerp(saturate(dot(proposal_normal, direction)) / kPi, pdf_ggx, probability);
+    float pdf_ggx;
     float3 diffuse_brdf;
-    const float3 brdf = evaluateCookTorranceBRDF(normal, view, direction, material.diffuse_color, roughness, material.f0, diffuse_brdf);
+    const float3 brdf = evaluateCookTorranceBRDF(normal, view, direction, material.diffuse_color, material.roughness, material.f0,
+        diffuse_brdf, pdf_ggx);
+    const float pdf = lerp(saturate(dot(proposal_normal, direction)) / kPi, pdf_ggx, probability);
     return pdf > 0.0 ? brdf * (n_dot_l / pdf) : 0.0;
 }
 

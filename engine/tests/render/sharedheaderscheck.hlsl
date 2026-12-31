@@ -30,6 +30,9 @@ static_assert(offsetof(SkyBatch, sky_intensity) == 12);
 static_assert(offsetof(DiffuseSkyRayConstants, batch) == 80);
 static_assert(offsetof(SkyBatch, first_sample) == 16);
 static_assert(sizeof(pixelgi::PixelLightingConstants) == 152);
+static_assert(sizeof(pixelgi::BounceRayConstants) == 32);
+static_assert(offsetof(pixelgi::BounceRayConstants, hit_cache_mask) == 16);
+static_assert(offsetof(pixelgi::BounceRayConstants, share_paths) == 24);
 static_assert(sizeof(ToneMappingConstants) == 24);
 static_assert(offsetof(ToneMappingConstants, debug_view) == 4);
 static_assert(offsetof(ToneMappingConstants, taa_debug_view) == 8);
@@ -49,6 +52,29 @@ static_assert(offsetof(pixelgi::FrameConstants, camera_z) == 224);
 
 int main()
 {
+	using namespace pixelgi;
+
+	// Include zero (private GGX), the largest one-based 10+10 bit code and every owner probe.
+	for (uint32_t probe = 0; probe <= 4; ++probe)
+	{
+		for (uint32_t code = 0; code <= (1u << 20u); ++code)
+		{
+			const uint32_t record = packBrdfSample(code, probe);
+			if (brdfSampleSource(record, 42) != 42 || (record & kBrdfSampleMask) != code || (record >> kBrdfSampleBits) != probe)
+			{
+				return 2;
+			}
+			// Publication to specular stores just the sample and two visibility bits in an FP32 channel.
+			for (uint32_t visibility = 0; visibility < 4; ++visibility)
+			{
+				const float cached = static_cast<float>(1u + visibility + ((record & kBrdfSampleMask) << 2u));
+				const uint32_t unpacked = static_cast<uint32_t>(cached) - 1u;
+				if ((unpacked >> 2u) != code || (unpacked & 3u) != visibility) return 3;
+			}
+		}
+	}
+	if (brdfSampleSource(kBrdfFollowerBit, 1) != 0 || brdfSampleSource(0xffffffffu, 0) != kBrdfFollowerBit - 1u) return 4;
+
 	for (uint32_t index = 0; index < scene::kMaxPointLights; ++index)
 	{
 		for (uint32_t slot = 0; slot <= scene::kMaxPointShadowMaps; ++slot)

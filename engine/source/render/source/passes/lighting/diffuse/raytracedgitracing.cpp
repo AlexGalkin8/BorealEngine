@@ -9,7 +9,9 @@
 #include <engine/scene/camera.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 
 
 namespace render {
@@ -103,6 +105,7 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	const bool shade_specular = owner.specular_ && primary_lighting;
 	const bool shade_screen_hits = primary_lighting && use_screen_hits;
 	const bool cache_primary = primary_lighting && use_hit_cache;
+	const bool cache_table = cache_primary && (owner.specular_ || hit_cache->publishesEntries());
 	commands.setPipelineState(pipeline);
 	if (shade_hits)
 	{
@@ -150,26 +153,21 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		if (lighting == LightingPass::kPrimaryWithBounces)
 		{
 			const auto paths = DescriptorResource::bufferSRV(buffers.bounce_paths);
-			if (cache_primary && !owner.specular_)
+			if (cache_primary && !owner.specular_ && config.brdf_bounces)
 			{
-				const auto samples = config.brdf_bounces ? DescriptorResource::bufferSRV(buffers.brdf_samples) : hitSrv(hits);
-				commands.setDescriptorSet(4, { paths, samples });
+				commands.setDescriptorSet(4, { paths, DescriptorResource::bufferSRV(buffers.brdf_samples) });
 			}
 			else
 			{
 				commands.setDescriptorSet(4, { paths });
 			}
 		}
-		if (cache_primary)
+		if (cache_table)
 		{
 			const uint32_t slot = lighting == LightingPass::kPrimaryWithBounces ? 5u : 4u;
 			if (owner.specular_)
 			{
 				commands.setDescriptorSet(slot, { DescriptorResource::bufferSRV(buffers.cached_hit_lighting) });
-			}
-			else if (!hit_cache->publishesEntries())
-			{
-				commands.setDescriptorSet(slot, { DescriptorResource::bufferUAV(&hit_cache->owners()) });
 			}
 			else
 			{
@@ -180,24 +178,28 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 	}
 	else if (sample_brdf)
 	{
-		// Receiver roughness is only read for the first segment of a specular path.
-		const auto weights = owner.specular_ ? DescriptorResource::bufferSRV(buffers.specular_weights) : hitSrv(hits);
-		const auto vertices = DescriptorResource::bufferSRV(&geometry.vertices);
-		const auto triangles = DescriptorResource::bufferSRV(&geometry.triangles);
-		const auto materials = DescriptorResource::bufferSRV(&geometry.materials);
-		const auto surfaces = DescriptorResource::bufferSRV(&geometry.surface_vertices);
-		const auto generated = DescriptorResource::bufferUAV(&output);
-		const auto paths = DescriptorResource::bufferUAV(buffers.bounce_paths);
-		if (cached_brdf)
+		// At most eight SRVs plus two UAVs (reflections) or six SRVs plus four UAVs (diffuse).
+		std::array<DescriptorResource, 10> bindings;
+		uint32_t count = 0;
+		bindings[count++] = raySrv(rays);
+		bindings[count++] = hitSrv(hits);
+		bindings[count++] = DescriptorResource::bufferSRV(&geometry.vertices);
+		bindings[count++] = DescriptorResource::bufferSRV(&geometry.triangles);
+		if (owner.specular_)
 		{
-			const auto cached = owner.specular_ ? DescriptorResource::bufferSRV(buffers.cached_hit_lighting) : hitSrv(hits);
-			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), vertices, triangles, weights, cached, materials, surfaces,
-				generated, paths, DescriptorResource::bufferUAV(&hit_cache->owners()), DescriptorResource::bufferUAV(buffers.brdf_samples) });
+			bindings[count++] = DescriptorResource::bufferSRV(buffers.specular_weights);
+			if (cached_brdf) bindings[count++] = DescriptorResource::bufferSRV(buffers.cached_hit_lighting);
 		}
-		else
+		bindings[count++] = DescriptorResource::bufferSRV(&geometry.materials);
+		bindings[count++] = DescriptorResource::bufferSRV(&geometry.surface_vertices);
+		bindings[count++] = DescriptorResource::bufferUAV(&output);
+		bindings[count++] = DescriptorResource::bufferUAV(buffers.bounce_paths);
+		if (cached_brdf && !owner.specular_)
 		{
-			commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits), vertices, triangles, weights, materials, surfaces, generated, paths });
+			bindings[count++] = DescriptorResource::bufferUAV(&hit_cache->owners());
+			bindings[count++] = DescriptorResource::bufferUAV(buffers.brdf_samples);
 		}
+		commands.setDescriptorSet(0, std::span(bindings).first(count));
 		commands.setDescriptorSet(2, geometry.textures);
 	}
 	else if (generate_bounce)
@@ -215,7 +217,7 @@ bool RayTracedGi::Execution::recordShading(ICommandList& commands, IPipelineStat
 		commands.setDescriptorSet(0, { raySrv(rays), hitSrv(hits),
 			DescriptorResource::bufferSRV(&geometry.vertices), DescriptorResource::bufferUAV(&output) });
 	}
-	const uint32_t decal_slot = meshDecalSlot(lighting, cache_primary);
+	const uint32_t decal_slot = meshDecalSlot(lighting, cache_table);
 	if (decals && decal_slot && !decals->bindCompute(commands, decal_slot)) return false;
 	commands.setComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants);
 	commands.dispatch((thread_count + 63) / 64, 1, 1);
@@ -295,7 +297,7 @@ bool RayTracedGi::Execution::traceBounce(ICommandList& commands, uint32_t bounce
 	if (!config.brdf_bounces || bounce == 1)
 	{
 		const BounceRayConstants ray_constants{ config.pixel_count, ray_count, sample_offset, bounce,
-			owner.specular_ && bounce == 1 ? 1u : 0u, 1.0f / static_cast<float>(buffers.height),
+			share_bounce_paths ? hit_cache->mask() : 0u, 1.0f / static_cast<float>(buffers.height),
 			share_bounce_paths ? 1u : 0u, geometry.distance };
 		auto* generator = &owner.generate_bounce_;
 		auto pass = LightingPass::kGenerateBounce;
@@ -462,8 +464,7 @@ bool RayTracedGi::Execution::shadePrimary(ICommandList& commands, bool accumulat
 	if (use_hit_cache)
 	{
 		const auto& pipelines = owner.hit_cache_pipelines_;
-		shade = trace_bounces ? pipelines.shade_with_bounces : pipelines.shade;
-		if (!hit_cache->publishesEntries()) shade = pipelines.shade_local;
+		shade = hit_cache->publishesEntries() ? pipelines.primary(config.brdf_bounces, trace_bounces) : pipelines.shade_local;
 	}
 	const LightingPass pass = trace_bounces ? LightingPass::kPrimaryWithBounces : LightingPass::kPrimary;
 	return recordShading(commands, *shade, "Shade hits", *buffers.radiance, config.pixel_count, lighting, rays, hits, pass);

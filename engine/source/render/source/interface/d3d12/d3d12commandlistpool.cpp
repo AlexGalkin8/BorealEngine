@@ -60,6 +60,11 @@ void D3D12CommandListPool<kType>::collectCompleted(FenceValue completed, [[maybe
 		{
 			list.upload_allocator_.releasePages();
 		}
+		else
+		{
+			// A list used for a large BLAS or scene upload can sit idle in the pool indefinitely.
+			list.upload_allocator_.reset();
+		}
 		list.upload_resources_.clear();
 		++ready_count_;
 	}

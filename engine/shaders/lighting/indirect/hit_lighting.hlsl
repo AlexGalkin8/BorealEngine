@@ -24,7 +24,7 @@ StructuredBuffer<uint> gSunOccluded : register(t5);
 
 #ifdef SOFTWARE_GI_ACCUMULATED_BOUNCES
 StructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(t0, space1);
-#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
+#ifdef SOFTWARE_GI_BRDF_CACHE
 #include "lighting/indirect/brdf_bounce.hlsli"
 StructuredBuffer<uint> gBrdfSamples : register(t1, space1);
 #endif
@@ -37,11 +37,9 @@ StructuredBuffer<float4> gSkyIrradiance : register(t0, space2);
 #include "lighting/indirect/hit_lighting_cache.hlsli"
 #ifdef SOFTWARE_GI_SPECULAR
 StructuredBuffer<float4> gCachedHitLighting : register(t0, space3);
-#else
+#elif !defined(SOFTWARE_GI_LOCAL_SHARING)
 RWBuffer<uint> gHitCacheOwners : register(u0, space3);
-#ifndef SOFTWARE_GI_LOCAL_SHARING
 RWStructuredBuffer<HitLightingCacheEntry> gHitCacheEntries : register(u1, space3);
-#endif
 #endif
 #endif
 #ifdef SOFTWARE_GI_SPECULAR

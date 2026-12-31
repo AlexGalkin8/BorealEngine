@@ -11,10 +11,15 @@ namespace render {
 
 static const float kDecalCellsPerMeter = 4.0f;
 static const float kDecalFrontTolerance = 0.0005f;
+static const float kDecalBarycentricTolerance = 1e-5f;
 static const float kDecalDepth = 0.05f;
 static const float kDecalFacing = 0.70f;
+static const ShaderUint kDecalSubdivisions = 4u;
+static const ShaderUint kDecalSubgrid = 0xffffffffu;
 
 // Store signed grid coordinates as their unsigned bit patterns. Count zero is an empty hash slot.
+// For count == kDecalSubgrid, first addresses a table of absolute offsets into the reference buffer.
+// Consecutive offsets delimit one ordered triangle list per subcell (X varies fastest).
 struct MeshDecalCell
 {
     ShaderUint x;

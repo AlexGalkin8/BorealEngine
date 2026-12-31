@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interface/renderdevice.h"
+#include "interface/common.h"
 
 #include <utility>
 #include <vector>
@@ -22,7 +22,7 @@ public:
 		}
 	}
 
-	void recordSubmission(IRenderDevice& device, FenceValue fence)
+	void recordSubmission(const auto& device, FenceValue fence)
 	{
 		if (fence)
 		{

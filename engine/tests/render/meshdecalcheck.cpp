@@ -42,19 +42,41 @@ std::vector<uint32_t> query(const MeshDecalGrid& grid, math::Vector3 p, math::Ve
 		const auto x = cell(p.x), y = cell(p.y), z = cell(p.z);
 		const auto mask = static_cast<uint32_t>(grid.cells.size() - 1);
 		uint32_t slot = meshDecalHash(x, y, z) & mask;
+		require(grid.large_count <= grid.references.size(), "oversized prefix bounds");
 		candidates.assign(grid.references.begin(), grid.references.begin() + grid.large_count);
 		while (grid.cells[slot].count)
 		{
 			const auto& bucket = grid.cells[slot];
 			if (bucket.x == x && bucket.y == y && bucket.z == z)
 			{
-				const auto first = grid.references.begin() + bucket.first;
-				candidates.insert(candidates.end(), first, first + bucket.count);
+				size_t first = bucket.first;
+				size_t count = bucket.count;
+				if (count == kDecalSubgrid)
+				{
+					const auto sub = [](float v)
+					{
+						const auto fine = static_cast<int32_t>(std::floor(v * (kDecalCellsPerMeter * kDecalSubdivisions)));
+						return static_cast<uint32_t>(fine) & (kDecalSubdivisions - 1);
+					};
+					const size_t index = first + sub(p.x) + kDecalSubdivisions * (sub(p.y) + kDecalSubdivisions * sub(p.z));
+					require(index + 1 < grid.references.size(), "subcell directory bounds");
+					first = grid.references[index];
+					require(first <= grid.references[index + 1], "unordered subcell offsets");
+					count = grid.references[index + 1] - first;
+				}
+				require(first >= grid.large_count && first <= grid.references.size(), "local range start");
+				require(count <= grid.references.size() - first, "local range length");
+				const auto begin = grid.references.begin() + first;
+				candidates.insert(candidates.end(), begin, begin + count);
 				break;
 			}
 			slot = (slot + 1) & mask;
 		}
-		std::ranges::sort(candidates);
+		const auto mid = candidates.begin() + grid.large_count;
+		require(std::is_sorted(candidates.begin(), mid) && std::is_sorted(mid, candidates.end()), "unordered decal list");
+		std::inplace_merge(candidates.begin(), mid, candidates.end());
+		require(std::adjacent_find(candidates.begin(), candidates.end()) == candidates.end(), "duplicate decal reference");
+		require(candidates.empty() || candidates.back() < grid.triangles.size(), "invalid decal triangle");
 	}
 	std::vector<uint32_t> result;
 	float nearest = 0;
@@ -65,13 +87,68 @@ std::vector<uint32_t> query(const MeshDecalGrid& grid, math::Vector3 p, math::Ve
 		const float depth = -delta.dot(tri.normal);
 		if (depth < -kDecalFrontTolerance || depth > kDecalDepth || normal.dot(tri.normal) < kDecalFacing) continue;
 		const float b = delta.dot(tri.gradient_b), c = delta.dot(tri.gradient_c);
-		if (b < -1e-5f || c < -1e-5f || b + c > 1.00001f) continue;
+		if (b < -kDecalBarycentricTolerance || c < -kDecalBarycentricTolerance || b + c > 1.f + kDecalBarycentricTolerance) continue;
 		if (result.empty() || tri.layer != grid.triangles[result.back()].layer) result.push_back(id);
 		else if (std::abs(depth) < nearest) result.back() = id;
 		else continue;
 		nearest = std::abs(depth);
 	}
 	return result;
+}
+
+
+void checkTiltedDecal()
+{
+	// A sloped triangle spans at least 6 x 6 x 3 cells, most of them outside its projection.
+	const math::Vector3 a{ -.75f, -.75f, -.25f }, ab{ 1.5f, 0.f, .75f }, ac{ 0.f, 1.5f, 0.f };
+	asset::LoadedMeshData mesh;
+	for (const auto& p : { a, a + ab, a + ac })
+	{
+		auto& vertex = mesh.vertices.emplace_back();
+		for (uint32_t i = 0; i < 3; ++i) vertex.position[i] = p[i];
+	}
+	mesh.indices = { 0, 1, 2 };
+	const MaterialConstants paint{};
+	const MeshDecalSource source{ mesh, paint, math::Matrix4x4::identity(), 0, false };
+	MeshDecalGrid grid;
+	require(buildMeshDecalGrid({ &source, 1 }, grid) && grid.triangles.size() == 1, "tilted decal grid");
+	require(grid.large_count == 0 && grid.references.size() < 6 * 6 * 3, "prune cells outside the triangular prism");
+	const auto normal = grid.triangles[0].normal;
+	for (int i = 0; i <= 48; ++i)
+	{
+		for (int j = 0; j <= 48 - i; ++j)
+		{
+			const auto surface = a + ab * (i / 48.f) + ac * (j / 48.f);
+			for (float depth : { -kDecalFrontTolerance, 0.f, .01f, kDecalDepth })
+			{
+				const auto p = surface - normal * depth;
+				const auto hits = query(grid, p, normal, false);
+				require(hits == query(grid, p, normal, true), "tilted projection edge or depth boundary");
+				if (depth == 0.f) require(hits.size() == 1, "missing tilted surface");
+			}
+		}
+	}
+}
+
+
+void checkLongEdge()
+{
+	// A 0.7 mm overhang on a 100 m edge is inside the barycentric tolerance but crosses X = 0.
+	asset::LoadedMeshData mesh;
+	const math::Vector3 a{ .0006f, .02f, .1f }, b{ 100.0006f, .02f, .1f }, c{ .0006f, .12f, .1f };
+	for (const auto& p : { a, b, c })
+	{
+		auto& vertex = mesh.vertices.emplace_back();
+		for (uint32_t i = 0; i < 3; ++i) vertex.position[i] = p[i];
+	}
+	mesh.indices = { 0, 1, 2 };
+	const MaterialConstants paint{};
+	const MeshDecalSource source{ mesh, paint, math::Matrix4x4::identity(), 0, false };
+	MeshDecalGrid grid;
+	require(buildMeshDecalGrid({ &source, 1 }, grid) && grid.large_count == 0, "long decal grid");
+	const math::Vector3 p{ -.0001f, .05f, .1f }, normal{ 0.f, 0.f, 1.f };
+	const auto hits = query(grid, p, normal, false);
+	require(hits.size() == 1 && hits == query(grid, p, normal, true), "long edge near cell border");
 }
 
 
@@ -140,6 +217,31 @@ void checkFixture()
 	require(buildMeshDecalGrid(layers, grid) && grid.large_count == 2, "large prism fallback");
 	const auto overlap = query(grid, point, normal, false);
 	require(overlap.size() == 3 && overlap == query(grid, point, normal, true), "ordered overlapping layers");
+	// Dense local layers on both sides of the oversized prefix, including a deeper layer
+	// that is visible even in a subcell with no local triangles.
+	std::vector<MeshDecalSource> dense(12, wall);
+	dense.push_back(layers[1]);
+	world.m23 = -.1875f;
+	dense.push_back({ mesh, paint, world, 1, true });
+	for (int i = 0; i < 12; ++i) dense.push_back(wall);
+	require(buildMeshDecalGrid(dense, grid) && grid.large_count == 4, "dense grid with oversized decals");
+	require(std::ranges::any_of(grid.cells, [](const auto& cell) { return cell.count == kDecalSubgrid; }), "missing subgrid");
+	const auto check = [&](math::Vector3 p, size_t count)
+	{
+		const auto hits = query(grid, p, normal, false);
+		require(hits.size() == count && hits == query(grid, p, normal, true), "subcell projection or order");
+	};
+	check({ -.21875f, .03125f, -.21875f }, 1);
+	check({ -.03125f, .21875f, -.03125f }, 25);
+	check(point, 25);
+	for (int i = -8; i <= 0; ++i)
+	{
+		const float x = i / (kDecalCellsPerMeter * kDecalSubdivisions);
+		check({ std::nextafter(x, -1.f), .125f, -kDecalDepth }, 25);
+		check({ x, .125f, -.025f }, 25);
+		check({ std::nextafter(x, 1.f), .125f, kDecalFrontTolerance }, 25);
+	}
+
 	mesh.indices[0] = 42;
 	require(!buildMeshDecalGrid(layers, grid), "invalid vertex index");
 }
@@ -176,7 +278,10 @@ void checkSponza(const std::filesystem::path& root)
 	require(sources.size() == 3 && buildMeshDecalGrid(sources, grid), "three decal layers");
 	require(grid.triangles.size() == 8138, "Sponza LOD0 triangle count");
 	const auto occupied = std::ranges::count_if(grid.cells, [](const auto& c) { return c.count > 0; });
-	std::cout << "Sponza: " << grid.triangles.size() << " triangles, " << occupied << " cells, " << grid.references.size() << " references\n";
+	const auto split = std::ranges::count_if(grid.cells, [](const auto& c) { return c.count == kDecalSubgrid; });
+	constexpr size_t kOffsets = kDecalSubdivisions * kDecalSubdivisions * kDecalSubdivisions + 1;
+	std::cout << "Sponza: " << grid.triangles.size() << " triangles, " << occupied << " cells, " << split << " subdivided, "
+		<< grid.references.size() - split * kOffsets << " references, " << grid.references.size() * sizeof(uint32_t) << " bytes\n";
 	size_t checked = 0;
 	for (size_t i = 0; i < grid.triangles.size(); i += 13)
 	{
@@ -208,6 +313,8 @@ void checkSponza(const std::filesystem::path& root)
 
 int main(int argc, char** argv)
 {
+	checkTiltedDecal();
+	checkLongEdge();
 	checkFixture();
 	if (argc > 1) checkSponza(std::filesystem::absolute(argv[1]));
 	std::cout << "Mesh decal checks passed\n";

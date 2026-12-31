@@ -25,7 +25,7 @@ RayTracingRay continueBrdf(uint index, RayTracingHit hit, RayTracingRay incoming
         const uint cell_hash = getSkyCacheSlot(key, 0xffffffffu);
         const uint slot_hash = cell_hash ^ (layer * 0x9e3779b9u);
         source = claimSkySample(index, hit, key, slot_hash, layer * gHit.pixel_count, gHit.pixel_count);
-        cosine_sample = cellSample(cell_hash, sample_index);
+        cosine_sample = cellSample(asuint(key.cell), key.primitive, sample_index);
     }
 #endif
     const float3 direction = sampleBrdfDirection(view, shading, proposal, material.roughness, xi, probability, cosine_sample);

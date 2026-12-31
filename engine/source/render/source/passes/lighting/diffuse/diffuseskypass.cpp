@@ -116,7 +116,8 @@ bool DiffuseSkyPass::addPasses(GiGraph& gi, DiffusePrimaryBatches& batches)
 		screen_trace_initialized_ = true;
 	}
 	const bool use_screen_trace = screen_trace && screen_trace_;
-	const bool use_nrd = denoiser_.prepare(device_, width, height, last_use_, passes) && prepareSkyUnpack();
+	const bool use_nrd = denoiser_.prepare(device_, width, height, gi.frame.camera.getFarPlane(), last_use_, passes) &&
+		prepareSkyUnpack();
 	const uint32_t adaptive_block_size = getAdaptiveRayBlockSize(passes.indirect_diffuse.resolution);
 	const bool wants_adaptive = adaptive_block_size > 1 && adaptive_resolve_;
 	if (wants_adaptive && !adaptive_)

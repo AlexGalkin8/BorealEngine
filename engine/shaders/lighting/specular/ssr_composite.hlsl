@@ -1,3 +1,4 @@
+#include "common/color.hlsli"
 #include "common/fullscreen_triangle.hlsli"
 #include "common/static_samplers.hlsli"
 
@@ -19,6 +20,40 @@ cbuffer ReflectionComposite : register(b0)
 static const uint kReflectionSources = 1;
 static const uint kSoftwareSpecular = 2;
 #endif
+
+float estimateSpecularIblVisibility(int3 pixel, float3 specular_ibl)
+{
+    // At a silhouette a reduced trace grid may have no sample on the receiver.
+    // Estimate visibility from valid reflections without copying their color.
+    static const int2 offsets[4] = { int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+    float reflected = 0.0;
+    float environment = 0.0;
+    float local_light = 0.0;
+    float count = 0.0;
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        const int3 tap = pixel + int3(offsets[i], 0);
+        const float4 local = gSoftwareSpecular.Load(tap);
+        const float3 ibl = gSpecularIbl.Load(tap).rgb;
+        const float reference = dot(ibl, kLinearRec709LuminanceWeights);
+        if (local.a > 0.0 && reference > 1e-5)
+        {
+            reflected += dot(local.rgb, kLinearRec709LuminanceWeights);
+            environment += reference;
+            const float3 lit = max(gOpaqueColor.Load(tap).rgb - ibl + local.rgb, 0.0);
+            local_light += dot(lit, kLinearRec709LuminanceWeights);
+            count += 1.0;
+        }
+    }
+
+    // Only suppress outliers. A dim reflection beside a lit surface is not
+    // sufficient evidence of occlusion, and an isolated pixel keeps its IBL.
+    const float visibility = reflected / max(environment, 1e-5);
+    const float center = dot(specular_ibl, kLinearRec709LuminanceWeights);
+    const float limit = local_light / max(count * center, 1e-5);
+    return count > 0.0 ? saturate(max(visibility, limit)) : 1.0;
+}
 
 float4 pixelShader(float4 position : SV_POSITION) : SV_Target
 {
@@ -48,7 +83,13 @@ float4 pixelShader(float4 position : SV_POSITION) : SV_Target
     }
 
     const float3 specular_ibl = gSpecularIbl.Load(pixel).rgb;
-    const float3 replacement = use_software ? software.rgb : specular_ibl;
+    float3 replacement = use_software ? software.rgb : specular_ibl;
+    [branch]
+    if (gUseSoftwareSpecular != 0 && !use_software && hit.a < 1.0 && any(specular_ibl > 0.0))
+    {
+        replacement *= estimateSpecularIblVisibility(pixel, specular_ibl);
+    }
+
     // Deferred lighting already includes prefiltered specular IBL.
     float3 delta = replacement - specular_ibl;
     // An eligible hybrid pixel already contains the filtered SSR and software mixture.

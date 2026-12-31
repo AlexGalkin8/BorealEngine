@@ -3,18 +3,20 @@
 
 #ifndef SOFTWARE_GI_CONTINUE_BRDF
 // Return a one-based ray index. Zero means a hash collision and a private continuation.
-uint claimDiffuseSample(uint index, RayTracingHit hit, float3 position, float3 geometric_normal, uint hash)
+uint claimDiffuseSample(uint index, RayTracingHit hit, float3 position, float3 geometric_normal, uint hash, uint mask, out uint probe)
 {
-    uint capacity;
-    gHitCacheOwners.GetDimensions(capacity);
+    probe = 0;
     const uint4 key = getHitLightingCacheKey(hit, position);
-    const uint mask = capacity - 1u;
     [loop]
     for (uint i = 0; i < kHitLightingCacheProbes; ++i)
     {
         uint owner;
         InterlockedCompareExchange(gHitCacheOwners[(hash + i) & mask], 0u, index + 1u, owner);
-        if (owner == 0) return index + 1u;
+        if (owner == 0)
+        {
+            probe = i + 1u;
+            return index + 1u;
+        }
         if (canShareDiffusePath(owner, key, hit, geometric_normal)) return owner;
     }
     return 0;
@@ -22,8 +24,15 @@ uint claimDiffuseSample(uint index, RayTracingHit hit, float3 position, float3 g
 #endif
 
 // Rotate the cosine proposal per world cell independently of which thread won the slot.
-float2 cellSample(uint hash, uint sample_index)
+float2 cellSample(uint3 cell, uint primitive, uint sample_index)
 {
+    // Compact primitive indices can differ between world and local BLAS builds.
+    // Use the source triangle to rotate the sample. Cache ownership still tests the exact hit.
+    const uint3 v = gTriangles[primitive].vertices;
+    const uint triangle_hash = v.x * 1597334677u ^ v.y * 3812015801u ^ v.z * 2798796415u;
+    uint hash = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u ^ triangle_hash;
+    hash = (hash ^ (hash >> 16)) * 0x7feb352du;
+    hash ^= hash >> 15;
     const uint2 phase = uint2(hash, hash * 0x9e3779b9u) + sample_index * uint2(0x6a09e669u, 0xbb67ae87u);
     return (float2(phase >> 16) + 0.5) / 65536.0;
 }

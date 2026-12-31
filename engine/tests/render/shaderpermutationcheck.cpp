@@ -69,7 +69,7 @@ void run()
 		if (!decals) other.defines.insert(other.defines.begin(), ShaderDefine{ L"BOREAL_RAY_MESH_DECALS", L"1" });
 		check(validatePermutation(other, error), "Missing paired hit material permutation");
 	}
-	check(sources.size() == 66 && variants.size() == 240, "Unexpected shader registry coverage");
+	check(sources.size() == 66 && variants.size() == 246, "Unexpected shader registry coverage");
 	check(std::ranges::count_if(variants, &ShaderPermutation::developmentOnly) == 33, "Unexpected development-only shader count");
 	ShaderPermutation dxr{ L"engine:/raytracing/traversal/dxr_trace.hlsl", L"computeShader", L"cs_6_6", {} };
 	check(validatePermutation(dxr, error) && !dxr.developmentOnly(), "Missing DXR closest-hit query");
@@ -103,8 +103,13 @@ void run()
 	indices.defines.push_back({ L"RAY_COMPACT_SCATTER", L"1" });
 	check(!validatePermutation(indices, error), "Index compaction cannot scatter packed hits");
 	ShaderPermutation local{ L"engine:/lighting/indirect/hit_lighting.hlsl", L"computeShader", L"cs_6_6",
-		{ { L"SOFTWARE_GI_ACCUMULATED_BOUNCES", L"1" }, { L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1" },
-			{ L"SOFTWARE_GI_LOCAL_SHARING", L"1" }, { L"SOFTWARE_GI_PIXEL_RADIANCE", L"1" } } };
+		{ { L"SOFTWARE_GI_ACCUMULATED_BOUNCES", L"1" }, { L"SOFTWARE_GI_BRDF_CACHE", L"1" },
+			{ L"SOFTWARE_GI_HIT_LIGHTING_CACHE", L"1" }, { L"SOFTWARE_GI_PIXEL_RADIANCE", L"1" } } };
+	check(validatePermutation(local, error), "Missing BRDF sample publication");
+	auto lambert = local;
+	lambert.defines.erase(lambert.defines.begin() + 1);
+	check(validatePermutation(lambert, error) && lambert.id() != local.id(), "Missing separate Lambert hit shading");
+	local.defines.insert(local.defines.begin() + 3, ShaderDefine{ L"SOFTWARE_GI_LOCAL_SHARING", L"1" });
 	check(validatePermutation(local, error), "Missing diffuse-only hit sharing");
 	local.defines.insert(local.defines.begin(), ShaderDefine{ L"BOREAL_RAY_MESH_DECALS", L"1" });
 	check(validatePermutation(local, error), "Missing diffuse-only hit sharing with mesh decals");
@@ -119,9 +124,16 @@ void run()
 	check(!validatePermutation(continuation, error), "Sky cache accepted without a continuation");
 	ShaderPermutation bounce{ L"engine:/lighting/indirect/ray_generation.hlsl", L"computeShader", L"cs_6_6",
 		{ { L"SOFTWARE_GI_BOUNCE_RAYS", L"1" }, { L"SOFTWARE_GI_BRDF_BOUNCES", L"1" } } };
-	check(validatePermutation(bounce, error), "Missing Full BRDF bounce shader");
-	bounce.defines.push_back({ L"SOFTWARE_GI_BRDF_CACHE", L"1" });
-	check(validatePermutation(bounce, error), "Missing cached Full BRDF bounce shader");
+	for (bool cached : { false, true })
+	{
+		if (cached) bounce.defines.push_back({ L"SOFTWARE_GI_BRDF_CACHE", L"1" });
+		check(validatePermutation(bounce, error), "Missing diffuse BRDF bounce shader");
+		auto reflection = bounce;
+		reflection.defines.push_back({ L"SOFTWARE_GI_SPECULAR", L"1" });
+		check(validatePermutation(reflection, error) && reflection.id() != bounce.id(), "Missing dedicated specular BRDF bounce shader");
+		reflection.defines.erase(reflection.defines.begin() + 1);
+		check(!validatePermutation(reflection, error), "Specular generator accepted without BRDF sampling");
+	}
 	bounce.defines.erase(bounce.defines.begin() + 1);
 	check(!validatePermutation(bounce, error), "BRDF cache accepted without BRDF sampling");
 #ifdef BOREAL_COOKED_PERMUTATIONS

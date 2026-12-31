@@ -298,9 +298,11 @@ texture and its views still require lifetime tracking.
 
 The [upload allocator](../engine/source/render/source/interface/d3d12/d3d12uploadallocator.cpp)
 suballocates mapped pages with power-of-two alignment. Use the returned
-offset and size for the current recording. Reset happens on safe list reuse
-and keeps pages up to 256 KiB. Batched texture pages start at 4 MiB and
-grow toward 128 MiB. A single larger upload can require a larger page.
+offset and size for the current recording. When the queue collects the completed
+fence, each Direct or Compute list retains at most one shader-readable 256 KiB
+page. Copy lists release all pages. This bounds idle memory even if a different
+list records each BLAS build. Batched texture pages start at 4 MiB and grow
+toward 128 MiB. A single larger upload can require a larger page.
 
 ## Descriptor tables
 

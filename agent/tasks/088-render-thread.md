@@ -1,7 +1,8 @@
 # 088 — Frame threading and queue scheduling
 
-Status: in progress. This precedes the Debug Menu refresh, engine and file
-versioning, stable build qualification and [release](083-engine-release.md).
+**Status** — Implemented and [compared at 1080p](../research/software-tracing-budget/queues.md).
+Keep inline submission, a four-list graph limit, automatic geometry splitting and Direct
+for optional overlaps. Recheck on the [release](083-engine-release.md) hardware.
 
 ## Ownership and rollout
 

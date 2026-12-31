@@ -10,17 +10,20 @@ StructuredBuffer<RaySurfaceTriangle> gTriangles : register(t3);
 #ifdef SOFTWARE_GI_BRDF_BOUNCES
 #include "raytracing/ray_material.hlsli"
 #include "lighting/indirect/brdf_bounce.hlsli"
+#ifdef SOFTWARE_GI_SPECULAR
 StructuredBuffer<float4> gSpecularWeights : register(t4);
+#endif
 RWStructuredBuffer<SoftwareGiBouncePath> gBouncePaths : register(u1);
 #else
 StructuredBuffer<RaySurfaceMaterial> gMaterials : register(t4);
 StructuredBuffer<RaySurfaceVertex> gSurfaceVertices : register(t5);
 #endif
 RWStructuredBuffer<RayTracingRay> gBounceRays : register(u0);
-#if defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) || defined(SOFTWARE_GI_BRDF_CACHE)
+#if defined(SOFTWARE_GI_BRDF_CACHE) && defined(SOFTWARE_GI_SPECULAR)
+StructuredBuffer<float4> gCachedHitLighting : register(t5);
+#elif defined(SOFTWARE_GI_HIT_LIGHTING_CACHE) || defined(SOFTWARE_GI_BRDF_CACHE)
 #include "lighting/indirect/hit_lighting_cache.hlsli"
 #ifdef SOFTWARE_GI_BRDF_CACHE
-StructuredBuffer<float4> gCachedHitLighting : register(t5);
 RWBuffer<uint> gHitCacheOwners : register(u2);
 RWStructuredBuffer<uint> gSampleData : register(u3);
 #else
@@ -55,10 +58,11 @@ void computeShader(uint3 id : SV_DispatchThreadID)
     SoftwareGiBouncePath path = { float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0) };
 #endif
     float max_distance = incoming.max_t;
-#ifdef SOFTWARE_GI_BRDF_CACHE
+#if defined(SOFTWARE_GI_BRDF_CACHE) && defined(SOFTWARE_GI_SPECULAR)
     // The hit cache masks primary shadow queries. A private GGX continuation still needs the original reach.
-    const float4 cached = gHit.specular_primary != 0 ? gCachedHitLighting[index] : 0.0;
+    const float4 cached = gCachedHitLighting[index];
     if (cached.w > 0.0) max_distance = gHit.trace_distance;
+#elif defined(SOFTWARE_GI_BRDF_CACHE)
     uint sample_data = 0u;
 #endif
     if (max_distance > 0.0 && hit.instance != kRayTracingMiss)
@@ -68,8 +72,10 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         if (dot(geometric_normal, incoming.direction) < 0.0 && !isUnlitHit(gTriangles, gMaterials, hit))
         {
 #ifdef SOFTWARE_GI_HIT_LIGHTING_CACHE
-            const uint cell_hash = getHitLightingCacheIndex(getHitLightingCacheKey(hit, position), 0xffffffffu);
-            const uint owner = claimDiffuseSample(index, hit, position, geometric_normal, cell_hash);
+            const uint4 key = getHitLightingCacheKey(hit, position);
+            const uint cell_hash = getHitLightingCacheIndex(key, 0xffffffffu);
+            uint unused_probe;
+            const uint owner = claimDiffuseSample(index, hit, position, geometric_normal, cell_hash, gHit.hit_cache_mask, unused_probe);
             if (owner != 0 && owner != index + 1u)
             {
                 gBounceRays[index] = ray;
@@ -83,12 +89,16 @@ void computeShader(uint3 id : SV_DispatchThreadID)
 #ifdef SOFTWARE_GI_HIT_LIGHTING_CACHE
             if (owner == index + 1u)
             {
-                xi = cellSample(cell_hash, sample_index);
+                xi = cellSample(key.xyz, key.w, sample_index);
             }
 #endif
 #ifdef SOFTWARE_GI_BRDF_BOUNCES
-            const float roughness = gHit.specular_primary != 0 ? gSpecularWeights[index].w : 1.0;
+#ifdef SOFTWARE_GI_SPECULAR
+            const float roughness = gSpecularWeights[index].w;
             const float spread = max(gHit.pixel_cone_spread, kDiffuseMaterialConeSpread * roughness * roughness);
+#else
+            const float spread = max(gHit.pixel_cone_spread, kDiffuseMaterialConeSpread);
+#endif
             const float distance = max(dot(position - incoming.origin, incoming.direction), 1e-4);
             const float footprint = getHitMaterialLogFootprint(distance, dot(geometric_normal, incoming.direction), spread);
             float3 normal;
@@ -108,20 +118,8 @@ void computeShader(uint3 id : SV_DispatchThreadID)
             proposal = geometric_normal;
             if (xi.x >= probability)
             {
-                if (gHit.specular_primary == 0)
-                {
-                    const uint hash = getHitLightingCacheIndex(getHitLightingCacheKey(hit, position), 0xffffffffu);
-                    if (gHit.share_paths != 0)
-                    {
-                        const uint owner = claimDiffuseSample(index, hit, position, geometric_normal, hash);
-                        trace = owner == 0 || owner == index + 1u;
-                        cosine_sample = cellSample(hash, sample_index);
-                    }
-                    sample_data = encodeCosineSample(cosine_sample);
-                    cosine_sample = decodeCosineSample(sample_data);
-                    defer_weight = true;
-                }
-                else if (cached.w > 0.0)
+#ifdef SOFTWARE_GI_SPECULAR
+                if (cached.w > 0.0)
                 {
                     const uint code = (uint(cached.w) - 1u) >> 2u;
                     if (code != 0)
@@ -130,13 +128,29 @@ void computeShader(uint3 id : SV_DispatchThreadID)
                         trace = false;
                     }
                 }
+#else
+                uint probe = 0;
+                uint owner = 0;
+                if (gHit.share_paths != 0)
+                {
+                    const uint4 key = getHitLightingCacheKey(hit, position);
+                    const uint hash = getHitLightingCacheIndex(key, 0xffffffffu);
+                    owner = claimDiffuseSample(index, hit, position, geometric_normal, hash, gHit.hit_cache_mask, probe);
+                    trace = owner == 0 || owner == index + 1u;
+                    cosine_sample = cellSample(key.xyz, key.w, sample_index);
+                }
+                const uint code = encodeCosineSample(cosine_sample);
+                sample_data = trace ? packBrdfSample(code, probe) : kBrdfFollowerBit | (owner - 1u);
+                cosine_sample = decodeCosineSample(code);
+                defer_weight = true;
+#endif
             }
 #endif
             ray.direction = sampleBrdfDirection(view, shading, proposal, material.roughness, xi, probability, cosine_sample);
             if (!defer_weight)
                 path.throughput *= brdfSampleWeight(material, view, shading, geometric_normal, proposal, ray.direction, probability);
-#ifdef SOFTWARE_GI_BRDF_CACHE
-            if (!trace && cached.w > 0.0) path.radiance = path.throughput * cached.rgb;
+#if defined(SOFTWARE_GI_BRDF_CACHE) && defined(SOFTWARE_GI_SPECULAR)
+            if (!trace) path.radiance = path.throughput * cached.rgb;
 #endif
             ray.max_t = trace && any(path.throughput > 0.0) ? max_distance : 0.0;
 #else
@@ -147,7 +161,7 @@ void computeShader(uint3 id : SV_DispatchThreadID)
         }
     }
 #ifdef SOFTWARE_GI_BRDF_BOUNCES
-#ifdef SOFTWARE_GI_BRDF_CACHE
+#if defined(SOFTWARE_GI_BRDF_CACHE) && !defined(SOFTWARE_GI_SPECULAR)
     gSampleData[index] = sample_data;
 #endif
     // Initialize even terminated paths. The primary shader reads every slot in the batch.

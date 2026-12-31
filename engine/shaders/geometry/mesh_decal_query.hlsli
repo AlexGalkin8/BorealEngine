@@ -31,7 +31,17 @@ uint2 findDecalRange(float3 p, uint mask)
     {
         const MeshDecalCell cell = gDecalCells[slot];
         if (cell.count == 0) break;
-        if (all(key == uint3(cell.x, cell.y, cell.z))) return uint2(cell.first, cell.count);
+        if (all(key == uint3(cell.x, cell.y, cell.z)))
+        {
+            if (cell.count != kDecalSubgrid) return uint2(cell.first, cell.count);
+
+            // The low bits of the fine cell index also work across negative world coordinates.
+            const uint side = kDecalSubdivisions;
+            const uint3 sub = asuint(int3(floor(p * (kDecalCellsPerMeter * side)))) & (side - 1u);
+            const uint index = cell.first + sub.x + side * (sub.y + side * sub.z);
+            const uint begin = gDecalReferences[index];
+            return uint2(begin, gDecalReferences[index + 1] - begin);
+        }
         slot = (slot + 1) & mask;
     }
     return 0;
@@ -85,7 +95,7 @@ float4 evaluateMeshDecals(float3 p, float3 normal, MeshDecalFootprint footprint)
         const float depth = -dot(delta, tri.normal);
         if (depth < -kDecalFrontTolerance || depth > kDecalDepth || dot(normal, tri.normal) < kDecalFacing) continue;
         const float2 bc = float2(dot(delta, tri.gradient_b), dot(delta, tri.gradient_c));
-        if (any(bc < -1e-5) || bc.x + bc.y > 1.00001) continue;
+        if (any(bc < -kDecalBarycentricTolerance) || bc.x + bc.y > 1.0 + kDecalBarycentricTolerance) continue;
         if (winner != 0xffffffffu && layer != tri.layer)
         {
             blendMeshDecal(result, winner, weights, footprint);

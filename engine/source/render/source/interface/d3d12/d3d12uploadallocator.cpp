@@ -87,12 +87,20 @@ UploadAllocation D3D12UploadAllocator::allocate(size_t size, size_t alignment, E
 void D3D12UploadAllocator::reset()
 {
 	texture_page_size_ = kInitialTexturePageSize;
-	// Large resource uploads can be infrequent. Keep only regular pages in the command list pool.
-	std::erase_if(pages_, [](const Page& page) { return page.buffer->getDesc().size > kPageSize; });
-	for (Page& page : pages_)
+	// Retain one shader-readable page for small per-frame uploads, even if a texture batch came first.
+	const auto keep = std::find_if(pages_.begin(), pages_.end(), [](const Page& page)
 	{
-		page.used = 0;
+		const auto& desc = page.buffer->getDesc();
+		return desc.size == kPageSize && desc.usage != EBufferUsage::kCopyUpload;
+	});
+	if (keep == pages_.end())
+	{
+		pages_.clear();
+		return;
 	}
+	if (keep != pages_.begin()) std::iter_swap(pages_.begin(), keep);
+	pages_.erase(pages_.begin() + 1, pages_.end());
+	pages_.front().used = 0;
 }
 
 }  // namespace render

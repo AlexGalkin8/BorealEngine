@@ -1932,6 +1932,7 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 		}
 	}
 
+	const auto upload_count = device.getGpuAllocatorStatistics().upload.allocation_count;
 	std::array<const IBuffer*, 2> upload_pages{};
 	const auto record_upload = [&](size_t index)
 	{
@@ -1940,7 +1941,13 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 		const UploadAllocation first = commands->allocateUpload(sizeof(Payload));
 		const UploadAllocation second = commands->allocateUpload(sizeof(Payload), 256);
 		const UploadAllocation large = commands->allocateUpload(512 * 1024);
-		if (first.isValid() && second.isValid() && large.isValid() && first.offset == 0 && first.buffer == second.buffer &&
+		// Model a burst of independent mesh uploads on a list that might never be acquired again.
+		bool burst = true;
+		for (int i = 0; i < 8; ++i)
+		{
+			burst &= commands->allocateUpload(192 * 1024).isValid();
+		}
+		if (burst && first.isValid() && second.isValid() && large.isValid() && first.offset == 0 && first.buffer == second.buffer &&
 			second.offset == 256 && large.buffer != first.buffer && !commands->allocateUpload(0).isValid())
 		{
 			const Payload values{ static_cast<uint32_t>(index), 29, 31, 37 };
@@ -1969,6 +1976,8 @@ bool checkUploadAllocator(render::IRenderDevice& device, render::IBuffer& destin
 			return false;
 		}
 	}
+	// Each completed list may keep its first page, even before the next recording begins.
+	if (device.getGpuAllocatorStatistics().upload.allocation_count > upload_count + upload_pages.size()) return false;
 	if (upload_pages[0] == upload_pages[1])
 	{
 		return false;

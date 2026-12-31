@@ -1,7 +1,7 @@
 # 093 — Deferred decals and ray hit materials
 
 - Date — 2026-12-28
-- Status — in progress. Static base color implemented for raster and software ray hits. Four-view HDR comparison and independent G-buffer and hit shading checks complete. Matched surface-layer and isolated diffuse and reflection checks remain open. Defer profiling and optimization until the images are visually close.
+- Status — in progress. Static base color implemented for raster and software ray hits. Four-view HDR comparison and independent G-buffer and hit shading checks complete. Matched surface-layer and isolated diffuse and reflection checks remain open. The [conservative grid pruning check](096-dxr-backend.md#bounce-shading-and-decal-grid) covers the shared raster and ray index on Intel Sponza.
 - Related work — [M3 and M6](../Roadmap.md#current-implementation-snapshot), [lighting](../../docs/rendering.md#lighting-and-visibility), [software GI](040-cornell-gi-comparison.md#software-gi-milestone)
 - Authorization — design the feature and its integration with Ray Hit Lighting, then implement Intel Sponza mesh decal base color for raster, Software GI and Software Specular at every surface bounce.
 

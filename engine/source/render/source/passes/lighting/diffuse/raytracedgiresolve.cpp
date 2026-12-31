@@ -32,7 +32,8 @@ void RayTracedGi::Execution::prepareFilter()
 	const bool bilateral_history = use_history && owner.previous_geometry_version_ == geometry.version;
 	history_sample_limit = owner.denoiser_.bilateralHistoryLimit(settings, bilateral_history,
 		owner.previous_view_ != camera.getViewMatrix(), owner.previous_lights_ != lights);
-	owner.denoiser_.prepare(owner.device_, buffers.width, buffers.height, previous_fence, settings, !owner.specular_ || receivers.specular_response);
+	owner.denoiser_.prepare(owner.device_, buffers.width, buffers.height, camera.getFarPlane(), previous_fence, settings,
+		!owner.specular_ || receivers.specular_response);
 }
 
 

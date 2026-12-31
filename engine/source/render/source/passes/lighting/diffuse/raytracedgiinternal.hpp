@@ -23,6 +23,7 @@ namespace pixelgi {
 static_assert(sizeof(FrameConstants) == 59 * sizeof(uint32_t));
 static_assert(sizeof(PixelLightingConstants) == 38 * sizeof(uint32_t));
 static_assert(sizeof(BounceLightingConstants) == 27 * sizeof(uint32_t));
+static_assert(kRayBatchSize <= kBrdfFollowerBit);
 static_assert(sizeof(BounceRayConstants) == 8 * sizeof(uint32_t));
 static_assert(sizeof(SunShadowConstants) == 55 * sizeof(uint32_t));
 static_assert(sizeof(SkyBounceRayConstants) == 12 * sizeof(uint32_t));

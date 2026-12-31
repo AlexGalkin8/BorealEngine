@@ -97,8 +97,8 @@ public:
 		const uint32_t width = size.width;
 		const uint32_t height = size.height;
 		const uint32_t spatial_passes = static_cast<uint32_t>(std::min(passes.ambient_occlusion.xegtao_denoise, EXeGtaoDenoise::kSoft));
-		const bool use_nrd = denoiser_.prepare(render_device_, width, height, last_nrd_use_, passes,
-			passes.geometry.gbuffer && std::min(width, height) >= kMinimumDepthSize);
+		const bool use_nrd = passes.ambient_occlusion.xegtao_denoise == EXeGtaoDenoise::kNrdRelax &&
+			passes.geometry.gbuffer && std::min(width, height) >= kMinimumDepthSize;
 		const uint32_t quality = std::min(passes.ambient_occlusion.xegtao_quality, kQualityCount - 1);
 		XeGTAO::GTAOSettings settings;
 		settings.Radius = std::max(0.01f, passes.ambient_occlusion.xegtao_radius);
@@ -200,8 +200,11 @@ public:
 			builder.read(inputs.targets.colors[2]);
 			builder.read(normal);
 			builder.write(filtered_value);
-		}, [=, this, &camera](RenderGraphContext& context)
+		}, [=, this, &camera, &passes](RenderGraphContext& context)
 		{
+			// A traced sky can suppress this fallback after graph compilation. Only retain history for actual AO work.
+			if (!denoiser_.prepare(render_device_, width, height, camera.getFarPlane(), last_nrd_use_, passes)) return;
+
 			recorded_nrd_ = true;
 			*nrd = denoiser_.filterTexture(context.commands, camera,
 				{ context.getTexture(depth), context.getTexture(normal), context.getTexture(inputs.targets.colors[2]), context.getTexture(inputs.targets.colors[3]) },

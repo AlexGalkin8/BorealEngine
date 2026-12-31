@@ -52,7 +52,7 @@ void Denoiser::recordSubmission(uint64_t fence)
 }
 
 
-bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, uint64_t previous_fence,
+bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, float far_plane, uint64_t previous_fence,
 	const RenderPassSettings& settings, bool inputs_ready)
 {
 	active_ = nullptr;
@@ -84,7 +84,7 @@ bool Denoiser::prepare(IRenderDevice& device, uint32_t width, uint32_t height, u
 		signal_ == Signal::kSky ? profiles.sky :
 		signal_ == Signal::kXeGtao ? profiles.ao :
 		method == Method::kRelax ? profiles.gi_relax : profiles.getGiReblurTuning(settings.indirect_diffuse.resolution);
-	if (inputs_ready && slot.instance && slot.instance->configure(tuning) && slot.instance->resize(width, height, previous_fence))
+	if (inputs_ready && slot.instance && slot.instance->configure(tuning) && slot.instance->resize(width, height, far_plane, previous_fence))
 	{
 		slot.prepared = true;
 		active_ = slot.instance.get();

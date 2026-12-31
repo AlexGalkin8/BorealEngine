@@ -52,17 +52,13 @@ float maskingSmithGGX(float cos_theta, float alpha)
     return (2.0 * cos_theta) / (cos_theta + projected_roughness);
 }
 
-float geometrySmithGGX(float n_dot_v, float n_dot_l, float alpha)
-{
-    return maskingSmithGGX(n_dot_v, alpha) * maskingSmithGGX(n_dot_l, alpha);
-}
-
 // Directions are unit vectors pointing away from the surface in world space.
 // The caller applies incident radiance, attenuation, and N dot L.
 float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0,
-    out float3 diffuse)
+    out float3 diffuse, out float pdf_ggx)
 {
     diffuse = 0.0;
+    pdf_ggx = 0.0;
     // The shading normal can face away at a visible silhouette. Evaluate GGX at a grazing angle there.
     const float n_dot_v = clamp(dot(normal, view_dir), kMinSpecularNdotV, 1.0);
     const float n_dot_l = saturate(dot(normal, light_dir));
@@ -78,12 +74,22 @@ float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir
     const float alpha = clamped_roughness * clamped_roughness;
 
     const float distribution = distributionGGX(dot(normal, half_dir), alpha);
-    const float geometry = geometrySmithGGX(n_dot_v, n_dot_l, alpha);
+    const float mask_view = maskingSmithGGX(n_dot_v, alpha);
+    const float geometry = mask_view * maskingSmithGGX(n_dot_l, alpha);
+    // Convert the visible GGX half-vector density to the reflected direction PDF.
+    pdf_ggx = distribution * mask_view / (4.0 * n_dot_v);
     const float3 fresnel = fresnelSchlick(f0, dot(view_dir, half_dir));
     const float denominator = max(4.0 * n_dot_v * n_dot_l, kMinSpecularDenominator);
     const float3 specular = (distribution * geometry / denominator) * fresnel;
     diffuse = (1.0 - fresnel) * diffuse_color / kPi;
     return diffuse + specular;
+}
+
+float3 evaluateCookTorranceBRDF(float3 normal, float3 view_dir, float3 light_dir, float3 diffuse_color, float roughness, float3 f0,
+    out float3 diffuse)
+{
+    float unused_pdf;
+    return evaluateCookTorranceBRDF(normal, view_dir, light_dir, diffuse_color, roughness, f0, diffuse, unused_pdf);
 }
 
 #endif
