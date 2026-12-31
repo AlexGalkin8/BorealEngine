@@ -1,0 +1,153 @@
+profile,backend,series,scene,view,samples,gpu_ms,p95_ms,local_sample_mib,run_clock_mhz,run_temp_max_c,run_power_w,parameters
+goal,Software,A,intel_sponza,Arcade,128,23.1551,23.5293,2826.758,1500,83.19,129.19,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,A,intel_sponza,Balcony,128,21.5746,22.0933,3356.457,1500,83.19,129.19,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,A,intel_sponza,Columns,128,23.2458,23.5775,2826.758,1500,83.19,129.19,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,A,intel_sponza,Courtyard,128,24.2923,24.6305,2826.758,1500,83.19,129.19,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+lowtwo,Software,A,intel_sponza,Arcade,128,22.7001,23.3772,2826.758,1470,85.16,129.04,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,A,intel_sponza,Balcony,128,21.1211,21.5741,3356.457,1470,85.16,129.04,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,A,intel_sponza,Columns,128,22.8745,23.1671,2826.758,1470,85.16,129.04,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,A,intel_sponza,Courtyard,128,23.8961,24.1048,2826.758,1470,85.16,129.04,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+medium,Software,A,intel_sponza,Arcade,128,42.6502,43.9053,3512.055,1478,87.06,128.81,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,A,intel_sponza,Balcony,128,39.6758,40.4614,4041.762,1478,87.06,128.81,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,A,intel_sponza,Columns,128,44.0772,44.6146,3512.055,1478,87.06,128.81,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,A,intel_sponza,Courtyard,128,42.9739,43.5015,3512.055,1478,87.06,128.81,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+fullGI,Software,A,intel_sponza,Arcade,128,54.1983,55.3079,3384.195,1245,87.03,103.83,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,A,intel_sponza,Balcony,128,45.9115,46.992,3913.895,1245,87.03,103.83,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,A,intel_sponza,Columns,128,54.1598,55.0516,3384.195,1245,87.03,103.83,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,A,intel_sponza,Courtyard,128,52.8812,57.0667,3384.195,1245,87.03,103.83,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+candidate,Software,A,intel_sponza,Arcade,128,23.0794,23.4158,2826.758,1470,86.81,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,intel_sponza,Balcony,128,21.5387,22.1913,3356.457,1470,86.81,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,intel_sponza,Columns,128,23.2919,23.5762,2826.758,1470,86.81,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,intel_sponza,Courtyard,128,24.236,24.594,2826.758,1470,86.81,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,Software,A,intel_sponza,Arcade,128,16.707,17.0008,2890.617,1492,85.03,129.18,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,A,intel_sponza,Balcony,128,16.0174,16.4289,3420.324,1492,85.03,129.18,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,A,intel_sponza,Columns,128,16.9472,17.156,2890.617,1492,85.03,129.18,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,A,intel_sponza,Courtyard,128,17.9221,18.154,2890.617,1492,85.03,129.18,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,Software,A,intel_sponza,Arcade,128,71.6103,72.9341,3575.508,1425,87.0,128.96,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,A,intel_sponza,Balcony,128,66.8543,67.9625,4105.207,1425,87.0,128.96,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,A,intel_sponza,Columns,128,75.085,77.972,3575.508,1425,87.0,128.96,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,A,intel_sponza,Courtyard,128,73.215,74.0514,3575.508,1425,87.0,128.96,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,A,intel_sponza,Arcade,128,49.0051,49.6714,3384.195,1410,86.88,125.82,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,A,intel_sponza,Balcony,128,43.6075,44.814,3913.895,1410,86.88,125.82,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,A,intel_sponza,Columns,128,51.9155,52.3797,3384.195,1410,86.88,125.82,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,A,intel_sponza,Courtyard,128,49.5288,50.5952,3384.195,1410,86.88,125.82,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,A,intel_sponza,Arcade,128,73.6358,74.7648,3575.508,1335,86.91,116.45,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,A,intel_sponza,Balcony,128,66.5759,67.7875,4105.207,1335,86.91,116.45,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,A,intel_sponza,Columns,128,75.7495,76.7599,3575.508,1335,86.91,116.45,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,A,intel_sponza,Courtyard,128,74.0309,77.4425,3575.508,1335,86.91,116.45,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,A,intel_sponza,Arcade,128,23.8228,24.2008,2826.758,1485,87.06,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,A,intel_sponza,Balcony,128,22.4103,22.8102,3356.457,1485,87.06,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,A,intel_sponza,Columns,128,23.9233,24.3339,2826.758,1485,87.06,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,A,intel_sponza,Courtyard,128,24.983,25.2985,2826.758,1485,87.06,129.46,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,B,intel_sponza,Arcade,128,23.5439,23.9167,2826.758,1500,82.56,129.56,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,B,intel_sponza,Balcony,128,22.1158,22.5076,3356.457,1500,82.56,129.56,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,B,intel_sponza,Columns,128,23.6991,23.9212,2826.758,1500,82.56,129.56,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal128,Software,B,intel_sponza,Courtyard,128,24.6993,25.015,2826.758,1500,82.56,129.56,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,B,intel_sponza,Arcade,128,70.8245,72.0322,3575.508,1425,86.97,129.49,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,B,intel_sponza,Balcony,128,66.2571,67.3268,4105.207,1425,86.97,129.49,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,B,intel_sponza,Columns,128,75.9958,80.0947,3575.508,1425,86.97,129.49,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,Software,B,intel_sponza,Courtyard,128,72.6482,73.4693,3575.508,1425,86.97,129.49,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,B,intel_sponza,Arcade,128,52.5553,55.525,3384.195,1320,86.97,115.27,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,B,intel_sponza,Balcony,128,43.835,44.5567,3913.895,1320,86.97,115.27,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,B,intel_sponza,Columns,128,53.2832,54.0521,3384.195,1320,86.97,115.27,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullSpec,Software,B,intel_sponza,Courtyard,128,51.0705,52.2135,3384.195,1320,86.97,115.27,gi=2 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,B,intel_sponza,Arcade,128,79.9343,81.4007,3575.508,1260,86.84,107.34,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,B,intel_sponza,Balcony,128,67.8702,73.0961,4105.207,1260,86.84,107.34,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,B,intel_sponza,Columns,128,78.2352,79.0623,3575.508,1260,86.84,107.34,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,Software,B,intel_sponza,Courtyard,128,83.9571,86.601,3575.508,1260,86.84,107.34,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+low,Software,B,intel_sponza,Arcade,128,16.7162,16.9919,2890.617,1500,84.84,129.32,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,B,intel_sponza,Balcony,128,15.902,16.3848,3420.324,1500,84.84,129.32,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,B,intel_sponza,Columns,128,16.9287,17.1116,2890.617,1500,84.84,129.32,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,Software,B,intel_sponza,Courtyard,128,17.7519,17.8854,2890.617,1500,84.84,129.32,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+candidate,Software,B,intel_sponza,Arcade,128,22.9943,23.4039,2826.758,1478,84.91,129.53,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,B,intel_sponza,Balcony,128,21.5382,21.879,3356.457,1478,84.91,129.53,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,B,intel_sponza,Columns,128,23.1592,23.4014,2826.758,1478,84.91,129.53,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,B,intel_sponza,Courtyard,128,24.1665,24.4782,2826.758,1478,84.91,129.53,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+fullGI,Software,B,intel_sponza,Arcade,128,47.6698,48.8001,3384.195,1455,86.38,129.43,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,B,intel_sponza,Balcony,128,45.782,46.9436,3913.895,1455,86.38,129.43,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,B,intel_sponza,Columns,128,48.0488,48.5307,3384.195,1455,86.38,129.43,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+fullGI,Software,B,intel_sponza,Courtyard,128,49.8461,50.4322,3384.195,1455,86.38,129.43,gi=1 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,Software,B,intel_sponza,Arcade,128,40.4791,41.1991,3512.055,1485,86.97,129.55,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,B,intel_sponza,Balcony,128,39.5393,40.4719,4041.762,1485,86.97,129.55,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,B,intel_sponza,Columns,128,42.5477,43.3071,3512.055,1485,86.97,129.55,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,Software,B,intel_sponza,Courtyard,128,42.8774,43.4174,3512.055,1485,86.97,129.55,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+lowtwo,Software,B,intel_sponza,Arcade,128,23.253,23.6062,2826.758,1455,87.0,129.28,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,B,intel_sponza,Balcony,128,21.287,21.8024,3356.457,1455,87.0,129.28,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,B,intel_sponza,Columns,128,24.4819,24.7143,2826.758,1455,87.0,129.28,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowtwo,Software,B,intel_sponza,Courtyard,128,24.0237,24.2598,2826.758,1455,87.0,129.28,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+goal,Software,B,intel_sponza,Arcade,128,23.5796,23.8749,2826.758,1455,87.09,129.06,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,B,intel_sponza,Balcony,128,21.8656,22.4594,3356.457,1455,87.09,129.06,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,B,intel_sponza,Columns,128,25.4019,25.6226,2826.758,1455,87.09,129.06,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,B,intel_sponza,Courtyard,128,24.5806,24.87,2826.758,1455,87.09,129.06,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,Software,A,village_street,scene camera,128,17.8041,18.0945,1714.094,1620,67.97,109.31,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,Software,A,village_street,scene camera,128,34.8099,35.2648,2399.523,1575,71.94,129.52,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,village_street,scene camera,128,17.8011,18.1041,1714.094,1582,73.53,128.56,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,Software,A,village_street,scene camera,128,13.6642,13.8745,1714.086,1590,73.44,129.65,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,Software,A,village_street,scene camera,128,52.3776,52.9356,2462.844,1545,77.91,129.32,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+lowtwo,Software,A,village_street,scene camera,128,17.2841,17.5934,1714.094,1575,77.84,129.38,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+goal,Software,A,many_lights,scene camera,128,8.0199,8.0709,1424.801,1380,72.47,37.2,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,Software,A,many_lights,scene camera,128,13.799,13.9662,2061.59,1545,77.5,117.71,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,many_lights,scene camera,128,8.0423,8.0995,1423.789,1680,78.47,122.67,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,Software,A,many_lights,scene camera,128,6.4145,6.4641,1359.66,525,73.19,38.99,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,Software,A,many_lights,scene camera,128,18.3456,18.4453,2172.539,1620,78.94,129.86,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+lowtwo,Software,A,many_lights,scene camera,128,7.5876,7.8005,1423.789,1410,74.31,41.06,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+goal,Software,A,test_pbr_material,scene camera,128,5.889,6.2161,883.117,300,73.84,39.25,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,Software,A,test_pbr_material,scene camera,128,11.7442,12.1986,1568.426,1590,78.84,127.25,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,test_pbr_material,scene camera,128,5.6903,5.8805,883.117,1050,74.19,36.72,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,Software,A,test_pbr_material,scene camera,128,4.5999,4.7843,882.977,1042,73.88,35.95,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,Software,A,test_pbr_material,scene camera,128,15.3837,15.918,1631.867,1298,79.12,100.92,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+lowtwo,Software,A,test_pbr_material,scene camera,128,5.4747,5.6486,883.117,840,74.41,32.23,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+goal,Software,A,cornell_box_spheres,scene camera,128,9.3198,9.5207,818.027,952,79.69,80.35,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,Software,A,cornell_box_spheres,scene camera,128,15.3398,15.4881,1391.824,1042,79.66,89.97,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,Software,A,cornell_box_spheres,scene camera,128,7.8654,7.9407,818.027,1725,80.28,129.15,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,Software,A,cornell_box_spheres,scene camera,128,6.2419,6.2783,753.887,1028,74.91,36.65,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,Software,A,cornell_box_spheres,scene camera,128,24.8223,25.0115,1566.777,1492,80.88,129.61,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+lowtwo,Software,A,cornell_box_spheres,scene camera,128,7.7395,7.8073,818.027,1020,75.75,37.8,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+high,DXR,A,intel_sponza,Arcade,128,37.3402,37.844,3483.113,1305,86.97,116.39,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,DXR,A,intel_sponza,Balcony,128,31.5319,32.5847,3483.113,1305,86.97,116.39,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,DXR,A,intel_sponza,Columns,128,38.9482,39.6569,3483.113,1305,86.97,116.39,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+high,DXR,A,intel_sponza,Courtyard,128,37.0719,37.4475,3483.113,1305,86.97,116.39,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=128 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,DXR,A,intel_sponza,Arcade,128,13.0751,13.288,2734.363,1418,86.81,126.21,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,DXR,A,intel_sponza,Balcony,128,11.7549,12.1963,2734.363,1418,86.81,126.21,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,DXR,A,intel_sponza,Columns,128,13.2772,13.9076,2734.363,1418,86.81,126.21,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+goal,DXR,A,intel_sponza,Courtyard,128,13.487,13.6265,2734.363,1418,86.81,126.21,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+candidate,DXR,A,intel_sponza,Arcade,128,12.5077,12.7929,2734.363,1462,87.06,129.4,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,DXR,A,intel_sponza,Balcony,128,11.4381,11.8626,2734.363,1462,87.06,129.4,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,DXR,A,intel_sponza,Columns,128,12.7942,13.0192,2734.363,1462,87.06,129.4,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+candidate,DXR,A,intel_sponza,Courtyard,128,13.1865,13.3196,2734.363,1462,87.06,129.4,gi=2 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+full64,DXR,A,intel_sponza,Arcade,128,36.7472,38.3624,3483.113,1305,87.06,117.21,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,DXR,A,intel_sponza,Balcony,128,31.0043,32.0898,3483.113,1305,87.06,117.21,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,DXR,A,intel_sponza,Columns,128,38.1189,38.6739,3483.113,1305,87.06,117.21,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+full64,DXR,A,intel_sponza,Courtyard,128,36.5344,36.9152,3483.113,1305,87.06,117.21,gi=1 spec=1 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/1 lod=1.0 filter=2
+medium,DXR,A,intel_sponza,Arcade,128,23.9375,24.5331,3419.785,1290,87.0,114.86,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,DXR,A,intel_sponza,Balcony,128,20.2337,20.8907,3419.785,1290,87.0,114.86,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,DXR,A,intel_sponza,Columns,128,24.1432,24.569,3419.785,1290,87.0,114.86,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+medium,DXR,A,intel_sponza,Courtyard,128,23.7889,24.075,3419.785,1290,87.0,114.86,gi=8 spec=8 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=64 taa=0 fxaa=1 sky=1 pcss=1/0 lod=2.0 filter=1
+low,DXR,A,intel_sponza,Arcade,128,9.8033,9.9818,2734.348,1478,86.84,129.33,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,DXR,A,intel_sponza,Balcony,128,8.9481,9.1249,2734.348,1478,86.84,129.33,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,DXR,A,intel_sponza,Columns,128,10.0464,10.2516,2734.348,1478,86.84,129.33,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+low,DXR,A,intel_sponza,Courtyard,128,10.3845,10.5616,2734.348,1478,86.84,129.33,gi=2 spec=2 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,intel_sponza,Arcade,128,9.7038,10.0226,2642.758,1590,77.75,129.75,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,intel_sponza,Balcony,128,9.1131,9.354,3172.457,1590,77.75,129.75,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,intel_sponza,Columns,128,9.8144,9.9307,2642.758,1590,77.75,129.75,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,intel_sponza,Courtyard,128,10.3384,10.5947,2642.758,1590,77.75,129.75,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ,Software,A,intel_sponza,Arcade,128,16.9008,17.396,2826.758,1515,81.62,129.54,gi=2 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ,Software,A,intel_sponza,Balcony,128,15.5853,15.9562,3356.457,1515,81.62,129.54,gi=2 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ,Software,A,intel_sponza,Columns,128,16.6637,16.8623,2826.758,1515,81.62,129.54,gi=2 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ,Software,A,intel_sponza,Courtyard,128,17.5151,17.7183,2826.758,1515,81.62,129.54,gi=2 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowGiQ,Software,A,intel_sponza,Arcade,128,16.2488,16.4983,2826.758,1500,82.47,129.52,gi=4 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowGiQ,Software,A,intel_sponza,Balcony,128,14.9668,15.4077,3356.457,1500,82.47,129.52,gi=4 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowGiQ,Software,A,intel_sponza,Columns,128,16.4403,16.6798,2826.758,1500,82.47,129.52,gi=4 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowGiQ,Software,A,intel_sponza,Courtyard,128,17.1831,17.3293,2826.758,1500,82.47,129.52,gi=4 spec=2 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ1,Software,A,intel_sponza,Arcade,128,12.6801,13.0233,2826.617,1530,82.88,128.96,gi=2 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ1,Software,A,intel_sponza,Balcony,128,12.2036,12.3394,3356.324,1530,82.88,128.96,gi=2 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ1,Software,A,intel_sponza,Columns,128,12.7779,13.0335,2826.617,1530,82.88,128.96,gi=2 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowSpQ1,Software,A,intel_sponza,Courtyard,128,13.4718,13.6276,2826.617,1530,82.88,128.96,gi=2 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ1,Software,A,intel_sponza,Arcade,128,7.7634,7.8513,2642.617,1575,81.94,129.21,gi=4 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ1,Software,A,intel_sponza,Balcony,128,7.3427,7.4467,3172.324,1575,81.94,129.21,gi=4 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ1,Software,A,intel_sponza,Columns,128,7.7855,7.9739,2642.617,1575,81.94,129.21,gi=4 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ1,Software,A,intel_sponza,Courtyard,128,8.2958,8.4393,2642.617,1575,81.94,129.21,gi=4 spec=4 rays=1 hits=1 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,village_street,scene camera,128,8.2766,8.4013,1466.094,1650,71.53,126.37,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,many_lights,scene camera,128,5.0975,5.129,1176.801,1035,67.5,33.74,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,test_pbr_material,scene camera,128,3.0005,3.1161,635.117,848,68.03,34.09,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0
+lowQ2,Software,A,cornell_box_spheres,scene camera,128,3.8598,3.8897,570.016,1170,68.53,43.52,gi=4 spec=4 rays=1 hits=2 brdf=1 compaction=2 ssr=1 reuse=1 steps=32 taa=0 fxaa=1 sky=1 pcss=0/1 lod=4.0 filter=0

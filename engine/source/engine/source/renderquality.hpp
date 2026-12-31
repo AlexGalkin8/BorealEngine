@@ -15,6 +15,18 @@ struct RenderQualityScope
 	bool all = false;
 };
 
+// Global Low retains PCF to avoid losing receivers at shadow edges.
+// Directional Shadows keeps a separate Hard choice for an individual pass.
+constexpr ERenderQuality getPassQuality(render::ERenderPass pass, ERenderQuality quality, bool all)
+{
+	if (all && pass == render::ERenderPass::kDirectionalShadows && quality == ERenderQuality::kLow)
+	{
+		return ERenderQuality::kMedium;
+	}
+	return quality;
+}
+
+
 // Apply and detect presets from the same fields. Never change the selected lighting method or scene authoring.
 template<typename Settings, typename Visit>
 void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQuality quality, Visit visit)
@@ -24,7 +36,7 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 	const bool low = quality == ERenderQuality::kLow;
 	const bool high = quality == ERenderQuality::kHigh;
 	const auto includes = [&](Pass pass) { return scope.all || scope.pass == pass; };
-	const Resolution resolution = low ? Resolution::kHalf : high ? Resolution::kFull : Resolution::kAdaptive;
+	const Resolution resolution = low ? Resolution::kQuarter : high ? Resolution::kFull : Resolution::kHalf;
 
 	if (includes(Pass::kGBuffer) || includes(Pass::kDepthPrepass))
 	{
@@ -33,7 +45,9 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 	if (includes(Pass::kDirectionalShadows))
 	{
 		using Limit = render::EDirectionalFilterLimit;
-		visit(settings.shadows.directional_filter_limit, low ? Limit::kHard : high ? Limit::kScene : Limit::kPcf);
+		const auto sun = getPassQuality(Pass::kDirectionalShadows, quality, scope.all);
+		const auto limit = sun == ERenderQuality::kLow ? Limit::kHard : sun == ERenderQuality::kHigh ? Limit::kScene : Limit::kPcf;
+		visit(settings.shadows.directional_filter_limit, limit);
 	}
 	if (includes(Pass::kPostprocess) || includes(Pass::kFxaa))
 	{
@@ -46,7 +60,7 @@ void visitRenderQuality(Settings& settings, RenderQualityScope scope, ERenderQua
 			visit(settings.indirect_diffuse.resolution, resolution);
 			visit(settings.indirect_diffuse.rays_per_pixel, 1u);
 			// Screen reuse needs one hit. Keep continuation settings intact when there is no second hit.
-			const bool two_hits = high && !settings.indirect_diffuse.requestsScreenReuse();
+			const bool two_hits = !settings.indirect_diffuse.requestsScreenReuse();
 			visit(settings.indirect_diffuse.bounces, two_hits ? 2u : 1u);
 			if (two_hits && settings.indirect_diffuse.enabled)
 			{
@@ -180,7 +194,7 @@ struct RenderQualityPreferences
 		{
 			if (all || entry.pass == pass)
 			{
-				entry.quality = quality;
+				entry.quality = getPassQuality(entry.pass, quality, all);
 			}
 		}
 	}

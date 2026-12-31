@@ -1,0 +1,5 @@
+reference,candidate,camera,mean_error_pct,mae_pct,motion_mae_pct,settled_mae_pct,ref_jitter,jitter,above_5pct,max_abs_region_pct
+full,fbmotion,Balcony,0.0155,0.5045,0.5063,0.4616,0.0012681,0.001831,2,11.5514
+full,fbmotion,Courtyard,-0.0725,0.8816,0.8961,0.7844,0.002009,0.0026765,0,0.6414
+full,fbmotion,Arcade,-0.0588,0.4305,0.4695,0.3128,0.001321,0.0018457,0,2.2093
+full,fbmotion,Columns,-0.1333,0.9722,1.136,0.6454,0.0022702,0.0028415,0,0.0369

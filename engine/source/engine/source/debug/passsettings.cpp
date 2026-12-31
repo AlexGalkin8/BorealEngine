@@ -303,6 +303,20 @@ bool drawRenderQuality(const render::IRenderer& renderer, RenderPassSettings& se
 				ImGui::MarkIniSettingsDirty();
 				changed = true;
 			}
+			if (scope.all && ImGui::BeginItemTooltip())
+			{
+				auto preview = settings;
+				applyRenderQuality(preview, scope, quality);
+				const auto& diffuse = preview.indirect_diffuse;
+				ImGui::Text("Tracing grid  %s per axis", getRayTraceResolutionLabel(preview.indirect_specular.resolution));
+				if (diffuse.enabled && diffuse.software_gi)
+				{
+					ImGui::TextUnformatted(diffuse.usesScreenReuse() ? "GI  1 hit with screen reuse" : "GI  2 hits with full BRDF");
+				}
+				const bool scene = preview.shadows.directional_filter_limit == render::EDirectionalFilterLimit::kScene;
+				ImGui::Text("Sun shadows  %s", scene ? "Scene filter" : "Up to PCF");
+				ImGui::EndTooltip();
+			}
 			if (active)
 			{
 				ImGui::SetItemDefaultFocus();

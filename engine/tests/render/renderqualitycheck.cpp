@@ -69,31 +69,40 @@ bool checkBounceQuality()
 	diffuse.brdf_bounces = false;
 	if (getRenderQuality(settings, all) != Quality::kCustom || !saved.discardOverrides(settings, gi.ao)) return false;
 
-	// Hybrid GI retains screen hits, and dormant continuation controls survive a preset change.
-	diffuse.ssgi_fallback = true;
-	compaction = Compaction::kDisabled;
-	applyRenderQuality(settings, gi, Quality::kHigh);
-	if (diffuse.bounces != 1 || diffuse.brdf_bounces || compaction != Compaction::kDisabled || getRenderQuality(settings, gi) != Quality::kHigh)
+	for (auto quality : { Quality::kLow, Quality::kMedium, Quality::kHigh })
 	{
-		return false;
-	}
-	// With sky lighting disabled, a dormant hybrid request must not cap High at one hit.
-	diffuse.sky_bounce = false;
-	applyRenderQuality(settings, gi, Quality::kHigh);
-	if (diffuse.bounces != 2 || !diffuse.ssgi_fallback || diffuse.sky_bounce || diffuse.usesScreenReuse() ||
-		getRenderQuality(settings, gi) != Quality::kHigh) return false;
-	diffuse.sky_bounce = true;
-	diffuse.ssgi_fallback = false;
-	applyRenderQuality(settings, gi, Quality::kHigh);
-	for (auto quality : { Quality::kLow, Quality::kMedium })
-	{
+		// Hybrid GI retains screen hits. Inactive continuation controls survive a preset change.
+		diffuse.ssgi_fallback = true;
+		diffuse.sky_bounce = true;
+		diffuse.brdf_bounces = false;
+		compaction = Compaction::kDisabled;
 		applyRenderQuality(settings, gi, quality);
-		if (diffuse.bounces != 1 || !diffuse.brdf_bounces || diffuse.usesBrdfBounces() || getRenderQuality(settings, gi) != quality) return false;
+		if (!diffuse.usesScreenReuse() || diffuse.brdf_bounces || compaction != Compaction::kDisabled ||
+			getRenderQuality(settings, gi) != quality) return false;
+
+		// An inactive hybrid request must not cap a regular path at one hit.
+		diffuse.sky_bounce = false;
+		applyRenderQuality(settings, gi, quality);
+		if (diffuse.bounces != 2 || !diffuse.ssgi_fallback || diffuse.sky_bounce || diffuse.usesScreenReuse() ||
+			!diffuse.usesBrdfBounces() || getRenderQuality(settings, gi) != quality) return false;
+
+		diffuse.sky_bounce = true;
+		diffuse.ssgi_fallback = false;
+		diffuse.brdf_bounces = false;
+		diffuse.enabled = false;
+		compaction = Compaction::kAnyHit;
+		applyRenderQuality(settings, gi, quality);
+		if (diffuse.enabled || diffuse.brdf_bounces || compaction != Compaction::kAnyHit) return false;
+
+		diffuse.enabled = true;
+		applyRenderQuality(settings, gi, quality);
+		if (diffuse.bounces != 2 || !diffuse.usesBrdfBounces() || compaction != Compaction::kAnyHitAndBounces ||
+			getRenderQuality(settings, gi) != quality) return false;
 	}
 	diffuse.software_gi = false;
 	compaction = Compaction::kAnyHit;
 	applyRenderQuality(settings, all, Quality::kHigh);
-	return compaction == Compaction::kAnyHit && diffuse.bounces == 1 && !diffuse.usesBrdfBounces();
+	return compaction == Compaction::kAnyHit && diffuse.bounces == 2 && !diffuse.usesBrdfBounces();
 }
 
 #ifndef BOREAL_DEPLOY
@@ -165,6 +174,42 @@ bool checkTraceOptions()
 }
 
 
+bool checkSavedRenderQuality()
+{
+	using namespace engine;
+	using Quality = ERenderQuality;
+	using Pass = render::ERenderPass;
+	using Resolution = render::ESoftwareGiPixelResolution;
+	const render::RenderSettings project{};
+	const RenderQualityScope scope{ Pass::kGlobalIllumination, project.ambient_occlusion, true };
+	auto selected = project;
+	RenderOptions options;
+	for (auto quality : { Quality::kHigh, Quality::kLow, Quality::kMedium })
+	{
+		auto previous = selected;
+		applyRenderQuality(selected.passes, scope, quality);
+		rememberRenderOptions(options, selected, previous);
+		RenderQualityPreferences saved;
+		saved.remember(scope.pass, quality, true);
+		RenderQualityPreferences reopened;
+		for (const auto& entry : saved.entries)
+		{
+			reopened.read(std::format("{}={}", entry.key, saved.kLabels[static_cast<size_t>(entry.quality)]));
+		}
+		const auto restored = restoreRenderOptions(project, options, reopened);
+		if (getRenderQuality(restored.passes, scope) != quality || reopened.discardOverrides(restored.passes, scope.ao)) return false;
+	}
+	// Explicit values in an older layout still take precedence over a named preset.
+	RenderQualityPreferences legacy;
+	legacy.read("IndirectDiffuse=Medium");
+	options["indirect_diffuse.resolution"] = std::to_string(static_cast<int>(Resolution::kAdaptive));
+	options["indirect_diffuse.bounces"] = "1";
+	const auto restored = restoreRenderOptions(project, options, legacy);
+	const auto& diffuse = restored.passes.indirect_diffuse;
+	return diffuse.resolution == Resolution::kAdaptive && diffuse.bounces == 1 && legacy.discardOverrides(restored.passes, scope.ao);
+}
+
+
 bool checkRenderOptionRestore()
 {
 	using namespace engine;
@@ -230,12 +275,14 @@ int main()
 	using Pass = render::ERenderPass;
 	using Ao = render::EAmbientOcclusion;
 	using Limit = render::EDirectionalFilterLimit;
+	using Resolution = render::ESoftwareGiPixelResolution;
 
 	if (!checkBounceQuality()) return 14;
 #ifndef BOREAL_DEPLOY
 	if (!checkLightingModes()) return 15;
 	if (!checkRenderOptionRestore()) return 16;
 	if (!checkTraceOptions()) return 17;
+	if (!checkSavedRenderQuality()) return 21;
 #endif
 
 	for (auto ao : { Ao::kRaster, Ao::kCompute, Ao::kXeGtao })
@@ -260,16 +307,18 @@ int main()
 				}
 				const bool low = quality == Quality::kLow;
 				const bool high = quality == Quality::kHigh;
-				if (settings.geometry.lod_error_pixels != (low ? 4.0f : high ? 1.0f : 2.0f) ||
+				const auto grid = low ? Resolution::kQuarter : high ? Resolution::kFull : Resolution::kHalf;
+				if (settings.indirect_specular.resolution != grid || (software && settings.indirect_diffuse.resolution != grid) ||
+					settings.geometry.lod_error_pixels != (low ? 4.0f : high ? 1.0f : 2.0f) ||
 					settings.postprocess.anti_aliasing.fxaa_search_steps != (low ? 4u : high ? 8u : 6u) ||
-					settings.shadows.directional_filter_limit != (low ? Limit::kHard : high ? Limit::kScene : Limit::kPcf))
+					settings.shadows.directional_filter_limit != (high ? Limit::kScene : Limit::kPcf))
 				{
 					return 2;
 				}
 				const auto other = low ? Quality::kHigh : Quality::kLow;
 				applyRenderQuality(settings, { Pass::kGBuffer, ao }, other);
 				if (getRenderQuality(settings, { Pass::kDepthPrepass, ao }) != other || getRenderQuality(settings, all) != Quality::kCustom ||
-					getRenderQuality(settings, { Pass::kDirectionalShadows, ao }) != quality)
+					getRenderQuality(settings, { Pass::kDirectionalShadows, ao }) != (high ? Quality::kHigh : Quality::kMedium))
 				{
 					return 3;
 				}
@@ -289,12 +338,24 @@ int main()
 	}
 	RenderQualityPreferences saved;
 	saved.remember(Pass::kGlobalIllumination, Quality::kLow, true);
+	render::RenderPassSettings global_low{};
+	const RenderQualityScope global{ Pass::kGlobalIllumination, Ao::kXeGtao, true };
+	const RenderQualityScope sun{ Pass::kDirectionalShadows, global.ao };
+	saved.restore(global_low, global.ao);
+	if (getRenderQuality(global_low, global) != Quality::kLow || saved.discardOverrides(global_low, global.ao)) return 18;
+	applyRenderQuality(global_low, sun, Quality::kLow);
+	if (global_low.shadows.directional_filter_limit != Limit::kHard || getRenderQuality(global_low, global) != Quality::kCustom ||
+		getRenderQuality(global_low, sun) != Quality::kLow) return 19;
+	saved.read("DirectionalShadows=Low");
+	saved.restore(global_low, global.ao);
+	if (global_low.shadows.directional_filter_limit != Limit::kHard || saved.discardOverrides(global_low, global.ao)) return 20;
+
 	saved.remember(Pass::kDepthPrepass, Quality::kMedium);
 	saved.remember(Pass::kPostprocess, Quality::kHigh);
 	render::RenderPassSettings restored;
 	saved.restore(restored, Ao::kXeGtao);
 	if (restored.geometry.lod_error_pixels != 2.0f || restored.postprocess.anti_aliasing.fxaa_search_steps != 8 ||
-		restored.indirect_diffuse.resolution != render::ESoftwareGiPixelResolution::kHalf)
+		restored.indirect_diffuse.resolution != Resolution::kQuarter)
 	{
 		return 6;
 	}

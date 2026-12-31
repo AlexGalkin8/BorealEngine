@@ -1,0 +1,153 @@
+view,variant,period,region,hdr_pct,mae_pct,jitter,matched_jitter
+Balcony,stock,motion,frame,0.01793,0.50276,0.43805722,0.44324869
+Balcony,stock,first,frame,0.01731,0.53429,0.00396437,0.00276701
+Balcony,stock,second,frame,0.01125,0.46056,0.00176322,0.00121516
+Balcony,stock,late,frame,-0.00912,0.33451,0.00135837,0.00090992
+Balcony,stock,first,right corner junction,11.22069,11.25968,0.00547158,0.00508566
+Balcony,stock,second,right corner junction,10.38213,10.39587,0.00234167,0.00289228
+Balcony,stock,late,right corner junction,4.6834,4.87667,0.00261905,0.0016311
+Balcony,stock,first,shaded near floor,-0.32588,1.64203,0.00227023,0.00157367
+Balcony,stock,second,shaded near floor,-0.40301,1.47888,0.00153913,0.00125218
+Balcony,stock,late,shaded near floor,0.21211,1.59406,0.00142226,0.00122879
+Balcony,stock,first,shaded far floor,-1.17436,2.21641,0.0017804,0.00133388
+Balcony,stock,second,shaded far floor,-0.58606,1.98827,0.00180441,0.00134725
+Balcony,stock,late,shaded far floor,1.00561,2.55601,0.00161485,0.00124075
+Balcony,stock,first,floor near parapet,-0.18943,1.66794,0.00162259,0.00123613
+Balcony,stock,second,floor near parapet,-0.73251,1.95702,0.0016921,0.00128378
+Balcony,stock,late,floor near parapet,-0.10198,1.30404,0.00157561,0.0012372
+Balcony,stock,first,right wall,-0.11094,1.92704,0.0012088,0.00087355
+Balcony,stock,second,right wall,0.13909,1.68564,0.00097491,0.00068489
+Balcony,stock,late,right wall,-0.07932,1.21163,0.00084525,0.00051385
+Balcony,stock,first,floor near right wall,1.22691,2.55677,0.00312591,0.00342475
+Balcony,stock,second,floor near right wall,0.82093,2.6522,0.00214965,0.00194039
+Balcony,stock,late,floor near right wall,0.85754,2.00534,0.00172636,0.00146424
+Balcony,stock,turn,floor near right wall at turn,0.66921,1.87541,0.09223456,0.09399614
+Balcony,stock,turn,floor near parapet at turn,-0.39009,1.81753,0.08840207,0.0881866
+Balcony,stock,turn,center at turn,-0.80667,2.10242,0.11066767,0.11339103
+Balcony,stock,first,wall past junction,14.00248,14.00248,0.0071874,0.0052613
+Balcony,stock,second,wall past junction,11.44258,11.44374,0.00251775,0.0016665
+Balcony,stock,late,wall past junction,4.54949,4.80862,0.00171046,0.00126421
+Balcony,stock,first,above junction,1.4252,3.04689,0.00366893,0.00280968
+Balcony,stock,second,above junction,1.34901,3.67444,0.00258945,0.00203665
+Balcony,stock,late,above junction,4.99373,5.25637,0.00231768,0.00212295
+Courtyard,stock,motion,frame,-0.06688,0.89061,0.539886,0.54724973
+Courtyard,stock,first,frame,-0.05254,0.87407,0.00464671,0.00330579
+Courtyard,stock,second,frame,-0.06626,0.77691,0.00258332,0.00196802
+Courtyard,stock,late,frame,-0.06493,0.63252,0.00215545,0.00164835
+Courtyard,stock,first,center floor,-0.16907,1.8905,0.00181178,0.00172026
+Courtyard,stock,second,center floor,-0.34229,1.81107,0.00177191,0.00164301
+Courtyard,stock,late,center floor,-0.44702,1.59065,0.00167472,0.00150436
+Courtyard,stock,first,floor by left column,-0.13115,1.36585,0.00261523,0.00249621
+Courtyard,stock,second,floor by left column,0.12669,1.09881,0.00258137,0.00253581
+Courtyard,stock,late,floor by left column,-0.79442,1.36329,0.00283598,0.00249603
+Courtyard,stock,first,floor by right column,-0.71834,2.54241,0.00470959,0.00383943
+Courtyard,stock,second,floor by right column,-0.67191,2.09634,0.00335065,0.00326593
+Courtyard,stock,late,floor by right column,-1.29844,2.03788,0.00284715,0.00264552
+Arcade,stock,motion,frame,-0.07051,0.47085,0.43529347,0.43922055
+Arcade,stock,first,frame,-0.04189,0.36183,0.00327379,0.00219371
+Arcade,stock,second,frame,-0.02801,0.31348,0.00178421,0.00128174
+Arcade,stock,late,frame,-0.01357,0.24414,0.00155354,0.00109627
+Arcade,stock,first,far floor before column,0.67121,4.03802,0.00396357,0.00396229
+Arcade,stock,second,far floor before column,0.16314,2.72708,0.00392491,0.00362588
+Arcade,stock,late,far floor before column,-0.85404,2.39626,0.0038975,0.0036777
+Arcade,stock,first,far floor past column,1.09143,2.08938,0.00198029,0.00178182
+Arcade,stock,second,far floor past column,1.47509,2.06688,0.00192367,0.00180937
+Arcade,stock,late,far floor past column,0.45792,2.48998,0.00196806,0.00176658
+Arcade,stock,first,floor strip below column,1.51477,2.05535,0.00204009,0.00192046
+Arcade,stock,second,floor strip below column,1.61161,1.99574,0.00218756,0.00197023
+Arcade,stock,late,floor strip below column,0.28749,1.36834,0.00226872,0.0019195
+Arcade,stock,first,floor,0.04011,1.88475,0.0015079,0.00101528
+Arcade,stock,second,floor,-0.16579,1.9613,0.00138632,0.00095484
+Arcade,stock,late,floor,0.49392,1.57853,0.00128073,0.00096417
+Arcade,stock,first,floor by nearer column,1.29915,2.22709,0.00277019,0.00196562
+Arcade,stock,second,floor by nearer column,0.99022,1.88555,0.00158514,0.00153526
+Arcade,stock,late,floor by nearer column,-0.50754,1.59333,0.00137135,0.00118026
+Arcade,stock,first,far floor by column,2.9296,3.36069,0.00356286,0.00356702
+Arcade,stock,second,far floor by column,2.09597,2.45702,0.00360728,0.00317919
+Arcade,stock,late,far floor by column,4.05719,4.29989,0.00337669,0.00333715
+Columns,stock,motion,frame,-0.16579,1.13379,0.34540761,0.34870932
+Columns,stock,first,frame,-0.06356,0.73722,0.00460593,0.00346425
+Columns,stock,second,frame,-0.06294,0.64264,0.00278831,0.00223695
+Columns,stock,late,frame,-0.03962,0.53,0.00247485,0.00204185
+Columns,stock,first,center floor,0.21525,1.74907,0.0031439,0.00300353
+Columns,stock,second,center floor,0.01552,1.62451,0.00311352,0.00294203
+Columns,stock,late,center floor,-0.15444,1.40133,0.00303942,0.00289286
+Columns,stock,first,floor at far wall,-0.1745,1.98163,0.00294617,0.00285892
+Columns,stock,second,floor at far wall,0.08687,2.13838,0.00282001,0.00283921
+Columns,stock,late,floor at far wall,0.85586,2.10615,0.00296627,0.00275844
+Balcony,mapped,motion,frame,0.04112,0.4866,0.43766525,0.44324869
+Balcony,mapped,first,frame,0.05043,0.51367,0.00419447,0.00276701
+Balcony,mapped,second,frame,0.04781,0.43393,0.00178964,0.00121516
+Balcony,mapped,late,frame,-0.01399,0.3082,0.00139752,0.00090992
+Balcony,mapped,first,right corner junction,16.46646,16.4894,0.00686888,0.00508566
+Balcony,mapped,second,right corner junction,10.81809,11.1035,0.00291003,0.00289228
+Balcony,mapped,late,right corner junction,2.10658,4.20752,0.00256265,0.0016311
+Balcony,mapped,first,shaded near floor,-1.98892,2.4638,0.00223152,0.00157367
+Balcony,mapped,second,shaded near floor,-2.02627,2.37363,0.00166819,0.00125218
+Balcony,mapped,late,shaded near floor,-0.33733,1.22629,0.00160959,0.00122879
+Balcony,mapped,first,shaded far floor,-0.04558,2.49996,0.00188503,0.00133388
+Balcony,mapped,second,shaded far floor,-0.25699,2.2833,0.00173942,0.00134725
+Balcony,mapped,late,shaded far floor,-0.30464,1.82302,0.00170713,0.00124075
+Balcony,mapped,first,floor near parapet,0.97198,1.55978,0.00154237,0.00123613
+Balcony,mapped,second,floor near parapet,1.02209,1.7166,0.00168992,0.00128378
+Balcony,mapped,late,floor near parapet,-0.66368,1.68999,0.00157185,0.0012372
+Balcony,mapped,first,right wall,0.4318,1.92832,0.0013464,0.00087355
+Balcony,mapped,second,right wall,0.37407,1.56734,0.00101685,0.00068489
+Balcony,mapped,late,right wall,0.16091,1.10846,0.00092883,0.00051385
+Balcony,mapped,first,floor near right wall,9.63666,10.04804,0.00465842,0.00342475
+Balcony,mapped,second,floor near right wall,6.19804,6.84941,0.0018819,0.00194039
+Balcony,mapped,late,floor near right wall,1.07678,2.07107,0.00197999,0.00146424
+Balcony,mapped,turn,floor near right wall at turn,2.49396,3.40318,0.09812448,0.09399614
+Balcony,mapped,turn,floor near parapet at turn,2.68098,3.40774,0.09083075,0.0881866
+Balcony,mapped,turn,center at turn,-0.37767,1.59516,0.1113678,0.11339103
+Balcony,mapped,first,wall past junction,10.56232,10.60476,0.00904788,0.0052613
+Balcony,mapped,second,wall past junction,6.13954,6.30855,0.00351104,0.0016665
+Balcony,mapped,late,wall past junction,1.53489,2.9246,0.00184162,0.00126421
+Balcony,mapped,first,above junction,6.98058,7.57728,0.00560087,0.00280968
+Balcony,mapped,second,above junction,3.64963,5.29284,0.0027412,0.00203665
+Balcony,mapped,late,above junction,3.57171,4.27395,0.00239052,0.00212295
+Courtyard,mapped,motion,frame,-0.03592,0.88037,0.53992539,0.54724973
+Courtyard,mapped,first,frame,-0.05087,0.87291,0.0047157,0.00330579
+Courtyard,mapped,second,frame,-0.06273,0.76904,0.00268468,0.00196802
+Courtyard,mapped,late,frame,-0.04626,0.61282,0.00224632,0.00164835
+Courtyard,mapped,first,center floor,-0.14184,1.81287,0.0020622,0.00172026
+Courtyard,mapped,second,center floor,-0.60857,1.73389,0.00198192,0.00164301
+Courtyard,mapped,late,center floor,-0.21735,1.4991,0.00204821,0.00150436
+Courtyard,mapped,first,floor by left column,-0.19776,1.15856,0.00294382,0.00249621
+Courtyard,mapped,second,floor by left column,-0.57812,1.20487,0.00277631,0.00253581
+Courtyard,mapped,late,floor by left column,-0.52391,1.14377,0.00335231,0.00249603
+Courtyard,mapped,first,floor by right column,-3.22197,3.52746,0.00470343,0.00383943
+Courtyard,mapped,second,floor by right column,-3.4343,3.68128,0.00399896,0.00326593
+Courtyard,mapped,late,floor by right column,-1.15418,1.91304,0.0032614,0.00264552
+Arcade,mapped,motion,frame,-0.05657,0.45164,0.437167,0.43922055
+Arcade,mapped,first,frame,-0.03081,0.34786,0.00344347,0.00219371
+Arcade,mapped,second,frame,-0.02593,0.29819,0.00192365,0.00128174
+Arcade,mapped,late,frame,-0.01792,0.22748,0.00163761,0.00109627
+Arcade,mapped,first,far floor before column,-3.37087,3.5068,0.0047866,0.00396229
+Arcade,mapped,second,far floor before column,-3.06874,3.20166,0.0050003,0.00362588
+Arcade,mapped,late,far floor before column,-0.33566,2.24485,0.00410072,0.0036777
+Arcade,mapped,first,far floor past column,-1.22994,1.75838,0.00225927,0.00178182
+Arcade,mapped,second,far floor past column,-0.16656,1.74359,0.00197508,0.00180937
+Arcade,mapped,late,far floor past column,0.35671,1.5829,0.00211941,0.00176658
+Arcade,mapped,first,floor strip below column,-1.06655,1.61183,0.0022601,0.00192046
+Arcade,mapped,second,floor strip below column,-1.37333,1.64329,0.00243572,0.00197023
+Arcade,mapped,late,floor strip below column,0.50998,1.22074,0.00236892,0.0019195
+Arcade,mapped,first,floor,-0.75939,1.7017,0.00147491,0.00101528
+Arcade,mapped,second,floor,-0.65688,1.64135,0.00148519,0.00095484
+Arcade,mapped,late,floor,0.26383,1.57737,0.00136903,0.00096417
+Arcade,mapped,first,floor by nearer column,0.32626,2.97228,0.00338546,0.00196562
+Arcade,mapped,second,floor by nearer column,1.61826,1.99149,0.00227359,0.00153526
+Arcade,mapped,late,floor by nearer column,0.97535,1.79357,0.00172465,0.00118026
+Arcade,mapped,first,far floor by column,1.50525,2.59778,0.003736,0.00356702
+Arcade,mapped,second,far floor by column,2.12919,2.87167,0.0039785,0.00317919
+Arcade,mapped,late,far floor by column,2.65836,2.79137,0.00374461,0.00333715
+Columns,mapped,motion,frame,-0.1462,1.11279,0.34517318,0.34870932
+Columns,mapped,first,frame,-0.0208,0.75882,0.00507599,0.00346425
+Columns,mapped,second,frame,-0.05607,0.64439,0.00297522,0.00223695
+Columns,mapped,late,frame,-0.01497,0.51111,0.00271982,0.00204185
+Columns,mapped,first,center floor,1.50626,2.1103,0.00361152,0.00300353
+Columns,mapped,second,center floor,0.28455,1.45227,0.00337595,0.00294203
+Columns,mapped,late,center floor,-0.09962,1.21392,0.00362977,0.00289286
+Columns,mapped,first,floor at far wall,-0.01875,2.15828,0.00333678,0.00285892
+Columns,mapped,second,floor at far wall,0.71295,2.40525,0.00352804,0.00283921
+Columns,mapped,late,floor at far wall,-0.33766,2.34054,0.0033886,0.00275844

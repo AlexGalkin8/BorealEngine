@@ -1,5 +1,6 @@
 #include "interface/d3d12/d3d12renderdevice.hpp"
-#include "../../source/engine/source/debug/passcontrols.hpp"
+#include "raytracingchecks.hpp"
+#include "../../source/engine/source/renderquality.hpp"
 
 #include <engine/core/jobs/jobmanager.h>
 #include <engine/render/interface/commandlist.h>
@@ -13,16 +14,20 @@
 #include <engine/scene/sceneloader.h>
 
 #include <d3d12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 
@@ -71,7 +76,64 @@ void checkGraphControls(const IRenderer& renderer)
 			node.name == "Pixel inspector readback") continue;
 		if (owner(node.name) == Pass::kCount) throw std::runtime_error("Missing controls for " + node.name);
 	}
+	test::checkTracingQueues(renderer);
 }
+
+
+// Include upload and acceleration-structure overlap between the synchronous readbacks.
+// Query the process segment directly. The renderer caches its budget sample for the UI.
+class SceneMemoryProbe
+{
+public:
+	SceneMemoryProbe(IRenderDevice& device, const char* scene)
+		: scene_(scene)
+	{
+		Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+		const auto luid = static_cast<D3D12RenderDevice&>(device).getD3D12Device()->GetAdapterLuid();
+		check(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) &&
+			SUCCEEDED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter_))), "Cannot select the memory probe adapter");
+		worker_ = std::jthread([this](std::stop_token stop)
+		{
+			while (!stop.stop_requested())
+			{
+				sample();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+		});
+	}
+
+	~SceneMemoryProbe()
+	{
+		worker_.request_stop();
+		worker_.join();
+		sample();
+		constexpr double mib = 1024.0 * 1024.0;
+		std::printf("DXGI %s local peak %.2f MiB, budget at peak %.2f, end %.2f, samples %u, failures %u\n",
+			scene_.c_str(), peak_.CurrentUsage / mib, peak_.Budget / mib, last_usage_ / mib, samples_, failures_);
+	}
+
+private:
+	void sample()
+	{
+		DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+		if (FAILED(adapter_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+		{
+			++failures_;
+			return;
+		}
+		if (info.CurrentUsage >= peak_.CurrentUsage) peak_ = info;
+		last_usage_ = info.CurrentUsage;
+		++samples_;
+	}
+
+	std::string scene_;
+	Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
+	DXGI_QUERY_VIDEO_MEMORY_INFO peak_{};
+	uint64_t last_usage_ = 0;
+	uint32_t samples_ = 0;
+	uint32_t failures_ = 0;
+	std::jthread worker_;
+};
 
 
 void reportMemory(IRenderDevice& device, IRenderer& renderer, const char* label)
@@ -123,8 +185,10 @@ std::vector<uint8_t> readFrame(IRenderDevice& device, ITexture& output, ITexture
 
 void run(IRenderDevice& device, const char* data, std::string_view mode)
 {
-	const bool dynamic = mode == "--dynamic" || mode == "--native-dynamic";
-	const bool native = mode == "--native" || mode == "--native-repeat" || mode == "--native-dynamic";
+	const bool presets = mode == "--presets";
+	const bool nrd_depth = mode == "--nrd-depth";
+	const bool dynamic = presets || mode == "--dynamic" || mode == "--native-dynamic" || nrd_depth;
+	const bool native = presets || mode == "--native" || mode == "--native-repeat" || mode == "--native-dynamic" || nrd_depth;
 	const bool full = mode == "--full" || native;
 	RenderSettings settings{};
 	settings.render_width = native ? 1920 : 160;
@@ -136,6 +200,17 @@ void run(IRenderDevice& device, const char* data, std::string_view mode)
 	passes.indirect_diffuse.software_gi = true;
 	passes.indirect_specular.software_specular = true;
 	passes.indirect_specular.ssr = false;
+	if (nrd_depth || presets)
+	{
+		settings.ambient_occlusion = EAmbientOcclusion::kXeGtao;
+		passes.ambient_occlusion.enabled = true;
+		passes.ambient_occlusion.xegtao_denoise = EXeGtaoDenoise::kNrdRelax;
+		passes.indirect_diffuse.resolution = ESoftwareGiPixelResolution::kFull;
+		passes.indirect_diffuse.denoiser = ESoftwareGiDenoiser::kReblur;
+		passes.indirect_diffuse.sky_visibility = true;
+		passes.indirect_diffuse.sky_nrd_relax = true;
+		passes.indirect_specular.resolution = ESoftwareGiPixelResolution::kFull;
+	}
 	passes.postprocess.anti_aliasing.taa = true;
 	passes.postprocess.anti_aliasing.fxaa = false;
 	passes.postprocess.exposure.automatic = false;
@@ -143,11 +218,15 @@ void run(IRenderDevice& device, const char* data, std::string_view mode)
 	auto renderer = IRenderer::create<EShadingTechnique::kDeferred>(device, settings);
 	auto output = resources.createUniqueTexture({ settings.render_width, settings.render_height, 1, 1, kBackBufferFormat, true });
 	check(renderer && output && output->getDesc().format == ETextureFormat::kRGBA8_Unorm, "Renderer initialization failed");
+	test::checkRequestedTracing(*renderer);
+	const auto& selection = renderer->getRayTracingSelection();
 	auto readback = device.createTextureReadback(*output);
 	check(readback != nullptr, "Cannot create readback");
 	std::unique_ptr<scene::Scene> current;
+	std::optional<SceneMemoryProbe> memory_probe;
 	const auto activate = [&](const char* name)
 	{
+		if (mode == "--native-repeat" || presets) memory_probe.emplace(device, name);
 		std::printf("Loading %s\n", name);
 		auto next = scene::SceneLoader::loadFromFile(name, data, nullptr, renderer->snapshotCpuAssets());
 		check(next && next->hasCamera(), "Scene load failed");
@@ -204,8 +283,13 @@ void run(IRenderDevice& device, const char* data, std::string_view mode)
 			check(status.get(Pass::kSsao) == ao, "AO and sky visibility disagree");
 			check(status.get(Pass::kDirectionalShadows) == Status::kScheduled, "Directional shadows missing");
 			check(status.get(Pass::kPointShadows) == Status::kScheduled, "Point shadows missing");
-			check(status.gi_method == EGlobalIlluminationMethod::kSoftwarePixels, "Software GI missing");
-			check(status.reflection_method == EReflectionMethod::kSoftware, "Software reflections missing");
+		}
+		if (dynamic || selection.active == ERayTracingBackend::kDxr)
+		{
+			check(status.gi_method == EGlobalIlluminationMethod::kSoftwarePixels, "Traced pixel GI missing");
+			// The lightweight route includes directional_shadows without an HDR environment.
+			const auto specular = current->getEnvironmentPath().empty() ? EReflectionMethod::kNone : EReflectionMethod::kSoftware;
+			check(status.reflection_method == specular, "Unexpected traced reflection method");
 		}
 		check(imported("Previous TAA color") == previous && imported("Previous TAA depth") == previous, "Incorrect TAA history");
 		reportMemory(device, *renderer, label);
@@ -233,6 +317,116 @@ void run(IRenderDevice& device, const char* data, std::string_view mode)
 	}
 
 	activate("test_pbr_material");
+	if (presets)
+	{
+		using Quality = engine::ERenderQuality;
+		const engine::RenderQualityScope scope{ Pass::kGlobalIllumination, settings.ambient_occlusion, true };
+		const auto resize = [&](uint32_t width, uint32_t height)
+		{
+			// Every readback above has already waited for the Direct retirement fence.
+			readback.reset();
+			renderer->resize(width, height);
+			output = resources.createUniqueTexture({ width, height, 1, 1, kBackBufferFormat, true });
+			check(bool(output), "Cannot resize the output");
+			readback = device.createTextureReadback(*output);
+			check(bool(readback), "Cannot resize the readback");
+			settings.render_width = width;
+			settings.render_height = height;
+			current->getCamera().setAspect(float(width) / height);
+		};
+		const auto verify = [&](Quality quality, const char* label, bool reset = false)
+		{
+			engine::applyRenderQuality(passes, scope, quality);
+			const auto diffuse = getSoftwareGiPixelTraceSize(settings.render_width, settings.render_height, passes.indirect_diffuse.resolution);
+			const auto specular = getSoftwareGiPixelTraceSize(settings.render_width, settings.render_height, passes.indirect_specular.resolution);
+			if (quality != Quality::kCustom)
+			{
+				const uint32_t divisor = quality == Quality::kLow ? 4u : quality == Quality::kMedium ? 2u : 1u;
+				check(diffuse == specular && diffuse[0] == (settings.render_width + divisor - 1) / divisor &&
+					diffuse[1] == (settings.render_height + divisor - 1) / divisor, "Unexpected preset tracing grid");
+				check(passes.indirect_diffuse.bounces == 2 && passes.indirect_diffuse.usesBrdfBounces(), "Missing second BRDF hit");
+			}
+			for (int i = 0; i < 2; ++i)
+			{
+				frame(label, !reset || i != 0);
+				const auto& applied = renderer->getPassMapFrameGraph().settings;
+				check(applied.render_width == settings.render_width && applied.render_height == settings.render_height, "Stale graph target");
+				check(engine::getRenderQuality(applied.passes, scope) == quality, "Graph quality does not match the selected preset");
+				check(applied.passes.indirect_diffuse.resolution == passes.indirect_diffuse.resolution &&
+					applied.passes.indirect_specular.resolution == passes.indirect_specular.resolution &&
+					applied.passes.indirect_diffuse.rays_per_pixel == passes.indirect_diffuse.rays_per_pixel, "Stale tracing options");
+				unsigned surfaces = 0;
+				unsigned diffuse_count = 0;
+				for (const auto& entry : resources.getGpuMemoryBreakdown())
+				{
+					if (entry.retirement_fence || entry.name != "PixelGiHistorySurface0") continue;
+					const bool matches_diffuse = entry.width == diffuse[0] && entry.height == diffuse[1];
+					const bool matches_specular = entry.width == specular[0] && entry.height == specular[1];
+					check(matches_diffuse || matches_specular, "A previous trace grid is still active");
+					diffuse_count += matches_diffuse;
+					++surfaces;
+				}
+				check(surfaces == 2 && diffuse_count == (diffuse == specular ? 2u : 1u), "Unexpected live diffuse or reflection grid");
+			}
+			std::printf("%s GI %ux%u reflections %ux%u\n", label, diffuse[0], diffuse[1], specular[0], specular[1]);
+		};
+
+		verify(Quality::kLow, "Low", true);
+		verify(Quality::kHigh, "High");
+		verify(Quality::kMedium, "Medium");
+		passes.indirect_diffuse.rays_per_pixel = 2;
+		passes.indirect_diffuse.resolution = ESoftwareGiPixelResolution::kQuarter;
+		passes.indirect_specular.resolution = ESoftwareGiPixelResolution::kHalf;
+		verify(Quality::kCustom, "Custom");
+		resize(961, 541);
+		verify(Quality::kCustom, "Resized", true);
+		activate("many_lights");
+		verify(Quality::kCustom, "Changed scene", true);
+		verify(Quality::kHigh, "High again");
+		resize(1920, 1080);
+		activate("test_pbr_material");
+		verify(Quality::kMedium, "Restored", true);
+		return;
+	}
+	if (nrd_depth)
+	{
+		auto& camera = current->getCamera();
+		const auto viewDepthBytes = [&](float far_plane)
+		{
+			camera.setPerspective(camera.getFovY(), camera.getAspect(), camera.getNearPlane(), far_plane);
+			render(EDebugRenderView::kFinal);
+			render(EDebugRenderView::kFinal);
+			uint64_t bytes = 0;
+			uint32_t count = 0;
+			for (const auto& entry : resources.getGpuMemoryBreakdown())
+			{
+				if (entry.name != "NrdViewZ" || entry.retirement_fence) continue;
+				check(entry.width == settings.render_width && entry.height == settings.render_height, "NRD depth resolution");
+				check(!count || entry.bytes * count == bytes, "NRD depth inputs disagree on allocation size");
+				bytes += entry.bytes;
+				++count;
+			}
+			check(count == 3, "Expected three NRD depth inputs for sky, diffuse and specular");
+			std::printf("NRD view depth at far %.0f: %llu bytes\n", far_plane, bytes);
+			return bytes;
+		};
+		const auto compact = viewDepthBytes(10000.f);
+		check(compact && viewDepthBytes(32752.f) == compact, "FP16 background marker limit");
+		check(viewDepthBytes(32753.f) > compact, "Expected full depth for a large far plane");
+		check(viewDepthBytes(10000.f) == compact, "Failed to restore compact depth");
+
+		// AO must still initialize on demand, then retire its own history while traced sky is active.
+		passes.indirect_diffuse.sky_visibility = false;
+		render(EDebugRenderView::kFinal);
+		check(renderer->getPassFrameStatus().ao_nrd_active, "XeGTAO RELAX fallback did not run");
+		passes.indirect_diffuse.sky_visibility = true;
+		for (int i = 0; i < 30; ++i) render(EDebugRenderView::kFinal);
+		check(!renderer->getPassFrameStatus().ao_nrd_active, "Traced sky failed to suppress XeGTAO");
+		check(viewDepthBytes(10000.f) == compact, "Inactive AO history was retained");
+		render(EDebugRenderView::kAmbientOcclusion);
+		check(renderer->getPassFrameStatus().ao_nrd_active, "XeGTAO preview did not restore NRD");
+		return;
+	}
 	const auto& actors = current->getStaticMeshActors();
 	const auto found = std::ranges::find_if(actors, [](const auto& actor)
 	{
@@ -383,8 +577,8 @@ int main(int argc, char** argv) try
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	const std::string_view mode = argc == 3 ? argv[2] : "";
 	check(argc == 2 || mode == "--dynamic" || mode == "--native-dynamic" || mode == "--repeat" || mode == "--full" ||
-		mode == "--native" || mode == "--native-repeat",
-		"Usage: scenetransitioncheck data-root [--dynamic|--native-dynamic|--repeat|--full|--native|--native-repeat]");
+		mode == "--native" || mode == "--native-dynamic" || mode == "--nrd-depth" || mode == "--presets",
+		"Usage: scenetransitioncheck data-root [--dynamic|--native-dynamic|--repeat|--full|--native|--native-repeat|--nrd-depth|--presets]");
 	Microsoft::WRL::ComPtr<ID3D12Debug> debug;
 	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
 	auto jobs = core::JobManager::create(3);
