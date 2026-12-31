@@ -1,6 +1,6 @@
 # 083 — Boreal Engine v0.1.0
 
-Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
+**In validation** · P0 for M6 · [Roadmap](../Roadmap.md) · [Windows preview evidence](083-windows-validation.md)
 
 ## Renderer prerequisites
 
@@ -403,6 +403,8 @@ Status: in progress. Priority: P0 for M6. See the [roadmap](../Roadmap.md).
 ## Hardware ray tracing
 
 See [task 096](096-dxr-backend.md) for the backend design, device probe and acceptance tests.
+Auto is the release default. The [startup and quality checks](083-windows-validation.md#backend-selection-and-quality-checks)
+passed locally. Repeat with the approved release binaries on the target machine.
 
 - Add a D3D12 DXR backend behind [IRayTracing](../../engine/include/engine/render/interface/raytracing.h).
   Detect support before selecting the backend. Retain a working software path when DXR is unavailable.
@@ -422,7 +424,7 @@ See [task 096](096-dxr-backend.md) for the backend design, device probe and acce
   Release executables passed resource checks at all ten sizes from 16 to 256 pixels.
 - Checked the mark on light and dark backgrounds and in Debug Menu at 75%, 100%, 150%
   and 200% scale. The extracted Editor archive opened the project picker with its icon.
-  Opening a project from the archive remains part of release validation.
+  The extracted preview opened a native project, saved a scene and displayed it again on restart.
 
 ## Versioning after renderer cleanup
 
@@ -458,6 +460,14 @@ See [task 096](096-dxr-backend.md) for the backend design, device probe and acce
   Verify that stale derived caches rebuild and packaged assets remain usable.
 
 ## Release checks
+
+The [preview](083-windows-validation.md) covers the packaging workflow, executable metadata,
+isolated startup and fixture reader. The owner selected MIT for original code and shaders
+and the procedural studio environment for the stock Showcase. The
+[package inspection](083-windows-validation.md#environment-provenance) confirmed the source
+scene stayed unchanged. Review final notices and redistribution terms on the release
+revision. Final fixtures, target hardware and publication remain open. The [queue comparison](../research/software-tracing-budget/queues.md)
+supports retaining inline submission, automatic geometry splitting and opt-in async compute.
 
 - Test legacy import, save and reopen, unsupported versions and stale caches.
 - Run clean x64 Debug, Release and Deploy builds for supported targets.

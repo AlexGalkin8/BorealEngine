@@ -12,8 +12,11 @@ source revisions cannot be inferred from the files alone.
 
 ## Artwork
 
-The material-test GLB identifies **PBR Material Test.** by **ft-lab** in
-`asset.extras` and specifies [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+**PBR Material Test.** by [ft-lab](https://ft-lab.github.io/gltf.html).
+The [original file](https://ft-lab.github.io/gltf/pbr_material/gltfTest_PBRMaterial.glb)
+declares [CC0](https://creativecommons.org/publicdomain/zero/1.0/) in `asset.extras`.
+The author also lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) on the sample page.
+Boreal changed texture addressing, colors and alpha gradients and rendered the test in its own scenes.
 The directional-shadow comparison uses engine test geometry with identical
 camera and light settings.
 

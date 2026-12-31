@@ -34,13 +34,13 @@ proposals from the baseline.
 | Occlusion | [Hi-Z occlusion culling](tasks/046-hiz-occlusion-culling.md) has a current-frame implementation. | Compare opaque submission with and without culling. Include hierarchy construction and draw preparation in the measured cost. |
 | When a compatible SDK and driver are available | [D3D12 Tier 1 Work Lists](tasks/042-d3d12-work-lists.md) | Compare G-buffer submission and coverage with `ExecuteIndirect` in `intel_sponza` and `many_lights`. Extend to CSM and depth-only cubemap shadows after the first comparison. |
 | Before [v0.1.0](tasks/083-engine-release.md) | Transient resource pool and incremental Render Graph | Verify safe GPU resource reuse. Compare the same reference frame throughout migration and check pass toggles, transitions and resize. |
-| Deferred until the release checks | [Software tracing budget](research/software-tracing-budget/research.md) | Verify [1080p at 30 FPS](tasks/094-30-fps.md) with two-hit reduced-resolution transport. Validate motion, HDR stability and presentation intervals before [preset calibration](tasks/095-graphics-presets.md). |
+| Release validation | [Software tracing budget](research/software-tracing-budget/research.md) | [Fullscreen 1080p at 30 FPS](tasks/094-30-fps.md) passed the uncapped checks on one laptop. [Compare motion and presets](research/software-tracing-budget/presets.md) and verify the final settings on target hardware. |
 | Next for indirect lighting | [Stable software GI](tasks/040-cornell-gi-comparison.md#software-gi-milestone) | Compare SSGI, Software GI Pixel Rays and SSGI + Software GI at 1080p in motion. Record the BVH mode and include build, traversal and filtering costs. |
 | Surface shading in progress | [Deferred decals and ray hit materials](tasks/093-deferred-decals.md) | Base color shares one world grid across Deferred Decals, Software GI and Software Specular. Compare Sponza with Cycles and validate off-screen reflections and bounced light against matched references. Start performance work once visual quality is close to the reference. |
 | Deferred experiment | [Brixelizer GI diffuse prototype](tasks/045-brixelizer-gi.md) | Treat this as a separate prototype. The runtime sky path uses Radeon Rays. Verify adapter support and measure SDF updates, GI cost, memory and quality against SSGI + Software GI and standalone Pixel Rays. |
 | Parallel GI research | [Experimental Capsaicin renderer](tasks/048-capsaicin-renderer.md) | Establish an upstream GI-1.2 and path-traced reference, then evaluate an optional renderer implementation for repeatable comparisons. |
 | After software optimization | [Project and pass polish](Roadmap.md#current-rendering-priorities) | Review image quality, settings, resource use, pass diagnostics, documentation and packaged startup. |
-| Current rendering priority | [096 — DXR backend](tasks/096-dxr-backend.md) | Check device support and software fallback. Validate inline visibility, closest hits and BLAS/TLAS updates before comparing diffuse and specular lighting. |
+| Pre-release regression | [096 — DXR backend](tasks/096-dxr-backend.md) | Motion, lighting and startup fallback verified on the test laptop. Repeat the [preview checks](tasks/083-windows-validation.md) on the final revision. |
 | After stable v0.1.0 | [ReSTIR GI](tasks/040-cornell-gi-comparison.md#restir-gi-plan) | Measure temporal and spatial reuse against the shipped DXR baseline, including visibility and denoising. |
 | After ReSTIR GI | [SHaRC in DeferredRenderer](tasks/049-sharc-radiance-cache.md) | Compare cached and uncached multi-bounce lighting, then evaluate the combined ReSTIR GI and SHaRC path. |
 | After ReSTIR GI | [ReSTIR PT Enhanced](tasks/050-restir-pt-enhanced.md) | Establish a multi-bounce DXR baseline and compare path resampling with ReSTIR GI, including glossy paths and temporal stability. |
@@ -64,8 +64,8 @@ parity at each split. Measure memory and scheduling pressure before heap
 aliasing or async compute.
 
 **GI.** Preserve the software Pixel Rays and hybrid SSGI paths as references and fallbacks.
-Use Cycles for image comparisons. Introduce DXR behind the same hit and visibility contracts
-after pass polish. Keep ReSTIR GI and NRC in the [post-release plan](Roadmap.md#current-rendering-priorities).
+Use Cycles for image comparisons. DXR now implements the same hit and visibility contracts
+as software tracing. Keep ReSTIR GI and NRC in the [post-release plan](Roadmap.md#current-rendering-priorities).
 [Task 040](tasks/040-cornell-gi-comparison.md#software-gi-milestone) tracks quality, integration
 and full pass cost. The project target remains
 RTX 3060, i7-8700K and 16 GB at 1920×1080 and 60 FPS.

@@ -25,7 +25,7 @@ Changing the startup level in the editor preserves other options.
 ## Examples
 
 Run from `samples/borealshowcase` after [building the sample](running-showcase.md).
-The first command selects the material sphere grid. The second enables
+The first command selects the moving cubes. The second enables
 RenderDoc with the standard sample settings.
 
 ```powershell
@@ -33,12 +33,27 @@ RenderDoc with the standard sample settings.
 .\build\bin\x64\Debug\BorealShowcase.exe --tool renderdoc --settings 'config/settings.json'
 ```
 
+## Ray tracing backend
+
+Editor and games read `BOREAL_RAY_TRACING` from the process environment when the renderer starts.
+The default `auto` tries DXR Tier 1.1 inline queries on eligible devices. If a capability or
+pipeline is missing, Auto selects Radeon Rays. Use `software` to force Radeon Rays and
+`dxr` to fail startup when DXR is unavailable. Invalid values stop initialization.
+The [selection rules](rendering.md#ray-tracing-backend-selection) apply independently of quality
+presets. The Ray Tracing window shows the actual backend and the fallback reason.
+
 ## Fullscreen software tracing check
 
 From `samples/borealshowcase` run the Release sample on a 1920 × 1080 desktop.
 
 ```powershell
-.\build\bin\x64\Release\BorealShowcase.exe --settings 'config/software_tracing_settings.json'
+$previousTracing = $env:BOREAL_RAY_TRACING
+try {
+    $env:BOREAL_RAY_TRACING = 'software'
+    .\build\bin\x64\Release\BorealShowcase.exe --settings 'config/software_tracing_settings.json'
+} finally {
+    $env:BOREAL_RAY_TRACING = $previousTracing
+}
 ```
 
 This optional [profile](../samples/borealshowcase/config/software_tracing_settings.json) starts

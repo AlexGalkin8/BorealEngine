@@ -1,50 +1,68 @@
 # 095 — Calibrate Low, Medium and High graphics presets
 
-**Status** — Preset controls prepared. Calibration follows [094, sustained 30 FPS](094-30-fps.md).
+**Status** — The owner approved the calibrated Low and Medium buttons for Simple on
+31 December. High and authored startup quality settings remain unchanged. The separate [094 delivery profile](094-30-fps.md)
+passed the uncapped test on the RTX 3070 Ti Laptop. The [live Medium check](../research/software-tracing-budget/release-pacing.md#auto-and-the-medium-button)
+recorded 2,039 frames at 30.0017 FPS with Auto on DXR. Repeat with the approved release build
+on target hardware before changing startup defaults. [Measurements](../research/software-tracing-budget/presets.md)
 [Performance evidence](../research/software-tracing-budget/research.md) · [Editor integration](061-editor-render-settings.md)
 
 ## 1. Keep one settings model
 
-Extend the existing [render quality visitor](../../engine/source/engine/source/renderquality.hpp).
+Use the [render quality visitor](../../engine/source/engine/source/renderquality.hpp).
 It writes and recognizes the same fields for global and per-pass choices. The Simple controls already
 expose Low, Medium, High and detected Custom. Keep the current lighting methods and enabled passes,
 preserve authored exposure, sun and sky, and leave the scene files unchanged.
 
-High on active software GI uses two hits, Full BRDF and the shared Any Hit + Bounces mode.
+All three choices on active software GI use two hits, Full BRDF and the shared Any Hit + Bounces mode.
 The same visitor checks all three when detecting Custom. Single-hit and hybrid choices preserve
 inactive continuation controls. Simple displays the effective method and the screen reuse limit.
 An explicit override of shared compaction affects both GI and reflections.
 
 The [fullscreen comparison profile](../../docs/command-line.md#fullscreen-software-tracing-check)
-runs the Half candidate independently of the global presets. Keep Medium unchanged until the
-release checks pass. Record the effective options with each measurement.
+runs Half with a 1 px mesh error limit and scene-filtered sun shadows. Medium has a different
+LOD budget and limits the sun filter to PCF. Keep their timings separate.
 
-## 2. Compare candidate profiles
+## 2. Selectable profiles
 
-These are starting points for measurement. Select the Medium row only after 094 passes.
+Global Low stores the same per-pass sun limit as Medium. Picking Low explicitly in the
+Directional Shadows window still selects Hard. Selecting a profile leaves the project's
+startup settings, frame cap, exposure, enabled passes and backend unchanged.
 
 | Setting | Low | Medium | High |
 |---|---|---|---|
-| Goal | Headroom on slower hardware | Verified 1080p / 30 FPS configuration from 094 | Fidelity reference |
-| Software GI | Half, compare cheaper two-hit transport with a single hit | Half, two hits, Full BRDF candidate | Full, two hits, Full BRDF |
-| Software specular | Half, preserve the current reflection method | Half with any validated corrections from 094 | Full |
-| Linear SSR when enabled | 32 steps | Compare 64 with 128 | 128 |
+| Goal | Headroom on slower hardware | Target 1080p at 30 FPS pending display checks | Fidelity reference |
+| Software GI | Quarter, two hits, Full BRDF | Half, two hits, Full BRDF | Full, two hits, Full BRDF |
+| Software specular | Quarter | Half | Full |
+| Linear SSR when enabled | 32 steps | 64 steps | 128 |
 | Geometry screen error | 4 px | 2 px | 1 px |
-| Directional shadow filter limit | Hard | PCF | Scene setting |
+| Directional shadow filter limit | PCF | PCF | Scene setting |
 | Point shadow filtering | Off | Filtered | Filtered with PCSS |
 | XeGTAO quality when active | 0 | 1 | 2 |
 | FXAA search steps when active | 4 | 6 | 8 |
 
 - Use the existing NRD profiles as the first control. Preserve the current exact Fresnel, material maps,
   decals and cache behavior. Avoid shifting the average image with a denoiser change to hide a sampling error.
-- The one-hit control severely darkened the balcony. Reject it as a quality-preserving substitute.
-  If Low still needs it, document the loss and compare an alternative with reduced secondary lighting cost.
+- Keep one hit for active screen reuse. Without it, one hit lost most of the shaded balcony
+  light. The two-hit Low is faster on these scenes and preserves the bounce. It loses detail
+  on mirror reflections. See the [material tests](../research/software-tracing-budget/presets-ibl-materials.csv).
 - Keep Adaptive 2×2, Adaptive 4×4, Quarter and manual overrides available for independent testing.
   Measure the actual cost order. Adaptive can cost more than fixed Half on the same scene.
 - Keep `frame_rate_limit` independent of image quality. Use 0 for throughput measurements and
   30 for delivery checks. A preset cannot guarantee a frame rate on every machine.
 
-## 3. Verify and publish
+## 3. Verification
+
+The [CPU checks](../../engine/tests/render/renderqualitycheck.cpp) passed with Release and Deploy
+definitions. They cover hybrid and dormant options, restoring the global Low sun limit,
+individual Hard, switching from High through Low to Medium, and explicit old controls.
+The [scene route](../../engine/tests/render/scenetransitioncheck.cpp) passed on both backends
+with the selected tier values. It checks active history surfaces against the real viewport.
+The [four-view Medium comparison](../research/software-tracing-budget/presets.md#motion-check)
+covers 19 stationary regions and three more during motion. The wall and junction on the
+balcony still exceed 5% against Full in the first 32 frames after stopping.
+
+## 4. Release checks
 
 - Reuse the same configuration in runtime, Debug Menu and later Editor. Support global and per-pass
   application, precise Custom detection, reset and save/reopen. Separate missing fields in old settings

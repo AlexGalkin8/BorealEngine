@@ -120,6 +120,17 @@ open **Indirect Diffuse → Rays** to see the sampled frame number and ray
 counts by stage. **Traced** counts active rays after visibility reuse.
 **Clear** counts valid rays that missed geometry within their trace distance.
 
+The header of **Render → Ray Tracing** shows the initialized backend even when counters are off.
+Hover its name to see the [startup request](rendering.md#ray-tracing-backend-selection),
+device capabilities and any DXR fallback reason. **Not initialized** means no pass has requested
+the tracing scene yet. **Unavailable** means initialization failed.
+
+With DXR active, **BVH geometry** shows BLAS and instance counts, retained BLAS, TLAS, remap
+and update scratch memory, plus temporary build scratch separately. Geometry LOD still applies.
+Software node counts, traversal sampling, sorting and compaction controls are hidden.
+The existing Software GI and Software Specular labels identify the lighting methods.
+The Ray Tracing header identifies which backend actually traverses geometry.
+
 ### Lighting modes
 
 Open **Render → Passes → Indirect Diffuse** or **Render → Ray Tracing**. The mode selector
@@ -170,11 +181,12 @@ pairing available. A skipped pair can still run separate visibility checks. The 
 marks paired reflection stages even with counters off. Links to the shared timing appear
 when the profiler has a matching measurement.
 
-**Uncommitted working-tree change.** Both **Indirect Diffuse** and
+Both **Indirect Diffuse** and
 **Indirect Specular** expose a **BVH** tab for hierarchy memory and
-traversal statistics. **Sample traversal** samples one in 64 ray slots in
+traversal statistics. DXR reports acceleration structure sizes and instance counts.
+For Radeon Rays, **Sample traversal** samples one in 64 ray slots in
 engine-owned scene traversal. Turn it off for GPU timing comparisons.
-See [BVH modes and settings](rendering.md#uncommitted-ray-tracing-changes).
+See [BVH modes and settings](rendering.md#ray-tracing-hierarchies).
 
 In a profiling build, enable **Engine > Collect detailed timings**.
 Render Graph and the pass windows share the selected frame and the **Set A**

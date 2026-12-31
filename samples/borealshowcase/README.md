@@ -9,10 +9,13 @@ select Intel Sponza, XeGTAO and hybrid reflections.
 
 Editor, Showcase and Deploy share the binary levels in `data/scenes/<name>.bscene`.
 Save edits directly in Editor. Deploy copies only the selected levels and their dependencies.
+In stock Deploy, [the environment recipe](deploy/environment.json) replaces the PBR test sky
+with Boreal's procedural material studio before packaging. The original level and comparison
+captures keep the development sky. Custom level lists do not apply the override.
 
 | Directory under `data/` | Contents |
 | --- | --- |
-| `scenes/` | Nine editable levels, one .bscene per level |
+| `scenes/` | Seven editable levels, one .bscene per level |
 | `models/` | One directory per model with its geometry, materials and textures |
 | `hdri/` | Sky and studio environments |
 | `ui/` | Loading screen and fonts |
@@ -77,42 +80,35 @@ In `cornell_box_spheres`, use these controls to isolate effects.
   **SSR + Software Specular** under **Reflection mode**. For SSR alone,
   disable **Indirect Specular** and enable **Screen-space reflections**.
   Move sideways until a wall leaves the screen and inspect the reflected wall
-  on the metal sphere. **Render > Debug view > Reflection Sources** shows SSR
-  in red, software specular in green and specular IBL in blue.
-- **Render > Debug view > Indirect Only** isolates indirect diffuse lighting.
+  on the metal sphere. **Render > Render Targets > Reflection Sources** shows SSR
+  in red, traced specular in green and specular IBL in blue.
+- **Render > Render Targets > Indirect Only** isolates indirect diffuse lighting.
   Keep the camera fixed and compare the shaded side of the matte sphere, the
   floor near the walls and the lower back wall. Switch back to **Final** to
   see the combined result.
 
-### Software GI
+### Traced lighting
 
-Follow [Optional ray tracing and denoising](../../docs/build.md#optional-ray-tracing-and-denoising)
-to install Radeon Rays for software GI and software reflections. Rebuild Showcase
-after installing Radeon Rays. MSBuild prepares NRD automatically by default.
+Open **Render > Ray Tracing** to see which backend initialized. Auto tries inline DXR,
+then Radeon Rays. [Select a backend](../../docs/command-line.md#ray-tracing-backend) before
+launch to compare the paths. The current **Software GI** and **Software Specular** labels
+describe lighting methods. Both can run on DXR. MSBuild prepares
+[Radeon Rays and NRD](../../docs/build.md#optional-ray-tracing-and-denoising) by default.
 
-**Uncommitted working-tree change** — the local
-[runtime target](../../engine/applicationruntime.targets) also stages Radeon
-Rays for Deploy. Build the runtime before packaging a level that uses it.
+Open **Render > Passes > Indirect Diffuse** and compare the selected mode with the
+actual frame in **Render > Render Graph**.
 
-Open **Render > Passes > Indirect Diffuse**. Compare the selected **Mode**
-with the actual frame status, especially when an optional runtime is missing.
-
-| Mode | How to compare it |
+| Mode | What to inspect |
 |---|---|
-| Software GI (Pixel Rays) | Start with the default full viewport resolution, one ray per pixel and one diffuse bounce. Compare **Temporal + Bilateral**, **NVIDIA NRD (REBLUR)** and **NVIDIA NRD (RELAX)**. The built-in filter handles unavailable NRD. |
-| Software GI (Probes) | Compare 96, 192 and 384 rays per probe. **Software GI Probes** shows the 6 × 6 × 6 grid. |
-| SSGI or RSM | Compare screen-space lighting with point-light reflective shadow maps. RSM needs a shadow-casting point light and cubemap budget. |
-| SSGI + RSM | Inspect how point-light RSM fills low-coverage screen-space regions. |
-| SSGI + Software GI | Use one diffuse bounce and enable **Sky Bounce**. Screen-space tracing runs first and Radeon Rays handles misses. |
+| Software GI | Compare the built-in temporal and bilateral filter with NVIDIA REBLUR and RELAX. Look at the floor near the walls. |
+| SSGI | Move the camera until a bright surface leaves the view and check its effect on nearby surfaces. |
+| SSGI + Software GI | Start with one diffuse hit and enable **Sky Bounce**. Screen-space tracing runs first and the scene backend handles misses. |
 
-In pixel mode, **Settings > Simple** offers shared quality presets for diffuse
-and specular rays. **Settings > Advanced > Trace Resolution** lets you select
-the resolutions separately in each pass. At a 1920 × 1080 viewport, **Half**
-traces at 960 × 540. The diffuse pass also offers a fixed 1080p setting.
-
-The software lighting path takes the first active point light and the
-directional light when available. Use **Render > Pass Map** to inspect which
-passes ran and which outputs are available.
+With scene tracing, Simple selects a grid for each pass. At 1920 × 1080, Low traces
+480 × 270, Medium 960 × 540 and High 1920 × 1080. The output resolution stays the
+same. Advanced lets you adjust the grids separately. The diffuse pass also offers a
+fixed 1080p setting. Traced hit lighting uses the directional light and the first
+active point light when available.
 
 ## Many Lights
 

@@ -21,11 +21,12 @@
 
 ![BorealEngine editor with viewport, Outliner, transform gizmo and object properties](docs/images/editor-workspace.png)
 
-*The editor shows the ft-lab material test (CC0), its model hierarchy and a selected actor. [Capture details and credits](docs/images/README.md).*
+*The editor shows the ft-lab material test, its model hierarchy and a selected actor. [Capture details and credits](docs/images/README.md).*
 
 ## Editor and runtime
 
-- Create a C++ game project, import static models and author multiple levels.
+- Create a project, import static models and author multiple levels.
+  The source checkout also generates a C++ game solution.
   The default Assimp importer supports glTF, GLB, OBJ and FBX.
 - Edit transforms, cameras and lights. Sculpt terrain and place foliage.
   Play a copy of the level in the viewport or fullscreen.
@@ -42,12 +43,13 @@
 | Geometry | Mesh culling, optional depth prepass and hierarchical depth occlusion, seven G-buffer targets, forward translucency |
 | Materials | Deferred PBR, metallic-roughness and specular-glossiness inputs, normal and occlusion maps, emissive and unlit surfaces |
 | Lighting | Environment lighting, directional cascades with PCF and PCSS, tiled point lights and cubemap shadows |
-| Visibility | Raster and compute SSAO, XeGTAO, optional traced sky visibility |
-| Indirect light | Screen-space GI and reflections, reflective shadow maps, optional Radeon Rays software tracing and NRD denoising |
+| Visibility | Raster and compute SSAO, XeGTAO, traced diffuse sky lighting |
+| Indirect light | SSGI and SSR, traced diffuse and specular lighting, hybrid tracing and NRD denoising |
+| Ray tracing | [Auto](docs/rendering.md#ray-tracing-backend-selection) selects inline DXR when available and falls back to Radeon Rays at startup |
 | Image processing | Motion vectors, TAA, FXAA, histogram auto exposure with temporal adaptation and tone mapping |
-| Inspection | Pass map, debug views, CPU and GPU timings, Tracy profiling, PIX and RenderDoc capture |
+| Inspection | Render Graph, render target inspection, CPU and GPU timings, Tracy profiling, PIX and RenderDoc capture |
 
-[Follow a frame](docs/rendering.md) · [Inspect the G-buffer](docs/rendering.md#g-buffer-contract) · [Install optional dependencies](docs/build.md#optional-ray-tracing-and-denoising)
+[Follow a frame](docs/rendering.md) · [Inspect the G-buffer](docs/rendering.md#g-buffer-contract) · [Ray tracing dependencies](docs/build.md#optional-ray-tracing-and-denoising)
 
 ### A closer look
 
@@ -61,10 +63,10 @@
 
 ## Project status
 
-The engine is under active development. APIs and asset formats can change.
-The [current state](docs/current-state.md) distinguishes the source at
-`1204218` from uncommitted changes to ray tracing and packaging. It also
-lists known limitations and the scope of past verification.
+The first stable release, v0.1.0, is in validation. APIs and asset formats can change.
+See the [current state](docs/current-state.md) for available features, validation
+results and known limitations. The [build guide](docs/build.md#build-verified-archives)
+covers local preview archives for Editor and Showcase.
 
 ## Documentation
 
@@ -170,6 +172,15 @@ synchronization.
 | [samples/](samples/) | Showcase and Terrain game solutions, settings and assets |
 | [scripts/](scripts/) | Build and asset setup scripts |
 | [agent/](agent/README.md) | Goals, decisions, task records and devlog |
+
+## License
+
+The original Boreal Engine code and shaders use the [MIT License](LICENSE).
+This includes the Editor, sample application code and build scripts.
+Third-party code and shader adaptations keep their respective licenses.
+The MIT grant does not cover scene data, models, textures, fonts, logos or other media.
+See the [Editor notices](editor/third-party-notices.md) and
+[Showcase notices](samples/borealshowcase/deploy/third-party-notices.md) for bundled components.
 
 ## Contact
 

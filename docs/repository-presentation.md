@@ -16,8 +16,10 @@ https://x.com/alexandgalkin
 
 ## Social preview
 
-Use a clean engine scene capture with confirmed artwork attribution. Keep the project name readable at thumbnail size. The [README](../README.md) uses the [ft-lab CC0 material test](images/README.md). Confirm village artwork attribution before preparing a branded preview from that scene.
+Use a clean engine scene capture with confirmed artwork attribution. Keep the project name readable at thumbnail size. The [README](../README.md) uses the [ft-lab material test](images/README.md). Confirm village artwork attribution before preparing a branded preview from that scene.
 
 ## License
 
-The repository has no root license file. Third-party assets and libraries retain their own licenses. See the [Showcase package notices](../samples/borealshowcase/deploy/third-party-notices.md).
+The [MIT License](../LICENSE) covers original code and shaders. Third-party components
+retain their own licenses. The grant excludes scene data and media. See the [Editor](../editor/third-party-notices.md)
+and [Showcase](../samples/borealshowcase/deploy/third-party-notices.md) package notices.

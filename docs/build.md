@@ -157,6 +157,9 @@ The [staging script](../engine/deploy/stage_scene.ps1) validates the selected
 levels and invokes the [asset cooker](../engine/deploy/texturecooker.cpp).
 For each .bscene, Deploy resolves the [binary products](cooked-assets.md#cook-and-load-a-scene)
 by ID and copies their original bytes, including LODs embedded in the mesh.
+The stock Showcase Deploy selection applies an [environment override](cooked-assets.md#deploy-archives)
+to the staged `test_pbr_material.bscene`. It uses Boreal's procedural `material_studio.btex`.
+Debug, Release, Editor and custom level selections keep the project's environment.
 This path does not import models, recompress textures or
 regenerate LODs. Source assets and sidecars are optional. Settings and
 input remain JSON in the config directory beside data. Legacy GUID-based JSON scenes still use the cooker.
@@ -184,12 +187,69 @@ and material libraries must stay within the model directory. Convert FBX
 assets to a supported package format first. Terrain materials and cover use
 glTF/GLB assets under the data root. Foliage also accepts OBJ.
 
-Copy the entire output directory, including `data`, shaders, DLLs, any
-runtime kernels and licenses. The destination needs the
+Copy the entire output directory, including `config`, `data`, DLLs, any
+staged shaders, runtime kernels and licenses. The destination needs the
 [Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 and the graphics capabilities listed above. Deploy resolves relative
 settings and data paths from the executable directory. It omits the editor,
 debug UI, profiler and capture backends.
+
+### Build verified archives
+
+The Editor archive supports [creating and opening scene projects](editor.md#open-a-project)
+on a machine without the source tree. Game compilation requires an engine checkout.
+
+For a local Windows preview, build Editor in Release and both the default Showcase
+and Texture Cooker in Deploy from the same full checkout. The stock Showcase build
+runs the cooker automatically. Use a new destination directory.
+
+```powershell
+powershell.exe -NoProfile -File scripts/package_release.ps1 -Destination engine/build/release/preview
+```
+
+[The packaging script](../scripts/package_release.ps1) checks the build number,
+revision, product version and configuration in all three executables. It checks
+the staged configuration, Editor templates and blank scene, fonts and Showcase UI
+against the stock files. MSBuild evaluates both application projects with the installed
+C++ toolchain to locate the matching DLLs, Radeon Rays kernels and runtime notices.
+The ten shared notices staged with Showcase must match the corresponding dependency,
+shader and Windows SDK files. Editor takes its SDK notices from its own selected SDK.
+The archive also contains licenses taken directly from the pinned SDK dependencies
+and importer sources. Use the same SDK selection and dependency roots as the build.
+Texture Cooker uses
+`--verify-package-products` to resolve both levels with the stock environment recipe.
+It checks all paths, compares the adapted scene's ID, schema and entire decoded document
+and requires byte-for-byte matches for the remaining products. It then loads both levels.
+The environment check runs before deployment replaces the previous package and again
+before archiving. It rejects extra entries and stale products that still have valid GUIDs.
+The standalone Showcase must also pass this check without an external package key.
+Validate an encrypted game with its own key provider separately.
+The script writes one Editor ZIP, one Showcase ZIP
+and `SHA256SUMS.txt`. The Editor shader list comes from [BorealEngine.slnx](../engine/BorealEngine.slnx).
+Add new HLSL sources and includes there before packaging. The check rejects missing
+tracked shaders and excludes undeclared local files. Each ZIP entry
+is read back and checked against its input. Distribute a directory only after
+the script exits successfully and the checksum list is present.
+
+- Extract each ZIP into its own empty directory outside the checkout. Verify
+  `Editor.exe` opens a project and renders a viewport. The Editor includes
+  editable HLSL, project templates and a blank level. Building a new game
+  also needs the matching source checkout and the tools listed above.
+- Launch `BorealShowcase.exe` from the extracted Showcase directory. Verify
+  `motion_vectors`, then switch to `test_pbr_material`. Game assets live in
+  `data/content.pak`. Engine DXIL is embedded by ShaderMake. Radeon Rays
+  requires the separate `radeonrays-kernels/` files at run time.
+- Both archives include [getting started instructions](windows-packages.md) as `README.md`,
+  the [MIT License](../LICENSE) for original code and shaders and separate dependency
+  notices, including the libraries compiled into the default runtime dependencies. Neither archive includes debug
+  symbols, capture tools, saved layouts or local benchmark data.
+
+For a final archive, rebuild from a clean checkout of the exact approved revision
+with an empty prerelease field in [version.json](../engine/version.json), then add
+`-Release`. The script rejects a dirty tree, a shallow checkout and stale executable
+version information. Local edits do not change the embedded Git revision. Use a
+fresh build for any changed source, including for a preview. Packaging creates no
+Git tag or remote release.
 
 ## Diagnose startup
 
@@ -197,7 +257,9 @@ debug UI, profiler and capture backends.
   copy the x64 SDK compiler and validator. The [shader compiler](../engine/source/render/source/interface/d3d12/d3d12shadercompiler.cpp)
   looks for `shaders/` beside the executable first. In development builds,
   if that directory is absent, it searches parent directories for `engine/shaders`.
-  Deploy loads the packaged sources. DXC compiles them at startup.
+  The default Deploy build embeds the engine permutations. Rebuild Deploy
+  after changing a shader. A game with project shaders still uses DXC for those
+  files. Setting `BorealUseShaderMake=false` also stages the engine sources for DXC.
 - **Wrong scene or missing model.** Check the working directory, the selected
   settings file and the level assets. After an LFS pull, rebuild if you
   launch from a staged output directory.

@@ -4,14 +4,35 @@
 
 1. **Polish regression completed.** The [project and pass checks](tasks/083-engine-release.md#project-and-pass-polish)
    cover scene and lighting changes, resize, Editor and packaged Showcase. Repeat on the release candidate.
-2. **Now — design and validate the [DXR backend](tasks/096-dxr-backend.md).** Start with device
-   support and backend selection. Compare visibility and closest hits on identical rays, then
-   moving instances and lighting. Keep software tracing available throughout.
-3. **Deferred — stabilize fullscreen 1080p at 30 FPS before release.** Three uncapped
-   [Sponza runs](research/software-tracing-budget/fullscreen.md) passed on the laptop.
-   Resume [frame pacing validation](research/software-tracing-budget/frame-pacing.md) with live input,
-   more scenes and target hardware for the [release milestone](tasks/094-30-fps.md).
-   [Calibrate presets](tasks/095-graphics-presets.md) against the measured software profile.
+2. **[DXR backend](tasks/096-dxr-backend.md) integrated.** Auto is the default for v0.1.0.
+   It tries DXR first and falls back to Radeon Rays when initialization fails.
+   GPU checks passed for builds, updates, unambiguous inline queries and the Showcase scene route.
+   The [BRDF comparison](tasks/096-dxr-backend.md#brdf-gpu-validation) reduced the DXR median
+   from 34.24 to 33.77 ms on Intel Sponza. Radeon Rays took 86.13 ms. These are offscreen results.
+   Three of four Full views still exceed 33.33 ms. The [motion checks](tasks/096-dxr-backend.md#motion-and-validation)
+   updated Sponza and Village without a full rebuild. [Auto fallback](tasks/096-dxr-backend.md#startup-failure-diagnostics)
+   passed three injected startup failures on the RTX and the unsupported-device check on Iris Xe.
+   [Stable bounce sampling](tasks/096-dxr-backend.md#stable-bounce-sampling) cut the largest
+   regional HDR difference between backends from 3.09% to 0.51%.
+   The [isolated ceiling and transition checks](tasks/096-dxr-backend.md#isolated-ceiling-light)
+   passed on both backends. The [Windows preview](tasks/083-windows-validation.md) opened,
+   saved and reopened a project. Repeat with the approved release binaries.
+3. **In validation — stabilize fullscreen 1080p at 30 FPS before release.**
+   [Nine uncapped runs](research/software-tracing-budget/release-pacing.md) passed on the laptop.
+   All three capped scenes averaged 30.00 FPS.
+   The [keyboard check](research/software-tracing-budget/release-pacing.md#fullscreen-with-keyboard-input)
+   recorded 3,806 displayed intervals with no drops and a 42.05 ms maximum.
+   The [Medium button with Auto](research/software-tracing-budget/release-pacing.md#auto-and-the-medium-button)
+   delivered 30.0017 FPS on the DXR laptop, with two intervals over 40 ms and no drops.
+   [Live input and scene transitions](tasks/083-windows-validation.md#debug-startup-and-input)
+   passed on the laptop. The [preset comparison](research/software-tracing-budget/presets.md)
+   led to two interactions at Quarter with PCF for Low and Half for Medium. The
+   [silhouette check](research/software-tracing-budget/presets.md#missing-reflection-samples)
+   reduced bright outliers in the goal profile from 2,834 to 410. The [longer balcony check](research/software-tracing-budget/presets.md#balcony-history-after-motion)
+   separated transient error from a roughly 5% wall difference. Retain the current sampling
+   after the [matched Medium check](research/software-tracing-budget/presets.md#matched-medium-and-full-on-the-balcony). Recheck
+   [image quality](tasks/095-graphics-presets.md), display intervals and the target
+   hardware for the [release milestone](tasks/094-30-fps.md).
    The longer-term target remains 60 FPS.
 4. **Ship the first stable release, v0.1.0.** Complete regression, packaging and distribution
    checks on the release candidate with both tracing paths.
@@ -25,13 +46,14 @@ Track the release candidate and remaining checks in [task 083](tasks/083-engine-
 
 - [x] Run the initial [project and pass regression](tasks/083-engine-release.md#project-and-pass-polish).
 - [ ] Complete [software tracing validation](tasks/094-30-fps.md) and repeat the checks on the release candidate.
-- [ ] Validate the [DXR backend](tasks/096-dxr-backend.md) and software fallback.
+- [x] Check [DXR, explicit software and Auto fallback](tasks/083-windows-validation.md#backend-selection-and-quality-checks) on the laptop.
+- [ ] Repeat the [DXR backend](tasks/096-dxr-backend.md) and software checks with the release revision on target hardware.
 - [x] Establish RAII ownership, separate frame stages in DeferredRenderer and
   complete the [GPU resource lifetime audit](../docs/gpu-resources.md#resource-lifetime-audit-2026-12-22).
 - [x] Introduce a transient resource pool and build the [Render Graph](../docs/rendering.md#frame-graph).
 - [x] Migrate the direct-queue passes and [check frame outputs](../docs/rendering.md#frame-graph-validation) across scene changes and resize.
 - [x] Implement [frame threading and queue scheduling](tasks/088-render-thread.md), including the optional GPU Submission Thread.
-- [ ] Run final submission and queue comparisons after feature work and select release defaults.
+- [x] [Compare recording, submission and overlap](research/software-tracing-budget/queues.md). Keep inline submission, up to four graph lists, automatic geometry splitting and Direct.
 - [x] Refresh [Debug Menu, Render Graph and GPU diagnostics](../docs/tools.md#frame-inspection) for the resulting execution model.
 - [x] Design the Boreal Engine logo and prepare application icons for v0.1.0.
 - [x] Define the engine version and generate build metadata in core.
@@ -52,6 +74,10 @@ Track the release candidate and remaining checks in [task 083](tasks/083-engine-
 - [x] Cook standalone [2D Texture Assets](../docs/cooked-assets.md) and verify all mip levels through D3D12 readback.
 - [x] Write `.btex` textures with per-mip LZ4 and Zstd compression and optional editor metadata. Read legacy `.basset` v1 and v2.
 - [x] Cook LOD0 primitives as `.bmesh`, resolve by product ID and verify D3D12 vertex and index readback.
+- [x] [Export and verify project and scene fixtures](../docs/file-formats.md) with the development writer.
+- [x] [Package and launch separate Editor and Showcase previews](tasks/083-windows-validation.md).
+- [x] Include MIT for original code and shaders and [use Boreal studio lighting in the stock archive](tasks/083-windows-validation.md#environment-provenance).
+- [ ] Review final notices and redistribution terms for the files being published.
 - [ ] Freeze final project and scene files from the release candidate.
 - [ ] Verify clean builds, scene regressions and packaged startup.
 - [ ] Publish v0.1.0 with a Git tag, changelog and Editor and Showcase archives.
@@ -74,7 +100,7 @@ Track the release candidate and remaining checks in [task 083](tasks/083-engine-
   source control, logs and package manifests. Document client-side protection limits.
 - [x] Smoke-test Showcase startup from isolated encrypted and plain packages without model sources.
   Compare all product bytes, test random reads and reject incorrect or missing keys and damaged records.
-- [ ] Visually check packaged scenes and browser previews and compare GPU mip readback against the loose products.
+- [x] [Check both packaged scenes, browser previews and all material mips](tasks/083-windows-validation.md#archives) against the loose products.
 - [ ] Asset hot reload and streaming.
 - [ ] Material authoring and a graphical dependency viewer.
 - [ ] Evaluate a shared derived data cache for team builds.

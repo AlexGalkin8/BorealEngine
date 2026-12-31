@@ -35,7 +35,7 @@ if ($LASTEXITCODE -eq 0) { & "$out\timings.exe" }
 ## Mesh decals
 
 Build Release first. The fixture covers negative grid coordinates, mirrored
-and nonuniform scale, triangle edges, projection depth, independent layers,
+and nonuniform scale, tilted prism pruning, triangle edges, projection depth, independent layers,
 oversized triangles, malformed indices, matching footprints and a stack of 19
 texture indices in a single grid. Pass the Showcase data path to
 load Intel Sponza and the three standalone models and compare indexed
@@ -164,7 +164,9 @@ if ($LASTEXITCODE -eq 0) { & ./engine/build/checks/rendergraphrecordingcheck.exe
 ## Shared shader headers
 
 Compile the same translation unit as C++ and HLSL to catch name collisions
-and validate the shared layouts and packed point shadow indices.
+and validate the shared layouts and packed point shadow indices. The CPU check
+also covers all one-based cosine sample codes, probe positions and visibility
+bits, including the zero GGX marker and a follower of ray zero.
 
 ~~~powershell
 $check = "engine\tests\render\sharedheaderscheck.hlsl"
@@ -172,6 +174,301 @@ cl /nologo /std:c++20 /TP /EHsc /DNOMINMAX /DBOREAL_RELEASE /Iengine\include /Ie
 if ($LASTEXITCODE -eq 0) { & "$env:TEMP\sharedheaders.exe" }
 dxc -HV 2021 -T cs_6_6 -E computeShader -I engine/shaders -Fo "$env:TEMP\sharedheaders.dxil" $check
 ~~~
+
+## Ray tracing backend selection
+
+Run the CPU check from a Visual Studio Developer PowerShell at the repository root.
+It uses fake backend factories and needs neither a GPU nor the Radeon Rays runtime.
+
+```powershell
+cl /nologo /std:c++20 /EHsc /W4 /WX /Iengine\include /Fo"$env:TEMP\raytracingselectioncheck.obj" /Fe"$env:TEMP\raytracingselectioncheck.exe" engine\tests\render\raytracingselectioncheck.cpp
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\raytracingselectioncheck.exe" }
+```
+
+The check covers the Auto default for an empty or unset variable, explicit software requests,
+missing device features, failed queries, unavailable pipelines,
+software failure and strict DXR selection. The DXR success cases simulate a working factory.
+
+[dxrpipelinecheck.cpp](dxrpipelinecheck.cpp) passes the production DXR pipeline descriptions to a
+CPU stand-in for the pipeline manager. It validates the shader permutations, root constants and
+descriptor slots. Its 3,072 startup combinations cover capability queries, the three requests,
+failure at each pipeline and software availability. It checks which pipeline fails first and
+whether selection stops or falls back. No graphics device or engine build is required.
+
+~~~powershell
+$check = "engine/build/checks/dxrpipelines"
+New-Item -ItemType Directory -Force $check | Out-Null
+$src = "engine/source/render/source"
+cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MD /DBOREAL_RELEASE /DNDEBUG /DNOMINMAX `
+  /Iengine/include /Iengine/include/engine/render /Iengine/source/core/include "/I$src" `
+  engine/tests/render/dxrpipelinecheck.cpp "$src/interface/pipelinestate.cpp" "$src/shaderpermutation.cpp" `
+  "/Fo$check/" "/Fe$check/check.exe"
+if ($LASTEXITCODE -eq 0) { & "$check/check.exe" }
+~~~
+
+For integration, start Showcase on `motion_vectors` with each
+[startup request](../../../docs/rendering.md#ray-tracing-backend-selection). Check the device log
+and the selected backend once per renderer. A strict DXR rejection must occur before scene loading
+without creating a software tracer.
+
+For a repeatable GPU test on a DXR-capable device, build the
+[tracing cache check](#tracing-cache-check) and Release Showcase first. Pass the test executable
+and matching runtime directory. The script starts a fresh process for each case. It keeps logs,
+a private shader tree and a private shader cache under `engine/build/checks/tracing-startup/`.
+
+~~~powershell
+& engine/tests/render/check_tracing_startup.ps1 -Check "$out\tracingcachecheck.exe"
+~~~
+
+The [startup check](check_tracing_startup.ps1) runs the healthy default, forced software and
+strict DXR, then rejects an invalid value. It injects a compiler error into each DXR pipeline
+in its private copy. Auto must complete 38 frames on Radeon Rays with the expected reason.
+Strict DXR must stop before any lighting frame. Restoring the shaders must bring back DXR with
+no environment override. These runs exercise initialization and fallback, not driver faults.
+
+## DXR acceleration structure checks
+
+Run these commands from a Visual Studio Developer PowerShell at the repository root.
+[dxrlayoutcheck.cpp](dxrlayoutcheck.cpp) only uses the D3D12 headers. It checks BLAS range
+placement and addressing, TLAS update bindings, row order for mirrored affine transforms,
+ray batch ranges, stage splits, CSM coverage and dispatch limits. It creates no device and needs no engine build.
+
+```powershell
+$check = "engine/build/checks/dxr"
+New-Item -ItemType Directory -Force $check | Out-Null
+cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MD /DBOREAL_RELEASE /DNDEBUG /DNOMINMAX `
+  /Iengine/include /Iengine/include/engine/render /Iengine/source/core/include `
+  engine/tests/render/dxrlayoutcheck.cpp /Fo"$check/layout.obj" /Fe"$check/layout.exe"
+if ($LASTEXITCODE -eq 0) { & "$check/layout.exe" }
+```
+
+[submissionretirementcheck.cpp](submissionretirementcheck.cpp) uses a simulated Direct queue.
+Run it from the same Developer PowerShell after creating `$check` above. A zero exit code means
+that a missing fence, partial completion and 32 successive scene replacements with two submissions
+in flight all retained and destroyed their owners at the expected fence. No GPU is involved.
+
+```powershell
+cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MD /DBOREAL_RELEASE /DNDEBUG /DNOMINMAX `
+  /Iengine/include /Iengine/include/engine/render /Iengine/source/core/include `
+  engine/tests/render/submissionretirementcheck.cpp /Fo"$check/retire.obj" /Fe"$check/retire.exe"
+if ($LASTEXITCODE -eq 0) { & "$check/retire.exe" }
+```
+
+[dxraccelerationcheck.cpp](dxraccelerationcheck.cpp) requires the x64 Release engine library.
+To build the GPU test without running it, use the Release compile and link command under
+[Radeon Rays wide BVH check](#radeon-rays-wide-bvh-check). Set `$check` to
+`"engine/build/checks/dxr"` and replace `radeonwidebvhcheck.cpp` with `dxraccelerationcheck.cpp`.
+Stop after compilation. The test uses the internal D3D12 builder directly, regardless of `BOREAL_RAY_TRACING`.
+
+**GPU run** — install Windows Graphics Tools and place the Release runtime DLLs next to
+`check.exe` or on `PATH`. Run `& "$check/check.exe"` on an eligible adapter. Confirm GPU-based
+validation in the log. Treat `SKIP` as unavailable hardware, never as a successful validation.
+
+The test builds one indexed triangle at a nonzero offset. It decodes two instances after the
+initial build, an in-place transform update and a replacement in three Direct submissions.
+It also discards a recorded list before submission and checks invalid inputs. After the update
+fence completes, releasing that TLAS must remove its scratch allocation without waiting for the
+replacement fence. The BVH group must return to its original allocation count. A warning or error
+from the D3D12 info queue fails the test. This check covers build commands and lifetime. It issues no traversal queries.
+
+## DXR scene geometry check
+
+Build [dxrgeometrycheck.cpp](dxrgeometrycheck.cpp) with the Release command in
+[Radeon Rays wide BVH check](#radeon-rays-wide-bvh-check). Change `$check` to
+`"engine/build/checks/dxrgeometry"` and replace `radeonwidebvhcheck.cpp` with `dxrgeometrycheck.cpp`.
+Omit `/DELAYLOAD:d3d12.dll` because this test imports no D3D12 entry points.
+Make the Release DLLs available on `PATH` and run `& "$check/check.exe"` without arguments.
+This CPU check exercises a static singleton, BLAS sharing, different triangle sets after scaling,
+mirrored winding, LOD fallback, late shading data and rejected transforms. It checks a thin triangle
+at a translation of 4,096 units and compares the primitive stream after rotation, shear and scaling.
+A repeated index must not force a full rebuild for ordinary motion. The test creates no graphics device.
+
+## DXR inline query check
+
+Build [dxrquerycheck.cpp](dxrquerycheck.cpp) with the Release command in
+[Radeon Rays wide BVH check](#radeon-rays-wide-bvh-check). Change `$check` to
+`"engine/build/checks/dxrquery"` and replace `radeonwidebvhcheck.cpp` with `dxrquerycheck.cpp`.
+Copy the DLLs and `radeonrays-kernels` as described there.
+
+- `& "$check/check.exe"` checks the inputs and expected hit records against CPU triangle
+  intersections without creating a graphics device. Expect 512 hits and 512 misses.
+- `& "$check/check.exe" --gpu` additionally enables D3D12 GPU-based validation and compares
+  Radeon Rays and DXR on the same adapter. Windows Graphics Tools and both backends are required.
+  Check for `PASS DXR and Radeon Rays query parity`. A `SKIP` leaves parity unverified.
+
+The GPU test issues visibility and closest-hit queries for 1,027 rays at offset 3. It checks
+untouched guard slots, inactive rays, non-unit directions, clipped intervals, both faces,
+mirrored instances, primitive remapping and per-stage counters with partial CSM reuse.
+For 256 of the strict rays, one interval endpoint is the nearest representable float above
+or below the first hit distance. Only the exact endpoint belongs to the boundary diagnostic.
+The 1,024 strict rays must agree on visibility, miss state, global triangle and barycentrics
+(absolute tolerance `1e-5`). The test logs a shared edge, coplanar tie and interval boundary separately.
+
+The same `--gpu` run also selects strict DXR through the scene factory. It builds a singleton,
+replaces it with two instances sharing one mesh and activates materials after the sky-only build.
+It submits a mirrored transform update without a CPU wait on the previous build. Check the moved
+hits, positions, normal and tangent axes against the reference before and after a fresh build.
+The test also checks first-time shading during motion, unchanged transforms, history revisions,
+a winding change, failure and retry of a snapshot replacement, and an empty scene.
+
+## DXR renderer checks
+
+Build [tracingcachecheck](#tracing-cache-check) and [scenetransitioncheck](#scene-transition-check)
+against the same x64 Release library. Run each command from the repository root in a fresh process.
+The scene, lighting and timing checks verify the startup request and check backend selection
+again on each sampled frame. A strict DXR run fails if the active backend changes. Auto fallback
+must retain its DXR diagnostic, and a frame using traced lighting must have an active tracer.
+The following example assumes both executables and their runtime dependencies are in `$out`.
+
+~~~powershell
+$data = (Resolve-Path 'samples\borealshowcase\data').Path
+$previousTracing = $env:BOREAL_RAY_TRACING
+$previousAsync = $env:BOREAL_ASYNC_GI
+try {
+    $env:BOREAL_RAY_TRACING = 'dxr'
+    $env:BOREAL_ASYNC_GI = '1'
+    foreach ($mode in '--switches', '--late-fallback', '--batches') {
+        & "$out\tracingcachecheck.exe" $data $mode
+        if ($LASTEXITCODE) { throw "DXR lighting failed for $mode" }
+        & "$out\tracingcachecheck.exe" $data $mode --cpu-validation
+        if ($LASTEXITCODE) { throw "DXR geometry bindings failed for $mode" }
+    }
+    foreach ($mode in '--full', '--dynamic', '--native', '--native-dynamic') {
+        & "$out\scenetransitioncheck.exe" $data $mode
+        if ($LASTEXITCODE) { throw "DXR route failed for $mode" }
+    }
+} finally {
+    $env:BOREAL_RAY_TRACING = $previousTracing
+    $env:BOREAL_ASYNC_GI = $previousAsync
+}
+~~~
+
+Expect `Strict DXR active` and a successful exit. The [shared checks](raytracingchecks.hpp)
+verify strict selection at creation and check recorded GI, reflection and deferred lighting
+nodes on Direct even when asynchronous GI is requested. Software and Auto select their backend
+on demand. Repeat the lighting switches with `BOREAL_RAY_TRACING=software` and `auto` to exercise
+both paths. Verify the selected backend in the log. The `--cpu-validation` flag limits D3D12
+validation to the CPU, but the test still renders on the GPU. The route test uses the D3D12
+CPU debug layer. Scene checks validate lighting methods, nonempty output and history behavior.
+Compare linear radiance separately.
+
+## DXR timing comparison
+
+Build [tracingbenchmark.cpp](tracingbenchmark.cpp) with the Release flags, includes, libraries
+and runtime used for the [tracing cache check](#tracing-cache-check). Replace the source,
+object and executable names in the compile command. Run from the repository root with `$out`
+pointing to the directory containing the benchmark executable and both tracing runtimes.
+
+~~~powershell
+$data = (Resolve-Path 'samples\borealshowcase\data').Path
+$previousTracing = $env:BOREAL_RAY_TRACING
+$previousAsync = $env:BOREAL_ASYNC_GI
+$previousCache = $env:BOREAL_PSO_CACHE
+try {
+    $env:BOREAL_ASYNC_GI = '0'
+    $env:BOREAL_PSO_CACHE = 'off'
+    foreach ($tag in 'dxr1','software1','software2','dxr2') {
+        $env:BOREAL_RAY_TRACING = $tag -replace '\d+$',''
+        & "$out\tracingbenchmark.exe" $data "$out\$tag.tsv"
+        if ($LASTEXITCODE) { throw "Benchmark failed for $tag" }
+    }
+} finally {
+    $env:BOREAL_RAY_TRACING = $previousTracing
+    $env:BOREAL_ASYNC_GI = $previousAsync
+    $env:BOREAL_PSO_CACHE = $previousCache
+}
+~~~
+
+This test uses the [same four views](../../../agent/tasks/096-dxr-backend.md#lighting-comparison-on-the-same-adapter)
+at 1920 × 1080 on Direct. It records local timestamps without target copies, ray counters or
+a validation layer. The camera moves through a fixed sequence at a simulated 30 Hz. No window,
+frame limiter or present is involved. Keep lighting, geometry and scene data identical across runs.
+Record GPU clocks and temperature separately to identify thermal drift.
+
+- Group TSV rows by view and tick within one run. Exclude warm-up ticks 0–63 and settling
+  ticks 160–191. Compare motion 64–159 and static 192–287 separately, then pool frames.
+- For each frame, compute `max(begin_ms + ms) - min(begin_ms)` over `list` rows.
+  Sum only `zone` rows whose last path component starts with `RT ` for backend tracing time.
+  This includes software compaction when active. A nested traversal or list would double count work.
+- Check the first view's tick 0 separately for `Deferred renderer/Build DXR BLAS/TLAS`
+  or `Deferred renderer/Build ray tracing scene BVH`. A camera move does not update the TLAS.
+- The console reports allocator snapshots in MiB. BVH is included in DEFAULT allocations.
+  Build scratch is the last build requirement. Neither that value nor sampled VRAM is a peak.
+
+### Ray counts on the timing route
+
+To compare ray budgets, repeat the same route with `--counts` in a separate process per backend.
+Inside the same environment block, use a different file for each counter run.
+
+~~~powershell
+foreach ($backend in 'software','dxr') {
+    $env:BOREAL_RAY_TRACING = $backend
+    & "$out\tracingbenchmark.exe" $data "$out\$backend-counts.tsv" --counts
+    if ($LASTEXITCODE) { throw "Ray counters failed for $backend" }
+}
+~~~
+
+The counter run waits for each submission. It reads the previous frame at the next render and
+checks the frame ID. One final render drains the last readback after all four views. Each of the
+1,152 frames has one row per logical ray stage. Compare the same motion and static windows.
+Use `submitted` for ray slots, `valid` for active rays, `hits` for intersections and `csm_resolved`
+for sun visibility resolved by cascade maps. The two GI bounce queries share a stage.
+The shared diffuse and sky primary counts once. Counter runs do not report GPU timings.
+
+### Offline timing report
+
+The benchmark writes a sibling `.partial` file and publishes the TSV only after all views finish
+and the stream closes successfully. A failed rerun leaves the previous TSV in place. Check the
+exit code before including its output in a comparison.
+
+Build [tracingreport.cpp](tracingreport.cpp) from a Developer PowerShell. It shares the
+[camera route and measurement windows](tracingroute.hpp) with the benchmark and only needs the
+C++20 standard library. Reading saved files creates no graphics device.
+
+~~~powershell
+$check = "engine/build/checks/tracingreport"
+New-Item -ItemType Directory -Force $check | Out-Null
+cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MD /W4 /WX engine/tests/render/tracingreport.cpp `
+  "/Fo$check/report.obj" "/Fe$check/report.exe"
+if ($LASTEXITCODE) { throw "Cannot build tracing report" }
+& "$check/report.exe" software "$out/software1.tsv" "$out/software2.tsv" --vs dxr "$out/dxr1.tsv" "$out/dxr2.tsv"
+if ($LASTEXITCODE) { throw "Invalid timing comparison" }
+~~~
+
+Omit `--vs` and the second group for a single report. Use `dxr` on both sides to compare DXR
+revisions. Keep the executable and corresponding shader tree together for each run. Each TSV
+must contain all 1,152 frames in route order. The reader checks the build marker, query paths,
+software traversal children, list sequence and frame IDs. It rejects duplicate runs with the
+same initial timestamp. A matching layout cannot verify shader revisions, clocks or image quality.
+
+- Each group pools the 768 measured frames per file. The report shows motion, stationary and
+  pooled samples for each view. Graph p50 and p95 use linear interpolation on sorted durations.
+- `Trace` includes the ten outer query zones once. `Gen` sums both continuation generation
+  stages across both signals. `Shade` sums the two primary hit shading zones. The columns report
+  medians of frame totals. `Over` counts frames above the exact 30 FPS budget.
+- `Cut95` estimates the uniform reduction in `Gen + Shade` needed to fit at least 95% of frames
+  assuming all other work costs the same. Sort `max(0, graph - 1000/30) / (Gen + Shade)` per
+  frame and take rank `ceil(0.95 * N)`. A value above 100% means those stages alone cannot close
+  the gap. This estimate excludes presentation and frame pacing.
+
+### NRD stage timings and view depth
+
+In a profiling build, set `BOREAL_PROFILE_NRD=1` before starting the timing
+benchmark above. In the TSV, look for `Pack inputs` and the dispatches below
+`NRD REBLUR Diffuse`, `NRD REBLUR Specular` and `NRD RELAX Diffuse`. Repeated
+names get a numeric suffix starting at 2. A history reset adds clear dispatches.
+Only the first 32 dispatches per NRD call receive child timestamps to leave
+room for other zones. The parent still covers the whole denoiser. Do not add
+the parent to the children. Extra timestamp boundaries may change timings.
+Keep instrumentation identical on both sides of any comparison.
+
+Run `scenetransitioncheck.exe <data-root> --nrd-depth` with Release, debug names,
+NRD and a tracing backend. It uses `test_pbr_material` at 1920 × 1080 and checks
+the three active `NrdViewZ` allocations while varying the far plane. All three
+must grow together just above 32,752 units and shrink on return. The test then
+turns traced sky off to activate XeGTAO RELAX. It restores traced sky, checks
+that the extra AO history retires after 30 idle submissions and requests an AO
+preview to exercise reactivation. Other scene routes skip these checks.
 
 ## Lighting plan check
 
@@ -220,9 +517,13 @@ This test does not measure frame time or compare images.
 
 Build Release x64 and follow the [pass lifetime check](#pass-lifetime-check)
 above, substituting `tracingcachecheck` for `passlifetimecheck` in the compiler
-and executable paths. Run without arguments for the cache dependency matrix,
-buffer sizes, idle grace period, reuse and retirement behind a pending Direct
-fence. The test enables the D3D12 debug layer and GPU validation when available.
+and executable paths. Pass `--cpu-only` by itself to test all 64 hit cache
+pipeline combinations and the CPU lifetime rules before creating a graphics device.
+
+Run without arguments to also check buffer sizes, idle grace period, reuse and
+retirement behind a pending Direct fence. The test enables the D3D12 debug layer
+and GPU validation when available. `--cpu-validation` disables GPU validation
+but still submits GPU work.
 
 For the optional offscreen scene check, stage the Radeon Rays runtime alongside
 the test executable and pass the Showcase data root from the repository root.
@@ -235,8 +536,10 @@ Copy-Item -LiteralPath "$release\radeonrays-kernels" -Destination $out -Recurse 
 
 The scene check renders `test_pbr_material` at 160 × 90 with the Showcase HDR
 environment. It switches reflections, BRDF continuation, separate sky sampling,
-single-hit tracing and disabled caches. Buffer totals include recently used
-tables within the grace period. Additional frames verify the legacy shadow-only request,
+single-hit tracing and disabled caches. The graph must contain exactly one
+`BrdfCosineSamples` buffer for cached Full BRDF, with or without reflections,
+and none for Lambert or disabled hit caching. Buffer totals include recently
+used tables within the grace period. Additional frames verify the legacy shadow-only request,
 the cache and CSM exclusions, paired shadows, primary pairing with and without the
 diffuse sky producer, and clearing all three statuses when switching back to Off.
 With NRD present, check local history IDs across sample count changes, full and
@@ -347,7 +650,19 @@ $data = (Resolve-Path 'samples\borealshowcase\data').Path
 & "$out\scenetransitioncheck.exe" $data
 & "$out\scenetransitioncheck.exe" $data --dynamic
 & "$out\scenetransitioncheck.exe" $data --native-dynamic
+& "$out\scenetransitioncheck.exe" $data --presets
 ~~~
+
+Use Release with debug names, NRD and one of the two supported tracing backends
+for `--presets`. The test applies Low, High, Medium and a two-ray custom override
+on the same renderer. It checks the graph settings and both active history surface
+sizes on the next two frames at each step. The three global choices use two GI hits
+and 480 × 270, 1920 × 1080 and 960 × 540 receivers respectively at 1080p.
+A 961 × 541 viewport must produce
+241 × 136 diffuse and 481 × 271 reflection receivers with the custom divisors.
+Switching to many_lights keeps these settings. The test restores PBR at 1080p,
+checks TAA history at scene and viewport boundaries and samples local DXGI usage.
+This is a synchronized correctness check. Use a separate run for timing.
 
 The default route keeps one renderer alive across `test_pbr_material`,
 `directional_shadows`, `many_lights` and the return to `test_pbr_material`.
@@ -365,7 +680,7 @@ across resets.
 
 `--dynamic` moves a sphere, a point light and the sun on the PBR scene at
 160 × 90. `--native-dynamic` repeats this offscreen check at 1920 × 1080.
-Both modes require software tracing. They check the two shadow passes, AO
+Both modes require a working tracing backend. They check the two shadow passes, AO
 scheduling with traced sky and irradiance, and history after a camera cut.
 For hard directional shadows, moving the sphere must change visibility at
 pixels with unchanged nonzero depth and unchanged world normal in the RGB8
@@ -386,8 +701,8 @@ The viewer test compares the center pixel of the base color preview and
 Final against readback from the corresponding frame (one RGB8 step per
 channel). Closing the viewer must remove its previews and pixel readback.
 
-For a separate startup fallback check, stage the default route in a private
-directory. Omit `boreal-radeonrays.dll` first, then provide the DLL without
+For a separate startup fallback check, set `BOREAL_RAY_TRACING=software` and stage the default
+route in a private directory. Omit `boreal-radeonrays.dll` first, then provide the DLL without
 `radeonrays-kernels`. The renderer should identify the missing path in each
 case and use SSGI. Restore both and confirm Software GI on the PBR scene.
 Run each case in a fresh process.
@@ -397,6 +712,11 @@ and `village_street` as the first two stops. This loads the full scene assets
 even at the small output resolution. Use `--native` for the same route at
 1920 × 1080. Use `--native-repeat` to run three rounds at that resolution in one
 process. Compare returns to Sponza after all three scenes have entered the cache.
+The repeated native route also samples DXGI local usage on the selected adapter during each
+load, upload and render sequence. The sampler sleeps 5 ms between queries. Report the observed
+peak and budget, end usage, sample count and any failures. Reject incomplete memory readings.
+The operating system can update its counters less frequently and short peaks can be missed.
+These process-level samples complement D3D12MA allocation and block statistics.
 Allow enough system and GPU memory. Each frame waits for readback, so this test
 checks correctness and memory use only.
 
@@ -414,7 +734,8 @@ and AA off. The normal executable uses the real allocator throughout.
 
 Run the CPU check for preset round trips, shared pass budgets and preserved
 scene and camera settings. Release also checks per-pass resets, explicit hybrid selection,
-reflection paths and Debug Menu settings restored over a different startup method. Use
+reflection paths, the saved PCF limit for global Low, named preset round trips and
+explicit overrides from an older Debug Menu layout. Use
 /DBOREAL_DEPLOY to check preset logic without Debug Menu controls.
 
 ```powershell
@@ -534,6 +855,35 @@ Check scheduler drift, recovery from missed deadlines, disabled pacing and a rea
 timer interval. This CPU check has no upper time bound on a busy machine. Use PresentMon
 for display cadence and record foreground status separately.
 
+For a native 1080p run, use the [fullscreen profile](../../../docs/command-line.md#fullscreen-software-tracing-check).
+Wait for the scene, shaders and histories to settle. From a separate shell, capture a single
+process with PresentMon 2.6.1. Leave enough time to return focus to the sample. Choose a new
+CSV path for every run. The example uses a 15 second delay and records 70 seconds.
+
+```powershell
+$sample = Get-Process -Name BorealShowcase -ErrorAction Stop
+if (@($sample).Count -ne 1) { throw 'Expected one Showcase process.' }
+$csv = Join-Path $env:TEMP ("boreal-" + [guid]::NewGuid().ToString('N') + ".csv")
+& PresentMon.exe --process_id $sample.Id --v1_metrics --qpc_time --delay 15 --timed 70 --terminate_after_timed --output_file $csv
+if ($LASTEXITCODE) { throw 'PresentMon failed.' }
+& engine/tests/render/measure_presentation.ps1 -Capture $csv
+```
+
+[The reader](measure_presentation.ps1) expects one DXGI swap chain and SyncInterval 1.
+It reports drops separately and computes FPS, nearest-rank percentiles and the slowest rolling
+30 intervals from `msBetweenDisplayChange`. `OverBudget` counts intervals strictly longer
+than 1000/30 ms. At a 30 FPS cap, monitor refresh variation can put many intervals just
+above that threshold. Check the tail separately.
+
+To exclude camera cuts or loads with a synchronized log, pass `-QpcRange @('first-last', 'first-last')`
+with the actual QPCTime of the first and last Present for each block, inclusive. Windows of 30
+displayed intervals never cross blocks. Use `-CheckUncapped` only with the limiter disabled.
+It requires at least 60 displayed seconds, 30 FPS on average and a p95 within 1000/30 ms.
+A CSV alone cannot establish focus, resolution, camera motion or the selected backend.
+Record that evidence with the [run](../../../agent/research/software-tracing-budget/release-pacing.md).
+Run `& engine/tests/render/check_presentation.ps1` for synthetic controls. They cover
+missed and dropped frames, disjoint ranges, invalid captures and both uncapped limits.
+
 ```powershell
 cl /nologo /std:c++20 /EHsc /DNOMINMAX /Iengine\include /Fo"$env:TEMP\framepacer.obj" /c engine\source\platform\source\framepacer.cpp
 if ($LASTEXITCODE -eq 0) {
@@ -543,7 +893,8 @@ if ($LASTEXITCODE -eq 0) {
 ```
 
 After a Release x64 build, exercise the idle queue shortcut, previously observed messages,
-cross-thread sends, timers, close and quit with a message-only window.
+cross-thread sends, timers, close and quit with a message-only window. The same test loads
+input settings from a UTF-8 directory and filename and checks the resulting camera parameters.
 
 ```powershell
 cl /nologo /std:c++20 /EHsc /MD /DNOMINMAX /DUNICODE /DBOREAL_RELEASE /Iengine\include `
@@ -575,6 +926,9 @@ $debugOutput = Resolve-Path samples/borealshowcase/build/bin/x64/Debug
 $env:PATH = "$debugOutput;$env:PATH"
 .\engine\build\checks\gpumanagercheck.exe samples/borealshowcase/data/hdri/material_studio.btex
 ```
+
+The check submits two concurrent upload bursts. After the fence completes, each list
+may keep one regular page. The next recording must reuse a page at offset zero.
 
 The check exercises all six directed queue waits, same-queue ordering,
 empty and invalid fences and a Copy to Compute to Direct readback. It waits
@@ -687,6 +1041,7 @@ reads back its world positions and normal transform. It checks that the
 static mesh stays intact, the scene bounds change, and the same GPU buffers
 survive a transform edit. It also tests activating GI after a sky-only
 snapshot and then moving the mesh while only the sky pass runs.
+All three scene tests explicitly request Radeon Rays, including on DXR-capable hardware.
 The scene check alternates between empty, valid, transparent and degenerate
 geometry. It verifies that an empty revision is cached, old BVH data is
 retired and the BVH can be built again after a revision change.
@@ -759,9 +1114,10 @@ Repeat with `BOREAL_DEBUG` or `BOREAL_DEPLOY` in place of `BOREAL_RELEASE`.
 
 ## Shader permutations
 
-Run this CPU check to verify 65 sources and 238 unique stage IDs, order-independent
+Run this CPU check to verify 66 sources and 246 unique stage IDs, order-independent
 define sets, conflicting defines, invalid families, paired ray material
-variants with and without mesh decals, Wide BVH build and traversal keys,
+variants with and without mesh decals, separate BRDF generators for diffuse
+and specular rays, local and published sample records, Wide BVH build and traversal keys,
 development-only filtering and project isolation.
 
 ```powershell
@@ -773,7 +1129,7 @@ Pop-Location
 ```
 
 See [ShaderMake builds](../../../docs/rendering.md#shadermake-build)
-for Deploy. Check that all 238 stages compile and the packer preserves 205 IDs.
+for Deploy. Check that all 246 stages compile and the packer preserves 213 IDs.
 After building Deploy, repeat the CPU check with `/DBOREAL_COOKED_PERMUTATIONS`
 and `/I../../obj/render/x64/Deploy/shadermake` added to the compile command.
 This checks every ID against the generated header, including the absence of all

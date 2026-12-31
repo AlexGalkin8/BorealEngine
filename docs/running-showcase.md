@@ -36,6 +36,8 @@ to the executable. See [Build a Deploy package](build.md#build-a-deploy-package)
 |---|---|
 | `intel_sponza` | Directional lighting, the sky and indirect light in the atrium |
 | `cornell_box_spheres` | Diffuse color bleeding, shadow filtering and reflections |
+| `directional_shadows` | Cascade coverage and directional shadow filtering |
+| `village_street` | Outdoor lighting, shadows and moving the camera between buildings |
 | `many_lights` | Tiled light culling and the point-shadow cubemap budget |
 | `test_pbr_material` | glTF materials |
 | `motion_vectors` | Motion vectors and temporal history |
