@@ -128,12 +128,35 @@ if not exist "%CHECK%" mkdir "%CHECK%"
 cl /nologo /std:c++20 /EHsc /MD /O1 /Gy /DNDEBUG /DUNICODE /D_UNICODE /DBOREAL_RELEASE /DBOREAL_PROFILING /DNOMINMAX ^
   /Iengine\include /Iengine\third_party\tinygltf\source editor\tests\fileformatcheck.cpp ^
   /Fo"%CHECK%\fileformatcheck.obj" /Fe"%CHECK%\fileformatcheck.exe" /link /LTCG ^
-  editor\build\obj\x64\Release\assetfiles.obj ^
+  editor\build\obj\x64\Release\assetfiles.obj editor\build\obj\x64\Release\projectgenerator.obj ^
   editor\build\obj\x64\Release\levelstorage.obj editor\build\obj\x64\Release\projectdescriptor.obj ^
   engine\build\lib\engine\x64\Release\engine.lib engine\build\assimp\install\release\lib\assimp.lib ^
   user32.lib ole32.lib uuid.lib shell32.lib
 "%CHECK%\fileformatcheck.exe" "%CHECK%\run-%RANDOM%"
+"%CHECK%\fileformatcheck.exe" "%CHECK%\create-%RANDOM%" --new-project editor\build\bin\x64\Release
 ```
+
+The `--new-project` check accepts an Editor output directory or an extracted Editor ZIP
+directory. It exercises both standalone and checkout templates in scratch folders,
+including a Unicode name, saving and moving a project, incomplete templates, missing
+input and an existing destination. It leaves the installation unchanged.
+
+To prepare a portable compatibility fixture, pass the stock Editor config directory.
+The test writes a new descriptor and a schema 3 binary scene through the Editor.
+It checks that saving retains the scene ID, then reopens the project with exposure
+−1.25 EV, directional lighting enabled and the solar disk disabled.
+
+```bat
+set "SOURCE=%CHECK%\writer-%RANDOM%-%RANDOM%"
+"%CHECK%\fileformatcheck.exe" "%SOURCE%" --export editor\config
+"%CHECK%\fileformatcheck.exe" "%CHECK%\reader-%RANDOM%-%RANDOM%" --verify "%SOURCE%\fixture"
+```
+
+Keep the entire `fixture` folder from the final release build. Pass its path to
+`--verify` on a later build. The reader copies all four files to a fresh scratch
+directory before opening the project. Its own version can differ from the writer.
+Recreating the files with the new build only tests the new writer and reader together.
+Each scratch directory must be unused.
 
 Build BorealTerrain in the same configuration and continue in that prompt.
 

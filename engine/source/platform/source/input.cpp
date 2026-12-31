@@ -6,6 +6,7 @@
 #include "windowmessages.hpp"
 
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -23,7 +24,8 @@ static Win32Input* g_active_input = nullptr;
 
 static std::string readTextFile(const std::string& path)
 {
-	std::ifstream file(path, std::ios::in | std::ios::binary);
+	const std::filesystem::path file_path(utility::translateStringToWString(path));
+	std::ifstream file(file_path, std::ios::in | std::ios::binary);
 	if (!file)
 	{
 		LOG_WARNING("Input", "Could not open input configuration '{}'. Continuing without action bindings.", path);

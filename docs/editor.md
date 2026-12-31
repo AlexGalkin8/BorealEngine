@@ -13,11 +13,15 @@ skips the editor. See the [build guide](build.md) for prerequisites.
 - **Open Project** accepts a `.borealproject` descriptor, including
   [BorealTerrain](../samples/borealterrain/BorealTerrain.borealproject).
   **Recent Projects** lists up to five projects.
-- **New Project** needs an unused destination folder. It copies the starter
-  settings, input and empty scene from the editor output, then generates the
-  descriptor, C++ entry point and Visual Studio solution. The solution references
-  this engine checkout. Open it, restore packages and select the game as the
-  startup project to run the game code.
+- **New Project** creates a folder with the chosen name. Choose an unused name.
+  The folder contains a `.borealproject` descriptor, starter settings and input in
+  `config/`, an empty level in `data/scenes/empty.bscene` and a `.gitignore`.
+  Move the entire folder together. Open its descriptor to resume editing.
+- When the Editor finds `engine/BorealEngine.slnx` in a parent checkout, **New
+  Project** also generates C++ sources and a Visual Studio solution that references
+  the checkout. Restore packages and select the game as the startup project to run
+  its C++ code. A standalone Editor installation supports scene editing and Play.
+  Building a game from C++ requires the [engine checkout](build.md).
 
 ## Recover unsaved edits after a rendering failure
 

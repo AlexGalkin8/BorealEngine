@@ -119,6 +119,16 @@ bool writeTemplate(const fs::path& source, const fs::path& destination, const Te
 
 bool writeProjectFiles(const fs::path& staging, const fs::path& templates, const fs::path& name, const TemplateValues& values)
 {
+	if (!writeTemplate(templates / L"gitignore.in", staging / L".gitignore", values))
+	{
+		return false;
+	}
+	// The standalone Editor can create and play levels without an engine checkout.
+	if (values.engine_path.empty())
+	{
+		return true;
+	}
+
 	std::error_code error;
 	if (!fs::create_directory(staging / L"source", error))
 	{
@@ -128,11 +138,16 @@ bool writeProjectFiles(const fs::path& staging, const fs::path& templates, const
 	return writeTemplate(templates / L"game.slnx.in", staging / (name.wstring() + L".slnx"), values) &&
 		writeTemplate(templates / L"game.vcxproj.in", staging / (name.wstring() + L".vcxproj"), values) &&
 		writeTemplate(templates / L"NuGet.Config.in", staging / L"NuGet.Config", values) &&
-		writeTemplate(templates / L"main.cpp.in", staging / L"source/main.cpp", values) &&
-		writeTemplate(templates / L"gitignore.in", staging / L".gitignore", values);
+		writeTemplate(templates / L"main.cpp.in", staging / L"source/main.cpp", values);
 }
 
 } // namespace
+
+
+bool canGenerateSolution(const fs::path& editor_directory)
+{
+	return !findEngineDirectory(editor_directory).empty();
+}
 
 
 std::wstring_view generateProject(const fs::path& project, const fs::path& editor_directory)
@@ -141,10 +156,6 @@ std::wstring_view generateProject(const fs::path& project, const fs::path& edito
 	const std::wstring guid = makeProjectGuid();
 	const fs::path directory = project.parent_path();
 	const std::wstring project_name = project.stem().wstring();
-	if (engine_directory.empty())
-	{
-		return L"Could not find the engine checkout from the editor executable.";
-	}
 	if (guid.empty())
 	{
 		return L"Could not allocate a new project ID.";
@@ -154,7 +165,7 @@ std::wstring_view generateProject(const fs::path& project, const fs::path& edito
 		return L"Choose a project name without $, %, ;, or @ characters.";
 	}
 
-	const fs::path relative_engine = engine_directory.lexically_relative(directory);
+	const fs::path relative_engine = engine_directory.empty() ? fs::path{} : engine_directory.lexically_relative(directory);
 	const fs::path engine_path = relative_engine.empty() ? engine_directory : relative_engine;
 	const TemplateValues values = {
 		escapeXml(utility::translateWStringToString(engine_path.generic_wstring())),
@@ -191,7 +202,7 @@ std::wstring_view generateProject(const fs::path& project, const fs::path& edito
 	}
 	if (!error)
 	{
-		failure = L"Could not write the Visual Studio files from the staged templates.";
+		failure = L"Could not write the project files. Check the templates folder beside Editor.exe.";
 	}
 	if (!error && writeProjectFiles(staging, editor_directory / L"templates", project.stem(), values))
 	{

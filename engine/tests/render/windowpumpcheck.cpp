@@ -1,15 +1,38 @@
+#include <engine/platform/input.h>
 #include <engine/platform/window.h>
 
 #include <windows.h>
 
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 
 
 namespace {
 
 int received = 0;
+
+
+bool checkInputFile(HWND window)
+{
+	namespace fs = std::filesystem;
+	const auto directory = fs::temp_directory_path() / (L"Boreal \u0421\u043d\u0435\u0433 " + std::to_wstring(GetCurrentProcessId()));
+	if (!fs::create_directory(directory)) return false;
+
+	const auto name = L"\u5165\u529b";
+	const auto path = directory / (std::wstring(name) + L".json");
+	std::ofstream output(path);
+	output << R"({"bindings":[{"action":"walk","key":"W"}],"move_speed":9.25,"sprint_multiplier":2.5})";
+	output.close();
+	auto input = platform::IInput::create(utility::translateWStringToString(directory.wstring()), utility::translateWStringToString(name), window);
+	const bool loaded = output.good() && input && input->getFpsCameraSettings().move_speed == 9.25f &&
+		input->getFpsCameraSettings().sprint_multiplier == 2.5f;
+	fs::remove(path);
+	fs::remove(directory);
+	return loaded;
+}
 
 
 LRESULT CALLBACK testWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -36,6 +59,7 @@ int main()
 	if (!handle) return 2;
 
 	platform::IWindow window({}, handle);
+	if (!checkInputFile(handle)) return 13;
 	if (!window.pumpEvents()) return 3;
 
 	// Previously observed input must wake an idle check even after PM_NOREMOVE.

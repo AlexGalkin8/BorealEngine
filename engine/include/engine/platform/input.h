@@ -95,7 +95,7 @@ class IInput : public utility::NonCopyable
 {
 public:
 	// Load action bindings from a JSON file and register Raw Input for the given window.
-	// The file path is <config_directory>/<config_name>.json
+	// The UTF-8 file path is <config_directory>/<config_name>.json.
 	// window_handle is the platform window handle (HWND on Windows).
 	static std::unique_ptr<IInput> create(const std::string& config_directory,
 	                                      const std::string& config_name,

@@ -449,9 +449,10 @@ LRESULT CALLBACK projectPickerProcedure(HWND window, UINT message, WPARAM wparam
 int showProjectPicker(const fs::path& showcase, const std::vector<fs::path>& recent, const fs::path& editor_directory)
 {
 	ProjectPicker picker;
+	const auto* description = canGenerateSolution(editor_directory) ? L"Create a Visual Studio project." : L"Create an empty scene project.";
 	picker.actions = {
 		{ kOpenProject, L"Open Project", L"Browse for a .borealproject file." },
-		{ kNewProject, L"New Project", L"Create a Visual Studio project." }
+		{ kNewProject, L"New Project", description }
 	};
 	if (!showcase.empty())
 	{
